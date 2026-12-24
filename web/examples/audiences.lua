@@ -61,7 +61,7 @@ local p = sample{
 -- What is needed again and again
 component("Head", { title = "", intro = "" }, function(q)
   return column{
-    row{ text(company, { bold = true, color = color, size = 15 }), input{ name = "reader", options = readers, value = tr(p.reader or "candidate"), on = "screen", h = 36 }, language{ w = 130 }, widths = { 4, 3, 2 }, align = "center" },
+    row{ text(company, { bold = true, color = color, size = 15 }), input{ name = "reader", options = readers, value = tr(p.reader or "candidate"), on = "screen", h = 36 }, language{}, widths = { 4, 3, 2 }, align = "center" },
     space(14), heading(q.title, { size = 30 }), text(q.intro, { size = 14, color = "#4b5565" }), gap = 8 }
 end)
 component("Point", { title = "", text = "", more = "", score = 5, color = "#2a8c6a" }, function(q)
@@ -69,7 +69,7 @@ component("Point", { title = "", text = "", more = "", score = 5, color = "#2a8c
 end)
 component("Question", { n = 1, ask = "", hear = "", skill = "", minutes = 7 }, function(q)
   return column{
-    row{ text("**" .. q.n .. ". " .. q.ask .. "**", { size = 15 }), note(q.skill .. " · " .. tr("minutes", { n = q.minutes }), { align = "right" }), widths = { 3, 1 } },
+    row{ text("**" .. q.n .. ". " .. q.ask .. "**", { size = 15 }), note(q.skill .. " · " .. tr("minutes", { n = q.minutes }), { align = "right" }), widths = { 5, 2 } },
     text(tr("listen") .. " " .. q.hear), space(2),
     row{ column{ note(tr("notes")), box{ h = 64, color = "#f4f6fa", radius = 6 }, gap = 4 }, column{ note(tr("score")), box{ h = 64, color = mix(color, "#ffffff", 0.85), radius = 6 }, gap = 4 }, widths = { 5, 1 } }, gap = 6 }
 end)
