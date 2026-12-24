@@ -40,7 +40,7 @@ impl App {
             8 => e.set_viewing(a != 0.0),
             9 => e.fit(a as u32, b, c != 0.0),
             10 => e.set_editing(a as u32),
-            12 => e.go_to(a as u32, b),
+            12 => e.go_to(a as u32, b, c != 0.0),
             11 => e.set_view(View { x: a, y: b, zoom: c, ..e.view() }),
             _ => {}
         }

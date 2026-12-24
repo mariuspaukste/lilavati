@@ -30,6 +30,8 @@ pub const HANDLE: u32 = 10;
 pub const GUIDE: u32 = 11;
 /// x y w h
 pub const MARQUEE: u32 = 12;
+/// Nothing outside these boxes shows from here on: a count, then x, y, w, h of each.
+const TRIM: u32 = 13;
 
 #[derive(Default)]
 pub struct List {
@@ -120,6 +122,7 @@ impl Editor {
         out.op(CLIP, &[a[0], a[1], b[0] - a[0], b[1] - a[1]]);
         let area = Rect::new(v.to_doc(a), v.to_doc(b));
         let page = self.doc.page;
+        let mut sheets: Vec<u32> = vec![];
         for i in 0..page.count {
             let mut r = page.rect(i);
             if self.viewing && page.single && i != self.current {
@@ -130,9 +133,14 @@ impl Editor {
             }
             if r.grow(12.0 / v.zoom).hits(&area) {
                 let p = v.to_px([r.x0, r.y0]);
+                sheets.extend([p[0], p[1], page.w * v.zoom, (r.y1 - r.y0) * v.zoom].map(f32::to_bits));
                 out.op(PAGE, &[p[0], p[1], page.w * v.zoom, (r.y1 - r.y0) * v.zoom]);
                 out.words.push(page.color.0);
             }
+        }
+        if self.viewing {
+            out.words.extend([TRIM, sheets.len() as u32 / 4]);
+            out.words.extend(sheets);
         }
         for (n, b) in self.doc.nodes.iter().zip(&self.doc.bounds) {
             if n.every && page.count > 1 && n.id != self.editing && (n.shown || !self.viewing) {

@@ -61,7 +61,9 @@ impl Editor {
             };
             let pad = if !self.starts.is_empty() { 0.0 } else { 12.0 * self.scale };
             v.x = hold(v.x, a.x0, a.x1, v.w, pad);
-            v.y = if (b.y1 - a.y0) * v.zoom + 2.0 * pad <= v.h { pad - a.y0 * v.zoom } else { hold(v.y, a.y0, b.y1, v.h, pad) };
+            v.y = if p.fixed && p.single {
+                hold(v.y, a.y0, b.y1, v.h, 0.0)
+            } else if (b.y1 - a.y0) * v.zoom + 2.0 * pad <= v.h { pad - a.y0 * v.zoom } else { hold(v.y, a.y0, b.y1, v.h, pad) };
         }
         if v != self.view && v.x.is_finite() && v.y.is_finite() {
             self.view = v;
@@ -117,14 +119,15 @@ impl Editor {
         n.every || !self.viewing || !self.doc.page.single || self.doc.page.at(n.center()[1]) == self.current
     }
     /// Show a page: go to it, or switch to it when pages are shown one at a time.
-    pub fn go_to(&mut self, page: u32, pad: f32) {
+    /// `whole` fits all of the page on the screen instead of its width.
+    pub fn go_to(&mut self, page: u32, pad: f32, whole: bool) {
         if let (true, false, Some(y)) = (self.wide.is_some(), self.doc.page.single, self.starts.get(page as usize)) {
             let zoom = self.scale;
             return self.set_view(View { x: 0.0, y: -y * zoom, zoom, ..self.view });
         }
         self.current = page.min(self.doc.page.count - 1);
         self.mark(crate::editor::FULL);
-        self.fit(self.current, pad, true);
+        self.fit(self.current, pad, !whole);
     }
     pub fn current(&self) -> u32 {
         self.current

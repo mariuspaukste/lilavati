@@ -79,6 +79,8 @@ pub struct Instance {
     pub props: Vec<(Rc<str>, Cell)>,
     /// Lua list of rows. The component is drawn once for each, with the row as its props.
     pub each: Rc<str>,
+    /// Column that must equal the prop of the same name in the data a copy sees.
+    pub only: Rc<str>,
     pub columns: u32,
     pub gap: f32,
 }
@@ -125,6 +127,8 @@ pub struct Chart {
     pub limit: u32,
     /// Draw a line at this value.
     pub goal: Option<f32>,
+    /// The value axis reaches at least this far, so charts can share a scale.
+    pub top: Option<f32>,
     /// Text after numbers, such as " €".
     pub unit: String,
     pub title: String,
@@ -423,6 +427,7 @@ impl Node {
                 .with("sort", SORTS[c.sort as usize])
                 .with("limit", c.limit)
                 .with("goal", c.goal.map_or(Json::Null, Json::from))
+                .with("top", c.top.map_or(Json::Null, Json::from))
                 .with("unit", &*c.unit)
                 .with("title", &*c.title)
                 .with("size", c.size),
@@ -447,6 +452,7 @@ impl Node {
             Kind::Component(c) => j
                 .with("use", &*c.name)
                 .with("each", &*c.each)
+                .with("only", &*c.only)
                 .with("columns", c.columns)
                 .with("gap", c.gap)
                 .with("props", Json::Obj(c.props.iter().map(|(k, v)| (k.to_string(), v.to_json())).collect())),

@@ -173,7 +173,7 @@ fn random_edits_undo_and_redo_exactly() {
 
 #[test]
 fn examples_have_no_errors() {
-    for f in ["invoice", "finance", "operations", "website", "template", "project", "explorer", "loan", "certificate", "shop", "letters", "inspection"] {
+    for f in ["invoice", "finance", "operations", "website", "template", "project", "explorer", "loan", "certificate", "shop", "letters", "inspection", "slides", "branches"] {
         let src = std::fs::read_to_string(format!("{}/../../web/examples/{f}.lua", env!("CARGO_MANIFEST_DIR"))).unwrap();
         let mut e = editor();
         load(&mut e, &src).unwrap_or_else(|x| panic!("{f}: {x}"));
@@ -443,4 +443,29 @@ fn repeated_blocks_grow_with_their_words() {
     let y = |w: &str, k: usize| n.art.iter().filter_map(|m| if let lilavati_core::art::Prim::Text { s, y, .. } = &m.prim { Some((s, *y)) } else { None }).filter(|t| t.0.contains(w)).nth(k).unwrap().1;
     assert!(y("below", 1) > y("several", 5) + 10.0);
     assert!(y("below", 1) < boxes[0][1]);
+}
+
+#[test]
+fn links_and_colors_inside_text() {
+    let mut e = editor();
+    let id = ex(&mut e, "add", r#"{"kind":"text","md":true,"x":40,"y":40,"w":900,"size":14,"text":"See [the **shop** page](#2), [red]{#cc0000} and [mail](mailto:a@b.c). Not [this](javascript:x) or [1] {a} [b]{zz}"}"#).num().unwrap() as u32;
+    let n = e.doc.node(id).unwrap();
+    let links: Vec<_> = n.art.iter().filter_map(|m| m.tip.as_ref()).map(|t| t.link.to_string()).collect();
+    assert_eq!(links, ["#2", "#2", "#2", "mailto:a@b.c"]);
+    let all = words(&e, id);
+    assert!(all.contains("red") && all.contains("[this](javascript:x)") && all.contains("[1] {a} [b]{zz}"), "{all}");
+    assert!(n.art.iter().any(|m| matches!(&m.prim, lilavati_core::art::Prim::Text { s, color, .. } if &**s == "red" && color.0 == 0xcc0000ff)));
+    assert!(e.html().contains("href=\"mailto:a@b.c\""));
+}
+#[test]
+fn copies_see_only_their_rows() {
+    let mut e = editor();
+    e.exec("data", &Json::obj().with("name", "s").with("csv", "place,n\nA,1\nB,10\nA,2\nB,20")).unwrap();
+    ex(&mut e, "component", r#"{"name":"P","w":200,"h":50,"nodes":[{"kind":"text","w":200,"size":14,"text":"{{ prop.place }}={{ sum(s.n) }}"},{"kind":"table","y":20,"w":200,"h":120,"data":"s","size":10}]}"#);
+    let id = ex(&mut e, "add", r#"{"kind":"component","use":"P","w":200,"each":"{ { place = 'A' }, { place = 'B' } }","only":"place"}"#).num().unwrap() as u32;
+    let all = words(&e, id);
+    assert!(all.contains("A=3") && all.contains("B=30"), "{all}");
+    assert_eq!(all.matches("|A").count(), 2, "{all}");
+    let t = ex(&mut e, "add", r#"{"kind":"text","w":200,"text":"{{ sum(s.n) }}"}"#).num().unwrap() as u32;
+    assert_eq!(words(&e, t), "33");
 }

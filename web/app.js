@@ -12,6 +12,7 @@ await Promise.all(FAMILY.map(async (_, i) => document.fonts.add(await new FontFa
 const scene = $('scene'), overlay = $('overlay'), stage = $('stage');
 const sc = scene.getContext('2d'), oc = overlay.getContext('2d');
 const wide = matchMedia('(min-width: 900px)'), dark = matchMedia('(prefers-color-scheme: dark)');
+let presenting = false;
 let mode = 'edit', tab = 'style', picked = null, dpr = 1, viewing = false, state, frame = 0, propsOpen = false, editing = null, savedRev = -1;
 let look;
 const theme = () => { look = { shadow: dark.matches ? '#00000030' : '#1c234010', accent: '#2b6cf0', dpr }; };
@@ -59,14 +60,15 @@ function resize() {
   if (first || viewing) fit();
   if (editing) placeEditor();
 }
+const show = i => send(12, i, presenting || innerWidth < 700 ? 0 : 12 * dpr, presenting && state?.page.single ? 1 : 0);
 const fit = () => {
-  if (viewing) send(12, E.call('@state').page.current, innerWidth < 700 ? 0 : 12 * dpr);
+  if (viewing) show(E.call('@state').page.current);
   else send(9, 0, (wide.matches ? 32 : 10) * dpr, wide.matches ? 0 : 1);
 };
 /** Turn to a page. In the editor this only scrolls there. */
 function turn(i) {
   $('tip').hidden = true;
-  if (viewing) { send(12, i, innerWidth < 700 ? 0 : 12 * dpr); changed(); } else send(9, i, 10 * dpr, 1);
+  if (viewing) { show(i); changed(); } else send(9, i, 10 * dpr, 1);
 }
 
 // ---- panels that follow the document
@@ -158,8 +160,8 @@ const FIELDS = {
   line: [['stroke', 'Color', 'color'], ['stroke_w', 'Thickness', 'number']],
   path: [['stroke', 'Color', 'paint'], ['stroke_w', 'Thickness', 'number'], ['fill', 'Fill', 'paint'], ['closed', 'Close the shape', 'check']],
   image: [['src', 'Picture', 'image']],
-  component: [['each', 'Repeat for each row of (Lua)', 'text', 1, 'rows(products)'], ['columns', 'Columns', 'number'], ['gap', 'Gap', 'number']],
-  chart: [['title', 'Title', 'text', 1], ['type', 'Type', ['bar', 'hbar', 'stacked', 'line', 'area', 'pie', 'scatter']], ['data', 'Data table', 'table'], ['xcol', 'Group by', 'col'], ['agg', 'Combine by', ['sum', 'avg', 'count', 'min', 'max']], ['by', 'Split by', 'mycol'], ['sort', 'Order', ['none', 'value', 'label']], ['limit', 'Show at most (0 = all)', 'number'], ['goal', 'Goal line', 'maybe'], ['unit', 'Unit after numbers', 'text'], ['size', 'Text size', 'number'], ['ycols', 'Values', 'cols']],
+  component: [['each', 'Repeat for each row of (Lua)', 'text', 1, 'rows(products)'], ['only', 'Each copy sees only its own (column)', 'text', 1, 'region'], ['columns', 'Columns', 'number'], ['gap', 'Gap', 'number']],
+  chart: [['title', 'Title', 'text', 1], ['type', 'Type', ['bar', 'hbar', 'stacked', 'line', 'area', 'pie', 'scatter']], ['data', 'Data table', 'table'], ['xcol', 'Group by', 'col'], ['agg', 'Combine by', ['sum', 'avg', 'count', 'min', 'max']], ['by', 'Split by', 'mycol'], ['sort', 'Order', ['none', 'value', 'label']], ['limit', 'Show at most (0 = all)', 'number'], ['goal', 'Goal line', 'maybe'], ['top', 'Axis goes up to', 'maybe', 1], ['unit', 'Unit after numbers', 'text'], ['size', 'Text size', 'number'], ['ycols', 'Values', 'cols']],
   table: [['data', 'Data table', 'table'], ['size', 'Text size', 'number'], ['total', 'Totals row', 'check'], ['clip', 'Only rows that fit, no extra PDF pages', 'check', 1], ['cols', 'Columns (none ticked shows all)', 'cols'], ['heads', 'Headings, one a line', 'lines'], ['style', 'Lua for each cell: value, col, row', 'code']],
   custom: [['code', 'Lua that draws the widget', 'code']],
   input: [['control', 'Control', ['select', 'toggle', 'slider', 'text']], ['input', 'Name in Lua: input.…', 'text'], ['label', 'Label', 'text'], ['column', 'Filter by column', 'anycol'], ['min', 'Slider from', 'number'], ['max', 'Slider to', 'number'], ['size', 'Text size', 'number'], ['options', 'Choices, one a line', 'lines']],
@@ -859,10 +861,27 @@ function setMode(m) {
   changed();
   requestAnimationFrame(() => { resize(); fit(); });
 }
+/** One page fills the screen, with nothing around it. Arrow keys and the pager turn pages. */
+async function present() {
+  if (mode !== 'view') setMode('view');
+  presenting = true;
+  document.body.classList.add('present');
+  // iPhones have no full screen for pages. Hiding the bar still helps there.
+  await document.documentElement.requestFullscreen?.().catch(() => {});
+  requestAnimationFrame(() => { resize(); fit(); });
+}
+function endPresent() {
+  presenting = false;
+  document.body.classList.remove('present');
+  if (document.fullscreenElement) document.exitFullscreen();
+  requestAnimationFrame(() => { resize(); fit(); });
+}
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && presenting) endPresent(); else requestAnimationFrame(() => { resize(); fit(); }); });
+$('endshow').onclick = endPresent;
 $('mode').textContent = 'Edit ▾';
 $('mode').onclick = () => {
   const r = $('mode').getBoundingClientRect();
-  pop([r.right, r.bottom], [...(limited ? [] : [['Edit', () => setMode('edit'), mode === 'edit', 'everything']]), ['Customize', () => setMode('fill'), mode === 'fill', 'exposed settings'], ['View', () => setMode('view'), mode === 'view', 'read and filter']], true);
+  pop([r.right, r.bottom], [...(limited ? [] : [['Edit', () => setMode('edit'), mode === 'edit', 'everything']]), ['Customize', () => setMode('fill'), mode === 'fill', 'exposed settings'], ['View', () => setMode('view'), mode === 'view', 'read and filter'], ['Present', present, null, 'full screen']], true);
 };
 $('fillbar').onclick = () => { propsOpen = !propsOpen; propsKey = ''; changed(); };
 const talk = chat($('chat'), { engine: E, el, icon: n => icon(ICONS[n]), changed, close: () => { $('chat').hidden = true; changed(); } });
@@ -878,7 +897,7 @@ $('menu').onclick = () => {
 };
 const example = async () => load(await (await fetch('sample.lua')).text(), 'the example');
 const EXAMPLES = [['sample.lua', 'Sales report', 'Filters, live text, a goal slider'], ['examples/finance.lua', 'Annual results', 'Four pages, pivot table, contents'], ['examples/operations.lua', 'Deliveries dashboard', 'Heat map, targets, worst days'],
-  ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator'], ['examples/template.lua', 'Price sheet template', 'Branding settings, reusable cards'], ['examples/project.lua', 'Project plan', 'Gantt chart, dates, tabs'], ['examples/explorer.lua', 'Café explorer', 'Tap to drill down'], ['examples/loan.lua', 'Loan calculator', 'Sliders and a full schedule'], ['examples/certificate.lua', 'Certificates', 'One page for each person'], ['examples/shop.lua', 'Bookshop website', 'Loops, menu, categories'], ['examples/letters.lua', 'Letters', 'Text with loops and conditions'], ['examples/inspection.lua', 'Inspection report', 'Grows on to new pages']];
+  ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator'], ['examples/template.lua', 'Price sheet template', 'Branding settings, reusable cards'], ['examples/project.lua', 'Project plan', 'Gantt chart, dates, tabs'], ['examples/explorer.lua', 'Café explorer', 'Tap to drill down'], ['examples/loan.lua', 'Loan calculator', 'Sliders and a full schedule'], ['examples/certificate.lua', 'Certificates', 'One page for each person'], ['examples/shop.lua', 'Bookshop website', 'Loops, menu, categories'], ['examples/letters.lua', 'Letters', 'Text with loops and conditions'], ['examples/inspection.lua', 'Inspection report', 'Grows on to new pages'], ['examples/branches.lua', 'Library branches', 'A panel for each branch'], ['examples/slides.lua', 'Talk with slides', 'Live charts, Present mode']];
 function examplesSheet() {
   sheet('Examples', 'Open one to see how it is made. All data in them is made up.', el('div', { className: 'cards' }, ...EXAMPLES.map(([f, n, d]) => el('button', { onclick: () => { done(); replaceDoc('Open ' + n, async () => load(await (await fetch(f)).text(), n)); } }, el('b', {}, n), el('small', {}, d)))),
     el('div', { className: 'row' }, el('button', { onclick: done }, 'Close')));
@@ -943,14 +962,20 @@ function watchData(sure = false) {
 addEventListener('pointerdown', () => stage.classList.remove('keys'), true);
 addEventListener('keydown', e => {
   if (e.key === 'Tab') stage.classList.add('keys');
-  if (e.key === 'Escape') closePop();
+  if (e.key === 'Escape') { closePop(); if (presenting) endPresent(); }
   if (e.target.closest?.('input, textarea, select, dialog, #chat')) return;
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   const go = f => { e.preventDefault(); f(); };
   if (mod && k === 'z') return go(() => cmd(e.shiftKey ? 'redo' : 'undo'));
   if (mod && k === 'y') return go(() => cmd('redo'));
   if (mod && k === 's') return go(save);
-  if (viewing) { if (k === 'escape' && !limited) setMode('edit'); return; }
+  if (viewing) {
+    const turnBy = { arrowright: 1, pagedown: 1, ' ': 1, arrowleft: -1, pageup: -1 }[k];
+    if (turnBy && state.page.single && state.page.count > 1 && !mod) return go(() => turn(Math.max(0, Math.min(state.page.count - 1, state.page.current + (e.shiftKey ? -turnBy : turnBy)))));
+    if (turnBy && !mod && !k.startsWith('arrow')) return go(() => { send(4, 0, -turnBy * (e.shiftKey ? -1 : 1) * scene.height * 0.85); });
+    if (k === 'escape' && !limited && !presenting) setMode('edit');
+    return;
+  }
   if (mod && k === 'g') return go(() => cmd('group', { on: !e.shiftKey }));
   if (mod && k === 'd') return go(() => cmd('duplicate'));
   if (mod && k === 'a') return go(() => cmd('select', { ids: E.call('list').nodes.map(n => n.id) }));

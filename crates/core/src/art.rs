@@ -224,7 +224,10 @@ pub fn build(n: &mut Node, env: &mut Env) {
             Err(e) => notice(&e, w, h),
         },
         Kind::Component(c) => match find_component(c, env) {
-            Ok(comp) => instance(&comp, &c.props, w, h, env),
+            Ok(comp) => {
+                let own = narrowed(&c.only, &c.props, env.data);
+                instance(&comp, &c.props, w, h, &mut Env { data: own.as_ref().unwrap_or(env.data), script: &mut *env.script, assets: &mut *env.assets, components: env.components, depth: env.depth })
+            }
             Err(e) => notice(&e, w, h),
         },
     };
@@ -276,7 +279,8 @@ pub fn repeat(c: &Instance, w: f32, room: f32, env: &mut Env, from: usize) -> Re
                     props.retain(|(k, _)| **k != **name);
                     props.push((name.as_str().into(), col.get(r)));
                 }
-                lay(&comp, &props, cw, comp.h, env)
+                let own = narrowed(&c.only, &props, env.data);
+                lay(&comp, &props, cw, comp.h, &mut Env { data: own.as_ref().unwrap_or(env.data), script: &mut *env.script, assets: &mut *env.assets, components: env.components, depth: env.depth })
             })
             .collect();
         let tall = line.iter().map(|l| l.1).fold(0.0, f32::max);
@@ -294,6 +298,17 @@ pub fn repeat(c: &Instance, w: f32, room: f32, env: &mut Env, from: usize) -> Re
         }
     }
     Ok((out, (y - c.gap).max(0.0), (at < t.len).then_some(at)))
+}
+
+/// The data as one copy sees it: only rows where column `only` has its value.
+fn narrowed(only: &str, props: &[(Rc<str>, Cell)], data: &Data) -> Option<Data> {
+    let v = &props.iter().find(|(k, _)| **k == *only)?.1;
+    let mut d = data.clone();
+    d.filters.retain(|(c, _)| c != only);
+    d.filters.push((only.into(), v.clone()));
+    // Scripts keep what they read until the number changes, so give each value its own.
+    d.rev = v.to_string().bytes().chain(only.bytes()).fold(data.rev ^ 0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3)) | 1 << 63;
+    Some(d)
 }
 
 fn instance(comp: &Component, props: &[(Rc<str>, Cell)], w: f32, h: f32, env: &mut Env) -> Vec<Mark> {
@@ -359,7 +374,7 @@ fn emit(nodes: &[Node], at: [f32; 2], out: &mut Vec<Mark>) {
 }
 
 /// Move a mark from its node's box to where the node lies.
-fn place(m: &Mark, n: &Node) -> Mark {
+pub(crate) fn place(m: &Mark, n: &Node) -> Mark {
     let fade = |c: Color| Color(c.0 & 0xFFFF_FF00 | ((c.0 & 255) as f32 * n.opacity).round() as u32);
     let tint = |i: &Ink| Ink { fill: fade(i.fill), stroke: fade(i.stroke), ..*i };
     let (dx, dy) = (n.x, n.y);
@@ -458,9 +473,18 @@ fn notice(msg: &str, w: f32, h: f32) -> Vec<Mark> {
     m
 }
 
-/// Text with light markup: **bold**, *italic*, `code`, "# " headings, "- " bullets.
+/// How a run of letters looks and where it leads.
+#[derive(Clone, PartialEq)]
+struct Look {
+    face: Face,
+    color: Color,
+    link: Rc<str>,
+}
+
+/// Text with light markup: **bold**, *italic*, `code`, [link](address),
+/// [colored]{#c00}, "# " headings, "- " bullets.
 fn rich(s: &str, t: &Text, color: Color, width: f32) -> (Vec<Mark>, f32) {
-    let mut out = vec![];
+    let mut out: Vec<Mark> = vec![];
     let mut y = 0.0;
     for (i, para) in s.split('\n').enumerate() {
         let (scale, body, bullet) = match para {
@@ -471,39 +495,49 @@ fn rich(s: &str, t: &Text, color: Color, width: f32) -> (Vec<Mark>, f32) {
             p => (1.0, p, false),
         };
         let size = t.size * scale;
-        let base = Face { bold: t.face.bold || scale > 1.0, ..t.face };
+        let base = Look { face: Face { bold: t.face.bold || scale > 1.0, ..t.face }, color, link: "".into() };
         let lh = size * t.leading;
         if scale > 1.0 && i > 0 {
             y += size * 0.35;
         }
         let indent = if bullet { size * 1.1 } else { 0.0 };
-        // Pieces of one style, then words made of pieces.
-        let mut words: Vec<Vec<(String, Face)>> = vec![vec![]];
-        for (text, face) in spans(body, base) {
+        // Pieces of one look, then words made of pieces.
+        let mut words: Vec<Vec<(String, Look)>> = vec![vec![]];
+        for (text, look) in spans(body, &base) {
             for (k, part) in text.split(' ').enumerate() {
                 if k > 0 {
                     words.push(vec![]);
                 }
                 if !part.is_empty() {
-                    words.last_mut().unwrap().push((part.into(), face));
+                    words.last_mut().unwrap().push((part.into(), look.clone()));
                 }
             }
         }
-        let space = base.width(" ", size);
-        let mut line: Vec<(String, Face, f32)> = vec![];
+        let space = base.face.width(" ", size);
+        let mut line: Vec<(String, Look, f32)> = vec![];
         let mut used = 0.0;
-        let mut flush = |line: &mut Vec<(String, Face, f32)>, used: f32, y: f32| {
+        let mut flush = |line: &mut Vec<(String, Look, f32)>, used: f32, y: f32| {
             let slack = (width - indent - used).max(0.0);
             let left = indent + [0.0, slack / 2.0, slack][t.align as usize];
-            for (s, face, x) in line.drain(..) {
-                out.push(Prim::Text { x: left + x, y: y + base.baseline_in(size, t.leading), s: s.into(), size, face, color, align: 0 }.into());
+            for (s, look, x) in line.drain(..) {
+                let (x, yb) = (left + x, y + base.face.baseline_in(size, t.leading));
+                let wide = look.face.width(&s, size);
+                let mut m: Mark = Prim::Text { x, y: yb, s: s.into(), size, face: look.face, color: look.color, align: 0 }.into();
+                if !look.link.is_empty() {
+                    m.tip = Some(Rc::new(Tip { text: "".into(), pick: None, link: look.link.clone(), area: Rect { x0: x, y0: y, x1: x + wide, y1: y + lh } }));
+                    out.push(m);
+                    let u = yb + size * 0.14;
+                    out.push(Prim::Path { pts: [[x, u], [x + wide, u]].into(), closed: false, ink: Ink::line(look.color.0, (size * 0.06).max(0.6)) }.into());
+                } else {
+                    out.push(m);
+                }
             }
         };
         if bullet {
-            line.push(("•".into(), base, -size * 0.85));
+            line.push(("•".into(), base.clone(), -size * 0.85));
         }
         for word in words {
-            let w: f32 = word.iter().map(|(s, f)| f.width(s, size)).sum();
+            let w: f32 = word.iter().map(|(s, f)| f.face.width(s, size)).sum();
             let gap = if used > 0.0 { space } else { 0.0 };
             if used > 0.0 && used + gap + w > width - indent {
                 flush(&mut line, used, y);
@@ -513,10 +547,10 @@ fn rich(s: &str, t: &Text, color: Color, width: f32) -> (Vec<Mark>, f32) {
                 used += gap;
             }
             for (s, f) in word {
-                let w = f.width(&s, size);
-                // Join pieces of the same style, so PDF text selects as whole lines.
+                let w = f.face.width(&s, size);
+                // Join pieces of the same look, so PDF text selects as whole lines.
                 match line.last_mut() {
-                    Some((prev, pf, x)) if *pf == f && *x >= 0.0 && (*x + f.width(prev, size) + space - used).abs() < 0.01 => {
+                    Some((prev, pf, x)) if *pf == f && *x >= 0.0 && (*x + f.face.width(prev, size) + space - used).abs() < 0.01 => {
                         prev.push(' ');
                         prev.push_str(&s);
                     }
@@ -534,33 +568,50 @@ fn rich(s: &str, t: &Text, color: Color, width: f32) -> (Vec<Mark>, f32) {
     (out, y)
 }
 
-fn spans(s: &str, base: Face) -> Vec<(String, Face)> {
-    let mut out: Vec<(String, Face)> = vec![];
+/// Reads "[words](address)" or "[words]{color}" at the start of `s`. Returns
+/// the words, what follows them, and how much that takes.
+fn bracket(s: &str) -> Option<(&str, char, &str, usize)> {
+    let (words, after) = s.strip_prefix('[')?.split_once(']')?;
+    let open = after.chars().next().filter(|c| "({".contains(*c))?;
+    let arg = after[1..].split_once(if open == '(' { ')' } else { '}' })?.0;
+    let ok = !words.is_empty() && !words.contains('[') && if open == '(' { !arg.is_empty() && crate::props::safe_link(arg) } else { Color::parse(arg).is_ok() };
+    ok.then_some((words, open, arg, words.len() + arg.len() + 4))
+}
+
+fn spans(s: &str, base: &Look) -> Vec<(String, Look)> {
+    let mut out: Vec<(String, Look)> = vec![];
     let mut cur = String::new();
     let (mut bold, mut italic) = (false, false);
     let mut rest = s;
+    let look = |bold: bool, italic: bool| Look { face: Face { bold: base.face.bold || bold, italic: base.face.italic || italic, ..base.face }, ..base.clone() };
     while let Some(c) = rest.chars().next() {
-        let face = Face { bold: base.bold || bold, italic: base.italic || italic, ..base };
         // A marker opens before a letter and needs a partner further on.
         let opens = |m: &str| rest[m.len()..].starts_with(|c: char| !c.is_whitespace()) && rest[m.len()..].contains(m);
         if rest.starts_with("**") && (bold || opens("**")) {
-            out.push((std::mem::take(&mut cur), face));
+            out.push((std::mem::take(&mut cur), look(bold, italic)));
             bold = !bold;
             rest = &rest[2..];
         } else if c == '*' && !rest.starts_with("**") && (italic || opens("*")) {
-            out.push((std::mem::take(&mut cur), face));
+            out.push((std::mem::take(&mut cur), look(bold, italic)));
             italic = !italic;
             rest = &rest[1..];
         } else if let Some(e) = rest.strip_prefix('`').and_then(|r| r.find('`')) {
-            out.push((std::mem::take(&mut cur), face));
-            out.push((rest[1..1 + e].into(), Face { font: 2, ..face }));
+            let l = look(bold, italic);
+            out.push((std::mem::take(&mut cur), l.clone()));
+            out.push((rest[1..1 + e].into(), Look { face: Face { font: 2, ..l.face }, ..l }));
             rest = &rest[e + 2..];
+        } else if let Some((words, kind, arg, len)) = bracket(rest) {
+            let l = look(bold, italic);
+            out.push((std::mem::take(&mut cur), l.clone()));
+            let inner = if kind == '(' { Look { link: arg.into(), ..l } } else { Look { color: Color::parse(arg).unwrap(), ..l } };
+            out.extend(spans(words, &inner));
+            rest = &rest[len..];
         } else {
             cur.push(c);
             rest = &rest[c.len_utf8()..];
         }
     }
-    out.push((cur, Face { bold: base.bold || bold, italic: base.italic || italic, ..base }));
+    out.push((cur, look(bold, italic)));
     out
 }
 
@@ -729,7 +780,7 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
 
     let stacked = CHARTS[c.ty as usize] == "stacked";
     let goal = c.goal.map(|g| g as f64);
-    let (mut lo, mut hi) = (goal.unwrap_or(0.0).min(0.0), goal.unwrap_or(0.0).max(0.0));
+    let (mut lo, mut hi) = (goal.unwrap_or(0.0).min(0.0), goal.unwrap_or(0.0).max(c.top.unwrap_or(0.0) as f64).max(0.0));
     for row in &vals {
         if stacked {
             lo = lo.min(row.iter().filter(|v| **v < 0.0).sum());

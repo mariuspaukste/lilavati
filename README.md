@@ -55,7 +55,7 @@ Everything below reacts to the data, on the page and in the PDF.
   {% end %}
   ```
 
-- **Blocks for each row.** Draw one card as a component, then repeat it: `{ kind = "component", use = "Book", each = "rows(books)", columns = 4, gap = 20 }`. The row's values arrive as `prop.title` and so on. Phones get fewer columns, and the PDF continues on new pages.
+- **Blocks for each row.** Draw one card as a component, then repeat it: `{ kind = "component", use = "Book", each = "rows(books)", columns = 4, gap = 20 }`. The row's values arrive as `prop.title` and so on. Phones get fewer columns, and the PDF continues on new pages. A copy grows with its words. With `only = "branch"` each copy sees just its own rows, which makes one chart per branch; give the charts the same `top` to share a scale. See [`branches.lua`](web/examples/branches.lua).
 - **Content that grows.** With `flow = "pages"` on the page, whatever lies below growing text, tables or blocks moves down and continues on new pages. Headings stay with what they introduce, tables repeat their heading, and hidden parts close up. `flow = "taller"` makes one longer page instead, for websites and dashboards. The editor keeps showing the layout as drawn; View and exports show the result. See [`inspection.lua`](web/examples/inspection.lua).
 - **Shared parts.** `every = true` shows an element on all pages, for menus and footers.
 - **Links that act.** `link = "input.tab=costs"` sets an input, which makes tabs, buttons and breadcrumbs. Links may contain `{{ }}`.
@@ -83,7 +83,7 @@ A table of 100,000 rows that takes 1005 kB as CSV takes 188 kB packed and opens 
 - **Computed tables:** `{ name = "byregion", lua = [[return pivot(sales, "region", "month", "amount")]] }` recomputes when data, filters or inputs change. Helpers: `pivot groupby rows where sortby top unique`.
 - **Live tables:** `{ name = "sales", url = "https://…/data.csv", every = 60 }` reloads CSV or JSON while the page is open.
 - **Styled cells:** a table's `style` is Lua that sees `value`, `col` and `row` and returns text, or `{ text=, color=, fill=, bold=, bar= }`.
-- **Rich text:** with `md = true`, text reads `**bold**`, `*italic*`, `` `code` ``, `# headings` and `- bullets`.
+- **Rich text:** with `md = true`, text reads `**bold**`, `*italic*`, `` `code` ``, `# headings`, `- bullets`, `[links](https://…)` and `[colors]{#c5352b}`.
 - **Page numbers:** `{page}` and `{pages}` in any text.
 
 ## Authors and everyone else
@@ -140,11 +140,12 @@ Pushing to `main` tests, builds and deploys to GitHub Pages. In the repository's
 | Values inside text | Metabase, Evidence | Yes |
 | Templates with editable branding | Canva, Retool | Yes, settings and components |
 | AI that edits the report | Several | Yes, on the page and through MCP |
-| Repeat a panel for each value | Grafana | Yes, a component with `each`. It can't yet give each copy its own filter |
+| Repeat a panel for each value | Grafana | Yes, a component with `each` and `only` |
 | Pivot tables, conditional formatting | Power BI, Excel | Yes, in Lua |
 | Tabs and several pages | Metabase, Grafana | Yes |
 | One report per customer or region | Power BI paginated reports | Yes, "Export PDF for each" |
 | Sections that push each other down and break across pages | Crystal Reports, Word | Yes, `flow` |
+| Talks from live data | Quarto, Observable | Yes, Present shows one page at a time full screen |
 | Loops and conditions in text | Jinja, Handlebars | Yes, in Lua |
 | Fill templates from a script or CI | Quarto, Typst | Yes, `lilavati` |
 | Drill-down | Power BI, Metabase | Yes, with `filter.*` and links |
@@ -154,7 +155,7 @@ Pushing to `main` tests, builds and deploys to GitHub Pages. In the repository's
 ## Limits
 
 - PDF text covers Latin (including Lithuanian), Greek and Cyrillic. Other scripts show on the page but not in PDFs. Export warns when that happens.
-- Rich text can set bold, italic and code per word, but not color or size.
+- Rich text can set bold, italic, color and links per word, but not size.
 - Pictures must be PNG or JPEG.
 - Growing layouts show at most 300 pages on screen. PDFs go up to 5000.
 

@@ -114,6 +114,7 @@ pub(crate) fn patch(n: &mut Node, a: &Json, assets: &mut Vec<Rc<str>>) -> Result
                 (Kind::Text(t), "leading") => t.leading = num(v, k)?.clamp(0.5, 5.0),
                 (Kind::Component(c), "each") => c.each = string(v, k)?.into(),
                 (Kind::Component(c), "columns") => c.columns = num(v, k)?.clamp(1.0, 50.0) as u32,
+                (Kind::Component(c), "only") => c.only = string(v, k)?.into(),
                 (Kind::Component(c), "gap") => c.gap = num(v, k)?.clamp(0.0, 1000.0),
                 (Kind::Component(c), "use") => c.name = string(v, k)?.into(),
                 (Kind::Component(c), "props") => {
@@ -153,6 +154,7 @@ pub(crate) fn patch(n: &mut Node, a: &Json, assets: &mut Vec<Rc<str>>) -> Result
                 (Kind::Chart(c), "by") => c.by = string(v, k)?.into(),
                 (Kind::Chart(c), "sort") => c.sort = pick(v, k, &SORTS)?,
                 (Kind::Chart(c), "limit") => c.limit = num(v, k)?.max(0.0) as u32,
+                (Kind::Chart(c), "top") => c.top = if matches!(v, Json::Null) || v.str() == Some("") { None } else { Some(num(v, k)?) },
                 (Kind::Chart(c), "goal") => c.goal = if matches!(v, Json::Null) || v.str() == Some("") { None } else { Some(num(v, k)?) },
                 (Kind::Chart(c), "unit") => c.unit = string(v, k)?.into(),
                 (Kind::Custom { code }, "code") => *code = string(v, k)?.into(),
@@ -195,7 +197,7 @@ pub(crate) fn blank(kind: &str) -> Option<Node> {
         }
         "image" => (Kind::Image { asset: u32::MAX }, 200.0, 200.0, none, none, 0.0),
         "chart" => {
-            let c = Chart { ty: 0, data: "".into(), x: String::new(), y: Rc::new([]), agg: 0, by: String::new(), sort: 0, limit: 0, goal: None, unit: String::new(), title: String::new(), size: 12.0 };
+            let c = Chart { ty: 0, data: "".into(), x: String::new(), y: Rc::new([]), agg: 0, by: String::new(), sort: 0, limit: 0, goal: None, top: None, unit: String::new(), title: String::new(), size: 12.0 };
             (Kind::Chart(c), 360.0, 240.0, none, none, 0.0)
         }
         "table" => {
@@ -210,7 +212,7 @@ pub(crate) fn blank(kind: &str) -> Option<Node> {
             let i = Input { ty: 0, name: "".into(), label: String::new(), options: Rc::new([]), column: String::new(), min: 0.0, max: 100.0, size: 13.0 };
             (Kind::Input(i), 180.0, 52.0, none, none, 0.0)
         }
-        "component" => (Kind::Component(Instance { name: "".into(), props: vec![], each: "".into(), columns: 1, gap: 16.0 }), 100.0, 100.0, none, none, 0.0),
+        "component" => (Kind::Component(Instance { name: "".into(), props: vec![], each: "".into(), only: "".into(), columns: 1, gap: 16.0 }), 100.0, 100.0, none, none, 0.0),
         _ => return None,
     };
     Some(Node {

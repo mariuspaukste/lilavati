@@ -53,7 +53,7 @@ for (let i = 0; i < 50; i++) { E.input(4, i % 2 ? 1 : -1, 0); E.paint(0); }
 console.log(`ok: 10,000 elements by script in ${(made - t).toFixed(0)} ms, full repaint list in ${((performance.now() - made) / 50).toFixed(2)} ms`);
 
 // Every example opens, draws, prints, and rearranges for a phone and back.
-for (const f of ['invoice', 'finance', 'operations', 'website', 'template', 'project', 'explorer', 'loan', 'certificate', 'shop', 'letters', 'inspection']) {
+for (const f of ['invoice', 'finance', 'operations', 'website', 'template', 'project', 'explorer', 'loan', 'certificate', 'shop', 'letters', 'inspection', 'slides', 'branches']) {
   E.text('@load', await readFile(new URL(`examples/${f}.lua`, import.meta.url), 'utf8'));
   const before = E.text('@save');
   E.input(6, 390, 800, 1);

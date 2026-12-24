@@ -2,7 +2,7 @@
 //! tables and repeated blocks push down what lies below them, hidden rows
 //! close up, and whatever no longer fits goes on to new pages or makes the
 //! page taller. The document itself keeps the layout its author drew.
-use crate::art::{build, repeat, table, table_height, Env, Mark, Prim};
+use crate::art::{build, place, repeat, table, table_height, Env, Mark, Prim};
 use crate::editor::{Editor, FULL};
 use crate::model::*;
 use crate::props::page_link;
@@ -521,16 +521,18 @@ fn cut(q: &mut Piece, room: f32, data: &crate::data::Data, env: &mut Env) -> Opt
         }
         (_, Cut::Lines) => {
             let at = line_tops(&n.art).into_iter().filter(|y| *y <= room && *y > 1.0).next_back()?;
-            let (a, b): (Vec<Mark>, Vec<Mark>) = n.art.iter().cloned().partition(|m| !matches!(&m.prim, Prim::Text { y, .. } if *y > at));
+            let (a, b): (Vec<Mark>, Vec<Mark>) = n.art.iter().cloned().partition(|m| match &m.prim {
+                Prim::Text { y, .. } => *y <= at,
+                // The line under a link.
+                Prim::Path { pts, .. } => pts[0][1] <= at,
+                _ => true,
+            });
             n.art = a.into();
             n.kind = done;
             rest.kind = n.kind.clone();
             rest.art = b
                 .into_iter()
-                .map(|m| match m.prim {
-                    Prim::Text { x, y, s, size, face, color, align } => Prim::Text { x, y: y - at, s, size, face, color, align }.into(),
-                    _ => m,
-                })
+                .map(|m| place(&m, &Node { y: -at, x: 0.0, rot: 0.0, opacity: 1.0, ..rest.clone() }))
                 .collect::<Vec<Mark>>()
                 .into();
             rest.h = n.h - at;

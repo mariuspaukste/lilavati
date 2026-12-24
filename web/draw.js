@@ -141,6 +141,13 @@ export function draw(ctx, { u, f, b }, look, asset, loaded) {
       ctx.lineWidth = look.dpr;
       ctx.stroke();
       break;
+    case 13: {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.beginPath();
+      for (let n = u[i++]; n > 0; n--, i += 4) ctx.rect(f[i], f[i + 1], f[i + 2], f[i + 3]);
+      ctx.clip();
+      break;
+    }
     default: throw new Error('bad display list');
   }
 }
