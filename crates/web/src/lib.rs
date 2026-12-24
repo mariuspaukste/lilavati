@@ -171,7 +171,7 @@ impl App {
             .data
             .tables
             .iter()
-            .map(|t| Json::obj().with("name", &*t.name).with("rows", t.len).with("lua", &*t.code).with("error", &*t.error).with("url", &*t.url).with("every", t.every).with("cols", t.cols.iter().map(|c| Json::from(&**c)).collect::<Vec<_>>()))
+            .map(|t| Json::obj().with("name", &*t.name).with("rows", t.len).with("lua", &*t.code).with("error", &*t.error).with("url", &*t.url).with("every", t.every).with("cols", t.cols.iter().map(|c| Json::from(&**c)).collect::<Vec<_>>()).with("numbers", t.cols.iter().zip(&t.columns).filter(|(_, c)| t.len > 0 && c.num(0).is_some()).map(|(n, _)| Json::from(&**n)).collect::<Vec<_>>()).with("first", if t.len > 0 { t.columns.iter().map(|c| c.get(0).to_json()).collect::<Vec<_>>() } else { vec![] }))
             .collect();
         let filters: Vec<Json> = e.doc.data.filters.iter().map(|(c, v)| Json::obj().with("column", &**c).with("value", v.to_json())).collect();
         Json::obj()

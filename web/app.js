@@ -92,8 +92,8 @@ function changed() {
   if (some) {
     $('quick').replaceChildren(
       el('button', { className: 'wide', onclick: () => { propsOpen = !propsOpen; changed(); if (propsOpen) reveal(); } }, propsOpen ? 'Done' : 'Edit ' + (state.count > 1 ? state.count + ' items' : NAMES[n.kind].toLowerCase())),
-      ...[...(state.count > 1 ? [['group', 'Group or ungroup', 'group', { on: !n.group }]] : []), ['copy', 'Duplicate', 'duplicate', {}], ['up', 'Bring forward', 'order', { to: 'up' }], ['down', 'Send backward', 'order', { to: 'down' }], ['block', n.kind === 'component' ? 'Take the component apart' : 'Make a component', '', {}], ['trash', 'Delete', 'delete', {}]]
-        .map(([i, l, c, a]) => { const b = el('button', { className: 'icon', title: l, onclick: () => (c ? cmd(c, a) : n.kind === 'component' && state.count === 1 ? cmd('detach') : componentSheet()) }, icon(ICONS[i])); b.setAttribute('aria-label', l); return b; }));
+      ...[...(state.count > 1 ? [['group', 'Group or ungroup', 'group', { on: !n.group }]] : []), ['copy', 'Duplicate', 'duplicate', {}], ['up', 'Bring forward', 'order', { to: 'up' }], ['down', 'Send backward', 'order', { to: 'down' }], ['block', n.kind === 'component' ? 'Take the component apart' : 'Make a component', '', {}], ...(n.kind === 'component' && state.count === 1 ? [] : [['repeat', 'Repeat for each row of data', repeatSheet, {}]]), ['trash', 'Delete', 'delete', {}]]
+        .map(([i, l, c, a]) => { const b = el('button', { className: 'icon', title: l, onclick: () => (typeof c === 'function' ? c() : c ? cmd(c, a) : n.kind === 'component' && state.count === 1 ? cmd('detach') : componentSheet()) }, icon(ICONS[i])); b.setAttribute('aria-label', l); return b; }));
   }
   const many = viewing && state.page.single && state.page.count > 1;
   $('pager').hidden = !many;
@@ -160,7 +160,7 @@ const FIELDS = {
   line: [['stroke', 'Color', 'color'], ['stroke_w', 'Thickness', 'number']],
   path: [['stroke', 'Color', 'paint'], ['stroke_w', 'Thickness', 'number'], ['fill', 'Fill', 'paint'], ['closed', 'Close the shape', 'check']],
   image: [['src', 'Picture', 'image']],
-  component: [['each', 'Repeat for each row of (Lua)', 'text', 1, 'rows(products)'], ['only', 'Each copy sees only its own (column)', 'text', 1, 'region'], ['columns', 'Columns', 'number'], ['gap', 'Gap', 'number']],
+  component: [['each', 'Repeat for each row of', 'each', 1, 'rows(products)'], ['only', 'Charts in a copy show only its own', 'anycol'], ['columns', 'Columns', 'number'], ['gap', 'Gap', 'number']],
   chart: [['title', 'Title', 'text', 1], ['type', 'Type', ['bar', 'hbar', 'stacked', 'line', 'area', 'pie', 'scatter']], ['data', 'Data table', 'table'], ['xcol', 'Group by', 'col'], ['agg', 'Combine by', ['sum', 'avg', 'count', 'min', 'max']], ['by', 'Split by', 'mycol'], ['sort', 'Order', ['none', 'value', 'label']], ['limit', 'Show at most (0 = all)', 'number'], ['goal', 'Goal line', 'maybe'], ['top', 'Axis goes up to', 'maybe', 1], ['unit', 'Unit after numbers', 'text'], ['size', 'Text size', 'number'], ['ycols', 'Values', 'cols']],
   table: [['data', 'Data table', 'table'], ['size', 'Text size', 'number'], ['total', 'Totals row', 'check'], ['clip', 'Only rows that fit, no extra PDF pages', 'check', 1], ['cols', 'Columns (none ticked shows all)', 'cols'], ['heads', 'Headings, one a line', 'lines'], ['style', 'Lua for each cell: value, col, row', 'code']],
   custom: [['code', 'Lua that draws the widget', 'code']],
@@ -264,7 +264,7 @@ function settingSheet(s, link) {
   const type = el('select', { disabled: old || !!link }, ...Object.entries(KINDS).map(([k, l]) => el('option', { value: k, selected: k === s.type }, l)));
   const opts = el('textarea', { rows: 3, value: (s.options ?? []).join('\n') }), ol = el('label', { className: 'full', hidden: s.type !== 'choice' }, 'Choices, one a line', opts);
   type.onchange = () => { ol.hidden = type.value !== 'choice'; };
-  lab.oninput = () => { if (!old) name.value = lab.value.normalize('NFD').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').replace(/^\d/, 'n$&').toLowerCase(); };
+  lab.oninput = () => { if (!old) name.value = slug(lab.value); };
   sheet(old ? 'Change setting' : 'New setting', `Use it anywhere as setting.${s.name || 'name'} in Lua, or {{ setting.${s.name || 'name'} }} in text.`, el('div', { className: 'fields' }, el('label', { className: 'full' }, 'Label people see', lab), el('label', {}, 'Name in Lua', name), el('label', {}, 'Type', type), el('label', {}, 'Heading', group), ol),
     el('div', { className: 'row' }, old ? el('button', { className: 'bad', onclick: () => { done(); cmd('setting', { name: s.name, remove: true }); } }, 'Delete') : null, el('button', { onclick: done }, 'Cancel'), el('button', { className: 'main', onclick: () => {
       if (!name.value) return lab.focus();
@@ -289,6 +289,60 @@ function linkMenu(b, n, k, type, value) {
   ], true);
 }
 const CHOICES = { font: ['sans', 'serif', 'mono'], align: ['left', 'center', 'right'], type: ['bar', 'hbar', 'stacked', 'line', 'area', 'pie', 'scatter'], agg: ['sum', 'avg', 'count', 'min', 'max'], sort: ['none', 'value', 'label'] };
+const ident = s => /^[A-Za-z_]\w*$/.test(s);
+const dot = (a, b) => ident(b) ? `${a}.${b}` : `${a}[${JSON.stringify(b)}]`;
+/** A menu that puts live values into a text, for people who don't know Lua. */
+function values(area, apply) {
+  const put = t => { const at = area.selectionStart ?? area.value.length; if (t.startsWith('{%') && at && area.value[at - 1] !== '\n') t = '\n' + t; area.value = area.value.slice(0, at) + t + area.value.slice(area.selectionEnd ?? at); apply(); };
+  const s = el('select', { onchange: () => { const t = s.value; s.selectedIndex = 0; put(t); } }, el('option', { value: '' }, 'Insert a live value…'));
+  const group = (name, list) => { if (list.length) s.append(el('optgroup', { label: name }, ...list.map(([l, v]) => el('option', { value: v }, l)))); };
+  for (const t of state.tables.filter(t => ident(t.name) && t.cols.length)) {
+    group(t.name, [
+      ['How many rows', `{{ #${dot(t.name, t.cols[0])} }}`],
+      ...t.cols.map(c => t.numbers?.includes(c) ? ['Total of ' + c, `{{ sum(${dot(t.name, c)}) }}`] : ['First ' + c, `{{ ${dot(t.name, c)}[1] }}`]),
+      ['A line for every row', `{% for _, r in ipairs(rows(${t.name})) do %}\n${t.cols.slice(0, 3).map(c => `{{ ${dot('r', c)} }}`).join(', ')}\n{% end %}`],
+    ]);
+  }
+  group('Settings', state.settings.filter(x => ident(x.name)).map(x => [x.label || x.name, `{{ setting.${x.name} }}`]));
+  group('Page', [['Page number', '{page}'], ['Number of pages', '{pages}'], ['Today', "{{ datefmt(today(), 'D MMMM YYYY') }}"]]);
+  s.setAttribute('aria-label', 'Insert a live value');
+  return s;
+}
+/** Turn the selection into a card that is drawn once for every row of a table. */
+function repeatSheet(first) {
+  const good = state.tables.filter(t => ident(t.name) && t.cols.length);
+  if (!good.length) return toast('Add a table first, with Data in the menu.');
+  const parts = state.ids.map(id => E.call('get', { id })), texts = parts.filter(n => n.kind === 'text');
+  const w = Math.max(...parts.map(n => n.x + n.w)) - Math.min(...parts.map(n => n.x)), left = Math.min(...parts.map(n => n.x));
+  const fits = Math.max(1, Math.floor((state.page.w - 2 * Math.min(left, state.page.w / 4) + 16) / (w + 16)));
+  const from = el('select', { onchange: () => map() }, ...good.map(t => el('option', { selected: t.name === first }, t.name)));
+  const cols = el('input', { type: 'number', min: 1, max: 50, value: fits }), name = el('input', { value: 'Card' }), list = el('div', { className: 'fields' });
+  for (let i = 2; state.components.some(c => c.name === name.value); i++) name.value = 'Card ' + i;
+  let picks = [];
+  const map = () => {
+    const t = table(from.value), used = new Set();
+    picks = texts.map(n => {
+      // A text that is a column's name, or its first value, most likely stands for it.
+      const s = n.text.trim().toLowerCase();
+      const guess = t.cols.find((c, i) => !used.has(c) && (c.toLowerCase() === s || ('' + (t.first?.[i] ?? '')).toLowerCase() === s));
+      if (guess) used.add(guess);
+      return [n, el('select', {}, el('option', { value: '' }, 'Keep these words'), ...t.cols.map(c => el('option', { value: c, selected: c === guess }, 'Show ' + c)))];
+    });
+    list.replaceChildren(...picks.map(([n, s]) => el('label', { className: 'full' }, '“' + n.text.replace(/\s+/g, ' ').slice(0, 50) + '”', s)));
+  };
+  map();
+  sheet('Repeat for each row', 'The selection becomes a card. It is drawn once for every row, with the values you pick here.', el('div', { className: 'fields' }, el('label', {}, 'Table', from), el('label', {}, 'Side by side', cols), el('label', { className: 'full' }, 'Name of the card', name)),
+    texts.length ? el('h3', {}, 'What the texts show') : '', list,
+    el('div', { className: 'row' }, el('button', { onclick: done }, 'Cancel'), el('button', { className: 'main', onclick: () => {
+      const q = s => JSON.stringify(s), k = Math.max(1, Math.min(50, +cols.value || 1)), t = name.value.trim();
+      if (!t) return name.focus();
+      if (state.components.some(c => c.name === t)) return toast(`There is already a component named ${t}.`);
+      const ok = attempt(() => E.text('@lua', [...picks.filter(p => p[1].value).map(([n, s]) => `doc.set(${n.id}, { text = ${q(`{{ ${dot('prop', s.value)} }}`)} })`),
+        `local id = doc.component{ name = ${q(t)}, ids = { ${state.ids.join()} } }`, `doc.set(id, { each = ${q(`rows(${from.value})`)}, columns = ${k}, gap = 16, w = ${w * k + 16 * (k - 1)} })`].join('\n')));
+      changed();
+      if (ok != null) done();
+    } }, 'Repeat')));
+}
 function componentSheet() {
   const name = el('input', { placeholder: 'Price card' }), used = JSON.stringify(state.ids.map(id => E.call('get', { id })));
   const own = state.settings.filter(s => new RegExp(`setting\\.${s.name}\\b`).test(used)).map(s => [s.name, el('input', { type: 'checkbox' }), s.label]);
@@ -347,6 +401,14 @@ function showProps(n) {
       s.dataset.key = k;
       return el('label', {}, label, s);
     }
+    if (type === 'each') {
+      // A plain table is a choice; anything cleverer stays editable as Lua.
+      const names = state.tables.map(t => t.name), now = /^rows\((\w+)\)$/.exec(v)?.[1], own = v && !names.includes(now);
+      const i = el('input', { value: v, placeholder: hint, hidden: !own, autocapitalize: 'off', spellcheck: false, onchange: () => set(k, i.value) });
+      const s = el('select', { onchange: () => { if (s.value === '\n') { i.hidden = false; i.focus(); } else set(k, s.value && `rows(${s.value})`); } }, el('option', { value: '' }, 'Nothing, draw it once'), ...names.filter(ident).map(t => el('option', { value: t, selected: t === now }, t)), el('option', { value: '\n', selected: own }, 'Lua…'));
+      i.dataset.key = k;
+      return el('label', { className: 'full' }, label, s, i);
+    }
     if (type === 'cols') {
       const all = table(n.data)?.cols ?? [], on = Array.isArray(v) ? v : [];
       const f = el('fieldset', { className: 'full' }, el('legend', {}, label));
@@ -361,6 +423,7 @@ function showProps(n) {
     if (type === 'area' || type === 'code' || type === 'lines') {
       const a = el('textarea', { value: type === 'lines' ? lines(v) : v, rows: type === 'code' ? 12 : 3, spellcheck: type === 'area', className: type === 'code' ? 'code' : '', onchange: () => set(k, type === 'lines' ? a.value.split('\n').map(s => s.trim()).filter(Boolean) : a.value) });
       a.dataset.key = k;
+      if (type === 'area') return el('div', { className: 'full' }, el('label', {}, label, a), values(a, () => set(k, a.value)));
       return el('label', { className: 'full' }, label, a);
     }
     if (type === 'maybe') {
@@ -709,7 +772,9 @@ async function addPicture(file, p) {
     if (id != null) cmd('select', { id });
   }
 }
-const tableName = s => { let n = s.replace(/\.[^.]*$/, '').trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^(\d|$)/, 't$1'); return n || 'data'; };
+/** A name Lua can use: "Mūsų komanda" becomes musu_komanda. */
+const slug = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^\d/, 'n$&').toLowerCase();
+const tableName = s => slug(s.replace(/\.(csv|tsv|json|txt)$/i, '')) || 'data';
 async function takeFile(f, p = [scene.width / 2, scene.height / 2]) {
   if (f.type.startsWith('image/')) return addPicture(f, p);
   if (/\.lila$/i.test(f.name)) return load(new Uint8Array(await f.arrayBuffer()), f.name);
