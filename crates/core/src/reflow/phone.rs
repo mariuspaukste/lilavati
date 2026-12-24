@@ -209,7 +209,7 @@ impl Phone<'_, '_, '_> {
         let parts: Vec<&Part> = parts.iter().filter(|p| self.span(p)[1] > 0.0).collect();
         // Small cards may wrap a line rather than each take a whole row.
         let cards = parts.len() > 2 && parts.iter().all(|p| matches!(p.what, What::Card { .. }));
-        let need: Vec<f32> = parts.iter().map(|p| self.least(p, if cards { 124.0 } else { PARAGRAPH }).min(w)).collect();
+        let need: Vec<f32> = parts.iter().map(|p| self.least(p, if cards { 124.0 } else { PARAGRAPH }).max(if cards { 96.0 } else { 0.0 }).min(w)).collect();
         // Which of them still stand side by side.
         let mut lines: Vec<Vec<usize>> = vec![];
         let most = need.iter().copied().fold(0.0, f32::max);

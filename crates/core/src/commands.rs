@@ -285,8 +285,8 @@ impl Editor {
                 }
                 if let Some(v) = a.get("lang") {
                     let l = string(v, "lang")?.trim();
-                    for p in l.split(" or ").map(str::trim).filter(|p| !p.is_empty() && *p != "en") {
-                        let place = ["payload.", "input.", "setting."].iter().any(|k| p.strip_prefix(k).is_some_and(|n| !n.is_empty()));
+                    for p in l.split(" of ").next().unwrap_or("").split(" or ").map(str::trim).filter(|p| !p.is_empty() && *p != "en") {
+                        let place = p == "reader" || ["payload.", "input.", "setting."].iter().any(|k| p.strip_prefix(k).is_some_and(|n| !n.is_empty()));
                         if !place && lang::find(&self.doc.data.languages, p).is_none() {
                             let known: Vec<String> = lang::built_in().iter().chain(self.doc.data.languages.iter()).map(|l| l.code.clone()).collect();
                             let e = format!("lang can't be \"{p}\". Use {}, or a place to look, such as \"payload.language or lt\"", known.join(", "));

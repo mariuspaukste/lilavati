@@ -83,7 +83,8 @@ impl Editor {
         for e in self.script.failed().into_iter().filter(|e| !known(e)) {
             out.push(Problem { id: 0, layout: "page", page: 1, what: "error", text: e });
         }
-        for w in self.script.untranslated() {
+        let gaps = self.gaps.clone();
+        for w in self.script.untranslated().into_iter().chain(gaps) {
             out.push(Problem { id: 0, layout: "page", page: 1, what: "not translated", text: w });
         }
         if *self.doc.data.payload != Json::Null {

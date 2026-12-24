@@ -63,13 +63,27 @@ fn value(s: &str) -> Json {
     }
 }
 
+/// A document beside this one, by its name with or without .lua.
+fn near(folder: &std::path::Path, name: &str) -> Result<String, String> {
+    let p = std::path::Path::new(name);
+    // A document from someone else must not pull in other files.
+    if p.components().any(|c| !matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir)) {
+        return Err(format!("\"{name}\" is outside the document's folder"));
+    }
+    let f = folder.join(p);
+    let f = if f.extension().is_some_and(|e| e == "lua") { f } else { folder.join(format!("{name}.lua")) };
+    std::fs::read_to_string(&f).map_err(|_| format!("there is no {} beside the document", f.file_name().map_or(name.into(), |n| n.to_string_lossy())))
+}
 /// Open a document, and the data files beside it.
 fn open(desk: &mut lilavati_script::Desk, from: &str, given: &[String]) -> Result<(), String> {
     let doc = read(from)?;
     if is_packed(&doc) {
         desk.unpack(&doc)?;
     } else {
-        desk.open(&String::from_utf8(doc).map_err(|_| format!("{from} isn't a document"))?)?;
+        let src = String::from_utf8(doc).map_err(|_| format!("{from} isn't a document"))?;
+        let beside = std::path::Path::new(from).parent().unwrap_or(std::path::Path::new(""));
+        desk.gather(&src, |n| near(beside, n));
+        desk.open(&src)?;
     }
     let far: Vec<(String, String, bool, usize)> = desk.ed.doc.data.tables.iter().filter(|t| !t.url.is_empty() && !given.iter().any(|g| **g == *t.name)).map(|t| (t.name.to_string(), t.url.to_string(), t.beside(), t.len)).collect();
     for (name, url, beside, len) in far {

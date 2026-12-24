@@ -51,6 +51,7 @@ pub struct Editor {
     /// The document came from a program with loops or functions of its own.
     pub by_hand: bool,
     /// What a file holds that couldn't be read, from opening it.
+    pub gaps: Vec<String>,
     pub notes: Vec<String>,
     /// Take from an element what can be read, instead of refusing it.
     pub(crate) lenient: bool,
@@ -102,6 +103,7 @@ impl Editor {
         Editor {
             by_hand: false,
             notes: vec![],
+            gaps: vec![],
             lenient: false,
             doc: Doc::default(),
             sel: vec![],
@@ -139,6 +141,13 @@ impl Editor {
         }
     }
     /// Tell scripts what day it is, as days since 1970.
+    /// The language of whoever looks, such as "lt" or "en-GB".
+    pub fn set_reader(&mut self, code: &str) {
+        if *self.doc.data.reader != *code {
+            self.doc.data.reader = code.into();
+            self.refresh();
+        }
+    }
     pub fn set_today(&mut self, days: i64) {
         if self.doc.data.today != days {
             self.doc.data.today = days;

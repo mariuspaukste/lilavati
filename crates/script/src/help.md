@@ -53,6 +53,17 @@ row{ a, b, c, widths = { 2, 1 }, gap, align = "center" | "bottom" } side by side
 card{ a, b, fill, stroke, pad = 16, radius, link } a box around what is in it. column{ a, b } stacks inside a row.
 Loops, if and functions of your own work as in any Lua: for _, r in ipairs(rows(sales)) do card{ text(r.city) } end
 
+## Components: elements of your own
+component("Tile", { title = "Title", value = 5, color = "#1d7a66", size = { value = "small", options = { "small", "large" } }, id = { required = true } }, function(p)
+  return card{ note(p.title), text(p.value, { color = p.color }), p.inside }
+end)
+Then Tile{ title = "Sales", value = 12, id = 1, w = 200, text("inside") } anywhere, also in rows and loops. What is left out has its default, a wrong name or kind is told. p.inside holds the elements given without a name. It may make several elements. Put what repeats into components instead of copying it.
+library() at the top lets other documents use a document's components, theme, settings and words; its own pages stay out. use("Brand kit") at the top of the other one brings them in (a document on the same server by name, a file beside it, or an address ending in .lua). When the library changes, all that use it follow.
+
+## Languages
+words{ en = { hello = "Hello, {name}", days = { "{n} day", "{n} days" } }, lt = { hello = "Labas, {name}", days = { "{n} diena", "{n} dienos", "{n} dienų" } } } holds all words. tr("hello", { name = "Ieva" }) and tr("days", { n = 5 }) give them in the language of the moment, with the form that the number needs. Or CSV: words[[key,en,lt …]].
+The language is the one chosen in the menu, or payload.language, or that of the reader's browser, or else the first. page{ langs = { "en", "lt" } } says which there are and which is first. language{ w = 180 } is the menu. words(…, { edit = true }) lets people change the translations in the limited view. The check lists what isn't translated.
+
 ## Settings: what others change without seeing the script
 setting("name", value, { label, group, type = "color" | "text" | "long" | "number" | "toggle" | "choice" | "image", options = { … } }) gives its present value. Expose brand color, logo, company name, texts and switches. A line customized{ … } at the top holds what they chose. Keep that line.
 

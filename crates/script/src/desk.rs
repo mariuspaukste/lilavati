@@ -18,6 +18,8 @@ pub struct Desk {
     tables: Vec<Rc<Table>>,
     /// Which line made each element.
     pub lines: Vec<(u32, u32)>,
+    /// Components the script can use: name, line, options.
+    pub parts: Json,
     asked: bool,
     begun: Vec<(Rc<str>, Cell)>,
     seen: (Vec<(String, Cell)>, Vec<(Rc<str>, Cell)>),
@@ -26,7 +28,7 @@ pub struct Desk {
 
 impl Default for Desk {
     fn default() -> Desk {
-        Desk { ed: crate::editor(), script: None, payload: Rc::new(Json::Null), tables: vec![], lines: vec![], asked: false, begun: vec![], seen: (vec![], vec![]), mistake: None }
+        Desk { ed: crate::editor(), script: None, payload: Rc::new(Json::Null), tables: vec![], lines: vec![], parts: Json::Arr(vec![]), asked: false, begun: vec![], seen: (vec![], vec![]), mistake: None }
     }
 }
 
@@ -44,7 +46,7 @@ impl Desk {
             self.ed.load(&j)?;
             self.script = None;
         } else {
-            let mut data = lilavati_core::data::Data { today: self.ed.doc.data.today, ..Default::default() };
+            let mut data = lilavati_core::data::Data { today: self.ed.doc.data.today, reader: self.ed.doc.data.reader.clone(), library: self.ed.doc.data.library.clone(), ..Default::default() };
             let mut begun = vec![];
             let b = begin(src, &mut data, &mut begun).map_err(|m| said(&m))?;
             self.ed.load(&b.ed.save())?;
@@ -52,7 +54,8 @@ impl Desk {
             self.begun = begun;
             self.start(&b.starts);
             self.ed.notes = b.ed.notes.clone();
-            (self.lines, self.asked) = (b.lines, b.asked);
+            self.ed.gaps = b.ed.gaps.clone();
+            (self.lines, self.asked, self.parts) = (b.lines, b.asked, b.parts);
             self.script = Some(src.into());
         }
         self.payload = Rc::new(Json::Null);
@@ -108,6 +111,8 @@ impl Desk {
             Ok(b) => {
                 let title = b.ed.doc.title.clone();
                 self.ed.notes = b.ed.notes.clone();
+                self.ed.gaps = b.ed.gaps.clone();
+                self.parts = b.parts;
                 self.ed.adopt(b.ed);
                 self.start(&b.starts);
                 self.ed.doc.title = title;
@@ -140,6 +145,55 @@ impl Desk {
         self.tables.retain(|o| o.name != t.name);
         self.tables.push(Rc::new(t));
         if self.run() { Ok(()) } else { Err(self.mistake.as_ref().map_or(String::new(), said)) }
+    }
+    /// The language of whoever looks.
+    pub fn read_by(&mut self, code: &str) {
+        if *self.ed.doc.data.reader != *code {
+            self.ed.set_reader(code);
+            self.run();
+        }
+    }
+    /// Another document that shares its parts, or why it can't be had.
+    pub fn share(&mut self, name: &str, text: Result<Rc<str>, String>) {
+        let mut all = (*self.ed.doc.data.library).clone();
+        if all.iter().any(|d| *d.0 == *name && d.1 == text) {
+            return;
+        }
+        all.retain(|d| *d.0 != *name);
+        all.push((name.into(), text));
+        self.ed.doc.data.library = Rc::new(all);
+        self.run();
+    }
+    /// Fetch what `src` uses, and what that uses in turn. `find` gives the text
+    /// of a document by the name that stands in use("…").
+    pub fn gather(&mut self, src: &str, find: impl Fn(&str) -> Result<String, String>) {
+        for _ in 0..8 {
+            let needs = self.needs(src);
+            if needs.is_empty() {
+                return;
+            }
+            for n in needs {
+                let t = find(&n).and_then(|t| if shares(&t) { Ok(t) } else { Err(format!("\"{n}\" doesn't share its components. Put library() at its top")) });
+                self.share(&n, t.map(Into::into));
+            }
+        }
+    }
+    /// Documents whose parts `src` uses and that haven't been given yet, also
+    /// by way of those that have.
+    pub fn needs(&self, src: &str) -> Vec<String> {
+        let (mut todo, mut seen, mut out) = (uses(src), vec![], vec![]);
+        while let Some(n) = todo.pop().filter(|_| seen.len() < 40) {
+            if seen.contains(&n) {
+                continue;
+            }
+            match self.ed.doc.data.library.iter().find(|d| *d.0 == *n) {
+                Some((_, Ok(t))) => todo.extend(uses(t)),
+                Some(_) => {}
+                None => out.push(n.clone()),
+            }
+            seen.push(n);
+        }
+        out
     }
     /// A browser says how tall web content is. Whether things moved because of it.
     pub fn measured(&mut self, id: u32, h: f32) -> bool {
@@ -236,4 +290,23 @@ fn quoted(s: &str) -> String {
         }
     }
     o + "\""
+}
+
+/// Names that a script gives to use("…").
+pub fn uses(src: &str) -> Vec<String> {
+    let mut out = vec![];
+    for l in src.lines() {
+        let l = l.trim_start();
+        let Some(r) = l.strip_prefix("use") else { continue };
+        let r = r.trim_start().trim_start_matches('(').trim_start();
+        let Some(q) = r.chars().next().filter(|c| matches!(c, '"' | '\'')) else { continue };
+        if let Some((n, _)) = r[1..].split_once(q) {
+            out.push(n.to_string());
+        }
+    }
+    out
+}
+/// Whether a document lets others use its parts.
+pub fn shares(src: &str) -> bool {
+    src.lines().any(|l| l.trim_start().strip_prefix("library").is_some_and(|r| r.trim_start().starts_with(['(', '{', '"', '\''])))
 }

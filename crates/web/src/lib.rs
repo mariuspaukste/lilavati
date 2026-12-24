@@ -165,6 +165,21 @@ impl App {
                 self.desk.ed.set_shots(o.iter().filter_map(|(k, v)| Some((k.parse().ok()?, v.str().filter(|s| ok(s))?.into()))).collect());
                 Ok(vec![])
             }
+            "@parts" => text(self.desk.parts.to_string()),
+            "@reader" => {
+                self.desk.read_by(arg);
+                Ok(vec![])
+            }
+            // Documents that a script uses and that aren't here yet.
+            "@needs" => text(Json::from(self.desk.needs(arg).into_iter().map(Json::from).collect::<Vec<_>>()).to_string()),
+            "@shares" => text(lilavati_script::shares(arg).to_string()),
+            // One of them: its name with its text, or with why it can't be had.
+            "@share" => {
+                let j = Json::parse(arg)?;
+                let of = |k: &str| j.get(k).and_then(Json::str);
+                self.desk.share(of("name").ok_or("name is missing")?, of("text").map(Into::into).ok_or_else(|| of("why").unwrap_or("it can't be had").to_string()));
+                text(self.told().to_string())
+            }
             "@phone" => text(self.desk.ed.on_phone().to_string()),
             // Heights at other widths: [[id, width, height, html], ...].
             "@heights" => {

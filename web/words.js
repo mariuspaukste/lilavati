@@ -4,7 +4,7 @@
 const ALIGN = ['left', 'center', 'right'], ANY = { w: 'number', place: ALIGN, link: 'text', on: ['screen', 'paper'], show: 'text' };
 const WRITING = { size: 'number', bold: 'flag', italic: 'flag', color: 'color', align: ALIGN, font: ['sans', 'serif', 'mono'], leading: 'number' };
 export const OPTIONS = {
-  page: { size: ['A4', 'A4 landscape', 'Letter', 'screen', 'web', 'square'], margin: 'number', gap: 'number', title: 'text', color: 'color', lang: ['en', 'en-US', 'lt', 'lv', 'et', 'pl', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'sv', 'nb', 'da', 'fi', 'cs', 'uk', 'ru'], flow: ['pages', 'taller', 'off'], single: 'flag' },
+  page: { size: ['A4', 'A4 landscape', 'Letter', 'screen', 'web', 'square'], margin: 'number', gap: 'number', title: 'text', color: 'color', langs: 'list', lang: ['en', 'en-US', 'lt', 'lv', 'et', 'pl', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'sv', 'nb', 'da', 'fi', 'cs', 'uk', 'ru'], flow: ['pages', 'taller', 'off'], single: 'flag' },
   theme: { accent: 'color', color: 'color', soft: 'color', size: 'number', font: ['sans', 'serif', 'mono'], colors: 'list' },
   setting: { label: 'text', group: 'text', type: ['color', 'text', 'long', 'number', 'toggle', 'choice', 'image'], options: 'list' },
   text: { ...WRITING, ...ANY }, heading: { level: 'number', ...WRITING, ...ANY }, note: { ...WRITING, ...ANY }, footer: WRITING, header: WRITING,
@@ -14,6 +14,7 @@ export const OPTIONS = {
   card: { fill: 'color', stroke: 'color', pad: 'number', radius: 'number', gap: 'number', link: 'text', shadow: 'number', w: 'number' },
   image: { h: 'number', ...ANY }, video: { title: 'text', ...ANY }, html: { h: 'number', paper: 'text', ...ANY }, web: { h: 'number', paper: 'text', ...ANY }, line: { color: 'color' }, box: { h: 'number', color: 'color', radius: 'number', ...ANY },
   input: { name: 'text', label: 'text', options: 'list', column: 'column', type: ['select', 'toggle', 'slider', 'text'], min: 'number', max: 'number', value: 'text', ...ANY },
+  language: { w: 'number', label: 'text' }, use: {}, component: {},
   data: { name: 'text', url: 'text', every: 'number' },
   scales: { rows: 'list', data: 'table', min: 'number', max: 'number', norm: 'list', ends: 'list', other: 'text', color: 'color', unit: 'text' },
   gauge: { min: 'number', max: 'number', unit: 'text', label: 'text', bands: 'list', color: 'color', r: 'number', ...ANY },
@@ -30,5 +31,6 @@ export const SHAPES = {
   scales: 'scales{ { name = "|", value = 7 }, { name = "", value = 5 }, norm = { 4, 7 } }', gauge: 'gauge{ |70, unit = " %", bands = { { to = 40, label = "Low" }, { to = 70, label = "Fair" }, { to = 100, label = "High" } } }', bell: 'bell(|72, { group = "Everyone" })',
   heatmap: 'heatmap{ "|", x = "", y = "", value = "" }', grid: 'grid{ "|", x = "", y = "", label = "name" }', funnel: 'funnel{ { "|", 100 }, { "", 40 } }', spread: 'spread{ "|", x = "", bins = 10 }', waterfall: 'waterfall{ { "|", 100 }, { "More", 40 }, { "Less", -15 }, { "Now", total = true } }', treemap: 'treemap{ "|", name = "", value = "" }', facts: 'facts("|", { by = "", value = "" })',
   money: 'money(|)', fmt: 'fmt(|, 1)', sum: 'sum(|)', avg: 'avg(|)', rows: 'rows(|)', top: 'top(rows(|), 3, "")', bottom: 'bottom(rows(|), 3, "")', sortby: 'sortby(rows(|), "", true)', where: 'where(rows(|), function(r) return r. end)', datefmt: 'datefmt(|)', unique: 'unique(|)', tr: 'tr{ en = "|" }',
+  words: 'words{ en = { | }, lt = {  } }', language: 'language{ w = 180 }|', component: 'component("|", { title = "" }, function(p)\n  return card{ text(p.title), p.inside }\nend)', use: 'use("|")', library: 'library()|',
   newpage: 'newpage()|', space: 'space(|20)', line: 'line()|', theme_colors: 'colors = {  }', for: 'for i, r in ipairs(rows(|)) do\n  \nend', if: 'if | then\n  \nend', function: 'local function |()\n  \nend',
 };

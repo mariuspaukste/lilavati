@@ -23,6 +23,8 @@ pub struct Built {
     pub asked: bool,
     /// Inputs and the values that the script wants them to start with.
     pub starts: Vec<(Rc<str>, Cell)>,
+    /// Components it can use: name, line, options.
+    pub parts: Json,
 }
 pub struct Mistake {
     /// 0 when no line can be named.
@@ -45,6 +47,11 @@ fn fill(to: &str, s: &str) -> Result<Option<String>, String> {
     }
     let code = lilavati_core::rich::template(s, html)?;
     Ok(Some(code.replacen("(function() ", "(function() _asked() ", 1)))
+}
+
+/// A mistake inside a shared document: its lines aren't the lines of this one.
+fn inside(name: &str, e: String) -> lilavati_lua::Error {
+    format!("\u{1}in {name}, {}", e.trim_start_matches('\u{1}')).into()
 }
 
 /// Like `build`, and once more if inputs start with other values than the ones
@@ -74,7 +81,7 @@ pub fn begin(src: &str, data: &mut Data, begun: &mut Vec<(Rc<str>, Cell)>) -> Re
 pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     let mut live = Live::default();
     let outside = data.tables.clone();
-    let given = Data { tables: data.tables.clone(), payload: data.payload.clone(), filters: data.filters.clone(), inputs: data.inputs.clone(), today: data.today, lang: data.lang.clone(), languages: data.languages.clone(), ..Data::default() };
+    let given = Data { tables: data.tables.clone(), payload: data.payload.clone(), filters: data.filters.clone(), inputs: data.inputs.clone(), today: data.today, lang: data.lang.clone(), reader: data.reader.clone(), library: data.library.clone(), languages: data.languages.clone(), ..Data::default() };
     let s = live.state(&given);
     let l = &mut s.lua;
     l.set_native("_line", |l, _| Ok(Value::Int(l.at as i64).into()));
@@ -87,7 +94,10 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     l.set_native("_language", |l, a| {
         let of = |i: usize| a.get(i).map_or(Ok(Json::Null), |v| crate::to_json(v, 0));
         let (lang, own) = (of(0)?, of(1)?);
-        let mut d = Data { payload: l.host.payload.clone(), inputs: l.host.inputs.clone(), ..Data::default() };
+        let mut d = Data { payload: l.host.payload.clone(), inputs: l.host.inputs.clone(), reader: l.host.reader.clone(), ..Data::default() };
+        if lang.str().is_some_and(|s| s.contains("input.")) {
+            l.host.asked = true;
+        }
         d.lang = lang.str().unwrap_or("").into();
         let mut known = lilavati_core::lang::built_in().to_vec();
         for o in own.arr().unwrap_or(&[]) {
@@ -97,6 +107,35 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
         }
         l.host.lang = d.lang();
         Ok(Value::from(&*l.host.lang.code).into())
+    });
+    let base = l.globals.clone();
+    l.keep("base", Value::Table(base));
+    l.set_native("_define", |l, a| {
+        if let (Value::Table(b), Some(n), Some(f)) = (l.hidden("base"), a.first().and_then(Value::text), a.get(1)) {
+            b.borrow_mut().set_str(&n, f.clone());
+        }
+        Ok(Value::Nil.into())
+    });
+    l.set_native("_langname", |_, a| {
+        let c = a.first().map_or(String::new(), |v| v.show().to_string());
+        Ok(lilavati_core::lang::find(&[], &c).map_or(Value::from(&*c), |l| Value::from(&*l.name)).into())
+    });
+    // The parts of another document. What goes wrong in there is told with its name.
+    l.set_native("_run", |l, a| {
+        let name = a.first().map_or(String::new(), |v| v.show().to_string());
+        let src = match l.host.library.iter().find(|d| *d.0 == *name) {
+            Some((_, Ok(s))) => s.clone(),
+            Some((_, Err(e))) => return Err(format!("\u{1}{e}").into()),
+            None => return Err(format!("\u{1}\"{name}\" isn't here yet").into()),
+        };
+        let f = l.load(&src).map_err(|e| inside(&name, e.to_string()))?;
+        l.call(&f, &[]).map_err(|e| inside(&name, e.to_string()))?;
+        Ok(Value::Nil.into())
+    });
+    l.set_native("_within", |l, a| {
+        let name = a.first().map_or(String::new(), |v| v.show().to_string());
+        let r = l.call(&a[1].clone(), &a[2..].to_vec()).map_err(|e| inside(&name, e.to_string()))?;
+        Ok(r.into_iter().next().unwrap_or(Value::Nil).into())
     });
     l.set_native("_payload", |l, a| {
         let none = *l.host.payload == Json::Null;
@@ -148,6 +187,9 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     let asked = s.lua.host.asked;
     let mut lines = vec![];
     let mut starts = vec![];
+    let mut pull = |k: &str| if let Json::Obj(o) = &mut j { o.iter().position(|(n, _)| n == k).map(|i| o.remove(i).1) } else { None };
+    let parts = pull("parts").unwrap_or(Json::Arr(vec![]));
+    let gaps: Vec<String> = pull("gaps").as_ref().and_then(Json::arr).unwrap_or(&[]).iter().filter_map(Json::str).map(String::from).collect();
     if let Json::Obj(o) = &mut j {
         if let Some(i) = o.iter().position(|(k, _)| k == "starts") {
             for s in o.remove(i).1.arr().unwrap_or(&[]) {
@@ -177,6 +219,9 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     let mut ed = crate::editor();
     ed.doc.data.lang = data.lang.clone();
     ed.doc.data.tall = data.tall.clone();
+    ed.doc.data.reader = data.reader.clone();
+    ed.doc.data.library = data.library.clone();
+    ed.gaps = gaps;
     ed.set_today(data.today);
     let load = |ed: &mut Editor, j: &Json| -> Result<(), Mistake> {
         let wrong = |what| Mistake { line: 0, what };
@@ -224,7 +269,7 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
             ed.doc.groups = Some(Rc::new(lilavati_core::reflow::Groups::read(&t)));
         }
     }
-    Ok(Built { ed, lines, asked, starts })
+    Ok(Built { ed, lines, asked, starts, parts })
 }
 
 struct Place<'a> {

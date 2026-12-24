@@ -243,6 +243,10 @@ pub struct Data {
     pub languages: Langs,
     /// Drawing for a PDF rather than a screen.
     pub paper: bool,
+    /// The language of whoever looks, told by the host.
+    pub reader: Rc<str>,
+    /// Documents that share their parts: name, and text or why there is none.
+    pub library: Rc<Vec<(Rc<str>, Result<Rc<str>, String>)>>,
     /// How tall web content turned out in a browser.
     pub tall: Rc<Heights>,
     /// Pictures of live elements, taken by the page just before printing.
@@ -298,6 +302,9 @@ impl Data {
     /// The language to write in now.
     pub fn lang(&self) -> Rc<Lang> {
         let look = |p: &str| -> Option<String> {
+            if p == "reader" {
+                return Some(self.reader.to_string());
+            }
             let (what, name) = p.split_once('.')?;
             Some(match what {
                 "payload" => name.split('.').try_fold(&*self.payload, |j, k| j.get(k))?.str()?.to_string(),
@@ -306,7 +313,10 @@ impl Data {
                 _ => return None,
             })
         };
-        self.lang.split(" or ").map(str::trim).find_map(|p| lang::find(&self.languages, look(p).as_deref().unwrap_or(p))).unwrap_or_else(|| lang::find(&self.languages, "en").expect("English comes along"))
+        // "input.language or reader or en of en lt": only those after "of" will do.
+        let (places, only) = self.lang.split_once(" of ").unwrap_or((&self.lang, ""));
+        let fits = |l: &Rc<Lang>| only.is_empty() || only.split_whitespace().any(|c| c.eq_ignore_ascii_case(&l.code) || c.split('-').next() == l.code.split('-').next());
+        places.split(" or ").map(str::trim).find_map(|p| lang::find(&self.languages, look(p).as_deref().unwrap_or(p)).filter(fits)).unwrap_or_else(|| lang::find(&self.languages, "en").expect("English comes along"))
     }
     pub fn table(&self, name: &str) -> Option<&Rc<Table>> {
         self.tables.iter().find(|t| &*t.name == name)

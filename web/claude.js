@@ -1,6 +1,7 @@
 // Claude on the page, editing through the same commands as Lua and MCP.
 // Inside claude.ai it asks as the signed-in viewer. Anywhere else it uses your
 // own Claude API key, sent only to api.anthropic.com.
+import { t as words } from './i18n.js';
 const MODELS = [['claude-opus-5-6', 'Opus 5.6'], ['claude-sonnet-5-6', 'Sonnet 5.6'], ['claude-haiku-5-5', 'Haiku 5.5']];
 const SYSTEM = `You help people make reports, dashboards and small websites in Lilavati. A document is one Lua script, shown beside its result, and the person sees every change at once.
 Read help once and the script before you change it. Prefer edit_script for small changes. Look at what the check finds and fix it.
@@ -41,7 +42,7 @@ export function chat(box, { engine, el, icon, changed, close }) {
     const want = el('textarea', { rows: 2, placeholder: 'Add a pie chart of costs' }), back = el('textarea', { rows: 4, placeholder: 'Paste the whole answer here' });
     want.setAttribute('aria-label', 'What should Claude do?');
     const said = el('p', { className: 'hint', hidden: true }), more = el('span', { className: 'row' });
-    const tell = (s, bad) => { said.hidden = false; said.textContent = s; said.className = bad ? 'bad' : 'hint'; more.replaceChildren(); };
+    const tell = (s, bad) => { said.hidden = false; said.textContent = words(s); said.className = bad ? 'bad' : 'hint'; more.replaceChildren(); };
     const copy = async (text, then) => { try { await navigator.clipboard.writeText(text); tell(then); } catch { back.value = text; back.select(); tell('Copying was blocked. The text is in the box above: copy it from there.', true); } };
     const next = (text, label) => more.replaceChildren(el('button', { type: 'button', onclick: () => copy(text, 'Copied. Paste it into the same chat.') }, label));
     const run = (name, input = {}) => engine.text('@tool', { name, input });
@@ -101,9 +102,9 @@ ${run('help')}`;
       if (!text) return;
       t.value = '';
       t.oninput();
-      go.textContent = 'Stop';
+      go.textContent = words('Stop');
       await ask(text);
-      go.textContent = 'Send';
+      go.textContent = words('Send');
     } }, t, go);
     const out = inside ? null : el('button', { onclick: () => { stop?.abort(); store.clear(); key = ''; history = []; log.replaceChildren(); setup(); } }, 'Disconnect');
     box.replaceChildren(inside ? head() : head(pick, out), log, form);

@@ -42,6 +42,32 @@ table{ "sales", total = true }
 - **Assessments and insights.** `scales`, `gauge`, `bell`, `heatmap`, `grid`, `funnel` and `spread`. See [`talent.lua`](web/examples/talent.lua) and [`insights.lua`](web/examples/insights.lua).
 - **Everything it can say** is in [`help.md`](crates/script/src/help.md), the same guide that Claude reads.
 
+### Components and libraries
+
+```lua
+component("Trip", { name = "Place", price = 100, kind = { value = "city", options = { "city", "sea" } } }, function(p)
+  return card{ text("**" .. p.name .. "**"), text(money(p.price)), p.inside }
+end)
+row{ Trip{ name = "Riga", price = 190 }, Trip{ name = "Nida", kind = "sea", note("Bring a book.") } }
+```
+
+The editor knows the options: it suggests them, and shows them as controls. **Make reusable** turns the block at the cursor into a component. A document with `library()` at its top shares its components, theme, settings and words, and others start with `use("brand.lua")`. That is a document of the same server by its name, a file beside this one, or an address. Change the brand kit, and every document follows. See [`brand.lua`](web/examples/brand.lua) and [`trips.lua`](web/examples/trips.lua).
+
+### Several languages
+
+```lua
+words{
+  en = { hello = "Hello, {name}", days = { "{n} day", "{n} days" } },
+  lt = { hello = "Labas, {name}", days = { "{n} diena", "{n} dienos", "{n} dienų" } },
+}
+language{ w = 180 }
+text(tr("hello", { name = "Ieva" }) .. " " .. tr("days", { n = 5 }))
+```
+
+A reader sees the language of their browser, or the one they pick, or the one that `payload.language` asks for. Numbers, dates and money follow. `words(…, { edit = true })` opens the translations in **Customize**, and **Check layout** lists what is missing.
+
+The app itself is translated by one file for each language in [`web/i18n`](web/i18n). To add one, copy `lt.json`, translate it, and name it in `index.json`.
+
 ### Web pages with Lua inside
 
 `web[[ … ]]` holds real HTML, CSS and JavaScript, run by the browser: grid, variables, gradients, animations, media queries, canvas. Lua fills it in and sees every variable of the script.

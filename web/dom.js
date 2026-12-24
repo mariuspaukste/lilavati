@@ -1,11 +1,15 @@
 // Small helpers for building the page, and its icons.
+import { t } from './i18n.js';
 export const $ = id => document.getElementById(id);
 export const el = (tag, props = {}, ...kids) => {
   const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) {
+  for (let [k, v] of Object.entries(props)) {
+    if (k === 'title' || k === 'placeholder' || k === 'ariaLabel') v = t(v);
     if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v);
   }
-  e.append(...kids.filter(k => k != null));
+  e.append(...kids.filter(k => k != null).map(t));
+  // An option without a value of its own is known by its words.
+  if (tag === 'option' && !('value' in props) && kids.length) e.value = kids[0];
   return e;
 };
 export const icon = d => { const s = el('span'); s.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`; return s.firstChild; };

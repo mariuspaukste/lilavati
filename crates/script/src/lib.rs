@@ -14,7 +14,7 @@ use lilavati_lua::{Lua, Result, TableRef, Value, Vals};
 
 pub use format::{adopt, join, json_text, load, read, save, text};
 pub use build::{build, Built, Mistake};
-pub use desk::{join as join_texts, said, Desk};
+pub use desk::{join as join_texts, said, Desk, shares, uses};
 pub use hook::Live;
 pub use tools::desk_tools;
 

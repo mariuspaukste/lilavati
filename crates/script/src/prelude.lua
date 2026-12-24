@@ -5,6 +5,7 @@ local margin, gap = 56, 14
 local look = { size = 14, color = "#1f2430", soft = "#667085", accent = "#257de0" }
 local given, count, flow = {}, 0, {}
 local loose = {}
+local langs
 local function fail(m) error("\1" .. m, 0) end
 local function merge(...) local o = {} for _, t in ipairs{...} do for k, v in pairs(t) do o[k] = v end end return o end
 -- text("Hello", { size = 20 }), text{ "Hello", size = 20 } and text{ text = "Hello" }
@@ -50,6 +51,12 @@ function page(a, b)
   if t.margin then margin = t.margin t.margin = nil end
   if t.gap then gap = t.gap t.gap = nil end
   for _, k in ipairs{ "title", "lang", "languages" } do if t[k] ~= nil then doc[k] = t[k] t[k] = nil end end
+  if t.langs then
+    -- The first of these that someone asks for, or else the first of all.
+    if type(t.langs) ~= "table" or not t.langs[1] then fail('page: langs is a list such as { "en", "lt" }') end
+    langs, t.langs = t.langs, nil
+    doc.lang = "input.language or payload.language or reader or " .. langs[1] .. " of " .. table.concat(langs, " ")
+  end
   for k, v in pairs(t) do doc.page[k] = v end
   if doc.lang or doc.languages then lang = _language(doc.lang or "en", doc.languages or {}) end
 end
@@ -79,6 +86,7 @@ end })
 getmetatable(data).__call = function(_, a, b, c)
   local t = type(a) == "table" and merge(a) or merge(c or {}, { name = a })
   if type(t.name) ~= "string" then fail('data needs a name first, such as data("sales", [[month,amount\nJan,120]])') end
+  if t.name == "words" and (type(b) == "string" or t.csv) then return words(b or t.csv) end
   if taken[t.name] then fail('data can\'t be named "' .. t.name .. '", because a script says something else with that word') end
   if type(b) == "string" then t.csv = b elseif type(b) == "table" then t.rows = b end
   if not (t.csv or t.rows or t.lua or t.url) then fail("data " .. t.name .. " needs CSV text or rows") end
@@ -130,6 +138,57 @@ setmetatable(table, { __call = function(_, a, b)
   if type(t.cell) == "string" then t.style = t.cell t.cell = nil end
   return put(t, "table")
 end })
+-- All words in one place: words{ en = { hello = "Hello, {name}" }, lt = { hello = "Labas, {name}" } }
+-- or CSV with a column for each language. A list holds the forms for numbers.
+local book, order, spoken = {}, {}, {}
+function words(a, b)
+  local opt, sheets = b or {}, 0
+  local function put_in(code, key, s)
+    if s == nil or s == "" then return end
+    if not book[key] then book[key] = {} order[#order + 1] = key end
+    book[key][code] = tostring(s)
+    if not spoken[code] then spoken[code] = true spoken[#spoken + 1] = code end
+  end
+  if type(a) == "string" then
+    local e = _table{ name = "_words" .. #order, csv = a }
+    if e then fail("words: " .. e) end
+    local first
+    for _, r in ipairs(rows(data["_words" .. #order])) do
+      if r.key == nil then fail("words: the first column is called key, and the others are languages, such as key,en,lt") end
+      for code, s in pairs(r) do if code ~= "key" then put_in(code, tostring(r.key), s) end end
+    end
+  elseif type(a) == "table" then
+    for code, list in pairs(a) do
+      if type(code) ~= "string" or type(list) ~= "table" then fail('words needs a list for each language, such as words{ en = { hello = "Hello" } }') end
+      for key, s in pairs(list) do
+        if type(s) == "table" then for i, form in ipairs(s) do put_in(code, key .. "#" .. i, form) end else put_in(code, tostring(key), s) end
+      end
+    end
+  else fail('words needs languages, such as words{ en = { hello = "Hello" }, lt = { hello = "Labas" } }') end
+  if #order == 0 then fail("words has no words") end
+  if not doc.lang then page{ langs = { table.unpack(spoken) } } end
+  if opt.edit then
+    for _, code in ipairs(spoken) do for _, key in ipairs(order) do
+      if book[key][code] or not key:find("#") then
+        book[key][code] = setting{ name = "word_" .. code:gsub("%W", "_") .. "_" .. key:gsub("%W", "_"), value = book[key][code] or "", type = "text", group = _langname(code), label = book[key][langs and langs[1] or spoken[1]] or key }
+      end
+    end end
+  end
+  local all, cols, gaps = {}, { "key", table.unpack(spoken) }, {}
+  for i, key in ipairs(order) do
+    all[i] = { key = key }
+    for _, code in ipairs(spoken) do
+      all[i][code] = book[key][code] or ""
+      if (book[key][code] or "") == "" and not key:find("#") then gaps[#gaps + 1] = code .. ": " .. key end
+    end
+  end
+  doc.gaps = gaps
+  local t = { name = "words", cols = cols, rows = all }
+  local e = _table(t)
+  if e then fail("words: " .. e) end
+  for i, d in ipairs(doc.data) do if d.name == "words" then doc.data[i] = t return end end
+  doc.data[#doc.data + 1] = t
+end
 local ask = input
 function control(a, b)
   local t = args("input", "input", a, b)
@@ -143,6 +202,17 @@ end
 input = setmetatable({}, { __index = function(_, k) _asked() return ask[k] end, __call = function(_, a, b) return control(a, b) end })
 local chosen = filter
 filter = setmetatable({}, { __index = function(_, k) _asked() return chosen[k] end })
+
+-- A menu to choose the language, for those who read on a screen.
+function language(t)
+  t = merge(t or {})
+  local names = {}
+  for i, code in ipairs(langs or fail('language needs to know which ones, such as page{ langs = { "en", "lt" } } or words{ en = { … }, lt = { … } }')) do names[i] = _langname(code) end
+  -- What the menu starts with: the language there would be without it.
+  local own = _language((doc.lang:gsub("input%.language or ", "")), doc.languages or {})
+  lang = _language(doc.lang, doc.languages or {})
+  return control(merge({ name = "language", label = "", h = not t.label and 36 or nil, options = names, value = _langname(own), on = "screen" }, t))
+end
 
 local function group(kind, t)
   if type(t) ~= "table" then fail(kind .. " needs { }, such as " .. kind .. "{ text(\"a\"), text(\"b\") }") end
@@ -174,6 +244,82 @@ local function always(what, a, b, y)
 end
 function footer(a, b) return always("footer", a, b, doc.page.h - 40) end
 function header(a, b) return always("header", a, b, 22) end
+
+-- Elements of one's own: component("Score", { title = "Skill", value = 5 }, function(p) return card{ … } end)
+-- and from then on Score{ title = "Listening", value = 8 }. What stands in { } without a name is p.inside.
+local home, made = nil, {}
+local PASS = { w = 1, place = 1, show = 1, on = 1, before = 1, grow = 1, least = 1 }
+function component(name, props, make)
+  if type(props) == "function" then props, make = {}, props end
+  if type(name) ~= "string" or not name:match("^%a[%w_]*$") then fail('component needs a name of letters, such as component("Score", { value = 5 }, function(p) … end)') end
+  if type(props) ~= "table" or type(make) ~= "function" then fail("component " .. name .. " needs its options and a function that makes it") end
+  if taken[name] and not made[name] then fail("component can't be named " .. name .. ", because a script says something else with that word") end
+  local spec, list = {}, {}
+  for k, v in pairs(props) do
+    if type(k) ~= "string" then fail("component " .. name .. ": options have names, such as { title = \"\" }") end
+    local s = type(v) == "table" and (v.value ~= nil or v.type or v.options or v.label or v.required) and merge(v) or { value = v }
+    s.name = k
+    s.type = s.type or s.options and "choice" or type(s.value) == "number" and "number" or type(s.value) == "boolean" and "toggle" or type(s.value) == "table" and "list"
+      or tostring(s.value):match("^#%x%x%x%x%x%x$") and "color" or "text"
+    spec[k], list[#list + 1] = s, s
+  end
+  table.sort(list, function(a, b) return a.name < b.name end)
+  local from = home
+  made[name] = { name = name, line = _line(), from = from, props = list }
+  _define(name, function(a, b)
+    local t = args(name, nil, type(a) == "table" and a or { a }, b)
+    if type(a) == "table" and a._id then t = merge({ a }, b or {}) end
+    local p, own, start = {}, {}, #flow
+    local inside = take(t, name)
+    for k, s in pairs(spec) do
+      local v = t[k]
+      if v == nil then v = s.value end
+      if v == nil and s.required then fail(name .. " needs " .. k) end
+      if v ~= nil and s.type == "number" and type(v) ~= "number" then v = tonumber(v) or fail(name .. ": " .. k .. " is a number, not " .. tostring(v)) end
+      if v ~= nil and s.type == "choice" and s.options then
+        local ok = false
+        for _, o in ipairs(s.options) do ok = ok or o == v end
+        if not ok then fail(name .. ": " .. k .. " is one of " .. table.concat(s.options, ", ") .. ", not " .. tostring(v)) end
+      end
+      p[k] = v
+    end
+    for k, v in pairs(t) do
+      if not spec[k] then
+        if not PASS[k] then
+          local all = {}
+          for i, s in ipairs(list) do all[i] = s.name end
+          fail(name .. " has no " .. tostring(k) .. (#all > 0 and ". It takes " .. table.concat(all, ", ") or ""))
+        end
+        own[k] = v
+      end
+    end
+    start = #flow
+    p.children = inside
+    if #inside > 0 then p.inside = column(inside) end
+    local e = from and _within(from, make, p) or not from and make(p)
+    -- Everything it made and didn't put anywhere is part of it.
+    local new = {}
+    for i = start + 1, #flow do new[#new + 1] = flow[i] end
+    if type(e) == "string" or type(e) == "number" then e = text(tostring(e)) new[#new + 1] = e end
+    if #new == 0 then return nil end
+    e = #new == 1 and new[1] or column(new)
+    for k, v in pairs(own) do e[k] = v end
+    return e
+  end)
+end
+-- Marks a document whose components others may use.
+function library(t) if not home then doc.library = true end end
+-- The components, theme, settings and words of another document, without its pages.
+local used = {}
+function use(name)
+  if type(name) ~= "string" then fail('use needs the name of a document, such as use("Brand parts")') end
+  if used[name] then return end
+  used[name] = true
+  local was = { flow, loose, doc.title, doc.page, margin, gap, home, titled, doc.starts, doc.lang }
+  flow, loose, doc.page, doc.starts, home = {}, {}, merge(doc.page), {}, name
+  _run(name)
+  flow, loose, doc.title, doc.page, margin, gap, home, titled, doc.starts, doc.lang = table.unpack(was, 1, 10)
+end
 
 local OWN = { items = 1, before = 1, pad = 1, gap = 1, widths = 1, grow = 1, least = 1 }
 function _finish(result)
@@ -236,10 +382,14 @@ function _finish(result)
   doc.tree = { gap = gap, margin = margin, items = stack(flow, margin, doc.page.w - 2 * margin) }
   for _, e in ipairs(loose) do emit(e) if not e.every then doc.tree.free = true end end
   doc.nodes = nodes
+  doc.library = nil
+  doc.parts = {}
+  for _, m in pairs(made) do doc.parts[#doc.parts + 1] = m end
+  table.sort(doc.parts, function(a, b) return a.name < b.name end)
   return doc
 end
 
 -- Words that data can't take for its name.
 taken = {}
-for _, w in ipairs{ "page", "title", "theme", "customized", "setting", "data", "sample", "text", "heading", "note", "html", "web", "raw", "json", "image", "video", "draw", "line", "box", "chart", "table", "control", "input", "filter", "row", "column", "card", "kpi", "space", "newpage", "footer", "header", "mix", "scales", "gauge", "bell", "heatmap", "grid", "funnel", "spread", "waterfall", "treemap", "facts",
+for _, w in ipairs{ "page", "title", "theme", "customized", "setting", "data", "sample", "text", "heading", "note", "words", "language", "component", "library", "use", "html", "web", "raw", "json", "image", "video", "draw", "line", "box", "chart", "table", "control", "input", "filter", "row", "column", "card", "kpi", "space", "newpage", "footer", "header", "mix", "scales", "gauge", "bell", "heatmap", "grid", "funnel", "spread", "waterfall", "treemap", "facts",
   "sum", "avg", "min", "max", "count", "unique", "groupby", "sortby", "top", "bottom", "without", "where", "pivot", "rows", "fmt", "money", "datefmt", "today", "days", "adddays", "addmonths", "plural", "tr", "lang", "paper", "payload", "string", "math" } do taken[w] = true end

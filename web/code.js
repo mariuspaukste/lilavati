@@ -1,7 +1,8 @@
 // The script of the document, beside what it makes.
+import { t as say } from './i18n.js';
 import { OPTIONS, SHAPES } from './words.js';
 const WORDS = new Set('and break do else elseif end false for function goto if in local nil not or repeat return then true until while'.split(' '));
-const OURS = new Set('waterfall treemap facts scales gauge bell heatmap grid funnel spread mix page title theme setting customized data sample text heading note html web raw json image video draw line box chart table input row column card kpi space newpage footer header sum avg min max count unique groupby sortby top bottom without where pivot rows fmt money datefmt today days adddays addmonths plural tr payload filter'.split(' '));
+const OURS = new Set('waterfall treemap facts scales gauge bell heatmap grid funnel spread mix page title theme setting customized data sample text heading note words language component library use html web raw json image video draw line box chart table input row column card kpi space newpage footer header sum avg min max count unique groupby sortby top bottom without where pivot rows fmt money datefmt today days adddays addmonths plural tr payload filter'.split(' '));
 const TOKEN = /(--\[(=*)\[[\s\S]*?(?:\]\2\]|$)|--[^\n]*)|("(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?|\[(=*)\[[\s\S]*?(?:\]\4\]|$))|(\b0x[\da-fA-F]+|\b\d+\.?\d*(?:[eE][-+]?\d+)?)|([A-Za-z_]\w*)|([^\w"'[-]+|[[-])/g;
 const safe = s => s.replace(/[&<]/g, c => c === '&' ? '&amp;' : '&lt;');
 /** The words with their places, and for each the call it stands in. */
@@ -64,9 +65,25 @@ export function paint(src) {
   }
   return out + '\n';
 }
+/** Components of the document: their options help like those of any element. */
+let own = [];
+function learn(json) {
+  for (const p of own) { delete OPTIONS[p.name]; delete SHAPES[p.name]; OURS.delete(p.name); }
+  const list = JSON.parse(json);
+  own = (Array.isArray(list) ? list : []).map(p => ({ ...p, props: Array.isArray(p.props) ? p.props : [] }));
+  const KIND = { toggle: 'flag', choice: 'text' };
+  for (const p of own) {
+    OURS.add(p.name);
+    OPTIONS[p.name] = Object.fromEntries(p.props.map(o => [o.name, o.options ?? KIND[o.type] ?? o.type]));
+    SHAPES[p.name] = `${p.name}{ ${sketch(p)} }`;
+  }
+}
+const lit = v => typeof v === 'string' ? JSON.stringify(v) : Array.isArray(v) || (v && typeof v === 'object') ? '{ }' : '' + v;
+const sketch = p => p.props.filter(o => o.required || ['text', 'number', 'choice'].includes(o.type)).slice(0, 4).map((o, i) => `${o.name} = ${typeof o.value === 'string' && !i ? `"|${o.value}"` : lit(o.value ?? '')}`).join(', ');
 const PIECES = [
   ['Heading', 'heading("New part")'], ['Text', 'text("Some **words**.")'], ['Row of cards', 'row{\n  kpi("First", "12"),\n  kpi("Second", "34"),\n}'],
   ['Card', 'card{\n  text("**In a box**"),\n  text("With words below"),\n}'], ['Chart', 'chart{ "TABLE", x = "COLUMN", y = "NUMBER", type = "bar" }'], ['Table', 'table{ "TABLE", total = true }'],
+  ['Component of your own', 'component("Tile", { title = "Title", value = 1, color = "#1d7a66" }, function(p)\n  return card{ note(p.title), text(p.value, { size = 24, bold = true, color = p.color }), p.inside }\nend)\nrow{ Tile{ title = "First", value = 12 }, Tile{ title = "Second", value = 34 } }'], ['Languages', 'words{\n  en = { hello = "Hello, {name}", days = { "{n} day", "{n} days" } },\n  lt = { hello = "Labas, {name}", days = { "{n} diena", "{n} dienos", "{n} dienų" } },\n}\nlanguage{ w = 180 }\ntext(tr("hello", { name = "Ieva" }) .. " · " .. tr("days", { n = 3 }))'],
   ['Data', 'data("costs", [[\nitem,amount\nRent,900\nFood,450\n]])'], ['Setting for others', 'local color = setting("color", "#1d7a66", { label = "Brand color", group = "Branding" })'],
   ['Choice for readers', 'input{ name = "region", label = "Region", options = { "All", "North", "South" } }'], ['Repeat for every row', 'for i, r in ipairs(rows(TABLE)) do\n  text(i .. ". " .. r.COLUMN)\nend'],
   ['Scores on a scale', 'scales{\n  { name = "First skill", note = "a strength", value = 8, target = 7 },\n  { name = "Second skill", value = 4, target = 6 },\n  norm = { 4, 7 },\n}'],
@@ -154,7 +171,7 @@ export function editor(box, { el, pop, write, moved, tables, look, at }) {
   }
   function tell(m) {
     wrong = m?.line ?? 0;
-    said.textContent = m ? (m.line ? `Line ${m.line}: ` : '') + m.what : 'Works';
+    said.textContent = m ? (m.line ? `Line ${m.line}: ` : '') + m.what : say('Works');
     said.classList.toggle('bad', !!m);
     show();
   }
@@ -239,7 +256,7 @@ export function editor(box, { el, pop, write, moved, tables, look, at }) {
     offer = null;
     if (!n) { strip.hidden = true; return; }
     const lines = area.value.split('\n'), [a, z] = statement(lines, n), from = lines.slice(0, a - 1).join('\n').length + (a > 1 ? 1 : 0), src = lines.slice(a - 1, z).join('\n');
-    const { out } = parts(src, from), chips = [], own = new Set();
+    const { out } = parts(src, from), chips = [], met = new Set();
     const again = () => { mark(n); };
     const set = (p, s) => { put(p.at, p.to, s); again(); };
     out.forEach((p, i) => {
@@ -263,15 +280,43 @@ export function editor(box, { el, pop, write, moved, tables, look, at }) {
       } else if (text != null && (kind === 'text' || (!key && ['text', 'heading', 'note', 'kpi', 'footer', 'header'].includes(p.fn)))) {
         const f = el('input', { value: text, size: Math.max(6, Math.min(26, text.length)), onchange: () => set(p, JSON.stringify(f.value).replace(/\\u[\da-f]{4}/g, '')) });
         chips.push(el('label', {}, key || 'words', f));
-      } else if (p.kind === 'word' && !own.has(p.s) && out[i + 1]?.s !== '=') {
+      } else if (p.kind === 'word' && !met.has(p.s) && out[i + 1]?.s !== '=') {
         // A setting that is used here is set somewhere else.
         const at = lines.findIndex(l => new RegExp(`^\\s*local\\s+${p.s}\\s*=\\s*setting\\b`).test(l));
-        if (at >= 0 && (at + 1 < a || at + 1 > z)) { own.add(p.s); chips.push(el('button', { onclick: () => go(at + 1, true) }, lines[at].match(/label\s*=\s*"([^"]*)"/)?.[1] ?? p.s, el('small', {}, `setting, line ${at + 1}`))); }
+        if (at >= 0 && (at + 1 < a || at + 1 > z)) { met.add(p.s); chips.push(el('button', { onclick: () => go(at + 1, true) }, lines[at].match(/label\s*=\s*"([^"]*)"/)?.[1] ?? p.s, el('small', {}, `setting, line ${at + 1}`))); }
       }
     });
+    for (const p of own) if (out.some((o, i) => o.kind === 'word' && o.s === p.name && out[i + 1]?.s !== '=') && (p.from || p.line < a || p.line > z)) chips.push(el('button', { onclick: () => go(p.line, true) }, p.name, el('small', {}, p.from ? `component from ${p.from}` : `component, line ${p.line}`)));
+    if (/^(card|row|column|text|heading|kpi|image|box|chart|draw|web|html)\b/.test(lines[a - 1])) chips.push(el('button', { onclick: () => reuse(a, z) }, 'Make reusable'));
     strip.replaceChildren(...chips);
     strip.hidden = !chips.length;
     strip.scrollLeft = 0;
+  }
+  /** Turn a statement into a component. Its words, colors and numbers become options. */
+  function reuse(a, z) {
+    const lines = area.value.split('\n'), from = lines.slice(0, a - 1).join('\n').length + (a > 1 ? 1 : 0), src = lines.slice(a - 1, z).join('\n');
+    const { out } = parts(src, from), props = [], taken = new Set();
+    let body = '', at = from;
+    out.forEach((p, i) => {
+      const key = out[i - 1]?.s === '=' && out[i - 2]?.kind === 'word' ? out[i - 2].s : '', text = p.kind === 'text' && /^"[^"\\]*"$/.test(p.s) ? p.s.slice(1, -1) : null;
+      const color = text != null && /^#[\da-f]{6}$/i.test(text), words = text != null && (!key || ['title', 'text', 'label', 'note'].includes(key)) && ['text', 'heading', 'note', 'kpi', 'chart'].includes(p.fn);
+      // Values that say how it looks stay. Those that say what it is become options.
+      const number = p.kind === 'number' && (!key && p.fn === 'kpi' || ['value', 'goal'].includes(key));
+      if (!color && !words && !number || props.length > 11) return;
+      // Names of tables and columns belong to the chart.
+      if (words && p.fn === 'chart' && key !== 'title') return;
+      let name = color ? 'color' : key || { text: 'text', heading: 'title', note: 'note', kpi: number ? 'value' : taken.has('label') ? 'value' : 'label' }[p.fn] || 'text';
+      const same = props.find(o => o.src === p.s && o.color === color && color);
+      if (!same) { const base = name; for (let n = 2; taken.has(name); n++) name = base + n; taken.add(name); props.push({ name, src: p.s, color }); } else name = same.name;
+      body += area.value.slice(at, p.at) + 'p.' + name;
+      at = p.to;
+    });
+    body += area.value.slice(at, from + src.length);
+    let name = 'Block';
+    for (let n = 2; own.some(p => p.name === name) || new RegExp(`\\b${name}\\b`).test(area.value); n++) name = 'Block' + n;
+    const def = `component("${name}", { ${props.map(o => `${o.name} = ${o.src}`).join(', ')} }, function(p)\n  return ${body.split('\n').join('\n  ')}\nend)\n${name}{ ${props.filter(o => !o.color).map(o => `${o.name} = ${o.src}`).join(', ')} }`.replace('{  }', '{ }').replace('{  }', '{ }');
+    put(from, from + src.length, def);
+    go(area.value.slice(0, from + def.lastIndexOf('\n')).split('\n').length + 1, true);
   }
   // The other way round: the lines at the cursor show their elements.
   let where = 0;
@@ -295,7 +340,7 @@ export function editor(box, { el, pop, write, moved, tables, look, at }) {
       if (a.length === t.length) for (let i = a.indexOf(b); i >= 0 && hits.length < 5000; i = a.indexOf(b, i + b.length)) hits.push(i);
     }
     hit = Math.min(hit, Math.max(0, hits.length - 1));
-    count.textContent = q ? hits.length ? `${hit + 1} of ${hits.length}` : 'none' : '';
+    count.textContent = q ? hits.length ? say(`${hit + 1} of ${hits.length}`) : say('none') : '';
     draw_hits();
     parts_.hidden = !!q;
     if (!q) outline();
@@ -329,7 +374,7 @@ export function editor(box, { el, pop, write, moved, tables, look, at }) {
       for (const p of hits) { out += t.slice(from, p) + by.value; from = p + q; }
       put(0, t.length, out + t.slice(from), 0);
       look_up();
-      count.textContent = `${n} replaced`;
+      count.textContent = say(`${n} replaced`);
     } else {
       const p = hits[hit];
       put(p, p + q, by.value);
@@ -377,7 +422,7 @@ export function editor(box, { el, pop, write, moved, tables, look, at }) {
   function insert() {
     const r = add.getBoundingClientRect(), t = tables()[0];
     const fill = s => s.replace(/TABLE/g, t?.name ?? 'costs').replace(/COLUMN/g, t?.text ?? t?.cols[0] ?? 'item').replace(/NUMBER/g, t?.number ?? 'amount').replace(/OTHER/g, t?.cols.find(c => c !== t.text) ?? 'item');
-    pop([r.left, r.top - 420], PIECES.map(([name, s]) => [name, () => {
+    pop([r.left, r.top - 420], [...own.map(p => [p.name, SHAPES[p.name].replace('|', '')]), ...PIECES].map(([name, s]) => [name, () => {
       // On a line of its own, below the one with the cursor.
       const { value, selectionStart: a } = area, end = value.indexOf('\n', a) < 0 ? value.length : value.indexOf('\n', a), line = value.slice(value.lastIndexOf('\n', a - 1) + 1, end);
       put(end, end, (line.trim() ? '\n' : '') + fill(s));
@@ -387,9 +432,10 @@ export function editor(box, { el, pop, write, moved, tables, look, at }) {
   grip.onpointerdown = e => { grip.setPointerCapture(e.pointerId); grip.onpointermove = m => moved(m.clientX, m.clientY); };
   grip.onpointerup = grip.onpointercancel = () => { grip.onpointermove = null; moved(); };
   const api = {
+    parts(json) { if (json !== api.last) { api.last = json; learn(json); if (area.value === last) { last = null; show(); } } },
     /** Whether the result is shown as pages or as on a phone. */
-    shape(phone) { shape.textContent = phone ? 'Phone' : 'Page'; shape.title = phone ? 'Shown as on a phone. Press for the page' : 'Shown as pages. Press for the phone layout'; },
-    flush, go, undo: () => back(past, ahead), redo: () => back(ahead, past),
+    shape(phone) { shape.textContent = say(phone ? 'Phone' : 'Page'); shape.title = say(phone ? 'Shown as on a phone. Press for the page' : 'Shown as pages. Press for the phone layout'); },
+    flush, go, told: tell, undo: () => back(past, ahead), redo: () => back(ahead, past),
     get focused() { return document.activeElement === area; },
     /** Show the text as it is now, with the cursor at the same words. */
     set(text, mistake) {

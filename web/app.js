@@ -1,3 +1,4 @@
+import { LANGS, choose, reader, t, translate, ui } from './i18n.js';
 import { draw, FAMILY, forgetPictures } from './draw.js';
 import { $, el, icon, ICONS } from './dom.js';
 import { fromWasm } from './engine.js';
@@ -23,7 +24,7 @@ const theme = () => { look = { shadow: dark.matches ? '#00000030' : '#1c234010',
 const NAMES = { rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', path: 'Drawing', text: 'Text', image: 'Picture', chart: 'Chart', table: 'Table', custom: 'Lua widget', html: 'Web content', video: 'Video', input: 'Input', component: 'Component' };
 
 function toast(msg) {
-  $('toast').textContent = msg;
+  $('toast').textContent = msg = t(msg);
   $('toast').hidden = false;
   clearTimeout(toast.t);
   toast.t = setTimeout(() => { $('toast').hidden = true; }, 3000 + msg.length * 40);
@@ -44,6 +45,8 @@ function repaint(f = 3) {
     if (framed.length) outline(framed);
   });
 }
+E.text('@reader', reader);
+translate(document.body);
 const layer = live($('live'), { E, repaint, say: toast, pan: (x, y) => send(4, x * dpr, y * dpr), set: (name, value) => cmd('input', { name, value }), tall: (id, h) => { if (E.text('@measured', JSON.stringify([id, h])) === 'true') changed(); } });
 const full = () => { send(6, scene.width, scene.height, dpr); };
 /** Pass an event to the engine and act on its answer. */
@@ -84,6 +87,7 @@ function turn(i) {
 /** Call after anything that may have changed the document. */
 function changed() {
   repaint(3);
+  if (typeof code !== 'undefined' && mode === 'script') code.parts(E.text('@parts'));
   layer.sync(viewing);
   state = E.call('@state');
   document.title = `${state.title} – Lilavati`;
@@ -839,11 +843,40 @@ async function takeFile(f, p = [scene.width / 2, scene.height / 2]) {
   if (/\.html?$/i.test(f.name)) return dropHtml(s, p);
   toast(`${f.name}: use .lua or .lila documents, .csv or .json data, .html, or PNG and JPEG pictures.`);
 }
+/** Documents whose components a script uses: from the same server, or from an address. */
+let home = '';
+const asked = new Set();
+function given(l) {
+  asked.delete(l.name);
+  const m = E.call('@share', l);
+  forgetPictures();
+  changed();
+  if (mode === 'script') code.told(m);
+}
+async function gather(src) {
+  for (const name of E.call('@needs', src)) {
+    if (asked.has(name)) continue;
+    asked.add(name);
+    if (shared) { shared.ask(name); setTimeout(() => asked.delete(name), 5000); continue; }
+    let why = `"${name}" can't be found. Here use takes an address that ends in .lua`;
+    try {
+      const u = new URL(name, home || location.href);
+      if (/\.lua$/.test(u.pathname) && (u.protocol === 'https:' || u.origin === location.origin)) {
+        const r = await fetch(u), text = r.ok ? await r.text() : null;
+        if (text && E.text('@shares', text) === 'true') { given({ name, text }); await gather(src); continue; }
+        why = text ? `"${name}" doesn't share its components. Put library() at its top` : `"${name}" answered with error ${r.status}`;
+      }
+    } catch (e) { why = `"${name}" can't be loaded: ${e.message}`; }
+    given({ name, why });
+  }
+}
 const sendPayload = value => { const ok = attempt(() => { E.call('payload', { value }); return true; }); changed(); return ok; };
-function load(src, name) {
+function load(src, name, from = '') {
   // Another document has nothing to do with the one that was shared.
   if (shared) { shared.leave(); shared = null; }
-  try { E.text(typeof src === 'string' ? '@load' : '@unpack', src); } catch (e) { toast(`Can't open ${name}: ${e.message}`); return false; }
+  home = from;
+  // A script that waits for others opens as it is, and is made when they are here.
+  try { if (typeof src === 'string' && E.call('@needs', src).length) { E.text('@resume', src); gather(src); } else E.text(typeof src === 'string' ? '@load' : '@unpack', src); } catch (e) { toast(`Can't open ${name}: ${e.message}`); return false; }
   forgetPictures();
   guest = false;
   fit();
@@ -997,7 +1030,8 @@ const code = editor($('code'), {
   el, pop,
   tables: () => state.tables.map(t => ({ ...t, number: t.numbers?.[0], text: t.cols.find(c => !t.numbers?.includes(c)) })),
   write(src) {
-    const m = E.call('@write', src);
+    let m = E.call('@write', src);
+    gather(src);
     typing = true;
     savedRev = -1;
     forgetPictures();
@@ -1046,7 +1080,7 @@ function setMode(m) {
   propsOpen = false;
   if (['edit', 'script'].includes(m) && guest && !shared) toast('This is a copy. Use Save in the menu to keep your changes.');
   viewing = v;
-  $('mode').textContent = { script: 'Script', edit: 'Arrange', fill: 'Customize', view: 'View' }[m] + ' ▾';
+  $('mode').textContent = t({ script: 'Script', edit: 'Arrange', fill: 'Customize', view: 'View' }[m]) + ' ▾';
   $('tip').hidden = true;
   overlay.style.cursor = '';
   send(8, v ? 1 : 0);
@@ -1070,7 +1104,7 @@ function endPresent() {
 }
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && presenting) endPresent(); else requestAnimationFrame(() => { resize(); fit(); }); });
 $('endshow').onclick = endPresent;
-$('mode').textContent = 'Edit ▾';
+$('mode').textContent = t('Edit') + ' ▾';
 $('mode').onclick = () => {
   const r = $('mode').getBoundingClientRect();
   pop([r.right, r.bottom], [...(limited ? [] : [['Script', () => setMode('script'), mode === 'script', 'beside the result'], ...(state.script ? [] : [['Arrange', () => setMode('edit'), mode === 'edit', 'by hand']])]), ['Customize', () => setMode('fill'), mode === 'fill', 'exposed settings'], ['View', () => setMode('view'), mode === 'view', 'read and filter'], ['Present', present, null, 'full screen']], true);
@@ -1084,15 +1118,15 @@ $('menu').onclick = () => {
   pop([r.right, r.bottom], [
     ['Layers', () => { tab = 'layers'; propsOpen = true; propsKey = ''; changed(); }], ['Settings and components', () => { tab = 'settings'; propsOpen = true; propsKey = ''; changed(); }], ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''], ...(state.script ? [] : [['Run a command script', luaSheet]]), ['Check layout', checkSheet], ['Pages', pageSheet], ['Fit to screen', fit], '-',
     ['Export PDF', () => exportPdf()], ['Export PDF for each…', eachSheet], ['Export web page', async () => { await layer.measure().catch(() => {}); download(E.text('@html'), fileName('.html'), 'text/html'); }, null, 'HTML'], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua, readable'], ...(state.script ? [] : [['Save packed', () => download(E.bytes('@pack').slice(), fileName('.lila'), 'application/octet-stream'), null, '.lila, small']]), ['Open', () => pick('.lua,.lila,.csv,.tsv,.json,.html', f => /\.(lua|lila)$/i.test(f.name) ? replaceDoc('Open ' + f.name, () => takeFile(f)) : takeFile(f))], '-',
-    ['New document', () => replaceDoc('New document', () => load(BLANK, 'the blank document'))], ['Examples', examplesSheet], ['Share or publish', shareSheet],
+    ['New document', () => replaceDoc('New document', () => load(BLANK, 'the blank document'))], ['Examples', examplesSheet], ...(Object.keys(LANGS).length > 1 ? [['Language of this app', () => pop([innerWidth - 220, 60], Object.entries(LANGS).map(([c, n]) => [n, () => choose(c), c === ui])), null, LANGS[ui]]] : []), ['Share or publish', shareSheet],
   ], true);
 };
 const example = async () => load(await (await fetch('examples/script.lua')).text(), 'the example');
 const BLANK = 'page{ size = "A4", title = "Untitled" }\n\nheading("Hello")\ntext("Write here. **Insert** has pieces to start with.")\n';
-const EXAMPLES = [['examples/shortlist.lua', 'Shortlist', 'Weigh the skills, and the ranking follows'], ['examples/board.lua', 'Monthly review', 'Trends, steps to profit, sentences that write themselves'], ['examples/web.lua', 'Web page with your own CSS', 'HTML, CSS and scripts, filled in by Lua'], ['examples/script.lua', 'Sales, as a script', 'Start here: settings, cards, loops'], ['examples/talent.lua', 'Assessment report', 'Scores against a norm, strengths, interview questions'], ['examples/insights.lua', 'Assessment insights', 'Nine-box grid, heat map, funnel, by department'], ['examples/offer.lua', 'Offer from a payload', 'Totals, two languages, a discount rule'], ['examples/studio.lua', 'Dance studio website', 'Cards from data, a filter, one tall page'], ['examples/pulse.lua', 'Support dashboard', 'The script follows a slider'], ['sample.lua', 'Sales report', 'Filters, live text, a goal slider'], ['examples/finance.lua', 'Annual results', 'Four pages, pivot table, contents'], ['examples/operations.lua', 'Deliveries dashboard', 'Heat map, targets, worst days'],
+const EXAMPLES = [['examples/trips.lua', 'Trips in three languages', 'Components and words from a shared brand kit'], ['examples/brand.lua', 'Brand kit', 'Components that other documents use'], ['examples/shortlist.lua', 'Shortlist', 'Weigh the skills, and the ranking follows'], ['examples/board.lua', 'Monthly review', 'Trends, steps to profit, sentences that write themselves'], ['examples/web.lua', 'Web page with your own CSS', 'HTML, CSS and scripts, filled in by Lua'], ['examples/script.lua', 'Sales, as a script', 'Start here: settings, cards, loops'], ['examples/talent.lua', 'Assessment report', 'Scores against a norm, strengths, interview questions'], ['examples/insights.lua', 'Assessment insights', 'Nine-box grid, heat map, funnel, by department'], ['examples/offer.lua', 'Offer from a payload', 'Totals, two languages, a discount rule'], ['examples/studio.lua', 'Dance studio website', 'Cards from data, a filter, one tall page'], ['examples/pulse.lua', 'Support dashboard', 'The script follows a slider'], ['sample.lua', 'Sales report', 'Filters, live text, a goal slider'], ['examples/finance.lua', 'Annual results', 'Four pages, pivot table, contents'], ['examples/operations.lua', 'Deliveries dashboard', 'Heat map, targets, worst days'],
   ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/languages.lua', 'Invoice in six languages', 'Words, dates and money follow the customer'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator'], ['examples/template.lua', 'Price sheet template', 'Branding settings, reusable cards'], ['examples/project.lua', 'Project plan', 'Gantt chart, dates, tabs'], ['examples/explorer.lua', 'Café explorer', 'Tap to drill down'], ['examples/loan.lua', 'Loan calculator', 'Sliders and a full schedule'], ['examples/certificate.lua', 'Certificates', 'One page for each person'], ['examples/shop.lua', 'Bookshop website', 'Loops, menu, categories'], ['examples/letters.lua', 'Letters', 'Text with loops and conditions'], ['examples/inspection.lua', 'Inspection report', 'Grows on to new pages'], ['examples/branches.lua', 'Library branches', 'A panel for each branch'], ['examples/slides.lua', 'Talk with slides', 'Live charts, Present mode'], ['examples/lesson.lua', 'Lesson', 'HTML, a live experiment, a video'], ['examples/assessment.lua', 'Assessment report', 'Competencies, tests, interview questions'], ['examples/feedback360.lua', '360° feedback', 'Radar, gaps, comments'], ['examples/motivation.lua', 'Motivation report', 'Top 3 and lowest 5 from a payload'], ['examples/leadership.lua', 'Leadership style', 'Nine-square map from a payload'], ['examples/workstyle.lua', 'Work style summary', 'Statements chosen by score'], ['examples/factsheet.lua', 'Fund factsheet', 'Returns and risk from monthly prices']];
 function examplesSheet() {
-  sheet('Examples', 'Open one to see how it is made. All data in them is made up.', el('div', { className: 'cards' }, ...EXAMPLES.map(([f, n, d]) => el('button', { onclick: () => { done(); replaceDoc('Open ' + n, async () => load(await (await fetch(f)).text(), n)); } }, el('b', {}, n), el('small', {}, d)))),
+  sheet('Examples', 'Open one to see how it is made. All data in them is made up.', el('div', { className: 'cards' }, ...EXAMPLES.map(([f, n, d]) => el('button', { onclick: () => { done(); replaceDoc('Open ' + n, async () => load(await (await fetch(f)).text(), n, new URL(f, location.href).href)); } }, el('b', {}, n), el('small', {}, d)))),
     el('div', { className: 'row' }, el('button', { onclick: done }, 'Close')));
 }
 const PROBLEMS = { overlap: 'Words overlap', covered: 'Hidden behind something', 'cut off': 'Runs off the page', tiny: 'Too small to read', faint: 'Hard to tell from its background', 'missing letter': 'The PDF font lacks a letter', 'not understood': 'Kept in the file, but not used', 'not in the payload': 'The payload has no such field', 'not translated': 'No translation for this language', error: 'Error' };
@@ -1237,7 +1271,7 @@ if (opens) {
     if (!r.ok) throw new Error('error ' + r.status);
     const n = u.pathname.split('/').pop();
     // The payload may come from an address of its own, or from the page around this one.
-    shown = load(/\.lila$/i.test(n) ? new Uint8Array(await r.arrayBuffer()) : await r.text(), n);
+    shown = load(/\.lila$/i.test(n) ? new Uint8Array(await r.arrayBuffer()) : await r.text(), n, r.url);
     guest = shown;
     const more = new URLSearchParams(location.search).get('payload');
     if (shown && more) {
@@ -1265,9 +1299,9 @@ if (meet && !shown) {
     shown = await new Promise(ok => {
       const late = setTimeout(() => { toast("The shared document doesn't answer. Check the connection and open the link again."); shared?.leave(); shared = null; ok(false); }, 8000);
       shared = together({
-        E, address: u, say: toast,
+        E, address: u, say: toast, library: given,
         busy: () => { code.flush(); return !!editing || pressed > 0; },
-        status: s => { badge.hidden = !s; badge.textContent = WORDS[s] ?? ''; badge.dataset.on = s ?? ''; },
+        status: s => { badge.hidden = !s; badge.textContent = t(WORDS[s] ?? ''); badge.dataset.on = s ?? ''; },
         start: m => { E.text('@resume', m.text); forgetPictures(); fit(); changed(); watchData(); guest = true; clearTimeout(late); limited = m.may === 'fill'; setMode({ edit: 'script', fill: 'fill' }[m.may] ?? 'view'); ok(true); },
         update: by => { forgetPictures(); changed(); watchData(); if (by === 'Claude' && Date.now() - mark > 20000) { mark = Date.now(); toast('Claude is changing the document.'); } },
       });

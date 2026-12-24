@@ -1285,3 +1285,77 @@ fn phone_keeps_groups() {
     assert!(at("last")[1] > chart.y + chart.h);
     assert!(d.ed.doc.nodes().iter().all(|n| n.x >= 0.0 && n.x + n.w <= 390.5));
 }
+
+fn texts_of(d: &lilavati_script::Desk) -> Vec<String> {
+    d.ed.doc.nodes().iter().filter_map(|n| if let lilavati_core::model::Kind::Text(t) = &n.kind { Some(t.text.to_string()) } else { None }).collect()
+}
+
+/// Words in several languages: the reader's, the one chosen, the one sent.
+#[test]
+fn languages_of_a_script() {
+    let mut d = lilavati_script::Desk::default();
+    let src = "words{ en = { hi = \"Hi, {name}\", n = { \"{n} day\", \"{n} days\" } }, lt = { hi = \"Labas, {name}\", n = { \"{n} diena\", \"{n} dienos\", \"{n} dienų\" } } }\nlanguage{}\ntext(tr(\"hi\", { name = \"<Ieva>\" }))\nfor _, n in ipairs{ 1, 2, 10, 21 } do text(tr(\"n\", { n = n })) end\ntext(\"{{ tr('n', { n = 5 }) }} \" .. fmt(1.5, 1))";
+    d.open(src).unwrap();
+    assert_eq!(texts_of(&d), ["Hi, <Ieva>", "1 day", "2 days", "10 days", "21 days", "5 days 1.5"]);
+    d.read_by("lt-LT");
+    assert_eq!(texts_of(&d), ["Labas, <Ieva>", "1 diena", "2 dienos", "10 dienų", "21 diena", "5 dienos 1,5"]);
+    d.choose("input", &Json::obj().with("name", "language").with("value", "English")).unwrap();
+    assert_eq!(texts_of(&d)[1], "1 day");
+    // A language that isn't there falls back to the first.
+    let mut d = lilavati_script::Desk::default();
+    d.read_by("fr");
+    d.open(src).unwrap();
+    assert_eq!(texts_of(&d)[2], "2 days");
+    // The same from CSV, later words over earlier ones, and editable.
+    let mut d = lilavati_script::Desk::default();
+    d.open("words([[\nkey,lt,en\na,vienas,one\nb,du,\n]], { edit = true })\nwords{ en = { a = \"ONE\" } }\ntext(tr(\"a\"))").unwrap();
+    assert!(d.ed.check().iter().any(|p| p.what == "not translated" && p.text == "en: b"));
+    d.customize("word_lt_a", &Json::from("VIENAS")).unwrap();
+    assert_eq!(texts_of(&d), ["VIENAS"]);
+}
+
+/// Components: options with defaults, things inside, mistakes in plain words,
+/// and those of another document.
+#[test]
+fn script_components() {
+    let run = |s: &str| {
+        let mut d = lilavati_script::Desk::default();
+        d.open(&format!("component(\"Tile\", {{ title = \"T\", n = 1, big = false, kind = {{ value = \"a\", options = {{ \"a\", \"b\" }} }}, id = {{ required = true }} }}, function(p) return card{{ text(p.title .. p.n .. p.kind .. tostring(p.big) .. p.id), p.inside }} end)\n{s}")).map(|_| texts_of(&d))
+    };
+    assert_eq!(run("Tile{ id = 7 }").unwrap(), ["T1afalse7"]);
+    assert_eq!(run("row{ Tile{ id = 1, title = \"x\", n = 2, big = true, kind = \"b\", w = 200, text(\"in\") }, Tile{ id = 2 } }").unwrap(), ["x2btrue1", "in", "T1afalse2"]);
+    assert_eq!(run("for i = 1, 3 do Tile{ id = i } end").unwrap().len(), 3);
+    // One may use another, and give several things or none.
+    assert_eq!(run("component(\"Two\", {}, function(p) Tile{ id = 1 } text(\"b\") end)\nTwo{}").unwrap(), ["T1afalse1", "b"]);
+    assert_eq!(run("component(\"No\", {}, function(p) end)\nNo{}\ntext(\"x\")").unwrap(), ["x"]);
+    for (s, say) in [("Tile{}", "needs id"), ("Tile{ id = 1, tilte = 1 }", "has no tilte"), ("Tile{ id = 1, n = \"x\" }", "is a number"), ("Tile{ id = 1, kind = \"c\" }", "one of a, b"), ("component(\"text\", {}, function() end)", "can't be named"), ("component(\"A b\", {}, function() end)", "name of letters"), ("component(\"A\", {})", "needs its options")] {
+        let e = run(s).unwrap_err();
+        assert!(e.contains(say) && e.contains("line 2"), "{s}: {e}");
+    }
+
+    let mut d = lilavati_script::Desk::default();
+    let kit = "library()\nlocal c = setting(\"c\", \"#112233\")\ntheme{ accent = c }\nwords{ en = { w = \"word\" } }\npage{ size = \"A4 landscape\", title = \"Kit\" }\ncomponent(\"Big\", { t = \"\" }, function(p)\n  if p.t == \"bad\" then p.no.thing = 1 end\n  return text(tr(\"w\") .. p.t, { color = c })\nend)\ntext(\"not to be seen\")\nBig{ t = \"nor this\" }";
+    let src = "use(\"Kit\")\ntext(\"own\")\nBig{ t = \"!\" }";
+    assert!(d.open(src).unwrap_err().contains("isn't here yet"));
+    assert_eq!(d.needs(src), ["Kit"]);
+    d.gather(src, |n| if n == "Kit" { Ok(kit.into()) } else { Err("no".into()) });
+    d.open(src).unwrap();
+    assert_eq!(texts_of(&d), ["own", "word!"]);
+    assert_eq!((d.ed.doc.page.w, &*d.ed.doc.title), (794.0, "Untitled"));
+    assert!(d.ed.doc.data.settings.iter().any(|s| &*s.name == "c"));
+    // It changes, and the document follows.
+    d.share("Kit", Ok(kit.replace("\"word\"", "\"WORD\"").into()));
+    assert_eq!(texts_of(&d)[1], "WORD!");
+    // A mistake in there says where.
+    assert!(!d.write(&src.replace("!", "bad")));
+    let m = d.mistake.as_ref().unwrap();
+    assert!(m.line == 3 && m.what.contains("in Kit, line 7"), "{} {}", m.line, m.what);
+    // Documents that don't share, and ones that use themselves.
+    let mut d = lilavati_script::Desk::default();
+    d.gather(src, |_| Ok("text(\"private\")".into()));
+    assert!(d.open(src).unwrap_err().contains("doesn't share"));
+    let mut d = lilavati_script::Desk::default();
+    let ring = "library()\nuse(\"Kit\")\ncomponent(\"Big\", { t = \"\" }, function(p) return text(p.t) end)";
+    d.gather(src, |_| Ok(ring.into()));
+    d.open(src).unwrap();
+}

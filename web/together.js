@@ -1,6 +1,6 @@
 // A document that lives on a server, open in several places at once. Changes
 // travel as whole documents and are joined element by element by the engine.
-export function together({ E, address, start, update, busy, say, status }) {
+export function together({ E, address, start, update, busy, say, status, library }) {
   // `met` says that this connection has told where the document is.
   let ws, met = false, base = null, settled = null, may = 'view', wait = 1000, left = false, timer = 0, sent = null;
   const text = () => E.text('@save');
@@ -49,7 +49,9 @@ export function together({ E, address, start, update, busy, say, status }) {
       if (own !== ws || own.readyState > 1) return;
       wait = 1000;
       const m = JSON.parse(e.data);
-      if (m.type === 'doc') {
+      if (m.type === 'library') library(m);
+      else if (m.type === 'doc') {
+        m.library?.forEach(library);
         if (m.may) may = m.may;
         status(may);
         if (base) { queue.push(m); next(); }
@@ -73,6 +75,8 @@ export function together({ E, address, start, update, busy, say, status }) {
     get may() { return may; },
     /** A setting, from someone who may change nothing else. */
     customize(name, value) { if (met && ws?.readyState === 1) ws.send(JSON.stringify({ type: 'customize', name, value })); else say('Not connected. The change stays here only.'); },
+    /** Another document on the same server, whose components this one uses. */
+    ask(name) { if (met && ws?.readyState === 1) ws.send(JSON.stringify({ type: 'ask', name })); },
     /** The document may have changed here. */
     touch() { clearTimeout(timer); timer = setTimeout(push, 500); },
     leave() { left = true; clearTimeout(timer); ws?.close(); status(null); },

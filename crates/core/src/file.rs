@@ -158,6 +158,8 @@ impl Editor {
         self.doc.data.rev = rev + 1;
         self.doc.data.today = old.data.today;
         self.doc.data.tall = old.data.tall.clone();
+        self.doc.data.reader = old.data.reader.clone();
+        self.doc.data.library = old.data.library.clone();
         self.doc.block = old.block;
         self.lenient = true;
         let r = self.fill(j, tables);

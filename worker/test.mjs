@@ -75,5 +75,32 @@ for (let round = 0; round < +(process.argv[3] ?? 12); round++) {
   for (const [i, p] of people.entries()) assert.equal(p.E.text('@save'), end, `round ${round}, person ${i} sees the same. ${p.said}`);
   for (const p of people) p.live.leave();
 }
+// Documents that use the components of another one, and only if it shares them.
+{
+  const kept = new Map(), sent = [];
+  const store = { get: k => kept.get(k) ?? null, put: (k, v) => kept.set(k, v), delete: k => kept.delete(k), list: p => [...kept.keys()].filter(k => k.startsWith(p)) };
+  let space = new Space(await engine(), store, (n, m) => sent.push([n, m]), async () => ({}));
+  const claude = async (name, args) => (await space.mcp({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, 's')).result;
+  const write = async (name, script) => { await claude('open', { name }); return claude('write_script', { script }); };
+  const kit = w => `library()\ncomponent("Tag", { t = "" }, function(p) return text("${w} " .. p.t) end)\n`;
+  await write('Kit', kit('one'));
+  await write('Private', 'text("secret")\n');
+  const page = 'use("Kit")\nTag{ t = "here" }\n';
+  let r = await write('Page', page);
+  assert.ok(!r.isError, r.content?.[0].text);
+  assert.match(space.files('Page', 'html')[0], /one here/);
+  assert.deepEqual(space.hello('Page', 'edit').library.map(l => l.name), ['Kit']);
+  sent.length = 0;
+  await write('Kit', kit('two'));
+  assert.ok(sent.some(([n, m]) => n === 'Page' && m.type === 'library' && m.text.includes('two')));
+  assert.match(space.files('Page', 'html')[0], /two here/);
+  // After a sleep nothing is in the engine any more.
+  space = new Space(await engine(), store, (n, m) => sent.push([n, m]), async () => ({}));
+  assert.match(space.files('Page', 'html')[0], /two here/);
+  assert.match(space.ask('Page', { name: 'Private' }).why, /doesn't share/);
+  assert.equal(space.ask('Page', { name: 'Private' }).text, undefined);
+  r = await write('Page', 'use("Private")\n');
+  assert.ok(r.isError && /doesn't share/.test(r.content[0].text), r.content[0].text);
+}
 console.log(`all see the same, and nothing was lost. Lines there twice: ${twice}`);
 process.exit(0);

@@ -98,6 +98,11 @@ impl Desk {
                 for x in d.data.settings.iter() {
                     s += &format!("setting {} ({}): {}\n", x.name, x.label, x.value.to_string().chars().take(60).collect::<String>());
                 }
+                for p in self.parts.arr().unwrap_or(&[]) {
+                    let of = |k: &str| p.get(k).and_then(Json::str).unwrap_or("");
+                    let props: Vec<&str> = p.get("props").and_then(Json::arr).unwrap_or(&[]).iter().filter_map(|x| x.get("name").and_then(Json::str)).collect();
+                    s += &format!("component {}{{ {} }}{}\n", of("name"), props.join(", "), if of("from").is_empty() { String::new() } else { format!(" from {}", of("from")) });
+                }
                 for n in d.nodes().iter().take(400) {
                     let j = n.to_json(&[]);
                     let words = ["text", "title", "html", "data", "input", "src"].iter().find_map(|k| j.get(k).and_then(Json::str).filter(|s| !s.is_empty())).unwrap_or("");

@@ -46,6 +46,14 @@ impl Server {
         }
     }
 
+    fn gather(&mut self, src: &str) {
+        let mut desk = std::mem::take(&mut self.desk);
+        desk.gather(src, |n| {
+            let file = if n.ends_with(".lua") { n.to_string() } else { format!("{n}.lua") };
+            std::fs::read_to_string(self.path(&Json::obj().with("file", file), &["lua"])?).map_err(|_| format!("there is no document \"{n}\" in the folder"))
+        });
+        self.desk = desk;
+    }
     fn call(&mut self, name: &str, a: &Json) -> Result<String, String> {
         let io = |e: std::io::Error| e.to_string();
         match name {
@@ -54,7 +62,9 @@ impl Server {
                 if lilavati_core::pack::is_packed(&b) {
                     self.desk.unpack(&b)?;
                 } else {
-                    self.desk.resume(&String::from_utf8(b).map_err(|_| "the file isn't text")?);
+                    let src = String::from_utf8(b).map_err(|_| "the file isn't text")?;
+                    self.gather(&src);
+                    self.desk.resume(&src);
                 }
                 self.desk.tool("look", a)
             }
@@ -77,7 +87,16 @@ impl Server {
                 std::fs::write(self.path(a, &["html"])?, self.desk.ed.html()).map_err(io)?;
                 Ok("written".into())
             }
-            _ => self.desk.tool(name, a),
+            _ => {
+                // A new script may use the components of another file.
+                if let Some(s) = a.get("script").and_then(Json::str) {
+                    self.gather(s);
+                }
+                for e in a.get("edits").and_then(Json::arr).unwrap_or(&[]) {
+                    self.gather(e.get("new").and_then(Json::str).unwrap_or(""));
+                }
+                self.desk.tool(name, a)
+            }
         }
     }
 }

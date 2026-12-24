@@ -21,7 +21,7 @@ jobs:
         run: |
           mkdir dist
           cp web/*.html web/*.css web/*.js web/sample.lua crates/core/fonts/OFL.txt dist/
-          cp -r web/examples dist/
+          cp -r web/examples web/i18n dist/
           rm dist/engine-native.js
           cp target/wasm32-unknown-unknown/release/lilavati_web.wasm dist/lilavati.wasm
           ls -l dist
@@ -36,7 +36,7 @@ jobs:
       - name: Stamp the files with their version
         run: |
           v=${GITHUB_SHA::8}
-          sed -i -E "s#from '\./([a-z-]+)\.js'#from './\1.js?v=$v'#; s#'(lilavati\.wasm|frame\.html)'#'\1?v=$v'#" dist/*.js
+          sed -i -E "s#from '\./([a-z0-9-]+)\.js'#from './\1.js?v=$v'#; s#'(lilavati\.wasm|frame\.html)'#'\1?v=$v'#" dist/*.js
           sed -i -E "s#(src|href)=\"(app\.js|style\.css)\"#\1=\"\2?v=$v\"#" dist/index.html
           grep -c "v=$v" dist/index.html dist/app.js dist/live.js dist/claude.js || true
       - uses: actions/upload-pages-artifact@v3

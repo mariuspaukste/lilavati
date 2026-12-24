@@ -20,6 +20,8 @@ pub(crate) struct Host {
     marks: Vec<Mark>,
     today: i64,
     pub lang: Rc<Lang>,
+    pub reader: Rc<str>,
+    pub library: Rc<Vec<(Rc<str>, std::result::Result<Rc<str>, String>)>>,
     /// Tables that came from outside, by name.
     pub given: Vec<String>,
     pub inputs: Vec<(Rc<str>, Cell)>,
@@ -72,7 +74,7 @@ impl Live {
             // What ran out before is likely to do so again.
             let pool = if self.0.as_ref().is_some_and(|s| s.pool == 0) { POOL / 10 } else { POOL };
             let compiled = self.0.take().map(|s| s.compiled).filter(|c| c.len() < 2000).unwrap_or_default();
-            let mut lua = Lua::new(Host { tables: data.tables.clone(), filters: data.filters.clone(), marks: vec![], today: data.today, lang: data.lang(), given: data.tables.iter().map(|t| t.name.to_string()).collect(), inputs: data.inputs.clone(), payload: data.payload.clone(), asked: false, missed, untranslated });
+            let mut lua = Lua::new(Host { tables: data.tables.clone(), filters: data.filters.clone(), marks: vec![], today: data.today, lang: data.lang(), reader: data.reader.clone(), library: data.library.clone(), given: data.tables.iter().map(|t| t.name.to_string()).collect(), inputs: data.inputs.clone(), payload: data.payload.clone(), asked: false, missed, untranslated });
             lua.lenient = *data.payload != Json::Null;
             setup(&mut lua);
             let input = lua.table();
@@ -414,13 +416,39 @@ fn setup(l: &mut Lua<Host>) {
         let o = l.host.lang.fixed(v, d, v.abs() >= 9999.995);
         Ok(Value::from(o).into())
     });
+    // Which form goes with a number, by the rule of the language of the moment.
+    l.set_native("_form", |l, a| {
+        let rule = l.host.lang.plural.clone();
+        let key = format!("rule {rule}");
+        let f = match l.hidden(&key) {
+            Value::Nil => {
+                let f = l.load(&format!("local n = ... return {rule}")).map_err(|_| "the plural rule of this language is not valid Lua")?;
+                l.keep(&key, f.clone());
+                f
+            }
+            f => f,
+        };
+        l.call(&f, a.get(..1).unwrap_or(&[])).map(|v| v.into_iter().next().unwrap_or(Value::Nil).into())
+    });
+    l.set_native("_word", |l, a| {
+        let key = a.first().map_or(String::new(), |v| v.show().to_string());
+        Ok(Value::Bool(l.host.tables.iter().find(|t| &*t.name == "words").is_some_and(|w| (0..w.len).any(|r| w.cell(r, 0).to_string() == key))).into())
+    });
     // plural(n, "diena", "dienos", "dienų") picks the form that n takes.
-    let rule = l.host.lang.plural.clone();
-    let made = l.run(&format!("local function form(n) return {rule} end
-        function plural(n, ...) n = math.abs(tonumber(n) or error('plural needs a number and its words', 2)) local w = {{...}} return w[math.min(form(n) or #w, #w)] end"));
-    if made.is_err() {
-        let _ = l.run("function plural() error('the plural rule of this language is not valid Lua', 2) end");
-    }
+    // tr("shops", { n = 5 }) does the same with forms from words{ }, and fills in {n}.
+    let _ = l.run(
+        "function plural(n, ...) n = math.abs(tonumber(n) or error('plural needs a number and its words', 2)) local w = {...} return w[math.min(_form(n) or #w, #w)] end
+         local find = tr
+         function tr(k, v)
+           local s
+           if type(k) ~= 'table' and type(v) == 'table' and tonumber(v.n) and _word(k .. '#1') then
+             for i = _form(math.abs(tonumber(v.n))) or 1, 1, -1 do if _word(k .. '#' .. i) then s = find(k .. '#' .. i) break end end
+           end
+           s = s or find(k)
+           if type(v) == 'table' and type(s) == 'string' then s = s:gsub('{([%w_]+)}', function(x) local y = v[x] if y == nil then return nil end return type(y) == 'number' and fmt(y) or tostring(y) end) end
+           return s
+         end",
+    );
     let _ = l.run(
         "local before = _before
          function unique(t) local seen, out = {}, {} for _, v in ipairs(t) do if not seen[v] then seen[v] = true out[#out+1] = v end end return out end
