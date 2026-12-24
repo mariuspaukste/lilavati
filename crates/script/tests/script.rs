@@ -70,10 +70,10 @@ fn live_text_filters_and_conditions() {
     let t = ex(&mut e, "add", r#"{"kind":"text","w":500,"text":"{{ sum(s.v) }} of {{ count(s.r) }} {{ s.nope }}"}"#).num().unwrap() as u32;
     let i = ex(&mut e, "add", r#"{"kind":"input","name":"pick","column":"r"}"#).num().unwrap() as u32;
     let c = ex(&mut e, "add", r#"{"kind":"rect","show":"input.pick == 'S'"}"#).num().unwrap() as u32;
-    assert_eq!(words(&e, t), "16 of 3 false");
+    assert_eq!(words(&e, t), "16 of 3");
     assert!(!e.doc.node(c).unwrap().shown);
     ex(&mut e, "input", r#"{"name":"pick","value":"S"}"#);
-    assert_eq!(words(&e, t), "5 of 1 false");
+    assert_eq!(words(&e, t), "5 of 1");
     assert!(e.doc.node(c).unwrap().shown);
     // Clicking a chart filters the same column, and the control follows.
     ex(&mut e, "filter", r#"{"column":"r","value":"N"}"#);
@@ -173,7 +173,7 @@ fn random_edits_undo_and_redo_exactly() {
 
 #[test]
 fn examples_have_no_errors() {
-    for f in ["invoice", "finance", "operations", "website"] {
+    for f in ["invoice", "finance", "operations", "website", "template"] {
         let src = std::fs::read_to_string(format!("{}/../../web/examples/{f}.lua", env!("CARGO_MANIFEST_DIR"))).unwrap();
         let mut e = editor();
         load(&mut e, &src).unwrap_or_else(|x| panic!("{f}: {x}"));
@@ -227,4 +227,79 @@ fn computed_tables_follow_filters_and_undo() {
     let p = e.pdf_each("r").unwrap();
     assert_eq!(p.pages, 2);
     assert_eq!(words(&e, t), "16");
+}
+
+#[test]
+fn settings_drive_linked_properties() {
+    let mut e = editor();
+    ex(&mut e, "setting", r##"{"name":"accent","type":"color","value":"#ff0000","group":"Branding"}"##);
+    ex(&mut e, "setting", r#"{"name":"company","value":"Ąžuolas"}"#);
+    let r = ex(&mut e, "add", r##"{"kind":"rect","bind":{"fill":"setting.accent","w":"#setting.company * 10"}}"##).num().unwrap() as u32;
+    let t = ex(&mut e, "add", r#"{"kind":"text","text":"© {{ setting.company }}"}"#).num().unwrap() as u32;
+    assert_eq!(e.doc.node(r).unwrap().fill.css(), "#ff0000");
+    ex(&mut e, "setting", r##"{"name":"accent","value":"#00aa00"}"##);
+    ex(&mut e, "setting", r#"{"name":"company","value":"Oak"}"#);
+    assert_eq!(e.doc.node(r).unwrap().fill.css(), "#00aa00");
+    assert_eq!((words(&e, t).as_str(), e.doc.node(r).unwrap().w), ("© Oak", 30.0));
+    e.undo();
+    e.undo();
+    assert_eq!((words(&e, t).as_str(), e.doc.node(r).unwrap().fill.css().as_str()), ("© Ąžuolas", "#ff0000"));
+    for bad in [r#"{"name":"accent","value":"red"}"#, r#"{"name":"a b"}"#, r#"{"name":"n","type":"number","value":"x"}"#] {
+        assert!(e.exec("setting", &Json::parse(bad).unwrap()).is_err(), "{bad}");
+    }
+    let s = save(&e);
+    let mut f = editor();
+    load(&mut f, &s).unwrap();
+    assert_eq!(s, save(&f));
+}
+#[test]
+fn components_have_their_own_values() {
+    let mut e = editor();
+    ex(&mut e, "setting", r##"{"name":"accent","type":"color","value":"#112233"}"##);
+    ex(&mut e, "setting", r#"{"name":"title","value":"Hello"}"#);
+    ex(&mut e, "add", r#"{"kind":"rect","x":100,"y":50,"w":200,"h":80,"bind":{"fill":"setting.accent"},"shadow":10}"#);
+    ex(&mut e, "add", r#"{"kind":"text","x":110,"y":60,"w":180,"text":"{{ setting.title }}"}"#);
+    let c = ex(&mut e, "component", r#"{"name":"Card","ids":[1,2],"own":["title"]}"#).num().unwrap() as u32;
+    assert_eq!(e.doc.nodes().len(), 1);
+    assert_eq!(words(&e, c), "Hello");
+    let d = ex(&mut e, "add", r#"{"kind":"component","use":"Card","x":0,"y":300,"props":{"title":"Labas"}}"#).num().unwrap() as u32;
+    assert_eq!((words(&e, c), words(&e, d)), ("Hello".into(), "Labas".into()));
+    // The accent stays shared.
+    ex(&mut e, "setting", r##"{"name":"accent","value":"#abcdef"}"##);
+    let blue = |e: &Editor, id| format!("{:?}", e.doc.node(id).unwrap().art).contains(&format!("{}", 0xabcdefffu32));
+    assert!(blue(&e, c) && blue(&e, d));
+    let s = save(&e);
+    let mut f = editor();
+    load(&mut f, &s).unwrap();
+    assert_eq!(s, save(&f));
+    assert_eq!(words(&f, d), "Labas");
+    let ids = ex(&mut e, "detach", &format!(r#"{{"ids":[{d}]}}"#));
+    assert_eq!(ids.arr().unwrap().len(), 2);
+    assert_eq!(e.doc.nodes().len(), 3);
+    ex(&mut e, "undo", "{}");
+    assert_eq!(e.doc.nodes().len(), 2);
+    assert_eq!(e.pdf().pages, 1);
+    assert!(e.exec("add", &Json::parse(r#"{"kind":"component","use":"Nope"}"#).unwrap()).is_err());
+    // A component that contains itself through another one still ends.
+    ex(&mut e, "component", r#"{"name":"A","nodes":[{"kind":"component","use":"Card"}]}"#);
+    ex(&mut e, "component", r#"{"name":"Card","nodes":[{"kind":"component","use":"A"}]}"#);
+}
+#[test]
+fn groups_and_locks() {
+    let mut e = editor();
+    e.resize_view(800.0, 800.0, 1.0);
+    ex(&mut e, "add", r#"{"kind":"rect","x":0,"y":0,"w":50,"h":50}"#);
+    ex(&mut e, "add", r#"{"kind":"rect","x":100,"y":0,"w":50,"h":50}"#);
+    ex(&mut e, "add", r#"{"kind":"rect","x":0,"y":100,"w":300,"h":300,"locked":true}"#);
+    ex(&mut e, "group", r#"{"ids":[1,2]}"#);
+    e.pointer_down([20.0, 20.0], 0);
+    e.pointer_up([20.0, 20.0], 0);
+    assert_eq!(e.selection(), [1, 2]);
+    e.pointer_down([20.0, 20.0], 0);
+    e.pointer_move([60.0, 20.0], 1);
+    e.pointer_up([60.0, 20.0], 1);
+    assert_eq!((e.doc.node(1).unwrap().x, e.doc.node(2).unwrap().x), (40.0, 140.0));
+    e.pointer_down([150.0, 250.0], 0);
+    e.pointer_up([150.0, 250.0], 0);
+    assert!(e.selection().is_empty());
 }

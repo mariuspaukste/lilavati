@@ -10,6 +10,8 @@ pub struct Ink {
     pub fill: Color,
     pub stroke: Color,
     pub width: f32,
+    /// Length of dashes and gaps. 0 draws a solid line.
+    pub dash: f32,
 }
 
 impl Ink {
@@ -122,8 +124,26 @@ fn dim(c: u32, on: bool) -> u32 {
     if on { c } else { c & 0xFFFF_FF00 | 0x48 }
 }
 
+/// What drawing a node may need.
+pub struct Env<'a> {
+    pub data: &'a Data,
+    pub script: &'a mut dyn Script,
+    pub assets: &'a mut Vec<Rc<str>>,
+    pub components: &'a [Rc<Component>],
+    /// How many components deep we are.
+    pub depth: u32,
+}
+
 /// Recompute a node's derived parts. Text boxes also take the height of their text.
-pub fn build(n: &mut Node, data: &Data, script: &mut dyn Script) {
+pub fn build(n: &mut Node, env: &mut Env) {
+    for (k, e) in n.bind.clone().iter() {
+        // A link that can't be followed leaves the last good value.
+        if let Ok(v) = env.script.eval(e, env.data) {
+            let _ = crate::editor::patch(n, &crate::json::Json::Obj(vec![(k.clone(), v.to_json())]), env.assets);
+        }
+    }
+    let data = env.data;
+    let script = &mut *env.script;
     n.shown = n.show.is_empty()
         || match script.eval(&n.show, data) {
             Ok(Cell::Bool(b)) => b,
@@ -132,9 +152,9 @@ pub fn build(n: &mut Node, data: &Data, script: &mut dyn Script) {
             // A broken condition must not make things vanish.
             Err(_) => true,
         };
-    let ink = Ink { fill: n.fill, stroke: n.stroke, width: n.stroke_w };
+    let ink = Ink { fill: n.fill, stroke: n.stroke, width: n.stroke_w, dash: n.dash };
     let (w, h) = (n.w, n.h);
-    let marks: Vec<Mark> = match &n.kind {
+    let mut marks: Vec<Mark> = match &n.kind {
         Kind::Rect { radius } => vec![Prim::Rect { x: 0.0, y: 0.0, w, h, r: *radius, ink }.into()],
         Kind::Ellipse => vec![Prim::Ellipse { x: 0.0, y: 0.0, w, h, ink }.into()],
         Kind::Path { pts, closed } => {
@@ -150,9 +170,9 @@ pub fn build(n: &mut Node, data: &Data, script: &mut dyn Script) {
         Kind::Text(t) => {
             let s = expand(&t.text, data, script);
             let lines = wrap(&s, t.face, t.size, w);
-            let lh = t.size * LINE_HEIGHT;
+            let lh = t.size * t.leading;
             n.h = lh * lines.len() as f32;
-            let base = t.face.baseline(t.size);
+            let base = t.face.baseline_in(t.size, t.leading);
             let x = [0.0, w / 2.0, w][t.align as usize];
             lines
                 .iter()
@@ -177,8 +197,81 @@ pub fn build(n: &mut Node, data: &Data, script: &mut dyn Script) {
             Err(e) => notice(&e, w, h),
         },
         Kind::Input(i) => control(i, w, h, data),
+        Kind::Component(c) => instance(c, w, h, env),
     };
+    if n.shadow > 0.0 && !matches!(n.kind, Kind::Text(_) | Kind::Path { .. }) {
+        marks.splice(0..0, shadow(n));
+    }
     n.art = marks.into();
+}
+
+/// Stacked faint shapes stand in for a blur, so PDFs show it too.
+fn shadow(n: &Node) -> Vec<Mark> {
+    let r = match n.kind {
+        Kind::Rect { radius } => radius,
+        Kind::Ellipse => n.w.min(n.h) / 2.0,
+        _ => 0.0,
+    };
+    const LAYERS: usize = 8;
+    (0..LAYERS)
+        .map(|i| {
+            let d = n.shadow * (1.0 - 2.0 * i as f32 / LAYERS as f32) * 0.75;
+            let (x, y, w, h) = (-d, n.shadow * 0.35 - d, (n.w + 2.0 * d).max(0.0), (n.h + 2.0 * d).max(0.0));
+            let ink = Ink::fill(0x10182807);
+            if matches!(n.kind, Kind::Ellipse) { Prim::Ellipse { x, y, w, h, ink }.into() } else { Prim::Rect { x, y, w, h, r: (r + d).max(0.0), ink }.into() }
+        })
+        .collect()
+}
+
+fn instance(c: &Instance, w: f32, h: f32, env: &mut Env) -> Vec<Mark> {
+    let Some(comp) = env.components.iter().find(|x| x.name == c.name).cloned() else {
+        return notice(&format!("No component \"{}\"", c.name), w, h);
+    };
+    if env.depth >= 4 {
+        return notice("Components are nested too deeply", w, h);
+    }
+    let own = |s: &crate::data::Setting| c.props.iter().find(|(k, _)| *k == s.name).map_or(s.value.clone(), |(_, v)| v.clone());
+    let data = Data { props: comp.settings.iter().map(|s| (s.name.clone(), own(s))).collect(), ..env.data.clone() };
+    let (sx, sy) = (w / comp.w.max(1.0), h / comp.h.max(1.0));
+    let mut out = vec![];
+    for child in &comp.nodes {
+        let mut n = child.clone();
+        n.x *= sx;
+        n.y *= sy;
+        n.w *= sx;
+        n.h *= sy;
+        build(&mut n, &mut Env { data: &data, script: &mut *env.script, assets: &mut *env.assets, components: env.components, depth: env.depth + 1 });
+        if n.shown {
+            out.extend(n.art.iter().map(|m| place(m, &n)));
+        }
+    }
+    out
+}
+
+/// Move a mark from its node's box to where the node lies.
+fn place(m: &Mark, n: &Node) -> Mark {
+    let fade = |c: Color| Color(c.0 & 0xFFFF_FF00 | ((c.0 & 255) as f32 * n.opacity).round() as u32);
+    let tint = |i: &Ink| Ink { fill: fade(i.fill), stroke: fade(i.stroke), ..*i };
+    let (dx, dy) = (n.x, n.y);
+    let path = |pts: Vec<[f32; 2]>, closed: bool, ink: &Ink| Prim::Path { pts: pts.into_iter().map(|p| n.to_world(p)).collect(), closed, ink: tint(ink) };
+    let turned = n.rot != 0.0;
+    let prim = match &m.prim {
+        Prim::Rect { x, y, w, h, ink, .. } if turned => path(vec![[*x, *y], [x + w, *y], [x + w, y + h], [*x, y + h]], true, ink),
+        Prim::Ellipse { x, y, w, h, ink } if turned => {
+            let pts = (0..64).map(|i| (i as f32 / 64.0 * std::f32::consts::TAU).sin_cos()).map(|(s, c)| [x + w / 2.0 * (1.0 + c), y + h / 2.0 * (1.0 + s)]).collect();
+            path(pts, true, ink)
+        }
+        Prim::Rect { x, y, w, h, r, ink } => Prim::Rect { x: x + dx, y: y + dy, w: *w, h: *h, r: *r, ink: tint(ink) },
+        Prim::Ellipse { x, y, w, h, ink } => Prim::Ellipse { x: x + dx, y: y + dy, w: *w, h: *h, ink: tint(ink) },
+        Prim::Path { pts, closed, ink } => path(pts.to_vec(), *closed, ink),
+        Prim::Text { x, y, s, size, face, color, align } => Prim::Text { x: x + dx, y: y + dy, s: s.clone(), size: *size, face: *face, color: fade(*color), align: *align },
+        Prim::Image { x, y, w, h, asset } => Prim::Image { x: x + dx, y: y + dy, w: *w, h: *h, asset: *asset },
+    };
+    let tip = m.tip.as_ref().map(|t| {
+        let a = t.area;
+        Rc::new(Tip { area: Rect { x0: a.x0 + dx, y0: a.y0 + dy, x1: a.x1 + dx, y1: a.y1 + dy }, ..(**t).clone() })
+    });
+    Mark { prim, tip }
 }
 
 /// Replace each {{ expression }} with its value.
@@ -203,7 +296,7 @@ fn expand(s: &str, data: &Data, script: &mut dyn Script) -> String {
 }
 
 fn notice(msg: &str, w: f32, h: f32) -> Vec<Mark> {
-    let mut m = vec![Prim::Rect { x: 0.0, y: 0.0, w, h, r: 4.0, ink: Ink { fill: Color(0xf4f3efff), stroke: Color(AXIS), width: 1.0 } }.into()];
+    let mut m = vec![Prim::Rect { x: 0.0, y: 0.0, w, h, r: 4.0, ink: Ink { fill: Color(0xf4f3efff), stroke: Color(AXIS), width: 1.0, dash: 0.0 } }.into()];
     let lines = wrap(msg, SANS, 13.0, (w - 16.0).max(20.0));
     for (i, l) in lines.iter().enumerate().take(((h - 8.0) / 17.0).max(1.0) as usize) {
         m.push(label(8.0, 20.0 + i as f32 * 17.0, *l, 13.0, SANS, INK2, 0));
@@ -225,7 +318,7 @@ fn rich(s: &str, t: &Text, color: Color, width: f32) -> (Vec<Mark>, f32) {
         };
         let size = t.size * scale;
         let base = Face { bold: t.face.bold || scale > 1.0, ..t.face };
-        let lh = size * LINE_HEIGHT;
+        let lh = size * t.leading;
         if scale > 1.0 && i > 0 {
             y += size * 0.35;
         }
@@ -249,7 +342,7 @@ fn rich(s: &str, t: &Text, color: Color, width: f32) -> (Vec<Mark>, f32) {
             let slack = (width - indent - used).max(0.0);
             let left = indent + [0.0, slack / 2.0, slack][t.align as usize];
             for (s, face, x) in line.drain(..) {
-                out.push(Prim::Text { x: left + x, y: y + base.baseline(size), s: s.into(), size, face, color, align: 0 }.into());
+                out.push(Prim::Text { x: left + x, y: y + base.baseline_in(size, t.leading), s: s.into(), size, face, color, align: 0 }.into());
             }
         };
         if bullet {
@@ -621,7 +714,7 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
             let [x, y] = at(k, s);
             // Points double as hover targets; hide them when they would crowd.
             let r = if picked.is_some() && on(k) { 5.0 } else if band > 14.0 { 4.0 } else { 0.0 };
-            let ink = Ink { fill: Color(dim(SERIES[s], on(k))), stroke: Color(0xFFFF_FFFF), width: if r > 0.0 { 1.5 } else { 0.0 } };
+            let ink = Ink { fill: Color(dim(SERIES[s], on(k))), stroke: Color(0xFFFF_FFFF), width: if r > 0.0 { 1.5 } else { 0.0 }, dash: 0.0 };
             let mut p: Mark = Prim::Ellipse { x: x - r, y: y - r, w: 2.0 * r, h: 2.0 * r, ink }.into();
             let (y0, y1) = if ns > 1.0 { (y - 12.0, y + 12.0) } else { (top, top + ph) };
             p.tip = tip(k, s, Rect { x0: x - slice, y0, x1: x + slice, y1 });
@@ -722,7 +815,7 @@ fn scatter(c: &Chart, t: &Table2, w: f32, h: f32, data: &Data) -> Result<Vec<Mar
     m.push(label(left + pw, h - fs * 0.25, format!("{} across, {} up", c.x, c.y[0]), fs, SANS, INK2, 2));
     for (a, b, s, n) in &pts {
         let (x, y) = (px(*a), py(*b));
-        let ink = Ink { fill: Color(SERIES[*s] & 0xFFFF_FF00 | 0xCC), stroke: Color(0xFFFF_FFFF), width: 1.0 };
+        let ink = Ink { fill: Color(SERIES[*s] & 0xFFFF_FF00 | 0xCC), stroke: Color(0xFFFF_FFFF), width: 1.0, dash: 0.0 };
         let mut p: Mark = Prim::Ellipse { x: x - 4.5, y: y - 4.5, w: 9.0, h: 9.0, ink }.into();
         p.tip = Some(Rc::new(Tip { text: format!("{n}{}, {}{}", number(*a), number(*b), c.unit).into(), pick: None, area: Rect { x0: x - 9.0, y0: y - 9.0, x1: x + 9.0, y1: y + 9.0 } }));
         m.push(p);
@@ -771,7 +864,7 @@ fn pie(
         let mut pts: Vec<[f32; 2]> = (0..=steps).map(|t| arc(r, t)).collect();
         pts.extend((0..=steps).rev().map(|t| arc(inner, t)));
         let area = pts.iter().fold(Rect::EMPTY, |b, p| b.union(&Rect::new(*p, *p)));
-        let ink = Ink { fill: Color(color), stroke: Color(0xFFFF_FFFF), width: if *v < total { 2.0 } else { 0.0 } };
+        let ink = Ink { fill: Color(color), stroke: Color(0xFFFF_FFFF), width: if *v < total { 2.0 } else { 0.0 }, dash: 0.0 };
         let mut p: Mark = Prim::Path { pts: pts.into(), closed: true, ink }.into();
         p.tip = match k {
             Some(k) => tip(*k, 0, area),
@@ -897,7 +990,7 @@ fn control(i: &Input, w: f32, h: f32, data: &Data) -> Vec<Mark> {
     let fs = i.size;
     let val = data.input(&i.name).cloned().unwrap_or(Cell::Str("".into()));
     let frame = |y: f32, h: f32| -> Mark {
-        Prim::Rect { x: 0.5, y, w: w - 1.0, h, r: 6.0, ink: Ink { fill: Color(0xFFFF_FFFF), stroke: Color(AXIS), width: 1.0 } }.into()
+        Prim::Rect { x: 0.5, y, w: w - 1.0, h, r: 6.0, ink: Ink { fill: Color(0xFFFF_FFFF), stroke: Color(AXIS), width: 1.0, dash: 0.0 } }.into()
     };
     let mut m = vec![];
     if CONTROLS[i.ty as usize] == "toggle" {
@@ -925,7 +1018,7 @@ fn control(i: &Input, w: f32, h: f32, data: &Data) -> Vec<Mark> {
         let x = r + f * (w - 2.0 * r);
         m.push(bar(0.0, mid - 2.0, w, 4.0, 2.0, GRID));
         m.push(bar(0.0, mid - 2.0, x, 4.0, 2.0, SERIES[0]));
-        m.push(Prim::Ellipse { x: x - r, y: mid - r, w: 2.0 * r, h: 2.0 * r, ink: Ink { fill: Color(0xFFFF_FFFF), stroke: Color(SERIES[0]), width: 2.0 } }.into());
+        m.push(Prim::Ellipse { x: x - r, y: mid - r, w: 2.0 * r, h: 2.0 * r, ink: Ink { fill: Color(0xFFFF_FFFF), stroke: Color(SERIES[0]), width: 2.0, dash: 0.0 } }.into());
         if !i.label.is_empty() {
             m.push(label(w, SANS.baseline(fs), number(v as f64), fs, SANS, INK, 2));
         }

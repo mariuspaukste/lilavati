@@ -1,7 +1,7 @@
 //! Phone layout: while viewing on a narrow screen, a wide page is rearranged
 //! into one column. Boxes keep what lies on them, rows wrap, charts and text
 //! are laid out again at their new width instead of being shrunk.
-use crate::art::build;
+use crate::art::{build, Env};
 use crate::editor::{Editor, FULL};
 
 use crate::model::*;
@@ -49,8 +49,8 @@ impl Editor {
                 None => roots[page.at(n.center()[1]) as usize].push(i),
             }
         }
-        let script = &mut *self.script;
-        let mut build = |n: &mut Node| build(n, &doc.data, script);
+        let (script, mut assets) = (&mut *self.script, doc.assets.clone());
+        let mut build = |n: &mut Node| build(n, &mut Env { data: &doc.data, script: &mut *script, assets: &mut assets, components: &doc.components, depth: 0 });
         // Pages follow each other in one long column, unless they are separate screens.
         let mut heights = vec![];
         let mut starts = vec![];
@@ -78,7 +78,8 @@ impl Editor {
         let mut phone = Doc::default();
         phone.page = Page { w, h, count: if page.single { page.count } else { 1 }, ..page };
         phone.title = doc.title.clone();
-        phone.assets = doc.assets.clone();
+        phone.assets = assets;
+        phone.components = doc.components.clone();
         let gone: Vec<Id> = f.from.iter().filter(|n| skip(n)).map(|n| n.id).collect();
         let out = std::mem::take(&mut f.out);
         for n in out.into_iter().filter(|n| !gone.contains(&n.id)) {
@@ -212,7 +213,7 @@ impl Flow<'_> {
                 if n.h > t.size * 2.0 { room } else { (fits * shrink(t.size) / t.size).min(n.w) }
             }
             Kind::Chart(_) | Kind::Table(_) | Kind::Text(_) => room,
-            Kind::Custom { .. } | Kind::Input(_) if n.w > half => room,
+            Kind::Custom { .. } | Kind::Input(_) | Kind::Component(_) if n.w > half => room,
             _ if holds(n) && !self.kids[i].is_empty() && many => {
                 if n.w <= self.page_w * 0.36 && half >= 140.0 && self.kids[i].iter().all(|k| self.small(*k)) { half } else { room }
             }
@@ -236,6 +237,8 @@ impl Flow<'_> {
         let old = &self.from[i];
         let mut n = old.clone();
         (n.x, n.y, n.w) = (x, y, w);
+        // Where things go is decided here, not by links made for the wide page.
+        n.bind = n.bind.iter().filter(|(k, _)| !["x", "y", "w", "h", "rot", "size"].contains(&&**k)).cloned().collect();
         let k = if old.w > 0.0 { w / old.w } else { 1.0 };
         match &mut n.kind {
             Kind::Text(t) => {
@@ -250,6 +253,8 @@ impl Flow<'_> {
             }
             Kind::Chart(_) => n.h = (old.h * k).clamp(old.h.min(220.0), old.h.max(220.0)),
             Kind::Image { .. } | Kind::Path { .. } => n.h = old.h * k,
+            // Keep a wide block in proportion unless that makes it unreadable.
+            Kind::Component(_) if k < 1.0 => n.h = old.h * k.max(0.8),
             _ => {}
         }
         let kids = self.kids[i].clone();
@@ -277,7 +282,7 @@ fn shrink(size: f32) -> f32 {
 
 impl Node {
     fn line(&self) -> f32 {
-        if let Kind::Text(t) = &self.kind { t.size * crate::font::LINE_HEIGHT } else { 0.0 }
+        if let Kind::Text(t) = &self.kind { t.size * t.leading } else { 0.0 }
     }
 }
 

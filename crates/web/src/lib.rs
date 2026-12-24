@@ -118,6 +118,9 @@ impl App {
                         o = o.with("column", &**c).with("value", v.to_json()).with("on", on);
                     }
                 }
+                if let Some(n) = self.ed.component_at(p) {
+                    o = o.with("component", n);
+                }
                 if let Some(n) = self.ed.node_at(p) {
                     o = o.with("link", &*n.link);
                     if let Kind::Input(i) = &n.kind {
@@ -169,6 +172,8 @@ impl App {
             .with("total", e.doc.nodes().len())
             .with("nodes", nodes)
             .with("view", Json::obj().with("x", v.x).with("y", v.y).with("zoom", v.zoom))
+            .with("settings", e.doc.data.settings.iter().map(|s| s.to_json()).collect::<Vec<_>>())
+            .with("components", e.doc.components.iter().map(|c| Json::obj().with("name", &*c.name).with("w", c.w).with("h", c.h).with("settings", c.settings.iter().map(|s| s.to_json()).collect::<Vec<_>>())).collect::<Vec<_>>())
             .with("title", &*e.doc.title)
             .with("page", Json::obj().with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single).with("current", e.current()))
             .with("tables", tables)

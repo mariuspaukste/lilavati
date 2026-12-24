@@ -31,6 +31,7 @@ pub(crate) enum Drag {
 
 pub const SHIFT: u32 = 1;
 pub const TOUCH: u32 = 2;
+pub const ALT: u32 = 4;
 
 /// Resize handles, clockwise from the top left, as fractions of the box.
 pub(crate) const HANDLES: [[f32; 2]; 8] =
@@ -152,12 +153,22 @@ impl Editor {
         }
         None
     }
+    pub fn component_at(&self, px: [f32; 2]) -> Option<Id> {
+        let p = self.view.to_doc(px);
+        self.doc.nodes.iter().rev().find(|n| n.shown && self.on_show(n) && n.hit(p, 0.0) && matches!(n.kind, Kind::Component(_))).map(|n| n.id)
+    }
     /// The visible node a tap in viewing mode lands on.
     pub fn node_at(&self, px: [f32; 2]) -> Option<&Node> {
         let p = self.view.to_doc(px);
         self.doc.nodes.iter().rev().find(|n| n.shown && self.on_show(n) && n.hit(p, 0.0) && (matches!(n.kind, Kind::Input(_)) || !n.link.is_empty()))
     }
 
+    fn group_of(&self, id: Id) -> Vec<Id> {
+        match self.doc.node(id).map_or(0, |n| n.group) {
+            0 => vec![id],
+            g => self.doc.nodes.iter().filter(|n| n.group == g).map(|n| n.id).collect(),
+        }
+    }
     pub fn pointer_down(&mut self, px: [f32; 2], mods: u32) {
         self.commit();
         let touch = mods & TOUCH != 0;
@@ -215,15 +226,16 @@ impl Editor {
         match self.doc.hit(p, tol) {
             Some(hit) => {
                 let was = self.sel.contains(&hit);
+                let group = if mods & ALT != 0 { vec![hit] } else { self.group_of(hit) };
                 if mods & SHIFT != 0 {
                     let mut s = self.sel.clone();
-                    if was { s.retain(|i| *i != hit) } else { s.push(hit) }
+                    if was { s.retain(|i| !group.contains(i)) } else { s.extend(&group) }
                     self.select(s);
                     self.drag = Drag::None;
                     return;
                 }
                 if !was {
-                    self.select(vec![hit]);
+                    self.select(group);
                 }
                 self.drag = Drag::Press { at: p, hit, was, px };
             }
@@ -256,6 +268,10 @@ impl Editor {
                 }
                 let nodes: Vec<Node> = self.sel.iter().filter_map(|i| self.doc.node(*i).cloned()).collect();
                 let frame = nodes.iter().fold(Rect::EMPTY, |r, n| r.union(&n.frame()));
+                // Locked elements, picked from the list, stay put.
+                if nodes.iter().any(|n| n.locked) {
+                    return;
+                }
                 let (xs, ys) = self.snap_lines();
                 self.drag = Drag::Move { at, nodes, frame, xs, ys };
                 self.pointer_move(px, mods);
@@ -315,7 +331,7 @@ impl Editor {
             }
             Drag::Marquee { at, .. } => {
                 let r = Rect::new(at, p);
-                let ids = (0..self.doc.nodes.len()).filter(|i| r.contains(&self.doc.bounds[*i])).map(|i| self.doc.nodes[i].id).collect();
+                let ids = (0..self.doc.nodes.len()).filter(|i| !self.doc.nodes[*i].locked && r.contains(&self.doc.bounds[*i])).map(|i| self.doc.nodes[i].id).collect();
                 self.select(ids);
                 self.overlay_dirty = true;
                 self.drag = Drag::Marquee { at, to: p };
@@ -358,7 +374,9 @@ impl Editor {
                 // A second tap on a text box starts typing in it.
                 let text = self.doc.node(hit).is_some_and(|n| matches!(n.kind, Kind::Text(_)));
                 self.ask_edit = was && text && self.sel.len() == 1;
-                self.select(vec![hit]);
+                if !self.sel.contains(&hit) || self.group_of(hit).len() < self.sel.len() {
+                    self.select(self.group_of(hit));
+                }
             }
             Drag::Pan(from, _) => {
                 let still = (px[0] - from[0]).hypot(px[1] - from[1]) < 6.0 * self.dpr();
@@ -448,7 +466,7 @@ impl Editor {
         (n.w, n.h) = (w, ht);
         let id = n.id;
         // Text decides its own height, so lay it out before pinning the far corner.
-        crate::art::build(&mut n, &self.doc.data, &mut *self.script);
+        self.draw(&mut n);
         let fixed = [1.0 - fx, 1.0 - fy];
         let want = from.to_world([fixed[0] * from.w, fixed[1] * from.h]);
         let got = n.to_world([fixed[0] * n.w, fixed[1] * n.h]);

@@ -14,9 +14,9 @@ export function forgetPictures() { pics.clear(); }
 export function draw(ctx, { u, f, b }, look, asset, loaded) {
   let i = 0, clipped = false;
   const ink = () => {
-    const fill = u[i++], stroke = u[i++], w = f[i++];
+    const fill = u[i++], stroke = u[i++], w = f[i++], dash = f[i++];
     if (fill & 255) { ctx.fillStyle = color(fill); ctx.fill(); }
-    if (w > 0) { ctx.strokeStyle = color(stroke); ctx.lineWidth = w; ctx.stroke(); }
+    if (w > 0) { ctx.strokeStyle = color(stroke); ctx.lineWidth = w; if (dash > 0) { ctx.setLineDash([dash, dash]); ctx.lineCap = 'butt'; } ctx.stroke(); if (dash > 0) { ctx.setLineDash([]); ctx.lineCap = 'round'; } }
   };
   ctx.lineJoin = ctx.lineCap = 'round';
   for (;;) switch (u[i++]) {

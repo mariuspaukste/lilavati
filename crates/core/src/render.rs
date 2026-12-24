@@ -43,7 +43,7 @@ impl List {
     }
     fn ink(&mut self, i: &Ink) {
         let w = if i.stroke.visible() { i.width } else { 0.0 };
-        self.words.extend([i.fill.0, i.stroke.0, w.to_bits()]);
+        self.words.extend([i.fill.0, i.stroke.0, w.to_bits(), i.dash.to_bits()]);
     }
     pub fn prim(&mut self, p: &Prim) {
         match p {

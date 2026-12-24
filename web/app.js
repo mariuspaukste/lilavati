@@ -18,7 +18,7 @@ const ICONS = {
   text: 'M5 6V4h14v2M12 4v16M9 20h6', rect: 'M4 6h16v12H4z', ellipse: 'M12 5a8 7 0 1 0 0 14 8 7 0 0 0 0-14z', line: 'M5 19 19 5', pen: 'M4 20c3-8 5-1 8-6s4-7 8-9',
   image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-2 4 4M15.500 9.500v.01', chart: 'M4 20h16M7 20v-7M12 20V6M17 20v-10', table: 'M4 5h16v14H4zM4 10h16M4 14.500h16M10 5v14',
   input: 'M3 8h18v8H3zM15 11l2 2 2-2', custom: 'm8 8-4 4 4 4M16 8l4 4-4 4M13.500 6l-3 12',
-  copy: 'M9 9h11v11H9zM5 15H4V4h11v1', up: 'M12 19V5M6 11l6-6 6 6', down: 'M12 5v14M6 13l6 6 6-6', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5', close: 'M6 6l12 12M18 6 6 18', prev: 'm15 5-7 7 7 7', next: 'm9 5 7 7-7 7',
+  copy: 'M9 9h11v11H9zM5 15H4V4h11v1', up: 'M12 19V5M6 11l6-6 6 6', down: 'M12 5v14M6 13l6 6 6-6', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5', link: 'M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 6 6l1-1', lock: 'M6 11h12v9H6zM9 11V8a3 3 0 0 1 6 0v3', group: 'M4 4h10v10H4zM10 10h10v10H10z', block: 'M12 3l8 4.500v9L12 21l-8-4.500v-9zM12 12l8-4.500M12 12v9M12 12 4 7.500', component: 'M12 3l8 4.500v9L12 21l-8-4.500v-9zM12 12l8-4.500M12 12v9M12 12 4 7.500', close: 'M6 6l12 12M18 6 6 18', prev: 'm15 5-7 7 7 7', next: 'm9 5 7 7-7 7',
 };
 
 // ---- start the engine
@@ -30,11 +30,11 @@ await Promise.all(FAMILY.map(async (_, i) => document.fonts.add(await new FontFa
 const scene = $('scene'), overlay = $('overlay'), stage = $('stage');
 const sc = scene.getContext('2d'), oc = overlay.getContext('2d');
 const wide = matchMedia('(min-width: 900px)'), dark = matchMedia('(prefers-color-scheme: dark)');
-let dpr = 1, viewing = false, state, frame = 0, propsOpen = false, editing = null, savedRev = -1;
+let mode = 'edit', tab = 'style', picked = null, dpr = 1, viewing = false, state, frame = 0, propsOpen = false, editing = null, savedRev = -1;
 let look;
 const theme = () => { look = { shadow: dark.matches ? '#00000030' : '#1c234010', accent: '#2b6cf0', dpr }; };
 
-const NAMES = { rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', path: 'Drawing', text: 'Text', image: 'Picture', chart: 'Chart', table: 'Table', custom: 'Lua widget', input: 'Input' };
+const NAMES = { rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', path: 'Drawing', text: 'Text', image: 'Picture', chart: 'Chart', table: 'Table', custom: 'Lua widget', input: 'Input', component: 'Component' };
 
 function toast(msg) {
   $('toast').textContent = msg;
@@ -108,8 +108,8 @@ function changed() {
   if (some) {
     $('quick').replaceChildren(
       el('button', { className: 'wide', onclick: () => { propsOpen = !propsOpen; changed(); if (propsOpen) reveal(); } }, propsOpen ? 'Done' : 'Edit ' + (state.count > 1 ? state.count + ' items' : NAMES[n.kind].toLowerCase())),
-      ...[['copy', 'Duplicate', 'duplicate', {}], ['up', 'Bring forward', 'order', { to: 'up' }], ['down', 'Send backward', 'order', { to: 'down' }], ['trash', 'Delete', 'delete', {}]]
-        .map(([i, l, c, a]) => { const b = el('button', { className: 'icon', title: l, onclick: () => cmd(c, a) }, icon(ICONS[i])); b.setAttribute('aria-label', l); return b; }));
+      ...[...(state.count > 1 ? [['group', 'Group or ungroup', 'group', { on: !n.group }]] : []), ['copy', 'Duplicate', 'duplicate', {}], ['up', 'Bring forward', 'order', { to: 'up' }], ['down', 'Send backward', 'order', { to: 'down' }], ['block', n.kind === 'component' ? 'Take the component apart' : 'Make a component', '', {}], ['trash', 'Delete', 'delete', {}]]
+        .map(([i, l, c, a]) => { const b = el('button', { className: 'icon', title: l, onclick: () => (c ? cmd(c, a) : n.kind === 'component' && state.count === 1 ? cmd('detach') : componentSheet()) }, icon(ICONS[i])); b.setAttribute('aria-label', l); return b; }));
   }
   const many = viewing && state.page.single && state.page.count > 1;
   $('pager').hidden = !many;
@@ -118,12 +118,14 @@ function changed() {
     $('pager').replaceChildren(step(-1, 'prev', 'Previous page'), `${state.page.current + 1} / ${state.page.count}`, step(1, 'next', 'Next page'));
   }
   const talk = !$('chat').hidden;
-  $('props').hidden = !(some && (wide.matches || propsOpen)) || talk;
-  if (!some) propsOpen = false;
-  if (!$('props').hidden) showProps(n);
+  if (!some && tab === 'style' && mode === 'edit') propsOpen = false;
+  $('props').hidden = talk || !(mode === 'fill' ? wide.matches || propsOpen : mode === 'edit' && (wide.matches || propsOpen));
+  if (!$('props').hidden) showPanel(n);
+  $('fillbar').hidden = mode !== 'fill' || wide.matches;
   document.body.classList.toggle('side', !$('props').hidden || talk);
   document.body.classList.toggle('talk', talk);
   document.body.classList.toggle('viewing', viewing);
+  document.body.classList.toggle('fill', mode === 'fill');
   if (state.rev !== savedRev) { clearTimeout(changed.t); changed.t = setTimeout(keep, 700); }
 }
 
@@ -137,7 +139,7 @@ function reveal() {
 }
 
 // Set while showing someone's link, so it never replaces your own document.
-let guest = false;
+let guest = false, limited = false;
 let warned = false;
 function keep() {
   if (guest || state.rev === savedRev) return;
@@ -152,30 +154,173 @@ const table = n => state.tables.find(t => t.name === n);
 const lines = v => (Array.isArray(v) ? v : []).join('\n');
 // key, label, type, extra
 const FIELDS = {
-  text: [['size', 'Size', 'number'], ['font', 'Font', ['sans', 'serif', 'mono']], ['align', 'Align', ['left', 'center', 'right']], ['fill', 'Color', 'color'], ['bold', 'Bold', 'check'], ['italic', 'Italic', 'check'], ['md', 'Use **bold**, # headings, - lists', 'check', 1], ['text', 'Text', 'area']],
+  text: [['size', 'Size', 'number'], ['font', 'Font', ['sans', 'serif', 'mono']], ['align', 'Align', ['left', 'center', 'right']], ['leading', 'Line height', 'number'], ['fill', 'Color', 'color'], ['bold', 'Bold', 'check'], ['italic', 'Italic', 'check'], ['md', 'Use **bold**, # headings, - lists', 'check', 1], ['text', 'Text', 'area']],
   rect: [['fill', 'Fill', 'paint'], ['stroke', 'Border', 'paint'], ['stroke_w', 'Border width', 'number'], ['radius', 'Corner radius', 'number']],
   ellipse: [['fill', 'Fill', 'paint'], ['stroke', 'Border', 'paint'], ['stroke_w', 'Border width', 'number']],
   line: [['stroke', 'Color', 'color'], ['stroke_w', 'Thickness', 'number']],
   path: [['stroke', 'Color', 'paint'], ['stroke_w', 'Thickness', 'number'], ['fill', 'Fill', 'paint'], ['closed', 'Close the shape', 'check']],
-  image: [],
+  image: [['src', 'Picture', 'image']],
+  component: [],
   chart: [['title', 'Title', 'text', 1], ['type', 'Type', ['bar', 'hbar', 'stacked', 'line', 'area', 'pie', 'scatter']], ['data', 'Data table', 'table'], ['xcol', 'Group by', 'col'], ['agg', 'Combine by', ['sum', 'avg', 'count', 'min', 'max']], ['by', 'Split by', 'mycol'], ['sort', 'Order', ['none', 'value', 'label']], ['limit', 'Show at most (0 = all)', 'number'], ['goal', 'Goal line', 'maybe'], ['unit', 'Unit after numbers', 'text'], ['size', 'Text size', 'number'], ['ycols', 'Values', 'cols']],
   table: [['data', 'Data table', 'table'], ['size', 'Text size', 'number'], ['total', 'Totals row', 'check'], ['clip', 'Only rows that fit, no extra PDF pages', 'check', 1], ['cols', 'Columns (none ticked shows all)', 'cols'], ['heads', 'Headings, one a line', 'lines'], ['style', 'Lua for each cell: value, col, row', 'code']],
   custom: [['code', 'Lua that draws the widget', 'code']],
-  input: [['control', 'Control', ['select', 'toggle', 'slider', 'text']], ['name', 'Name in Lua: input.…', 'text'], ['label', 'Label', 'text'], ['column', 'Filter by column', 'anycol'], ['min', 'Slider from', 'number'], ['max', 'Slider to', 'number'], ['size', 'Text size', 'number'], ['options', 'Choices, one a line', 'lines']],
+  input: [['control', 'Control', ['select', 'toggle', 'slider', 'text']], ['input', 'Name in Lua: input.…', 'text'], ['label', 'Label', 'text'], ['column', 'Filter by column', 'anycol'], ['min', 'Slider from', 'number'], ['max', 'Slider to', 'number'], ['size', 'Text size', 'number'], ['options', 'Choices, one a line', 'lines']],
 };
-const COMMON = [['x', 'X', 'number'], ['y', 'Y', 'number'], ['w', 'Width', 'number'], ['h', 'Height', 'number'], ['rot', 'Rotation', 'number'], ['opacity', 'Opacity, 0 to 1', 'number'],
+const COMMON = [['x', 'X', 'number'], ['y', 'Y', 'number'], ['w', 'Width', 'number'], ['h', 'Height', 'number'], ['rot', 'Rotation', 'number'], ['opacity', 'Opacity, 0 to 1', 'number'], ['shadow', 'Shadow', 'number'], ['dash', 'Dashes (0 = solid)', 'number'], ['name', 'Name in the layer list', 'text', 1], ['locked', 'Lock on the canvas', 'check', 1],
   ['show', 'Show only when (Lua)', 'text', 1, "input.region == 'North'"], ['link', 'Link, or a page such as #2', 'text', 1, 'https://…'], ['repeat', 'Repeat on pages added for long tables', 'check', 1]];
 let propsKey = '';
+const opened = new Set(), closed = new Set();
+
+/** Fill the side panel: what is selected, the layers, the settings, or the customize form. */
+function showPanel(n) {
+  if (mode === 'fill') return showForm();
+  const box = $('props');
+  if (tab === 'style' && n) return showProps(n);
+  const key = JSON.stringify([tab, state.ids, state.rev]);
+  if (key === propsKey && box.children.length) return;
+  propsKey = key;
+  const top = box.scrollTop;
+  box.replaceChildren(tabs(), tab === 'layers' ? layers() : tab === 'settings' ? settingsList() : el('p', { className: 'hint' }, 'Select something to change it, or add an element from the toolbar.'));
+  box.scrollTop = top;
+}
+function tabs() {
+  const t = el('div', { className: 'title' }, ...[['style', 'Element'], ['layers', 'Layers'], ['settings', 'Settings']].map(([k, l]) => {
+    const b = el('button', { onclick: () => { tab = k; propsKey = ''; changed(); } }, l);
+    b.setAttribute('aria-pressed', tab === k);
+    return b;
+  }));
+  const shut = el('button', { className: 'icon shut', onclick: () => { propsOpen = false; tab = 'style'; changed(); } }, icon(ICONS.close));
+  shut.setAttribute('aria-label', 'Close panel');
+  t.append(shut);
+  return t;
+}
+const label = n => n.name || (n.kind === 'text' ? n.text.replace(/\s+/g, ' ').slice(0, 40) : n.kind === 'component' ? n.use : n.title || NAMES[n.kind]);
+function layers() {
+  const all = E.call('list').nodes.slice(-400).reverse(), on = new Set(state.ids);
+  return el('div', { className: 'layers' }, ...all.map(n => {
+    const b = el('button', { onclick: e => cmd('select', { ids: e.shiftKey || e.ctrlKey ? (on.has(n.id) ? state.ids.filter(i => i !== n.id) : [...state.ids, n.id]) : [n.id] }), ondblclick: () => { tab = 'style'; propsKey = ''; changed(); } }, icon(ICONS[n.kind === 'path' ? 'pen' : n.kind]), el('span', {}, label(n)));
+    b.setAttribute('aria-pressed', on.has(n.id));
+    const l = el('button', { className: 'icon', title: n.locked ? 'Unlock' : 'Lock', onclick: () => cmd('set', { ids: [n.id], locked: !n.locked }) }, icon(ICONS.lock));
+    l.setAttribute('aria-pressed', !!n.locked);
+    l.setAttribute('aria-label', n.locked ? 'Unlock' : 'Lock');
+    return el('div', {}, b, l);
+  }));
+}
+
+// ---- settings: made by the author, filled in by others
+
+const KINDS = { text: 'Text', long: 'Long text', color: 'Color', number: 'Number', toggle: 'Yes or no', choice: 'Choice', image: 'Picture' };
+const EMPTY = { text: '', long: '', color: '#257de0', number: 0, toggle: false, choice: '', image: '' };
+/** A form control for a setting. */
+function control(s, value, set) {
+  const id = 'set-' + s.name;
+  if (s.type === 'toggle') { const c = el('input', { type: 'checkbox', checked: value === true, onchange: () => set(c.checked) }); c.dataset.key = id; return el('label', { className: 'check full' }, c, s.label); }
+  if (s.type === 'choice') { const c = el('select', { onchange: () => set(c.value) }, ...(s.options ?? []).map(o => el('option', { selected: o === '' + value }, o))); c.dataset.key = id; return el('label', { className: 'full' }, s.label, c); }
+  if (s.type === 'long') { const c = el('textarea', { value, rows: 4, onchange: () => set(c.value) }); c.dataset.key = id; return el('label', { className: 'full' }, s.label, c); }
+  if (s.type === 'image') {
+    const b = el('div', { className: 'color' }, el('button', { onclick: () => pick('image/png,image/jpeg', async f => { const p = await picture(f); if (p) set(p.src); }) }, value ? 'Change' : 'Choose picture'), value ? el('button', { onclick: () => set('') }, 'Remove') : null);
+    if (/^data:image\//.test(value)) b.prepend(el('img', { src: value, alt: '' }));
+    return el('div', { className: 'full' }, el('label', {}, s.label), b);
+  }
+  const c = el('input', { type: s.type === 'color' ? 'color' : s.type === 'number' ? 'number' : 'text', step: 'any', value: s.type === 'color' ? ('' + value).slice(0, 7) : value ?? '', onchange: () => { if (s.type !== 'number') set(c.value); else if (c.value !== '') set(+c.value); } });
+  c.dataset.key = id;
+  return s.type === 'color' ? el('label', { className: 'color-row full' }, c, s.label) : el('label', { className: 'full' }, s.label, c);
+}
+const byGroup = (list, other) => { const g = new Map(); for (const s of list) { const k = s.group || other; g.set(k, [...(g.get(k) ?? []), s]); } return [...g]; };
+/** Customize: only what the author exposed. */
+function showForm() {
+  const box = $('props'), n = picked && attempt(() => E.call('get', { id: picked })), comp = n && state.components.find(c => c.name === n.use);
+  const key = JSON.stringify(['fill', state.settings, n]);
+  if (key === propsKey && box.children.length) return;
+  propsKey = key;
+  const focus = document.activeElement?.dataset?.key, top = box.scrollTop;
+  const parts = [];
+  if (comp?.settings.length) {
+    parts.push(el('h3', {}, 'This ' + comp.name.toLowerCase()), el('div', { className: 'fields' }, ...comp.settings.map(s => control(s, n.props?.[s.name] ?? s.value, v => cmd('set', { id: n.id, props: { [s.name]: v } })))));
+  }
+  for (const [g, list] of byGroup(state.settings, 'Settings')) parts.push(el('h3', {}, g), el('div', { className: 'fields' }, ...list.map(s => control(s, s.value, v => cmd('setting', { name: s.name, value: v })))));
+  if (!parts.length) parts.push(el('p', { className: 'hint' }, 'The author has not exposed any settings yet. In the editor, press the link next to a property to make it one.'));
+  else if (state.components.some(c => c.settings.length) && !comp) parts.push(el('p', { className: 'hint' }, 'Tap a block in the document to change it on its own.'));
+  const shut = el('button', { className: 'icon shut', onclick: () => { propsOpen = false; changed(); } }, icon(ICONS.close));
+  shut.setAttribute('aria-label', 'Close form');
+  box.replaceChildren(el('div', { className: 'title' }, el('h2', {}, 'Customize'), shut), ...parts, el('div', { className: 'row' }, el('button', { onclick: () => exportPdf() }, 'Export PDF'), el('button', { onclick: save }, 'Save')));
+  box.scrollTop = top;
+  if (focus) box.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+}
+function settingsList() {
+  const box = el('div', {}, el('p', { className: 'hint' }, 'What people can change in Customize, without this editor. Link a property to a setting with the chain next to it.'));
+  for (const [g, list] of byGroup(state.settings, 'Settings')) box.append(el('h3', {}, g), el('div', { className: 'fields' }, ...list.map(s => el('div', { className: 'setrow full' }, control(s, s.value, v => cmd('setting', { name: s.name, value: v })), el('button', { onclick: () => settingSheet(s) }, 'Edit')))));
+  box.append(el('div', { className: 'row' }, el('button', { onclick: () => settingSheet() }, 'Add setting'), el('button', { onclick: () => setMode('fill') }, 'Try Customize')));
+  box.append(el('h3', {}, 'Components'), state.components.length ? el('div', { className: 'tables' }, ...state.components.map(c => el('div', {}, el('span', {}, el('b', {}, c.name), el('p', { className: 'hint' }, c.settings.length ? 'Each copy sets: ' + c.settings.map(s => s.label).join(', ') : 'Same in every copy')),
+    el('span', { className: 'row' }, el('button', { onclick: () => { const v = state.view, id = cmd('add', { kind: 'component', use: c.name, x: Math.round((scene.width / 2 - v.x) / v.zoom - c.w / 2), y: Math.round((scene.height / 2 - v.y) / v.zoom - c.h / 2) }); if (id != null) cmd('select', { id }); } }, 'Add'), el('button', { className: 'bad', onclick: () => cmd('component', { name: c.name, remove: true }) }, 'Delete')))))
+    : el('p', { className: 'hint' }, 'Select some elements and press the cube to make a reusable block.'));
+  return box;
+}
+/** Add or change a setting. `link` is the property it should drive. */
+function settingSheet(s, link) {
+  const old = !!s?.name;
+  s = { name: '', label: '', type: 'text', value: '', group: 'Branding', ...s };
+  const lab = el('input', { value: s.label, placeholder: 'Brand color' }), name = el('input', { value: s.name, placeholder: 'brand_color', disabled: old, autocapitalize: 'off', spellcheck: false }), group = el('input', { value: s.group ?? '' });
+  const type = el('select', { disabled: old || !!link }, ...Object.entries(KINDS).map(([k, l]) => el('option', { value: k, selected: k === s.type }, l)));
+  const opts = el('textarea', { rows: 3, value: (s.options ?? []).join('\n') }), ol = el('label', { className: 'full', hidden: s.type !== 'choice' }, 'Choices, one a line', opts);
+  type.onchange = () => { ol.hidden = type.value !== 'choice'; };
+  lab.oninput = () => { if (!old) name.value = lab.value.normalize('NFD').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').replace(/^\d/, 'n$&').toLowerCase(); };
+  sheet(old ? 'Change setting' : 'New setting', `Use it anywhere as setting.${s.name || 'name'} in Lua, or {{ setting.${s.name || 'name'} }} in text.`, el('div', { className: 'fields' }, el('label', { className: 'full' }, 'Label people see', lab), el('label', {}, 'Name in Lua', name), el('label', {}, 'Type', type), el('label', {}, 'Heading', group), ol),
+    el('div', { className: 'row' }, old ? el('button', { className: 'bad', onclick: () => { done(); cmd('setting', { name: s.name, remove: true }); } }, 'Delete') : null, el('button', { onclick: done }, 'Cancel'), el('button', { className: 'main', onclick: () => {
+      if (!name.value) return lab.focus();
+      if (!old && state.settings.some(x => x.name === name.value)) return toast(`There is already a setting named ${name.value}.`);
+      const options = opts.value.split('\n').map(x => x.trim()).filter(Boolean), a = { name: name.value, label: lab.value || name.value, group: group.value, type: type.value, options };
+      if (!old) a.value = link ? s.value : type.value === 'choice' ? options[0] ?? '' : EMPTY[type.value];
+      const ok = attempt(() => { E.call('setting', a); if (link) E.call('set', { ids: link.ids, bind: { [link.key]: 'setting.' + a.name } }); return true; });
+      changed();
+      if (ok) done();
+    } }, old ? 'Save' : 'Create')));
+  lab.focus();
+}
+/** The chain next to a property: link it to a setting or to Lua. */
+function linkMenu(b, n, k, type, value) {
+  const now = n.bind?.[k], ids = state.ids, fits = state.settings.filter(s => s.type === type || (type === 'text' && ['choice', 'long'].includes(s.type)) || (type === 'choice' && s.type === 'text'));
+  const r = b.getBoundingClientRect(), to = e => cmd('set', { ids, bind: { [k]: e } });
+  pop([r.right, r.bottom], [
+    ['Make it a setting', () => settingSheet({ type, value, name: '', label: '', options: type === 'choice' ? CHOICES[k] ?? [] : undefined }, { key: k, ids })],
+    ...(fits.length ? ['-', ...fits.map(s => [s.label, () => to('setting.' + s.name), now === 'setting.' + s.name])] : []), '-',
+    ['Lua expression', () => { const t = el('input', { value: now ?? '', placeholder: 'setting.size * 2', autocapitalize: 'off', spellcheck: false }); sheet('Compute this property', 'Any Lua expression. It can use setting, input and your data.', t, el('div', { className: 'row' }, el('button', { onclick: done }, 'Cancel'), el('button', { className: 'main', onclick: () => { done(); to(t.value); } }, 'Apply'))); t.focus(); }],
+    ...(now ? [['Unlink', () => to('')]] : []),
+  ], true);
+}
+const CHOICES = { font: ['sans', 'serif', 'mono'], align: ['left', 'center', 'right'], type: ['bar', 'hbar', 'stacked', 'line', 'area', 'pie', 'scatter'], agg: ['sum', 'avg', 'count', 'min', 'max'], sort: ['none', 'value', 'label'] };
+function componentSheet() {
+  const name = el('input', { placeholder: 'Price card' }), used = JSON.stringify(state.ids.map(id => E.call('get', { id })));
+  const own = state.settings.filter(s => new RegExp(`setting\\.${s.name}\\b`).test(used)).map(s => [s.name, el('input', { type: 'checkbox' }), s.label]);
+  sheet('Make a component', 'The selection becomes a block you can add again and again. Give it the name of an existing component to replace that one everywhere.', el('label', {}, 'Name', name),
+    own.length ? el('p', { className: 'hint' }, 'Settings used here. Tick the ones each copy should have for itself; the rest stay shared, like branding.') : el('p', { className: 'hint' }, 'Tip: link properties to settings first, and each copy can have its own values.'),
+    ...own.map(([, c, l]) => el('label', { className: 'check' }, c, l)),
+    el('div', { className: 'row' }, el('button', { onclick: done }, 'Cancel'), el('button', { className: 'main', onclick: () => { if (!name.value.trim()) return name.focus(); if (cmd('component', { name: name.value, own: own.filter(o => o[1].checked).map(o => o[0]) }) != null) done(); } }, 'Create')));
+  name.focus();
+}
 
 function showProps(n) {
   const box = $('props');
-  const key = JSON.stringify([n, state.count, state.tables.map(t => [t.name, t.cols])]);
+  const key = JSON.stringify([n, state.count, state.settings, state.tables.map(t => [t.name, t.cols])]);
   // Leave the panel alone while its values are current, so focus isn't lost.
   if (key === propsKey && box.children.length) return;
   propsKey = key;
   const focus = document.activeElement?.dataset?.key, top = box.scrollTop;
   const set = (k, v) => cmd('set', { [k]: v });
-  const field = ([k, label, type, fullWidth, hint]) => {
+  const LINKS = { number: 'number', maybe: 'number', check: 'toggle', color: 'color', paint: 'color', text: 'text', area: 'long', lines: 'long' };
+  /** A property with its chain. Linked ones show where the value comes from. */
+  const field = f => {
+    const [k, name, type] = f, t = Array.isArray(type) ? 'choice' : LINKS[type], e = plain(f), now = n.bind?.[k];
+    if (!t || k === 'show' || k === 'name' || k === 'locked' || k === 'input') return e;
+    const b = el('button', { className: 'chain', title: now ? 'Linked to ' + now : 'Link to a setting' }, icon(ICONS.link));
+    b.setAttribute('aria-label', now ? `${name}: linked to ${now}` : `Link ${name} to a setting`);
+    b.setAttribute('aria-pressed', !!now);
+    b.onclick = x => { x.preventDefault(); linkMenu(b, n, k, t, n[k] ?? EMPTY[t]); };
+    const w = el('div', { className: 'field' + (e.classList.contains('full') ? ' full' : '') }, e, b);
+    if (now) { w.classList.add('linked'); w.querySelectorAll('input, select, textarea, .color button').forEach(i => { i.disabled = true; }); w.append(el('small', {}, now)); }
+    return w;
+  };
+  const plain = ([k, label, type, fullWidth, hint]) => {
     const v = n[k];
     if (Array.isArray(type)) {
       const s = el('select', { onchange: () => set(k, s.value) }, ...type.map(o => el('option', { value: o, selected: o === v }, o)));
@@ -212,6 +357,7 @@ function showProps(n) {
       }
       return f;
     }
+    if (type === 'image') return el('div', { className: 'full' }, el('button', { onclick: () => window.pickFile('image/png,image/jpeg', async f => { const p = await picture(f); if (p) set('src', p.src); }) }, 'Replace picture'));
     if (type === 'area' || type === 'code' || type === 'lines') {
       const a = el('textarea', { value: type === 'lines' ? lines(v) : v, rows: type === 'code' ? 12 : 3, spellcheck: type === 'area', className: type === 'code' ? 'code' : '', onchange: () => set(k, type === 'lines' ? a.value.split('\n').map(s => s.trim()).filter(Boolean) : a.value) });
       a.dataset.key = k;
@@ -230,14 +376,18 @@ function showProps(n) {
   const many = state.count > 1;
   const align = el('div', { className: 'row full' }, ...['left', 'center', 'right', 'top', 'middle', 'bottom'].map(to => el('button', { onclick: () => cmd('align', { to }) }, to[0].toUpperCase() + to.slice(1))));
   const alignBox = [el('p', { className: 'hint full' }, many ? 'Align with each other' : 'Align on the page'), align];
-  const list = many
-    ? [['fill', 'Fill', 'paint'], ['stroke', 'Border', 'paint'], ['opacity', 'Opacity, 0 to 1', 'number']].map(field)
-    : [...FIELDS[n.kind], ...COMMON.filter(f => !(n.kind === 'text' && f[0] === 'h'))].map(field);
-  const shut = el('button', { className: 'icon shut', onclick: () => { propsOpen = false; changed(); } }, icon(ICONS.close));
-  shut.setAttribute('aria-label', 'Close settings');
-  box.replaceChildren(el('div', { className: 'title' }, el('h2', {}, many ? `${state.count} items` : NAMES[n.kind]), shut),
+  const list = !many ? [] : [['fill', 'Fill', 'paint'], ['stroke', 'Border', 'paint'], ['opacity', 'Opacity, 0 to 1', 'number']].map(field)
+  const comp = !many && n.kind === 'component' ? state.components.find(c => c.name === n.use) : null;
+  const own = comp?.settings.length ? comp.settings.map(s => control(s, n.props?.[s.name] ?? s.value, v => cmd('set', { props: { [s.name]: v } }))) : [];
+  const section = (name, items, open = true) => { const d = el('details', { open: closed.has(name) ? false : opened.has(name) || open, ontoggle: () => { (d.open ? opened : closed).add(name); (d.open ? closed : opened).delete(name); } }, el('summary', {}, name), el('div', { className: 'fields' }, ...items)); return items.length ? d : ''; };
+  const pick = (...ks) => COMMON.filter(f => ks.includes(f[0]) && !(n.kind === 'text' && f[0] === 'h')).map(field);
+  box.replaceChildren(tabs(), el('h2', {}, many ? `${state.count} items` : comp ? n.use : label(n)),
     !many && n.shown === false ? el('p', { className: 'hint' }, 'Hidden right now by its condition.') : '',
-    el('div', { className: 'fields' }, ...list, ...alignBox));
+    ...(many ? [el('div', { className: 'fields' }, ...list, ...alignBox)] : [
+      section(comp ? 'This copy' : 'Element', [...own, ...FIELDS[n.kind].map(field)]),
+      section('Position', [...pick('x', 'y', 'w', 'h', 'rot'), ...alignBox]),
+      section('Look', pick('opacity', ...(['rect', 'ellipse', 'image', 'component'].includes(n.kind) ? ['shadow'] : []), ...(['rect', 'ellipse', 'line', 'path'].includes(n.kind) ? ['dash'] : []))),
+      section('Behaviour', pick('name', 'show', 'link', 'repeat', 'locked'), false)]));
   box.scrollTop = top;
   if (focus) box.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
 }
@@ -289,7 +439,7 @@ function finishText() {
 // ---- pointers on the canvas
 
 const at = e => { const r = overlay.getBoundingClientRect(); return [(e.clientX - r.left) * dpr, (e.clientY - r.top) * dpr]; };
-const mods = e => (e.shiftKey ? 1 : 0) | (e.pointerType === 'touch' ? 2 : 0);
+const mods = e => (e.shiftKey ? 1 : 0) | (e.pointerType === 'touch' ? 2 : 0) | (e.altKey ? 4 : 0);
 let glide = 0, trail = [];
 /** Keep scrolling a little after a flick. */
 function coast() {
@@ -399,7 +549,7 @@ function showTip(text, p) {
   t.style.top = (y - t.offsetHeight - 12 < 0 ? y + 18 : y - t.offsetHeight - 12) + 'px';
 }
 function slide(p) {
-  const { x, w, min, max, size, name } = slider.input, v = E.call('@state').view, r = size * .55;
+  const { x, w, min, max, size, input: name } = slider.input, v = E.call('@state').view, r = size * .55;
   const k = Math.max(0, Math.min(1, ((p[0] - v.x) / v.zoom - x - r) / (w - 2 * r)));
   const step = max - min >= 5 ? 1 : (max - min) / 100;
   attempt(() => E.call('input', { name, value: +(min + Math.round(k * (max - min) / step) * step).toFixed(4) }));
@@ -407,8 +557,9 @@ function slide(p) {
 }
 function press(p) {
   const h = E.call('@tip', p), i = h.input;
+  if (mode === 'fill' && !i && !h.link) { picked = h.component ?? null; if (picked && !wide.matches) propsOpen = true; }
   if (i) {
-    const set = value => { closePop(); cmd('input', { name: i.name, value }); };
+    const set = value => { closePop(); cmd('input', { name: i.input, value }); };
     if (i.control === 'toggle') return set(h.value !== true);
     const v = E.call('@state').view, r = overlay.getBoundingClientRect();
     const spot = [r.left + (v.x + i.x * v.zoom) / dpr, r.top + (v.y + (i.y + i.h) * v.zoom) / dpr];
@@ -417,7 +568,7 @@ function press(p) {
       return pop(spot, all.map(c => [c === '' ? 'All' : '' + c, () => set(c), c === h.value]));
     }
     const t = el('input', { value: h.value ?? '', onchange: () => set(t.value), onkeydown: e => { if (e.key === 'Enter') t.blur(); } });
-    t.setAttribute('aria-label', i.label || i.name);
+    t.setAttribute('aria-label', i.label || i.input);
     pop(spot, [t]);
     return t.focus();
   }
@@ -525,6 +676,7 @@ for (const [kind, label, tool] of TOOLS) {
 let saver = null;
 window.claude?.use?.('downloads').then(d => { saver = d; });
 
+window.pickFile = pick;
 function pick(accept, use) {
   const f = $('file');
   f.accept = accept;
@@ -532,7 +684,8 @@ function pick(accept, use) {
   f.onchange = () => { if (f.files[0]) use(f.files[0]); };
   f.click();
 }
-async function addPicture(file, p) {
+/** Read a picture file, no larger than it needs to be. */
+async function picture(file) {
   try {
     const bmp = await createImageBitmap(file), k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
     const c = el('canvas', { width: Math.max(1, bmp.width * k | 0), height: Math.max(1, bmp.height * k | 0) }), x = c.getContext('2d');
@@ -542,10 +695,17 @@ async function addPicture(file, p) {
     let clear = false;
     for (let i = 3; i < px.length; i += 4) if (px[i] < 255) { clear = true; break; }
     const src = clear ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', .88);
-    const v = state.view, w = Math.min(c.width, state.page.w * .5), h = w * c.height / c.width;
+    return { src, w: c.width, h: c.height };
+  } catch { toast(`${file.name} isn't a picture this browser can read.`); }
+}
+async function addPicture(file, p) {
+  const c = await picture(file);
+  if (!c) return;
+  {
+    const src = c.src, v = state.view, w = Math.min(c.w, state.page.w * .5), h = w * c.h / c.w;
     const id = cmd('add', { kind: 'image', src, w, h, x: (p[0] - v.x) / v.zoom - w / 2, y: (p[1] - v.y) / v.zoom - h / 2 });
     if (id != null) cmd('select', { id });
-  } catch { toast(`${file.name} isn't a picture this browser can read.`); }
+  }
 }
 const tableName = s => { let n = s.replace(/\.[^.]*$/, '').trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^(\d|$)/, 't$1'); return n || 'data'; };
 async function takeFile(f, p = [scene.width / 2, scene.height / 2]) {
@@ -681,31 +841,42 @@ $('undo').onclick = () => cmd('undo');
 $('redo').onclick = () => cmd('redo');
 $('title').onchange = () => cmd('page', { title: $('title').value.trim() || 'Untitled' });
 $('title').onkeydown = e => { if (e.key === 'Enter') $('title').blur(); };
-function setMode(v) {
+function setMode(m) {
   finishText();
+  const v = m !== 'edit';
+  mode = m;
+  picked = null;
+  propsKey = '';
+  propsOpen = false;
   if (!v && guest) toast('This is a copy. Use Save in the menu to keep your changes.');
   viewing = v;
-  $('mode').textContent = v ? 'Edit' : 'View';
+  $('mode').textContent = { edit: 'Edit', fill: 'Customize', view: 'View' }[m] + ' ▾';
   $('tip').hidden = true;
   overlay.style.cursor = '';
   send(8, v ? 1 : 0);
   changed();
   requestAnimationFrame(() => { resize(); fit(); });
 }
-$('mode').onclick = () => setMode(!viewing);
+$('mode').textContent = 'Edit ▾';
+$('mode').onclick = () => {
+  const r = $('mode').getBoundingClientRect();
+  pop([r.right, r.bottom], [...(limited ? [] : [['Edit', () => setMode('edit'), mode === 'edit', 'everything']]), ['Customize', () => setMode('fill'), mode === 'fill', 'exposed settings'], ['View', () => setMode('view'), mode === 'view', 'read and filter']], true);
+};
+$('fillbar').onclick = () => { propsOpen = !propsOpen; propsKey = ''; changed(); };
 const talk = chat($('chat'), { engine: E, el, icon: n => icon(ICONS[n]), changed, close: () => { $('chat').hidden = true; changed(); } });
 $('ask').onclick = () => { $('chat').hidden = !$('chat').hidden; changed(); if (!$('chat').hidden) talk.open(); };
 $('menu').onclick = () => {
   const r = $('menu').getBoundingClientRect();
+  if (limited) return pop([r.right, r.bottom], [['Fit to screen', fit], ['Export PDF', () => exportPdf()], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua']], true);
   pop([r.right, r.bottom], [
-    ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''], ['Lua script', luaSheet], ['Pages', pageSheet], ['Fit to screen', fit], '-',
+    ['Layers', () => { tab = 'layers'; propsOpen = true; propsKey = ''; changed(); }], ['Settings and components', () => { tab = 'settings'; propsOpen = true; propsKey = ''; changed(); }], ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''], ['Lua script', luaSheet], ['Pages', pageSheet], ['Fit to screen', fit], '-',
     ['Export PDF', () => exportPdf()], ['Export PDF for each…', eachSheet], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua'], ['Open', () => pick('.lua,.csv,.tsv,.json', f => /\.lua$/i.test(f.name) ? replaceDoc('Open ' + f.name, () => takeFile(f)) : takeFile(f))], '-',
     ['New document', () => replaceDoc('New document', () => load('return { nodes = {} }', 'the blank document'))], ['Examples', examplesSheet], ['Share or publish', shareSheet],
   ], true);
 };
 const example = async () => load(await (await fetch('sample.lua')).text(), 'the example');
 const EXAMPLES = [['sample.lua', 'Sales report', 'Filters, live text, a goal slider'], ['examples/finance.lua', 'Annual results', 'Four pages, pivot table, contents'], ['examples/operations.lua', 'Deliveries dashboard', 'Heat map, targets, worst days'],
-  ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator']];
+  ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator'], ['examples/template.lua', 'Price sheet template', 'Branding settings, reusable cards']];
 function examplesSheet() {
   sheet('Examples', 'Open one to see how it is made. All data in them is made up.', el('div', { className: 'cards' }, ...EXAMPLES.map(([f, n, d]) => el('button', { onclick: () => { done(); replaceDoc('Open ' + n, async () => load(await (await fetch(f)).text(), n)); } }, el('b', {}, n), el('small', {}, d)))),
     el('div', { className: 'row' }, el('button', { onclick: done }, 'Close')));
@@ -719,10 +890,11 @@ function eachSheet() {
 }
 function shareSheet() {
   const base = location.origin + location.pathname, u = el('input', { placeholder: 'https://raw.githubusercontent.com/you/repo/main/report.lua', autocapitalize: 'off', spellcheck: false }), out = el('pre', { hidden: true });
-  const make = () => { const v = u.value.trim(); out.hidden = !v; out.textContent = v ? `${base}?open=${encodeURIComponent(v)}` : ''; };
+  const how = el('select', { onchange: () => make() }, el('option', { value: '' }, 'Read it'), el('option', { value: '&customize' }, 'Fill in the exposed settings'));
+  const make = () => { const v = u.value.trim(); out.hidden = !v; out.textContent = v ? `${base}?open=${encodeURIComponent(v)}${how.value}` : ''; };
   u.oninput = make;
   sheet('Share or publish', 'Save the document, put the .lua file anywhere public, such as a GitHub repository, and paste its address here. The link opens it ready to read, as a report or a website. Anyone with the link can see the document and its data.',
-    el('label', {}, 'Address of the .lua file', u), out,
+    el('label', {}, 'Address of the .lua file', u), el('label', {}, 'People can', how), out,
     el('div', { className: 'row' }, el('button', { onclick: done }, 'Close'), el('button', { onclick: save }, 'Save the file'), el('button', { className: 'main', onclick: async () => { if (!out.textContent) return u.focus(); try { await navigator.clipboard.writeText(out.textContent); toast('Link copied.'); } catch { toast('Select the link and copy it.'); } } }, 'Copy link')));
 }
 
@@ -776,7 +948,8 @@ addEventListener('keydown', e => {
   if (mod && k === 'z') return go(() => cmd(e.shiftKey ? 'redo' : 'undo'));
   if (mod && k === 'y') return go(() => cmd('redo'));
   if (mod && k === 's') return go(save);
-  if (viewing) { if (k === 'escape') setMode(false); return; }
+  if (viewing) { if (k === 'escape' && !limited) setMode('edit'); return; }
+  if (mod && k === 'g') return go(() => cmd('group', { on: !e.shiftKey }));
   if (mod && k === 'd') return go(() => cmd('duplicate'));
   if (mod && k === 'a') return go(() => cmd('select', { ids: E.call('list').nodes.map(n => n.id) }));
   if (mod) return;
@@ -821,5 +994,5 @@ let kept = null;
 if (!shown) try { kept = localStorage.getItem('lilavati.doc'); } catch { /* storage is off */ }
 if (!shown && (!kept || !load(kept, 'your last document'))) await example();
 changed();
-if (shown) setMode(true);
+if (shown) { limited = new URLSearchParams(location.search).has('customize'); setMode(limited ? 'fill' : 'view'); }
 document.documentElement.dataset.ready = '1';

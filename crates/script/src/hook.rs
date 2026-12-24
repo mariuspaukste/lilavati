@@ -51,10 +51,22 @@ impl Live {
                 input.borrow_mut().set_str(n, cell(v));
             }
             lua.globals.borrow_mut().set_str("input", Value::Table(input));
+            let settings = lua.table();
+            for s in data.settings.iter() {
+                settings.borrow_mut().set_str(&s.name, cell(&s.value));
+            }
+            lua.globals.borrow_mut().set_str("setting", Value::Table(settings));
             let base = lua.globals.clone();
             self.0 = Some(State { lua, base, compiled, rev: data.rev });
         }
-        self.0.as_mut().unwrap()
+        let s = self.0.as_mut().unwrap();
+        // Components are drawn with values of their own between ordinary elements.
+        let p = s.lua.table();
+        for (k, v) in &data.props {
+            p.borrow_mut().set_str(k, cell(v));
+        }
+        s.base.borrow_mut().set_str("prop", Value::Table(p));
+        s
     }
 }
 
@@ -89,7 +101,8 @@ impl State {
 impl Script for Live {
     fn eval(&mut self, expr: &str, data: &Data) -> std::result::Result<Cell, String> {
         Ok(match self.state(data).run(expr, true, &[], BUDGET)? {
-            Value::Nil => Cell::Bool(false),
+            // Reads as "no" in a condition and as nothing in text.
+            Value::Nil => Cell::Str("".into()),
             Value::Bool(b) => Cell::Bool(b),
             v @ (Value::Int(_) | Value::Num(_)) => Cell::Num(v.num().unwrap()),
             v => Cell::Str(v.show().into()),
@@ -309,7 +322,7 @@ impl Get {
         // With no colors given, still draw something visible.
         let fill = self.color("fill")?.unwrap_or(if filled && stroke.is_none() { Color(0x257d_e0ff) } else { Color(0) });
         let stroke = stroke.unwrap_or(if filled { Color(0) } else { Color(0x1919_19ff) });
-        Ok(Ink { fill, stroke, width: self.num("stroke_w", 1.0)?.max(0.0) })
+        Ok(Ink { fill, stroke, width: self.num("stroke_w", 1.0)?.max(0.0), dash: 0.0 })
     }
 }
 

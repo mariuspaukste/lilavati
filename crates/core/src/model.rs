@@ -1,6 +1,6 @@
 //! The document: pages, data and a z-ordered list of nodes.
 use crate::art::Mark;
-use crate::data::Data;
+use crate::data::{Cell, Data, Setting};
 use crate::font::{Face, FONTS};
 use crate::json::Json;
 use std::collections::HashMap;
@@ -51,6 +51,8 @@ pub struct Text {
     pub align: u8,
     /// Read **bold**, *italic*, `code`, # headings and - bullets.
     pub md: bool,
+    /// Line height as a multiple of the size.
+    pub leading: f32,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -67,6 +69,24 @@ pub enum Kind {
     /// Lua code that draws the node.
     Custom { code: Rc<str> },
     Input(Input),
+    /// A copy of a component, with its own values for some settings.
+    Component(Instance),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Instance {
+    pub name: Rc<str>,
+    pub props: Vec<(Rc<str>, Cell)>,
+}
+
+/// A block built once and used many times. Expressions inside read `prop.<setting>`.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Component {
+    pub name: Rc<str>,
+    pub w: f32,
+    pub h: f32,
+    pub settings: Vec<Setting>,
+    pub nodes: Vec<Node>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -139,6 +159,7 @@ impl Kind {
             Kind::Table(_) => "table",
             Kind::Custom { .. } => "custom",
             Kind::Input(_) => "input",
+            Kind::Component(_) => "component",
         }
     }
 }
@@ -160,6 +181,17 @@ pub struct Node {
     pub link: Rc<str>,
     /// Lua condition. The node is shown when it is empty or true.
     pub show: Rc<str>,
+    /// Properties computed by Lua expressions, such as fill = setting.accent.
+    pub bind: Rc<[(String, String)]>,
+    /// What the author calls it.
+    pub name: Rc<str>,
+    /// Can't be picked on the canvas.
+    pub locked: bool,
+    /// Elements with the same number are picked together. 0 is none.
+    pub group: u32,
+    pub dash: f32,
+    /// Blur of a soft shadow below the element.
+    pub shadow: f32,
     /// Repeat on PDF pages added for long tables (letterheads, footers).
     pub repeat: bool,
     pub kind: Kind,
@@ -241,8 +273,8 @@ impl Node {
         let pad = match &self.kind {
             // Glyphs may reach a little outside their line box.
             Kind::Text(t) => t.size * 0.3,
-            _ if self.stroke.visible() => self.stroke_w / 2.0,
-            _ => 0.0,
+            _ if self.stroke.visible() => self.stroke_w / 2.0 + self.shadow * 1.5,
+            _ => self.shadow * 1.5,
         };
         self.frame().grow(pad)
     }
@@ -285,9 +317,10 @@ impl Node {
     /// Whether data, filters or inputs can change how the node looks.
     pub fn is_live(&self) -> bool {
         !self.show.is_empty()
+            || !self.bind.is_empty()
             || match &self.kind {
                 Kind::Text(t) => t.text.contains("{{"),
-                Kind::Chart(_) | Kind::Table(_) | Kind::Custom { .. } | Kind::Input(_) => true,
+                Kind::Chart(_) | Kind::Table(_) | Kind::Custom { .. } | Kind::Input(_) | Kind::Component(_) => true,
                 _ => false,
             }
     }
@@ -299,6 +332,9 @@ impl Node {
             && self.stroke == o.stroke
             && self.stroke_w == o.stroke_w
             && self.show == o.show
+            && self.bind == o.bind
+            && self.dash == o.dash
+            && self.shadow == o.shadow
             && self.kind == o.kind
     }
 
@@ -323,6 +359,24 @@ impl Node {
         if !self.show.is_empty() {
             j = j.with("show", &*self.show);
         }
+        if !self.bind.is_empty() {
+            j = j.with("bind", Json::Obj(self.bind.iter().map(|(k, v)| (k.clone(), Json::from(&**v))).collect()));
+        }
+        if !self.name.is_empty() {
+            j = j.with("name", &*self.name);
+        }
+        if self.locked {
+            j = j.with("locked", true);
+        }
+        if self.group != 0 {
+            j = j.with("group", self.group);
+        }
+        if self.dash != 0.0 {
+            j = j.with("dash", self.dash);
+        }
+        if self.shadow != 0.0 {
+            j = j.with("shadow", self.shadow);
+        }
         if self.repeat {
             j = j.with("repeat", true);
         }
@@ -340,7 +394,8 @@ impl Node {
                 .with("bold", t.face.bold)
                 .with("italic", t.face.italic)
                 .with("align", ["left", "center", "right"][t.align as usize])
-                .with("md", t.md),
+                .with("md", t.md)
+                .with("leading", t.leading),
             Kind::Image { asset } => match assets.get(*asset as usize) {
                 Some(src) => j.with("src", &**src),
                 None => j,
@@ -369,13 +424,16 @@ impl Node {
             Kind::Custom { code } => j.with("code", &**code),
             Kind::Input(i) => j
                 .with("control", CONTROLS[i.ty as usize])
-                .with("name", &*i.name)
+                .with("input", &*i.name)
                 .with("label", &*i.label)
                 .with("options", strs(&i.options))
                 .with("column", &*i.column)
                 .with("min", i.min)
                 .with("max", i.max)
                 .with("size", i.size),
+            Kind::Component(c) => j
+                .with("use", &*c.name)
+                .with("props", Json::Obj(c.props.iter().map(|(k, v)| (k.to_string(), v.to_json())).collect())),
         }
     }
 }
@@ -422,6 +480,7 @@ pub struct Doc {
     pub(crate) next: Id,
     pub assets: Vec<Rc<str>>,
     pub data: Data,
+    pub components: Rc<[Rc<Component>]>,
     pub title: String,
 }
 
@@ -435,6 +494,7 @@ impl Default for Doc {
             next: 1,
             assets: vec![],
             data: Data::default(),
+            components: Rc::new([]),
             title: "Untitled".into(),
         }
     }
@@ -489,13 +549,15 @@ impl Doc {
     /// Topmost node under a point.
     pub fn hit(&self, p: [f32; 2], tol: f32) -> Option<Id> {
         let r = Rect::new(p, p).grow(tol);
-        (0..self.nodes.len()).rev().find(|&i| self.bounds[i].hits(&r) && self.nodes[i].hit(p, tol)).map(|i| self.nodes[i].id)
+        (0..self.nodes.len()).rev().find(|&i| self.bounds[i].hits(&r) && !self.nodes[i].locked && self.nodes[i].hit(p, tol)).map(|i| self.nodes[i].id)
     }
-    pub fn asset(&mut self, src: &str) -> u32 {
-        if let Some(i) = self.assets.iter().position(|a| &**a == src) {
-            return i as u32;
-        }
-        self.assets.push(src.into());
-        self.assets.len() as u32 - 1
+}
+
+/// Number of a picture, storing it if it's new.
+pub(crate) fn asset(assets: &mut Vec<Rc<str>>, src: &str) -> u32 {
+    if let Some(i) = assets.iter().position(|a| &**a == src) {
+        return i as u32;
     }
+    assets.push(src.into());
+    assets.len() as u32 - 1
 }

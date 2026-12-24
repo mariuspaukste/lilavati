@@ -107,7 +107,7 @@ pub fn run(ed: &mut Editor, src: &str) -> std::result::Result<String, String> {
     let (r, mut out) = {
         let mut l = Lua::new(Host(ed));
         let t: TableRef = l.table();
-        let all: [_; COMMANDS.len()] = table!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14);
+        let all: [_; COMMANDS.len()] = table!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18);
         for (c, f) in COMMANDS.iter().zip(all) {
             let v = l.native(f);
             t.borrow_mut().set_str(c.name, v);

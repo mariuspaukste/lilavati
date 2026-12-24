@@ -1,6 +1,6 @@
 //! The editor: state, undo, and the commands that the page, Lua and MCP share.
-use crate::art::{build, choices, NoScript, Script};
-use crate::data::{Cell, Table};
+use crate::art::{build, choices, Env, NoScript, Script};
+use crate::data::{Cell, Setting, Table};
 use crate::font::{Face, FONTS};
 use crate::interact::{Drag, Tool};
 use crate::json::Json;
@@ -15,6 +15,8 @@ pub(crate) enum Op {
     Order(Id, usize),
     Page(Page),
     Tables(Rc<[Rc<Table>]>),
+    Settings(Rc<[Setting]>),
+    Components(Rc<[Rc<Component>]>),
 }
 
 #[derive(Default)]
@@ -90,16 +92,16 @@ const NODE_HELP: &str = "Add one element. kind: rect, ellipse, line, path, text,
 x,y is the top left in px; pages are stacked down with a 40px gap (see page). Colors are #rrggbb, #rrggbbaa or none. \
 text: {{ lua }} shows live values, e.g. {{ sum(sales.amount) }}; fill is its color; height follows the text. \
 chart: type bar|hbar|stacked|line|area|pie|scatter, data = table name, xcol, ycols, agg. table: data, cols, total; long tables continue on extra PDF pages. \
-input: control select|toggle|slider|text with a name, read in Lua as input.<name>; column makes a select filter that data column. \
+input: control select|toggle|slider|text with input = its name, read in Lua as input.<name>; column makes a select filter that data column. \
 custom: code is Lua that draws with rect{}, ellipse{}, path{}, text{} inside w by h. \
 Any element: show = Lua condition such as input.region == 'North'; link; rot (degrees); opacity; repeat = also draw on continuation pages. Returns the new id.";
 
-pub const PROPS: &str = r##""x":{"type":"number"},"y":{"type":"number"},"w":{"type":"number"},"h":{"type":"number"},"rot":{"type":"number"},"fill":{"type":"string"},"stroke":{"type":"string"},"stroke_w":{"type":"number"},"opacity":{"type":"number"},"show":{"type":"string"},"link":{"type":"string"},"repeat":{"type":"boolean"},"radius":{"type":"number"},"points":{"type":"array","description":"[x,y] pairs as fractions of the box","items":{"type":"array","items":{"type":"number"}}},"closed":{"type":"boolean"},"text":{"type":"string"},"size":{"type":"number","description":"font size"},"font":{"enum":["sans","serif","mono"]},"bold":{"type":"boolean"},"italic":{"type":"boolean"},"align":{"enum":["left","center","right"]},"src":{"type":"string","description":"data:image URL"},"md":{"type":"boolean","description":"read **bold**, *italic*, `code`, # headings, - bullets"},"type":{"enum":["bar","hbar","line","area","pie","stacked","scatter"]},"by":{"type":"string","description":"split into one series per value of this column"},"sort":{"enum":["none","value","label"]},"limit":{"type":"integer"},"goal":{"type":"number","description":"reference line"},"unit":{"type":"string","description":"after numbers, e.g. \" €\""},"heads":{"type":"array","items":{"type":"string"},"description":"table headings"},"style":{"type":"string","description":"Lua per table cell; sees value, col, row; returns nil, text, or {text=,color=,fill=,bold=,bar=0..1}"},"data":{"type":"string"},"xcol":{"type":"string"},"ycols":{"type":"array","items":{"type":"string"}},"agg":{"enum":["sum","avg","count","min","max"]},"title":{"type":"string"},"cols":{"type":"array","items":{"type":"string"}},"total":{"type":"boolean"},"clip":{"type":"boolean","description":"show only the rows that fit; no extra PDF pages"},"code":{"type":"string"},"control":{"enum":["select","toggle","slider","text"]},"name":{"type":"string"},"label":{"type":"string"},"options":{"type":"array","items":{"type":"string"}},"column":{"type":"string"},"min":{"type":"number"},"max":{"type":"number"},"value":{}"##;
+pub const PROPS: &str = r##""x":{"type":"number"},"y":{"type":"number"},"w":{"type":"number"},"h":{"type":"number"},"rot":{"type":"number"},"fill":{"type":"string"},"stroke":{"type":"string"},"stroke_w":{"type":"number"},"opacity":{"type":"number"},"show":{"type":"string"},"link":{"type":"string"},"repeat":{"type":"boolean"},"radius":{"type":"number"},"points":{"type":"array","description":"[x,y] pairs as fractions of the box","items":{"type":"array","items":{"type":"number"}}},"closed":{"type":"boolean"},"text":{"type":"string"},"size":{"type":"number","description":"font size"},"font":{"enum":["sans","serif","mono"]},"bold":{"type":"boolean"},"italic":{"type":"boolean"},"align":{"enum":["left","center","right"]},"src":{"type":"string","description":"data:image URL"},"md":{"type":"boolean","description":"read **bold**, *italic*, `code`, # headings, - bullets"},"type":{"enum":["bar","hbar","line","area","pie","stacked","scatter"]},"by":{"type":"string","description":"split into one series per value of this column"},"sort":{"enum":["none","value","label"]},"limit":{"type":"integer"},"goal":{"type":"number","description":"reference line"},"unit":{"type":"string","description":"after numbers, e.g. \" €\""},"heads":{"type":"array","items":{"type":"string"},"description":"table headings"},"style":{"type":"string","description":"Lua per table cell; sees value, col, row; returns nil, text, or {text=,color=,fill=,bold=,bar=0..1}"},"data":{"type":"string"},"xcol":{"type":"string"},"ycols":{"type":"array","items":{"type":"string"}},"agg":{"enum":["sum","avg","count","min","max"]},"title":{"type":"string"},"cols":{"type":"array","items":{"type":"string"}},"total":{"type":"boolean"},"clip":{"type":"boolean","description":"show only the rows that fit; no extra PDF pages"},"code":{"type":"string"},"control":{"enum":["select","toggle","slider","text"]},"input":{"type":"string","description":"name of an input in Lua"},"name":{"type":"string","description":"label for the author"},"bind":{"type":"object","description":"property = Lua expression, e.g. {\"fill\":\"setting.accent\"}"},"locked":{"type":"boolean"},"dash":{"type":"number"},"shadow":{"type":"number"},"leading":{"type":"number"},"use":{"type":"string"},"props":{"type":"object"},"label":{"type":"string"},"options":{"type":"array","items":{"type":"string"}},"column":{"type":"string"},"min":{"type":"number"},"max":{"type":"number"},"value":{}"##;
 
 const IDS: &str = r#""ids":{"type":"array","items":{"type":"integer"},"description":"defaults to the selection"}"#;
 
 pub const COMMANDS: &[Command] = &[
-    Command { name: "add", help: NODE_HELP, props: r#""kind":{"enum":["rect","ellipse","line","path","text","image","chart","table","custom","input"]},$PROPS"# },
+    Command { name: "add", help: NODE_HELP, props: r#""kind":{"enum":["rect","ellipse","line","path","text","image","chart","table","custom","input","component"]},$PROPS"# },
     Command { name: "set", help: "Change properties of elements. Takes ids plus any property that add takes.", props: "$IDS,$PROPS" },
     Command { name: "delete", help: "Delete elements.", props: "$IDS" },
     Command { name: "duplicate", help: "Copy elements, offset by dx, dy. Returns the new ids.", props: r#"$IDS,"dx":{"type":"number"},"dy":{"type":"number"}"# },
@@ -112,6 +114,10 @@ pub const COMMANDS: &[Command] = &[
     Command { name: "data", help: "Add or replace a data table from csv text, from rows (objects, or arrays plus cols), or computed: lua code that returns a list of row objects made from other tables, e.g. return pivot(sales, 'region', 'month', 'amount'). It recomputes when data, filters or inputs change. url makes the page reload CSV or JSON from that address, every so many seconds. remove=true deletes it.", props: r#""name":{"type":"string"},"lua":{"type":"string"},"url":{"type":"string"},"every":{"type":"integer"},"csv":{"type":"string"},"cols":{"type":"array","items":{"type":"string"}},"rows":{"type":"array"},"remove":{"type":"boolean"}"# },
     Command { name: "filter", help: "Show only rows where a column has this value, in every table that has the column. Leave out value to clear it.", props: r#""column":{"type":"string"},"value":{}"# },
     Command { name: "input", help: "Set the current value of an input.", props: r#""name":{"type":"string"},"value":{}"# },
+    Command { name: "setting", help: "Expose a value for others to change without the full editor, such as a brand color. Link it with bind = {fill = 'setting.accent'} or read {{ setting.company }} in text. With only name and value it changes the value. remove=true deletes it.", props: r#""name":{"type":"string"},"label":{"type":"string"},"type":{"enum":["text","color","number","toggle","choice","image","long"]},"value":{},"options":{"type":"array","items":{"type":"string"}},"group":{"type":"string","description":"heading, e.g. Branding"},"remove":{"type":"boolean"}"# },
+    Command { name: "component", help: "Turn elements (ids or the selection) into a reusable component, replaced by its first copy. Or define it with nodes (positions from its top left) and settings. Inside, expressions read prop.<setting>. own lists document settings that each copy gets for itself. Add copies with add kind=component use=<name> props={...}. The same name updates every copy.", props: r#""name":{"type":"string"},$IDS,"nodes":{"type":"array"},"settings":{"type":"array"},"own":{"type":"array","items":{"type":"string"}},"w":{"type":"number"},"h":{"type":"number"},"remove":{"type":"boolean"}"# },
+    Command { name: "detach", help: "Turn component copies back into separate elements.", props: "$IDS" },
+    Command { name: "group", help: "Make elements selectable as one, or with on=false undo that.", props: r#"$IDS,"on":{"type":"boolean"}"# },
     Command { name: "undo", help: "Undo the last step.", props: "" },
     Command { name: "redo", help: "Redo.", props: "" },
 ];
@@ -156,6 +162,19 @@ fn strings(v: &Json, k: &str) -> Result<Rc<[String]>, String> {
 /// "#2" leads to page 2. Returns it counted from 0.
 pub fn page_link(s: &str) -> Option<u32> {
     s.strip_prefix('#')?.parse::<u32>().ok()?.checked_sub(1)
+}
+/// Replace a name, but not the start of a longer one.
+fn rename(s: &str, from: &str, to: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find(from) {
+        let after = &rest[i + from.len()..];
+        let whole = !after.starts_with(|c: char| c.is_alphanumeric() || c == '_');
+        out.push_str(&rest[..i]);
+        out.push_str(if whole { to } else { from });
+        rest = after;
+    }
+    out + rest
 }
 /// Links are opened by browsers and PDF readers, so only allow harmless kinds.
 pub fn safe_link(s: &str) -> bool {
@@ -245,6 +264,14 @@ impl Editor {
                 self.doc.data.rev += 1;
                 Op::Tables(std::mem::replace(&mut self.doc.data.tables, t))
             }
+            Op::Settings(s) => {
+                self.doc.data.rev += 1;
+                Op::Settings(std::mem::replace(&mut self.doc.data.settings, s))
+            }
+            Op::Components(c) => {
+                self.doc.data.rev += 1;
+                Op::Components(std::mem::replace(&mut self.doc.components, c))
+            }
         }
     }
 
@@ -266,11 +293,17 @@ impl Editor {
         step.ops.push(back);
     }
 
+    /// Recompute what a node paints.
+    pub(crate) fn draw(&mut self, n: &mut Node) {
+        let Doc { data, assets, components, .. } = &mut self.doc;
+        build(n, &mut Env { data, script: &mut *self.script, assets, components, depth: 0 });
+    }
+
     /// Replace a node, refreshing whatever is derived from it.
     pub(crate) fn update(&mut self, mut n: Node) {
         let Some(old) = self.doc.node(n.id) else { return };
         if !old.same_art(&n) {
-            build(&mut n, &self.doc.data, &mut *self.script);
+            self.draw(&mut n);
         }
         if self.doc.node(n.id) != Some(&n) {
             self.apply(Op::Swap(n));
@@ -330,7 +363,7 @@ impl Editor {
                 continue;
             }
             let mut n = self.doc.nodes[i].clone();
-            build(&mut n, &self.doc.data, &mut *self.script);
+            self.draw(&mut n);
             if n != self.doc.nodes[i] {
                 self.mark(self.doc.bounds[i]);
                 self.mark(n.bounds());
@@ -400,7 +433,7 @@ impl Editor {
                 let mut out = vec![];
                 for id in &ids {
                     let mut n = self.doc.node(*id).unwrap().clone();
-                    self.patch(&mut n, a)?;
+                    patch(&mut n, a, &mut self.doc.assets)?;
                     out.push(n);
                 }
                 for n in out {
@@ -587,6 +620,61 @@ impl Editor {
                 self.refresh();
                 Ok(Json::Null)
             }
+            "setting" => {
+                let name = string(a.get("name").ok_or("a setting needs a name")?, "name")?;
+                let mut all = self.doc.data.settings.to_vec();
+                let at = all.iter().position(|s| *s.name == *name);
+                if a.get("remove").and_then(Json::bool) == Some(true) {
+                    all.remove(at.ok_or_else(|| format!("no setting \"{name}\""))?);
+                } else {
+                    let new = Setting::from_json(a, at.map(|i| &all[i]))?;
+                    match at {
+                        Some(i) => all[i] = new,
+                        None => all.push(new),
+                    }
+                }
+                self.apply(Op::Settings(all.into()));
+                self.refresh();
+                Ok(Json::Null)
+            }
+            "component" => self.component(a),
+            "detach" => {
+                let mut out = vec![];
+                for id in self.targets(a)? {
+                    let at = self.doc.pos(id).unwrap();
+                    let n = self.doc.nodes[at].clone();
+                    let Kind::Component(c) = &n.kind else { continue };
+                    let Some(comp) = self.doc.components.iter().find(|x| x.name == c.name).cloned() else { continue };
+                    self.apply(Op::Del(id));
+                    let (sx, sy) = (n.w / comp.w.max(1.0), n.h / comp.h.max(1.0));
+                    let group = self.doc.next;
+                    // Draw with this copy's values, so linked properties keep them.
+                    self.doc.data.props = comp.settings.iter().map(|s| (s.name.clone(), c.props.iter().find(|p| p.0 == s.name).map_or(s.value.clone(), |p| p.1.clone()))).collect();
+                    for (k, child) in comp.nodes.iter().enumerate() {
+                        let mut m = child.clone();
+                        m.id = self.doc.next;
+                        m.group = group;
+                        (m.x, m.y, m.w, m.h) = (n.x + m.x * sx, n.y + m.y * sy, m.w * sx, m.h * sy);
+                        self.draw(&mut m);
+                        out.push(m.id);
+                        self.apply(Op::Put(at + k, m));
+                    }
+                    self.doc.data.props.clear();
+                }
+                self.select(out.clone());
+                Ok(out.into_iter().map(Json::from).collect::<Vec<_>>().into())
+            }
+            "group" => {
+                let on = a.get("on").and_then(Json::bool).unwrap_or(true);
+                let group = if on { self.doc.next } else { 0 };
+                self.doc.next += on as u32;
+                for id in self.targets(a)? {
+                    let mut n = self.doc.node(id).unwrap().clone();
+                    n.group = group;
+                    self.update(n);
+                }
+                Ok(Json::Null)
+            }
             "undo" => Ok(self.undo().into()),
             "redo" => Ok(self.redo().into()),
             _ => Err(format!(
@@ -594,6 +682,103 @@ impl Editor {
                 COMMANDS.iter().map(|c| c.name).collect::<Vec<_>>().join(", ")
             )),
         }
+    }
+
+    /// Define a component from elements, from a description, or remove one.
+    fn component(&mut self, a: &Json) -> Result<Json, String> {
+        let name = string(a.get("name").ok_or("a component needs a name")?, "name")?.trim().to_string();
+        if name.is_empty() {
+            return Err("a component needs a name".into());
+        }
+        let mut all = self.doc.components.to_vec();
+        let at = all.iter().position(|c| *c.name == *name);
+        if a.get("remove").and_then(Json::bool) == Some(true) {
+            all.remove(at.ok_or_else(|| format!("no component \"{name}\""))?);
+            self.apply(Op::Components(all.into()));
+            self.refresh();
+            return Ok(Json::Null);
+        }
+        let old = at.map(|i| all[i].clone());
+        let mut settings = old.as_ref().map_or(vec![], |c| c.settings.clone());
+        for s in a.get("settings").and_then(Json::arr).unwrap_or(&[]) {
+            let name = s.get("name").and_then(Json::str).unwrap_or("");
+            let k = settings.iter().position(|x| *x.name == *name);
+            let new = Setting::from_json(s, k.map(|k| &settings[k]))?;
+            match k {
+                Some(k) => settings[k] = new,
+                None => settings.push(new),
+            }
+        }
+        let mut swap: Option<(Vec<Id>, Rect)> = None;
+        let (mut nodes, mut w, mut h) = old.as_ref().map_or((vec![], 100.0, 100.0), |c| (c.nodes.clone(), c.w, c.h));
+        if let Some(list) = a.get("nodes").and_then(Json::arr) {
+            nodes = list.iter().map(|n| self.make(n)).collect::<Result<_, _>>()?;
+            let r = nodes.iter().fold(Rect::EMPTY, |r, n| r.union(&n.frame()));
+            (w, h) = if nodes.is_empty() { (100.0, 100.0) } else { (r.x1, r.y1) };
+        } else if a.get("settings").is_none() || a.get("ids").is_some() {
+            let mut ids = self.targets(a)?;
+            if ids.is_empty() {
+                return Err("select what the component is made of first".into());
+            }
+            ids.sort_by_key(|id| self.doc.pos(*id));
+            nodes = ids.iter().map(|id| self.doc.node(*id).unwrap().clone()).collect();
+            if nodes.iter().any(|n| matches!(&n.kind, Kind::Component(c) if *c.name == *name)) {
+                return Err("a component can't contain itself".into());
+            }
+            let r = nodes.iter().fold(Rect::EMPTY, |r, n| r.union(&n.frame()));
+            for n in &mut nodes {
+                n.x -= r.x0;
+                n.y -= r.y0;
+                n.group = 0;
+            }
+            (w, h) = (r.x1 - r.x0, r.y1 - r.y0);
+            swap = Some((ids, r));
+        }
+        if let Some(v) = a.get("w") {
+            w = num(v, "w")?.max(1.0);
+        }
+        if let Some(v) = a.get("h") {
+            h = num(v, "h")?.max(1.0);
+        }
+        // Document settings that each copy should have for itself.
+        for own in a.get("own").and_then(Json::arr).unwrap_or(&[]).iter().filter_map(Json::str) {
+            let s = self.doc.data.settings.iter().find(|s| *s.name == *own).ok_or_else(|| format!("no setting \"{own}\""))?.clone();
+            settings.retain(|x| x.name != s.name);
+            settings.push(s);
+            let (from, to) = (format!("setting.{own}"), format!("prop.{own}"));
+            for n in &mut nodes {
+                n.bind = n.bind.iter().map(|(k, e)| (k.clone(), rename(e, &from, &to))).collect();
+                n.show = rename(&n.show, &from, &to).into();
+                match &mut n.kind {
+                    Kind::Text(t) => t.text = rename(&t.text, &from, &to).into(),
+                    Kind::Custom { code } => *code = rename(code, &from, &to).into(),
+                    _ => {}
+                }
+            }
+        }
+        for (i, n) in nodes.iter_mut().enumerate() {
+            n.id = i as u32 + 1;
+        }
+        let new = Rc::new(Component { name: name.as_str().into(), w, h, settings, nodes });
+        match at {
+            Some(i) => all[i] = new,
+            None => all.push(new),
+        }
+        self.apply(Op::Components(all.into()));
+        self.refresh();
+        let mut reply = Json::Null;
+        if let Some((ids, r)) = swap {
+            let at = self.doc.pos(ids[0]).unwrap();
+            for id in ids {
+                self.apply(Op::Del(id));
+            }
+            let mut n = self.make(&Json::obj().with("kind", "component").with("use", name).with("x", r.x0).with("y", r.y0))?;
+            self.draw(&mut n);
+            reply = n.id.into();
+            self.select(vec![n.id]);
+            self.apply(Op::Put(at, n));
+        }
+        Ok(reply)
     }
 
     pub(crate) fn set_filter(&mut self, col: &str, v: Option<Cell>) {
@@ -644,7 +829,15 @@ impl Editor {
         self.refresh();
     }
 
-    fn add(&mut self, a: &Json) -> Result<Id, String> {
+    /// A node from its description, not yet part of the document.
+    fn make(&mut self, a: &Json) -> Result<Node, String> {
+        // Inputs used to keep their Lua name under "name".
+        if let (Some("input"), None, Some(n), Json::Obj(o)) = (a.get("kind").and_then(Json::str), a.get("input"), a.get("name"), a) {
+            let mut o = o.clone();
+            o.push(("input".into(), n.clone()));
+            o.retain(|(k, _)| k != "name");
+            return self.make(&Json::Obj(o));
+        }
         if self.doc.nodes.len() >= MAX_NODES {
             return Err("the document is full".into());
         }
@@ -657,7 +850,7 @@ impl Editor {
             "ellipse" => (Kind::Ellipse, 120.0, 120.0, blue, none, 1.0),
             "line" => (Kind::Path { pts: [[0.0, 0.0], [1.0, 1.0]].into(), closed: false }, 200.0, 0.0, none, ink, 2.0),
             "path" => (Kind::Path { pts: [[0.0, 0.0], [1.0, 1.0]].into(), closed: false }, 100.0, 100.0, none, ink, 3.0),
-            "text" => (Kind::Text(Text { text: "Text".into(), size: 24.0, face: Face::default(), align: 0, md: false }), 240.0, 31.0, ink, none, 0.0),
+            "text" => (Kind::Text(Text { text: "Text".into(), size: 24.0, face: Face::default(), align: 0, md: false, leading: crate::font::LINE_HEIGHT }), 240.0, 31.0, ink, none, 0.0),
             "image" => (Kind::Image { asset: u32::MAX }, 200.0, 200.0, none, none, 0.0),
             "chart" => {
                 // Something sensible from the first table, so a dropped chart isn't blank.
@@ -680,17 +873,27 @@ impl Editor {
                 let i = Input { ty: 0, name: format!("input{}", self.doc.next).into(), label: String::new(), options: Rc::new([]), column: String::new(), min: 0.0, max: 100.0, size: 13.0 };
                 (Kind::Input(i), 180.0, 52.0, none, none, 0.0)
             }
+            "component" => {
+                let name = string(a.get("use").ok_or("a component element needs use = its name")?, "use")?;
+                let size = self.doc.components.iter().find(|c| *c.name == *name).map(|c| (c.w, c.h));
+                let (w, h) = size.ok_or_else(|| format!("no component \"{name}\""))?;
+                (Kind::Component(Instance { name: name.into(), props: vec![] }), w, h, none, none, 0.0)
+            }
             k => return Err(format!("unknown kind \"{k}\"")),
         };
         let mut n = Node {
             id: self.doc.next, x: 0.0, y: 0.0, w, h, rot: 0.0, fill, stroke, stroke_w: sw, opacity: 1.0,
-            link: "".into(), show: "".into(), repeat: false, kind, art: Rc::new([]), shown: true,
+            link: "".into(), show: "".into(), bind: Rc::new([]), name: "".into(), locked: false, group: 0, dash: 0.0, shadow: 0.0, repeat: false, kind, art: Rc::new([]), shown: true,
         };
-        self.patch(&mut n, a)?;
+        patch(&mut n, a, &mut self.doc.assets)?;
         if matches!(n.kind, Kind::Image { asset: u32::MAX }) {
             return Err("an image needs src".into());
         }
-        build(&mut n, &self.doc.data, &mut *self.script);
+        Ok(n)
+    }
+    fn add(&mut self, a: &Json) -> Result<Id, String> {
+        let mut n = self.make(a)?;
+        self.draw(&mut n);
         let id = n.id;
         let is_input = matches!(n.kind, Kind::Input(_));
         self.apply(Op::Put(self.doc.nodes.len(), n));
@@ -698,103 +901,6 @@ impl Editor {
             self.default_input(id, a.get("value"));
         }
         Ok(id)
-    }
-
-    fn patch(&mut self, n: &mut Node, a: &Json) -> Result<(), String> {
-        let Json::Obj(o) = a else { return Err("properties must be an object".into()) };
-        for (k, v) in o {
-            let k = k.as_str();
-            match k {
-                "id" | "ids" | "kind" | "value" => {}
-                "x" => n.x = num(v, k)?,
-                "y" => n.y = num(v, k)?,
-                "w" => n.w = num(v, k)?.max(0.0),
-                "h" => n.h = num(v, k)?.max(0.0),
-                "rot" => n.rot = num(v, k)?.rem_euclid(360.0),
-                "fill" => n.fill = Color::parse(string(v, k)?)?,
-                "stroke" => n.stroke = Color::parse(string(v, k)?)?,
-                "stroke_w" => n.stroke_w = num(v, k)?.clamp(0.0, 1000.0),
-                "opacity" => n.opacity = num(v, k)?.clamp(0.0, 1.0),
-                "show" => n.show = string(v, k)?.into(),
-                "repeat" => n.repeat = flag(v, k)?,
-                "link" => {
-                    let s = string(v, k)?;
-                    if !safe_link(s) {
-                        return Err("link must start with https://, http://, mailto: or tel:, or be a page such as #2".into());
-                    }
-                    n.link = s.into();
-                }
-                _ => match (&mut n.kind, k) {
-                    (Kind::Rect { radius }, "radius") => *radius = num(v, k)?.max(0.0),
-                    (Kind::Path { pts, .. }, "points") => {
-                        let p: Vec<[f32; 2]> = v
-                            .arr()
-                            .ok_or("points must be a list")?
-                            .iter()
-                            .map(|p| match p.arr() {
-                                Some([x, y]) => Ok([num(x, k)?, num(y, k)?]),
-                                _ => Err("each point must be [x, y]".to_string()),
-                            })
-                            .collect::<Result<_, _>>()?;
-                        if p.len() < 2 {
-                            return Err("a path needs at least two points".into());
-                        }
-                        *pts = p.into();
-                    }
-                    (Kind::Path { closed, .. }, "closed") => *closed = flag(v, k)?,
-                    (Kind::Text(t), "text") => t.text = string(v, k)?.replace('\r', "").replace('\t', "    ").into(),
-                    (Kind::Text(t), "font") => t.face.font = pick(v, k, &FONTS)?,
-                    (Kind::Text(t), "bold") => t.face.bold = flag(v, k)?,
-                    (Kind::Text(t), "italic") => t.face.italic = flag(v, k)?,
-                    (Kind::Text(t), "md") => t.md = flag(v, k)?,
-                    (Kind::Text(t), "align") => t.align = pick(v, k, &["left", "center", "right"])?,
-                    (
-                        Kind::Text(Text { size, .. }) | Kind::Chart(Chart { size, .. }) | Kind::Table(TableView { size, .. }) | Kind::Input(Input { size, .. }),
-                        "size",
-                    ) => *size = num(v, k)?.clamp(1.0, 2000.0),
-                    (Kind::Image { asset }, "src") => {
-                        let s = string(v, k)?;
-                        if !["data:image/png;base64,", "data:image/jpeg;base64,"].iter().any(|p| s.starts_with(p)) {
-                            return Err("src must be a PNG or JPEG data URL".into());
-                        }
-                        *asset = self.doc.asset(s);
-                    }
-                    (Kind::Chart(c), "type") => c.ty = pick(v, k, &CHARTS)?,
-                    (Kind::Chart(c), "xcol") => c.x = string(v, k)?.into(),
-                    (Kind::Chart(c), "ycols") => c.y = strings(v, k)?,
-                    (Kind::Chart(c), "agg") => c.agg = pick(v, k, &AGGS)?,
-                    (Kind::Chart(c), "title") => c.title = string(v, k)?.into(),
-                    (Kind::Chart(Chart { data, .. }) | Kind::Table(TableView { data, .. }), "data") => *data = string(v, k)?.into(),
-                    (Kind::Table(t), "cols") => t.cols = strings(v, k)?,
-                    (Kind::Table(t), "heads") => t.heads = strings(v, k)?,
-                    (Kind::Table(t), "total") => t.total = flag(v, k)?,
-                    (Kind::Table(t), "clip") => t.clip = flag(v, k)?,
-                    (Kind::Table(t), "style") => t.style = string(v, k)?.into(),
-                    (Kind::Chart(c), "by") => c.by = string(v, k)?.into(),
-                    (Kind::Chart(c), "sort") => c.sort = pick(v, k, &SORTS)?,
-                    (Kind::Chart(c), "limit") => c.limit = num(v, k)?.max(0.0) as u32,
-                    (Kind::Chart(c), "goal") => c.goal = if matches!(v, Json::Null) || v.str() == Some("") { None } else { Some(num(v, k)?) },
-                    (Kind::Chart(c), "unit") => c.unit = string(v, k)?.into(),
-                    (Kind::Custom { code }, "code") => *code = string(v, k)?.into(),
-                    (Kind::Input(i), "control") => i.ty = pick(v, k, &CONTROLS)?,
-                    (Kind::Input(i), "name") => {
-                        let s = string(v, k)?;
-                        let ok = !s.is_empty() && !s.as_bytes()[0].is_ascii_digit() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
-                        if !ok {
-                            return Err("an input name can use letters, digits and _".into());
-                        }
-                        i.name = s.into();
-                    }
-                    (Kind::Input(i), "label") => i.label = string(v, k)?.into(),
-                    (Kind::Input(i), "options") => i.options = strings(v, k)?,
-                    (Kind::Input(i), "column") => i.column = string(v, k)?.into(),
-                    (Kind::Input(i), "min") => i.min = num(v, k)?,
-                    (Kind::Input(i), "max") => i.max = num(v, k)?,
-                    (kind, _) => return Err(format!("{} has no property \"{k}\"", kind.name())),
-                },
-            }
-        }
-        Ok(())
     }
 
     /// Replace a table's rows with freshly loaded ones, without an undo step.
@@ -845,7 +951,7 @@ impl Editor {
                 j
             })
             .collect();
-        Json::obj().with("page", page).with("tables", tables).with("filters", self.filters()).with("nodes", nodes)
+        Json::obj().with("page", page).with("tables", tables).with("settings", self.doc.data.settings.iter().map(Setting::to_json).collect::<Vec<_>>()).with("components", self.doc.components.iter().map(|c| Json::obj().with("name", &*c.name).with("settings", c.settings.iter().map(Setting::to_json).collect::<Vec<_>>())).collect::<Vec<_>>()).with("filters", self.filters()).with("nodes", nodes)
     }
     fn filters(&self) -> Json {
         Json::Obj(self.doc.data.filters.iter().map(|(c, v)| (c.clone(), v.to_json())).collect())
@@ -862,6 +968,12 @@ impl Editor {
             .with("page", Json::obj().with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single))
             .with("data", self.doc.data.tables.iter().map(|t| t.to_json()).collect::<Vec<_>>())
             .with("filters", self.filters())
+            .with("settings", self.doc.data.settings.iter().map(Setting::to_json).collect::<Vec<_>>())
+            .with("components", self.doc.components.iter().map(|c| {
+                Json::obj().with("name", &*c.name).with("w", c.w).with("h", c.h)
+                    .with("settings", c.settings.iter().map(Setting::to_json).collect::<Vec<_>>())
+                    .with("nodes", c.nodes.iter().map(|n| n.to_json(&self.doc.assets)).collect::<Vec<_>>())
+            }).collect::<Vec<_>>())
             .with("nodes", self.doc.nodes.iter().map(|n| self.describe(n)).collect::<Vec<_>>())
     }
 
@@ -899,6 +1011,12 @@ impl Editor {
         if let Some(p) = j.get("page") {
             self.run("page", p)?;
         }
+        for s in j.get("settings").and_then(Json::arr).unwrap_or(&[]) {
+            self.run("setting", s)?;
+        }
+        for c in j.get("components").and_then(Json::arr).unwrap_or(&[]) {
+            self.run("component", c)?;
+        }
         for t in j.get("data").and_then(Json::arr).unwrap_or(&[]) {
             // A computed table may need ones further down; it reports trouble where it's used.
             let r = self.run("data", t);
@@ -927,4 +1045,131 @@ impl Editor {
         self.refresh();
         Ok(())
     }
+}
+
+/// Change a node's properties. Nothing is drawn yet.
+pub(crate) fn patch(n: &mut Node, a: &Json, assets: &mut Vec<Rc<str>>) -> Result<(), String> {
+    let Json::Obj(o) = a else { return Err("properties must be an object".into()) };
+    for (k, v) in o {
+        let k = k.as_str();
+        match k {
+            "id" | "ids" | "kind" | "value" => {}
+            "x" => n.x = num(v, k)?,
+            "y" => n.y = num(v, k)?,
+            "w" => n.w = num(v, k)?.max(0.0),
+            "h" => n.h = num(v, k)?.max(0.0),
+            "rot" => n.rot = num(v, k)?.rem_euclid(360.0),
+            "fill" => n.fill = Color::parse(string(v, k)?)?,
+            "stroke" => n.stroke = Color::parse(string(v, k)?)?,
+            "stroke_w" => n.stroke_w = num(v, k)?.clamp(0.0, 1000.0),
+            "opacity" => n.opacity = num(v, k)?.clamp(0.0, 1.0),
+            "show" => n.show = string(v, k)?.into(),
+            "name" => n.name = string(v, k)?.chars().take(80).collect::<String>().into(),
+            "locked" => n.locked = flag(v, k)?,
+            "group" => n.group = num(v, k)?.max(0.0) as u32,
+            "dash" => n.dash = num(v, k)?.clamp(0.0, 1000.0),
+            "shadow" => n.shadow = num(v, k)?.clamp(0.0, 200.0),
+            "bind" => {
+                let Json::Obj(o) = v else { return Err("bind must be a table of property = expression".into()) };
+                let mut b = n.bind.to_vec();
+                for (k, e) in o {
+                    b.retain(|(p, _)| p != k);
+                    let e = Cell::from_json(e).to_string();
+                    if !e.is_empty() {
+                        b.push((k.clone(), e));
+                    }
+                }
+                n.bind = b.into();
+            }
+            "repeat" => n.repeat = flag(v, k)?,
+            "link" => {
+                let s = string(v, k)?;
+                if !safe_link(s) {
+                    return Err("link must start with https://, http://, mailto: or tel:, or be a page such as #2".into());
+                }
+                n.link = s.into();
+            }
+            _ => match (&mut n.kind, k) {
+                (Kind::Rect { radius }, "radius") => *radius = num(v, k)?.max(0.0),
+                (Kind::Path { pts, .. }, "points") => {
+                    let p: Vec<[f32; 2]> = v
+                        .arr()
+                        .ok_or("points must be a list")?
+                        .iter()
+                        .map(|p| match p.arr() {
+                            Some([x, y]) => Ok([num(x, k)?, num(y, k)?]),
+                            _ => Err("each point must be [x, y]".to_string()),
+                        })
+                        .collect::<Result<_, _>>()?;
+                    if p.len() < 2 {
+                        return Err("a path needs at least two points".into());
+                    }
+                    *pts = p.into();
+                }
+                (Kind::Path { closed, .. }, "closed") => *closed = flag(v, k)?,
+                (Kind::Text(t), "text") => t.text = string(v, k)?.replace('\r', "").replace('\t', "    ").into(),
+                (Kind::Text(t), "font") => t.face.font = pick(v, k, &FONTS)?,
+                (Kind::Text(t), "bold") => t.face.bold = flag(v, k)?,
+                (Kind::Text(t), "italic") => t.face.italic = flag(v, k)?,
+                (Kind::Text(t), "leading") => t.leading = num(v, k)?.clamp(0.5, 5.0),
+                (Kind::Component(c), "use") => c.name = string(v, k)?.into(),
+                (Kind::Component(c), "props") => {
+                    let Json::Obj(o) = v else { return Err("props must be a table".into()) };
+                    for (k, v) in o {
+                        c.props.retain(|(p, _)| **p != **k);
+                        // null goes back to the component's own value
+                        if *v != Json::Null {
+                            c.props.push((k.as_str().into(), Cell::from_json(v)));
+                        }
+                    }
+                }
+                (Kind::Text(t), "md") => t.md = flag(v, k)?,
+                (Kind::Text(t), "align") => t.align = pick(v, k, &["left", "center", "right"])?,
+                (
+                    Kind::Text(Text { size, .. }) | Kind::Chart(Chart { size, .. }) | Kind::Table(TableView { size, .. }) | Kind::Input(Input { size, .. }),
+                    "size",
+                ) => *size = num(v, k)?.clamp(1.0, 2000.0),
+                (Kind::Image { asset: number }, "src") => {
+                    let s = string(v, k)?;
+                    if !["data:image/png;base64,", "data:image/jpeg;base64,"].iter().any(|p| s.starts_with(p)) {
+                        return Err("src must be a PNG or JPEG data URL".into());
+                    }
+                    *number = asset(assets, s);
+                }
+                (Kind::Chart(c), "type") => c.ty = pick(v, k, &CHARTS)?,
+                (Kind::Chart(c), "xcol") => c.x = string(v, k)?.into(),
+                (Kind::Chart(c), "ycols") => c.y = strings(v, k)?,
+                (Kind::Chart(c), "agg") => c.agg = pick(v, k, &AGGS)?,
+                (Kind::Chart(c), "title") => c.title = string(v, k)?.into(),
+                (Kind::Chart(Chart { data, .. }) | Kind::Table(TableView { data, .. }), "data") => *data = string(v, k)?.into(),
+                (Kind::Table(t), "cols") => t.cols = strings(v, k)?,
+                (Kind::Table(t), "heads") => t.heads = strings(v, k)?,
+                (Kind::Table(t), "total") => t.total = flag(v, k)?,
+                (Kind::Table(t), "clip") => t.clip = flag(v, k)?,
+                (Kind::Table(t), "style") => t.style = string(v, k)?.into(),
+                (Kind::Chart(c), "by") => c.by = string(v, k)?.into(),
+                (Kind::Chart(c), "sort") => c.sort = pick(v, k, &SORTS)?,
+                (Kind::Chart(c), "limit") => c.limit = num(v, k)?.max(0.0) as u32,
+                (Kind::Chart(c), "goal") => c.goal = if matches!(v, Json::Null) || v.str() == Some("") { None } else { Some(num(v, k)?) },
+                (Kind::Chart(c), "unit") => c.unit = string(v, k)?.into(),
+                (Kind::Custom { code }, "code") => *code = string(v, k)?.into(),
+                (Kind::Input(i), "control") => i.ty = pick(v, k, &CONTROLS)?,
+                (Kind::Input(i), "input") => {
+                    let s = string(v, k)?;
+                    let ok = !s.is_empty() && !s.as_bytes()[0].is_ascii_digit() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
+                    if !ok {
+                        return Err("an input name can use letters, digits and _".into());
+                    }
+                    i.name = s.into();
+                }
+                (Kind::Input(i), "label") => i.label = string(v, k)?.into(),
+                (Kind::Input(i), "options") => i.options = strings(v, k)?,
+                (Kind::Input(i), "column") => i.column = string(v, k)?.into(),
+                (Kind::Input(i), "min") => i.min = num(v, k)?,
+                (Kind::Input(i), "max") => i.max = num(v, k)?,
+                (kind, _) => return Err(format!("{} has no property \"{k}\"", kind.name())),
+            },
+        }
+    }
+    Ok(())
 }

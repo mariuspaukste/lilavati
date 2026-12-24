@@ -39,8 +39,11 @@ impl Face {
     }
     /// Distance from the top of a line to its baseline.
     pub fn baseline(self, size: f32) -> f32 {
+        self.baseline_in(size, LINE_HEIGHT)
+    }
+    pub fn baseline_in(self, size: f32, leading: f32) -> f32 {
         let f = self.font();
-        size * ((LINE_HEIGHT - (f.ascent - f.descent)) / 2.0 + f.ascent)
+        size * ((leading - (f.ascent - f.descent)) / 2.0 + f.ascent)
     }
 }
 

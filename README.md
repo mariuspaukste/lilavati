@@ -41,6 +41,28 @@ return {
 
 Files, expressions and widgets have no access to disk or network, and time, memory and call depth are limited. Coroutines and `goto` aren't supported.
 
+### Computed tables, styled tables, rich text
+
+- **Computed tables:** `{ name = "byregion", lua = [[return pivot(sales, "region", "month", "amount")]] }` recomputes when data, filters or inputs change. Helpers: `pivot groupby rows where sortby top unique`.
+- **Live tables:** `{ name = "sales", url = "https://…/data.csv", every = 60 }` reloads CSV or JSON while the page is open.
+- **Styled cells:** a table's `style` is Lua that sees `value`, `col` and `row` and returns text, or `{ text=, color=, fill=, bold=, bar= }`.
+- **Rich text:** with `md = true`, text reads `**bold**`, `*italic*`, `` `code` ``, `# headings` and `- bullets`.
+- **Page numbers:** `{page}` and `{pages}` in any text.
+
+## Authors and everyone else
+
+The full editor is for whoever builds a document. Others get **Customize**, which shows the finished document and a form with only what the author exposed.
+
+- **Settings** are named values: a brand color, a logo, a headline. In the editor, press the chain next to any property to turn it into a setting or link it to one. In Lua that is `bind = { fill = "setting.brand" }`, or `{{ setting.company }}` in text.
+- **Components** are blocks used many times. Each copy can have its own values (`prop.title`) while branding stays shared.
+- Share a document with `?open=<address of the .lua file>` to read it, or add `&customize` to let people fill it in. This guides people; it is not access control, since anyone with the link can get the file.
+
+[`web/examples/template.lua`](web/examples/template.lua) shows all of it.
+
+## Websites
+
+Set `single = true` on the page and link elements to `#1`, `#2` and so on. On phones, wide pages are rearranged into one column by themselves: boxes keep their contents, rows wrap, and charts are redrawn at the new width. See [`web/examples/website.lua`](web/examples/website.lua).
+
 ## Claude
 
 **On the page:** press the speech bubble and enter your own [Claude API key](https://platform.claude.com). The key and your messages go only to `api.anthropic.com`. If you tick "Remember on this device", the key is kept in this browser's storage, which other pages on the same `github.io` address can also read.
@@ -79,16 +101,20 @@ Pushing to `main` tests, builds and deploys to GitHub Pages. In the repository's
 | Exact pages, headings repeated over long tables | Power BI paginated reports | Yes |
 | Reports as code, in git | Evidence, Quarto | Yes, as Lua |
 | Values inside text | Metabase, Evidence | Yes |
+| Templates with editable branding | Canva, Retool | Yes, settings and components |
 | AI that edits the report | Several | Yes, on the page and through MCP |
 | Repeat a panel for each value | Grafana | Not yet. A Lua file or script can loop |
-| Drill-down, tabs, pivot tables | Power BI, Metabase | Not yet |
-| Live database connections | All of them | Not yet. CSV and JSON for now |
+| Pivot tables, conditional formatting | Power BI, Excel | Yes, in Lua |
+| Tabs and several pages | Metabase, Grafana | Yes |
+| One report per customer or region | Power BI paginated reports | Yes, "Export PDF for each" |
+| Drill-down | Power BI, Metabase | Not yet |
+| Live data | All of them | CSV and JSON addresses. Databases need a server in between |
 | Scheduled delivery, sharing, comments | Most of them | Needs a server, so out of scope for a static page |
 
 ## Limits
 
 - PDF text covers Latin (including Lithuanian), Greek and Cyrillic. Other scripts show on the page but not in PDFs. Export warns when that happens.
-- Text styling is per box, not per word.
+- Rich text can set bold, italic and code per word, but not color or size.
 - Pictures must be PNG or JPEG.
 
 Fonts in `crates/core/fonts` are renamed subsets of the Liberation fonts under the SIL Open Font License.

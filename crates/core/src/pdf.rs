@@ -102,7 +102,8 @@ impl Ctx {
         if line {
             let [r, g, b] = rgb(ink.stroke);
             self.alpha(o, sa);
-            let _ = writeln!(o, "{r:.3} {g:.3} {b:.3} RG {:.3} w\n{path}{}", ink.width, if closed { "s" } else { "S" });
+            let dash = if ink.dash > 0.0 { format!("[{0:.2} {0:.2}] 0 d\n", ink.dash) } else { String::new() };
+            let _ = writeln!(o, "{r:.3} {g:.3} {b:.3} RG {:.3} w\n{dash}{path}{}{}", ink.width, if closed { "s" } else { "S" }, if dash.is_empty() { "" } else { " [] 0 d" });
         }
     }
 

@@ -194,13 +194,77 @@ impl Table {
     }
 }
 
-#[derive(Default)]
+/// A value the author exposes for others to change.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Setting {
+    pub name: Rc<str>,
+    pub label: String,
+    /// Index into `SETTINGS`.
+    pub ty: u8,
+    pub value: Cell,
+    pub options: Vec<String>,
+    /// Heading it is listed under.
+    pub group: String,
+}
+pub const SETTINGS: [&str; 7] = ["text", "color", "number", "toggle", "choice", "image", "long"];
+
+impl Setting {
+    pub fn to_json(&self) -> Json {
+        let mut j = Json::obj().with("name", &*self.name).with("label", &*self.label).with("type", SETTINGS[self.ty as usize]).with("value", self.value.to_json());
+        if !self.options.is_empty() {
+            j = j.with("options", self.options.iter().map(|o| Json::from(&**o)).collect::<Vec<_>>());
+        }
+        if !self.group.is_empty() {
+            j = j.with("group", &*self.group);
+        }
+        j
+    }
+    /// A setting from its description, on top of `old` if it exists already.
+    pub fn from_json(j: &Json, old: Option<&Setting>) -> Result<Setting, String> {
+        let name = j.get("name").and_then(Json::str).ok_or("a setting needs a name")?;
+        if name.is_empty() || name.as_bytes()[0].is_ascii_digit() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+            return Err("a setting name can use letters, digits and _".into());
+        }
+        let mut s = old.cloned().unwrap_or(Setting { name: name.into(), label: name.replace('_', " "), ty: 0, value: Cell::Str("".into()), options: vec![], group: String::new() });
+        if let Some(t) = j.get("type").and_then(Json::str) {
+            s.ty = SETTINGS.iter().position(|x| *x == t).ok_or_else(|| format!("type must be one of {}", SETTINGS.join(", ")))? as u8;
+        }
+        if let Some(l) = j.get("label").and_then(Json::str) {
+            s.label = l.into();
+        }
+        if let Some(g) = j.get("group").and_then(Json::str) {
+            s.group = g.into();
+        }
+        if let Some(o) = j.get("options").and_then(Json::arr) {
+            s.options = o.iter().map(|o| Cell::from_json(o).to_string()).collect();
+        }
+        if let Some(v) = j.get("value") {
+            s.value = Cell::from_json(v);
+        }
+        let ok = match SETTINGS[s.ty as usize] {
+            "color" => crate::model::Color::parse(&s.value.to_string()).is_ok(),
+            "number" => s.value.num().is_some(),
+            "toggle" => matches!(s.value, Cell::Bool(_)),
+            _ => true,
+        };
+        if !ok {
+            return Err(format!("{} is not a valid {} for {name}", s.value, SETTINGS[s.ty as usize]));
+        }
+        Ok(s)
+    }
+}
+
+#[derive(Clone, Default)]
 pub struct Data {
     pub tables: Rc<[Rc<Table>]>,
     /// Column name and wanted value. Applies to every table with that column.
     pub filters: Vec<(String, Cell)>,
     pub inputs: Vec<(Rc<str>, Cell)>,
-    /// Changes whenever anything above does.
+    /// Read as `setting.<name>`.
+    pub settings: Rc<[Setting]>,
+    /// Read as `prop.<name>` inside a component.
+    pub props: Vec<(Rc<str>, Cell)>,
+    /// Changes whenever anything above, except `props`, does.
     pub rev: u64,
 }
 
