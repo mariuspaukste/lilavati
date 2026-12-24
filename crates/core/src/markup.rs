@@ -854,7 +854,9 @@ impl<'a> Page<'a> {
                 out.extend(m);
                 // Neighbours share their border.
                 let half = b.border.map(|e| e.0 / 2.0);
-                self.frame(b, bx - half[3], yy - half[0], bw + half[1] + half[3], tall + half[0] + half[2], at, out);
+                // Colors reach a little under the next cell, or a thin line shows between them.
+                let more = if b.back.0 & 255 == 255 && b.border[1].0 == 0.0 && bx + bw < x + cols.iter().sum::<f32>() - 1.0 { 0.6 } else { 0.0 };
+                self.frame(b, bx - half[3], yy - half[0], bw + half[1] + half[3] + more, tall + half[0] + half[2], at, out);
             }
             yy += tall;
         }
