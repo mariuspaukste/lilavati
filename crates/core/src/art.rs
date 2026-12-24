@@ -49,6 +49,8 @@ pub fn number_pages(p: &Prim, page: u32, pages: u32) -> Option<Prim> {
 pub struct Tip {
     pub text: Rc<str>,
     pub pick: Option<(Rc<str>, Cell)>,
+    /// Opened when tapped, for links inside components.
+    pub link: Rc<str>,
     /// Hover target in box coordinates.
     pub area: Rect,
 }
@@ -152,6 +154,12 @@ pub fn build(n: &mut Node, env: &mut Env) {
             // A broken condition must not make things vanish.
             Err(_) => true,
         };
+    n.href = if n.link.contains("{{") {
+        let l = expand(&n.link, data, script);
+        if crate::props::safe_link(&l) { l.into() } else { "".into() }
+    } else {
+        n.link.clone()
+    };
     let ink = Ink { fill: n.fill, stroke: n.stroke, width: n.stroke_w, dash: n.dash };
     let (w, h) = (n.w, n.h);
     let mut marks: Vec<Mark> = match &n.kind {
@@ -197,7 +205,17 @@ pub fn build(n: &mut Node, env: &mut Env) {
             Err(e) => notice(&e, w, h),
         },
         Kind::Input(i) => control(i, w, h, data),
-        Kind::Component(c) => instance(c, w, h, env),
+        Kind::Component(c) if !c.each.is_empty() => match repeat(c, w, f32::MAX, env, 0) {
+            Ok((m, height, _)) => {
+                n.h = height;
+                m
+            }
+            Err(e) => notice(&e, w, h),
+        },
+        Kind::Component(c) => match find_component(c, env) {
+            Ok(comp) => instance(&comp, &c.props, [0.0, 0.0], w, h, env),
+            Err(e) => notice(&e, w, h),
+        },
     };
     if n.shadow > 0.0 && !matches!(n.kind, Kind::Text(_) | Kind::Path { .. }) {
         marks.splice(0..0, shadow(n));
@@ -223,26 +241,68 @@ fn shadow(n: &Node) -> Vec<Mark> {
         .collect()
 }
 
-fn instance(c: &Instance, w: f32, h: f32, env: &mut Env) -> Vec<Mark> {
-    let Some(comp) = env.components.iter().find(|x| x.name == c.name).cloned() else {
-        return notice(&format!("No component \"{}\"", c.name), w, h);
-    };
+fn find_component(c: &Instance, env: &Env) -> Result<Rc<Component>, String> {
     if env.depth >= 4 {
-        return notice("Components are nested too deeply", w, h);
+        return Err("Components are nested too deeply".into());
     }
-    let own = |s: &crate::data::Setting| c.props.iter().find(|(k, _)| *k == s.name).map_or(s.value.clone(), |(_, v)| v.clone());
-    let data = Data { props: comp.settings.iter().map(|s| (s.name.clone(), own(s))).collect(), ..env.data.clone() };
+    env.components.iter().find(|x| x.name == c.name).cloned().ok_or_else(|| format!("No component \"{}\"", c.name))
+}
+
+/// Draw a component for each row from `from` on, as far as `room` allows.
+/// Returns the marks, their height and the row to continue at, if any.
+pub fn repeat(c: &Instance, w: f32, room: f32, env: &mut Env, from: usize) -> Result<(Vec<Mark>, f32, Option<usize>), String> {
+    let comp = find_component(c, env)?;
+    let t = env.script.table("each", &format!("return {}", c.each), env.data)?;
+    let cols = c.columns as usize;
+    let cw = ((w - c.gap * (cols - 1) as f32) / cols as f32).max(1.0);
+    let step = comp.h + c.gap;
+    let lines = (((room + c.gap) / step) as usize).max(1);
+    let end = t.len.min(from.saturating_add(lines.saturating_mul(cols)));
+    let mut out = vec![];
+    for r in from..end {
+        let mut props = c.props.clone();
+        for (name, col) in t.cols.iter().zip(&t.columns) {
+            props.retain(|(k, _)| **k != **name);
+            props.push((name.as_str().into(), col.get(r)));
+        }
+        let k = r - from;
+        let at = [(k % cols) as f32 * (cw + c.gap), (k / cols) as f32 * step];
+        out.extend(instance(&comp, &props, at, cw, comp.h, env));
+        if out.len() > 200_000 {
+            return Err("this repeats too often to draw".into());
+        }
+    }
+    let used = (end - from.min(end)).div_ceil(cols);
+    Ok((out, (used as f32 * step - c.gap).max(0.0), (end < t.len).then_some(end)))
+}
+
+fn instance(comp: &Component, props: &[(Rc<str>, Cell)], at: [f32; 2], w: f32, h: f32, env: &mut Env) -> Vec<Mark> {
+    // The component's own values first, then whatever this copy brings.
+    let mut all: Vec<(Rc<str>, Cell)> = comp.settings.iter().map(|s| (s.name.clone(), s.value.clone())).collect();
+    for (k, v) in props {
+        match all.iter_mut().find(|(n, _)| n == k) {
+            Some(slot) => slot.1 = v.clone(),
+            None => all.push((k.clone(), v.clone())),
+        }
+    }
+    let data = Data { props: all, ..env.data.clone() };
     let (sx, sy) = (w / comp.w.max(1.0), h / comp.h.max(1.0));
     let mut out = vec![];
     for child in &comp.nodes {
         let mut n = child.clone();
-        n.x *= sx;
-        n.y *= sy;
+        n.x = at[0] + n.x * sx;
+        n.y = at[1] + n.y * sy;
         n.w *= sx;
         n.h *= sy;
         build(&mut n, &mut Env { data: &data, script: &mut *env.script, assets: &mut *env.assets, components: env.components, depth: env.depth + 1 });
-        if n.shown {
-            out.extend(n.art.iter().map(|m| place(m, &n)));
+        if !n.shown {
+            continue;
+        }
+        let first = out.len();
+        out.extend(n.art.iter().map(|m| place(m, &n)));
+        if let (false, Some(m)) = (n.href.is_empty(), out.get_mut(first)) {
+            let (text, pick) = m.tip.as_ref().map_or(("".into(), None), |t| (t.text.clone(), t.pick.clone()));
+            m.tip = Some(Rc::new(Tip { text, pick, link: n.href.clone(), area: n.frame() }));
         }
     }
     out
@@ -274,8 +334,51 @@ fn place(m: &Mark, n: &Node) -> Mark {
     Mark { prim, tip }
 }
 
-/// Replace each {{ expression }} with its value.
+/// Text with {% lua %} blocks as one Lua expression, or what's wrong with it.
+fn template(s: &str) -> Result<String, String> {
+    let mut lua = String::from("(function() local _o = {} ");
+    let say = |lua: &mut String, t: &str| {
+        if !t.is_empty() {
+            lua.push_str("_o[#_o + 1] = \"");
+            for c in t.chars() {
+                match c {
+                    '"' | '\\' => lua.extend(['\\', c]),
+                    '\n' => lua.push_str("\\n"),
+                    '\r' => {}
+                    c => lua.push(c),
+                }
+            }
+            lua.push_str("\" ");
+        }
+    };
+    let mut rest = s;
+    while let Some(i) = [rest.find("{%"), rest.find("{{")].into_iter().flatten().min() {
+        say(&mut lua, &rest[..i]);
+        let code = rest[i..].starts_with("{%");
+        let (body, after) = rest[i + 2..].split_once(if code { "%}" } else { "}}" }).ok_or(if code { "{% has no %}" } else { "{{ has no }}" })?;
+        if code {
+            lua += &format!("{body}\n");
+            // A line holding only a block leaves no empty line behind.
+            let alone = rest[..i].is_empty() || rest[..i].ends_with('\n');
+            rest = after.strip_prefix('\n').filter(|_| alone).unwrap_or(after);
+        } else {
+            lua += &format!("_o[#_o + 1] = _show({body}\n) ");
+            rest = after;
+        }
+    }
+    say(&mut lua, rest);
+    Ok(lua + "return table.concat(_o) end)()")
+}
+
+/// Replace each {{ expression }} with its value, and run {% lua %} blocks:
+/// {% for _, r in ipairs(rows(t)) do %}...{% end %}
 fn expand(s: &str, data: &Data, script: &mut dyn Script) -> String {
+    if s.contains("{%") {
+        return match template(s).and_then(|l| script.eval(&l, data)) {
+            Ok(v) => v.to_string(),
+            Err(e) => format!("[{e}]"),
+        };
+    }
     let mut out = String::new();
     let mut rest = s;
     while let Some((a, b)) = rest.split_once("{{") {
@@ -548,6 +651,7 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
         Some(Rc::new(Tip {
             text: format!("{head}: {}{}", number(vals[k][s]), c.unit).into(),
             pick: Some((c.x.as_str().into(), keys[k].clone())),
+            link: "".into(),
             area,
         }))
     };
@@ -803,7 +907,7 @@ fn scatter(c: &Chart, t: &Table2, w: f32, h: f32, data: &Data) -> Result<Vec<Mar
         let (x, y) = (px(*a), py(*b));
         let ink = Ink { fill: Color(SERIES[*s] & 0xFFFF_FF00 | 0xCC), stroke: Color(0xFFFF_FFFF), width: 1.0, dash: 0.0 };
         let mut p: Mark = Prim::Ellipse { x: x - 4.5, y: y - 4.5, w: 9.0, h: 9.0, ink }.into();
-        p.tip = Some(Rc::new(Tip { text: format!("{n}{}, {}{}", number(*a), number(*b), c.unit).into(), pick: None, area: Rect { x0: x - 9.0, y0: y - 9.0, x1: x + 9.0, y1: y + 9.0 } }));
+        p.tip = Some(Rc::new(Tip { text: format!("{n}{}, {}{}", number(*a), number(*b), c.unit).into(), pick: None, link: "".into(), area: Rect { x0: x - 9.0, y0: y - 9.0, x1: x + 9.0, y1: y + 9.0 } }));
         m.push(p);
     }
     Ok(m)
@@ -854,7 +958,7 @@ fn pie(
         let mut p: Mark = Prim::Path { pts: pts.into(), closed: true, ink }.into();
         p.tip = match k {
             Some(k) => tip(*k, 0, area),
-            None => Some(Rc::new(Tip { text: format!("Other: {}", number(*v)).into(), pick: None, area })),
+            None => Some(Rc::new(Tip { text: format!("Other: {}", number(*v)).into(), pick: None, link: "".into(), area })),
         };
         m.push(p);
         a += sweep;
@@ -904,12 +1008,28 @@ pub fn table(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script
         .iter()
         .enumerate()
         .map(|(c, &i)| {
-            let body = rows.iter().take(200).map(|r| SANS.width(&at(r, i).to_string(), fs)).fold(0.0, f32::max);
-            body.max(BOLD.width(head(c), fs)).min(fs * 24.0) + fs * 1.4
+            let big = rows.iter().take(200).any(|r| num(r, i).is_some_and(|v| v.abs() >= 9999.995));
+            let raw = |r: &u32| num(r, i).map_or_else(|| at(r, i).to_string(), |v| grouped(v, big));
+            let mut body = rows.iter().take(if v.style.is_empty() { 200 } else { 0 }).map(|r| SANS.width(&raw(r), fs)).fold(0.0, f32::max);
+            // Styling may change the words, so ask it for some rows.
+            for r in rows.iter().take(if v.style.is_empty() { 0 } else { 40 }) {
+                let st = script.cell(&v.style, &t.cols[i], t, *r as usize, data).unwrap_or_default();
+                body = body.max((if st.bold { BOLD } else { SANS }).width(&st.text.unwrap_or_else(|| raw(r)), fs));
+            }
+            if total && rows.first().is_some_and(|r| num(r, i).is_some()) {
+                body = body.max(BOLD.width(&number(rows.iter().filter_map(|r| num(r, i)).sum()), fs));
+            }
+            body.max(BOLD.width(head(c), fs)).min(fs * 24.0)
         })
         .collect();
+    // When it's tight, first give up space between columns, then text size.
+    let inner = want.iter().sum::<f32>();
+    let n = idx.len().max(1) as f32;
+    let pad = ((w - inner) / (2.0 * n)).clamp(fs * 0.3, fs * 0.7);
+    let small = ((w - 2.0 * pad * n) / inner.max(1.0)).clamp(0.6, 1.0);
+    let fs = fs * small;
+    let want: Vec<f32> = want.iter().map(|v| v * small + 2.0 * pad).collect();
     let k = w / want.iter().sum::<f32>().max(1.0);
-    let pad = fs * 0.7;
     let base = rh / 2.0 + fs * 0.35;
     let mut m = vec![];
     let mut x = 0.0;
@@ -918,7 +1038,7 @@ pub fn table(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script
         let right = rows.iter().take(50).all(|r| num(r, i).is_some() || at(r, i) == Cell::Str("".into())) && !rows.is_empty();
         let (tx, al) = if right { (x + cw - pad, 2) } else { (x + pad, 0) };
         let big = rows.iter().take(5000).any(|r| num(r, i).is_some_and(|v| v.abs() >= 9999.995));
-        m.push(label(tx, base, fit(head(c), BOLD, fs, cw - pad * 1.5), fs, BOLD, INK, al));
+        m.push(label(tx, base, fit(head(c), BOLD, fs, cw - pad * 2.0 + 0.5), fs, BOLD, INK, al));
         for (r, row) in rows[from.min(rows.len())..].iter().take(shown).enumerate() {
             let s = num(row, i).map_or_else(|| at(row, i).to_string(), |v| grouped(v, big));
             let y = rh * (r + 1) as f32;
@@ -935,7 +1055,7 @@ pub fn table(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script
             let s = st.text.unwrap_or(s);
             if !s.is_empty() {
                 let face = if st.bold { BOLD } else { SANS };
-                m.push(label(tx, base + y, fit(&s, face, fs, cw - pad * 1.5), fs, face, st.color.map_or(INK, |c| c.0), al));
+                m.push(label(tx, base + y, fit(&s, face, fs, cw - pad * 2.0 + 0.5), fs, face, st.color.map_or(INK, |c| c.0), al));
             }
         }
         if total && last {

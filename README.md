@@ -1,6 +1,6 @@
 # Lilavati
 
-A drag-and-drop editor for reports and dashboards. One document is an interactive page on the web and a clean PDF on paper.
+A template engine with a drag-and-drop editor, for reports, dashboards and websites. Design a page once, fill it with any data, and get an interactive page, a plain website or a clean PDF.
 
 Written in Rust with **no third-party crates**, compiled to WASM, and drawn on a canvas. You can edit it by hand, with Lua, through MCP, or by asking Claude on the page.
 
@@ -15,6 +15,7 @@ Every element, from a box to a chart, turns itself into a handful of drawing pri
 | `crates/script` | Live expressions, custom widgets, editing scripts, the file format. |
 | `crates/web` | A small C-style interface for the page in `web/`. |
 | `crates/mcp` | An MCP server for Claude and other clients. |
+| `crates/cli` | `lilavati`, which fills templates from the command line. |
 
 ## Documents are Lua
 
@@ -40,6 +41,34 @@ return {
 - **Custom widgets:** Lua code with `w` and `h` that calls `rect{} ellipse{} path{} text{}`. Add `tip = "..."` for hover text.
 
 Files, expressions and widgets have no access to disk or network, and time, memory and call depth are limited. Coroutines and `goto` aren't supported.
+
+## Templates
+
+Everything below reacts to the data, on the page and in the PDF.
+
+- **Text with loops and conditions.** `{% %}` holds Lua, `{{ }}` prints a value:
+
+  ```
+  {% for _, r in ipairs(rows(bills)) do %}
+  - {{ r.what }}: {{ fmt(r.amount, 2) }} €{% if r.paid then %}, paid{% end %}
+
+  {% end %}
+  ```
+
+- **Blocks for each row.** Draw one card as a component, then repeat it: `{ kind = "component", use = "Book", each = "rows(books)", columns = 4, gap = 20 }`. The row's values arrive as `prop.title` and so on. Phones get fewer columns, and the PDF continues on new pages.
+- **Shared parts.** `every = true` shows an element on all pages, for menus and footers.
+- **Links that act.** `link = "input.tab=costs"` sets an input, which makes tabs, buttons and breadcrumbs. Links may contain `{{ }}`.
+- **Drill-down.** `filter.country` is the current filter, so `show = "filter.country"` reveals the next level after a chart is tapped. See [`explorer.lua`](web/examples/explorer.lua).
+- **Dates.** Written as `2026-12-24`. Helpers: `today days adddays addmonths datefmt min_date max_date`.
+
+Fill a template without opening the editor:
+
+```sh
+lilavati shop.lua --data books=books.csv --set shop="My shop" -o site.html -o catalogue.pdf
+lilavati letters.lua --each customer -o letters.pdf
+```
+
+An `.html` file made this way needs no script or WASM. It has a wide and a phone layout with real text and links, but its filters and inputs stay as they were when it was made, and a long table shows only the rows that fit its box.
 
 ### Two file forms, one document
 
@@ -89,7 +118,7 @@ It edits files, not the page you have open in a browser. Open the saved `.lua` f
 cargo test --workspace
 cargo run --release -p lilavati-core --example bench
 cargo run --release -p lilavati-web --example devserver   # http://127.0.0.1:8080/?native
-cargo run -p lilavati-script --example topdf -- web/sample.lua out.pdf
+cargo run -p lilavati-cli -- web/sample.lua -o out.pdf
 
 rustup target add wasm32-unknown-unknown
 cargo build --release -p lilavati-web --target wasm32-unknown-unknown
@@ -110,11 +139,13 @@ Pushing to `main` tests, builds and deploys to GitHub Pages. In the repository's
 | Values inside text | Metabase, Evidence | Yes |
 | Templates with editable branding | Canva, Retool | Yes, settings and components |
 | AI that edits the report | Several | Yes, on the page and through MCP |
-| Repeat a panel for each value | Grafana | Not yet. A Lua file or script can loop |
+| Repeat a panel for each value | Grafana | Yes, a component with `each`. It can't yet give each copy its own filter |
 | Pivot tables, conditional formatting | Power BI, Excel | Yes, in Lua |
 | Tabs and several pages | Metabase, Grafana | Yes |
 | One report per customer or region | Power BI paginated reports | Yes, "Export PDF for each" |
-| Drill-down | Power BI, Metabase | Not yet |
+| Loops and conditions in text | Jinja, Handlebars | Yes, in Lua |
+| Fill templates from a script or CI | Quarto, Typst | Yes, `lilavati` |
+| Drill-down | Power BI, Metabase | Yes, with `filter.*` and links |
 | Live data | All of them | CSV and JSON addresses. Databases need a server in between |
 | Scheduled delivery, sharing, comments | Most of them | Needs a server, so out of scope for a static page |
 

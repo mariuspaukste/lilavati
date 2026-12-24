@@ -1,7 +1,7 @@
 //! PDF export with embedded, subset fonts, selectable text and links.
-use crate::art::{number_pages, table, Ink, Mark, Prim};
+use crate::art::{number_pages, repeat, table, Env, Ink, Mark, Prim};
 use crate::editor::Editor;
-use crate::props::page_link;
+use crate::props::{input_link, page_link};
 use crate::data::Cell;
 use crate::font::{u16be, u32be, Face, Font, SLANT};
 use crate::image::{base64, decode, Picture};
@@ -219,7 +219,7 @@ impl Editor {
     fn print(&mut self, cx: &mut Ctx, pages: &mut Vec<Sheet>) {
         let counted = self.doc.nodes.iter().any(|n| n.art.iter().any(|m| matches!(&m.prim, Prim::Text { s, .. } if s.contains("{pages}"))));
         // Long tables add pages, so the total is only known after a first run.
-        let total = if counted && self.doc.nodes.iter().any(|n| matches!(n.kind, Kind::Table(_))) {
+        let total = if counted && self.doc.nodes.iter().any(|n| matches!(n.kind, Kind::Table(_) | Kind::Component(_))) {
             let mut trial = vec![];
             self.print_as(&mut Ctx::default(), &mut trial, 1);
             trial.len() as u32
@@ -237,9 +237,19 @@ impl Editor {
         for i in 0..page.count {
             begins.push(pages.len());
             let area = page.rect(i);
-            let nodes: Vec<&Node> = (0..self.doc.nodes.len())
-                .filter(|k| self.doc.nodes[*k].shown && self.doc.bounds[*k].hits(&area))
-                .map(|k| &self.doc.nodes[k])
+            let nodes: Vec<Node> = self
+                .doc
+                .nodes
+                .iter()
+                .zip(&self.doc.bounds)
+                .filter(|(n, b)| n.shown && (n.every || b.hits(&area)))
+                .map(|(n, _)| {
+                    let mut n = n.clone();
+                    if n.every {
+                        n.y += (i as f32 - page.at(n.center()[1]) as f32) * page.stride();
+                    }
+                    n
+                })
                 .collect();
             // Where each long table continues.
             let mut next: Vec<(Id, usize)> = vec![];
@@ -281,6 +291,19 @@ impl Editor {
                             }
                         }
                     }
+                    if let (Kind::Component(c), true) = (&n.kind, page.at(n.y) == i && (first || from.is_some())) {
+                        if !c.each.is_empty() {
+                            // Copies that don't fit go on to the next page.
+                            let room = area.y1 - 48.0 - n.y;
+                            let mut assets = self.doc.assets.clone();
+                            let mut env = Env { data: &self.doc.data, script: &mut *self.script, assets: &mut assets, components: &self.doc.components, depth: 0 };
+                            let fits = n.h <= area.y1 - n.y && from.is_none();
+                            if let Ok((m, _, rest)) = repeat(c, n.w, if fits { f32::MAX } else { room }, &mut env, from.unwrap_or(0)) {
+                                part = Some(m);
+                                more.extend(rest.filter(|_| pages.len() < 5000).map(|r| (n.id, r)));
+                            }
+                        }
+                    }
                     let (s, c) = n.rot.to_radians().sin_cos();
                     let p = n.to_world([0.0, 0.0]);
                     // Flip: documents count down from the top, PDF counts up from the bottom.
@@ -295,10 +318,16 @@ impl Editor {
                         }
                     }
                     o.push_str("Q\n");
-                    if !n.link.is_empty() {
-                        let f = n.frame();
-                        let y = |v: f32| (page.h - (v - area.y0)) * PT;
-                        links.push(([f.x0 * PT, y(f.y1), f.x1 * PT, y(f.y0)], n.link.to_string()));
+                    let mut link = |f: Rect, to: &str| {
+                        if !to.is_empty() && input_link(to).is_none() {
+                            let y = |v: f32| (page.h - (v - area.y0)) * PT;
+                            links.push(([f.x0 * PT, y(f.y1), f.x1 * PT, y(f.y0)], to.to_string()));
+                        }
+                    };
+                    link(n.frame(), &n.href);
+                    for t in part.as_deref().unwrap_or(&n.art).iter().filter_map(|m| m.tip.as_ref()) {
+                        let a = t.area;
+                        link(Rect { x0: a.x0 + n.x, y0: a.y0 + n.y, x1: a.x1 + n.x, y1: a.y1 + n.y }, &t.link);
                     }
                 }
                 pages.push((o, links));

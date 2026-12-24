@@ -103,9 +103,18 @@ impl Editor {
         self.tool = Tool::Select;
         self.mark(crate::editor::FULL);
     }
+    /// A point on any page as it lies on the page of an element shown on all of them.
+    fn on_own_page(&self, n: &Node, p: [f32; 2]) -> [f32; 2] {
+        let page = self.doc.page;
+        let by = page.at(p[1]) as f32 - page.at(n.center()[1]) as f32;
+        [p[0], p[1] - by * page.stride()]
+    }
+    fn under(&self, n: &Node, p: [f32; 2]) -> bool {
+        n.shown && self.on_show(n) && n.hit(if n.every { self.on_own_page(n, p) } else { p }, 0.0)
+    }
     /// Whether a node belongs to what's on show.
     pub(crate) fn on_show(&self, n: &Node) -> bool {
-        !self.viewing || !self.doc.page.single || self.doc.page.at(n.center()[1]) == self.current
+        n.every || !self.viewing || !self.doc.page.single || self.doc.page.at(n.center()[1]) == self.current
     }
     /// Show a page: go to it, or switch to it when pages are shown one at a time.
     pub fn go_to(&mut self, page: u32, pad: f32) {
@@ -136,6 +145,10 @@ impl Editor {
         let r = Rect::new(p, p);
         for i in (0..self.doc.nodes.len()).rev() {
             let n = &self.doc.nodes[i];
+            let (p, r) = match n.every {
+                true => (self.on_own_page(n, p), self.doc.bounds[i]),
+                false => (p, r),
+            };
             if !n.shown || !self.on_show(n) || !self.doc.bounds[i].hits(&r) || !n.hit(p, 0.0) {
                 continue;
             }
@@ -155,12 +168,12 @@ impl Editor {
     }
     pub fn component_at(&self, px: [f32; 2]) -> Option<Id> {
         let p = self.view.to_doc(px);
-        self.doc.nodes.iter().rev().find(|n| n.shown && self.on_show(n) && n.hit(p, 0.0) && matches!(n.kind, Kind::Component(_))).map(|n| n.id)
+        self.doc.nodes.iter().rev().find(|n| self.under(n, p) && matches!(n.kind, Kind::Component(_))).map(|n| n.id)
     }
     /// The visible node a tap in viewing mode lands on.
     pub fn node_at(&self, px: [f32; 2]) -> Option<&Node> {
         let p = self.view.to_doc(px);
-        self.doc.nodes.iter().rev().find(|n| n.shown && self.on_show(n) && n.hit(p, 0.0) && (matches!(n.kind, Kind::Input(_)) || !n.link.is_empty()))
+        self.doc.nodes.iter().rev().find(|n| self.under(n, p) && (matches!(n.kind, Kind::Input(_)) || !n.href.is_empty()))
     }
 
     fn group_of(&self, id: Id) -> Vec<Id> {

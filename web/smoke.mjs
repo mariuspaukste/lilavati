@@ -53,14 +53,15 @@ for (let i = 0; i < 50; i++) { E.input(4, i % 2 ? 1 : -1, 0); E.paint(0); }
 console.log(`ok: 10,000 elements by script in ${(made - t).toFixed(0)} ms, full repaint list in ${((performance.now() - made) / 50).toFixed(2)} ms`);
 
 // Every example opens, draws, prints, and rearranges for a phone and back.
-for (const f of ['invoice', 'finance', 'operations', 'website', 'template']) {
+for (const f of ['invoice', 'finance', 'operations', 'website', 'template', 'project', 'explorer', 'loan', 'certificate', 'shop', 'letters']) {
   E.text('@load', await readFile(new URL(`examples/${f}.lua`, import.meta.url), 'utf8'));
   const before = E.text('@save');
   E.input(6, 390, 800, 1);
   E.input(8, 1);
-  assert.ok(E.call('@state').page.w <= 390, f);
+  assert.ok(E.call('@state').page.w <= 390 || E.call('@state').page.fixed, f);
   assert.ok(E.paint(0).u.length > 100, f);
   E.input(8, 0);
   assert.equal(E.text('@save'), before, f);
   assert.ok(E.bytes('@pdf').length > 10000, f);
+  assert.match(E.text('@html'), /^<!DOCTYPE html>[^]*<text [^]*<\/html>\n$/, f);
 }

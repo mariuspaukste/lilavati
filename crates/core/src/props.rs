@@ -31,6 +31,11 @@ pub(crate) fn strings(v: &Json, k: &str) -> Result<Rc<[String]>, String> {
     }
     v.arr().ok_or_else(|| format!("{k} must be a list"))?.iter().map(|s| Ok(Cell::from_json(s).to_string())).collect()
 }
+/// "input.tab=costs" sets an input when tapped. Returns its name and value.
+pub fn input_link(s: &str) -> Option<(&str, &str)> {
+    let (name, v) = s.strip_prefix("input.")?.split_once('=')?;
+    (!name.is_empty() && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')).then_some((name, v))
+}
 /// "#2" leads to page 2. Returns it counted from 0.
 pub fn page_link(s: &str) -> Option<u32> {
     s.strip_prefix('#')?.parse::<u32>().ok()?.checked_sub(1)
@@ -38,7 +43,7 @@ pub fn page_link(s: &str) -> Option<u32> {
 /// Links are opened by browsers and PDF readers, so only allow harmless kinds.
 pub fn safe_link(s: &str) -> bool {
     let l = s.trim().to_ascii_lowercase();
-    s.is_empty() || page_link(s).is_some() || ["https://", "http://", "mailto:", "tel:"].iter().any(|p| l.starts_with(p))
+    s.is_empty() || page_link(s).is_some() || input_link(s).is_some() || ["https://", "http://", "mailto:", "tel:"].iter().any(|p| l.starts_with(p))
 }
 
 /// Change a node's properties. Nothing is drawn yet.
@@ -59,6 +64,7 @@ pub(crate) fn patch(n: &mut Node, a: &Json, assets: &mut Vec<Rc<str>>) -> Result
             "opacity" => n.opacity = num(v, k)?.clamp(0.0, 1.0),
             "show" => n.show = string(v, k)?.into(),
             "name" => n.name = string(v, k)?.chars().take(80).collect::<String>().into(),
+            "every" => n.every = flag(v, k)?,
             "locked" => n.locked = flag(v, k)?,
             "group" => n.group = num(v, k)?.max(0.0) as u32,
             "dash" => n.dash = num(v, k)?.clamp(0.0, 1000.0),
@@ -78,8 +84,8 @@ pub(crate) fn patch(n: &mut Node, a: &Json, assets: &mut Vec<Rc<str>>) -> Result
             "repeat" => n.repeat = flag(v, k)?,
             "link" => {
                 let s = string(v, k)?;
-                if !safe_link(s) {
-                    return Err("link must start with https://, http://, mailto: or tel:, or be a page such as #2".into());
+                if !safe_link(s) && !s.contains("{{") {
+                    return Err("link must start with https://, http://, mailto: or tel:, be a page such as #2, or set an input such as input.tab=costs".into());
                 }
                 n.link = s.into();
             }
@@ -106,6 +112,9 @@ pub(crate) fn patch(n: &mut Node, a: &Json, assets: &mut Vec<Rc<str>>) -> Result
                 (Kind::Text(t), "bold") => t.face.bold = flag(v, k)?,
                 (Kind::Text(t), "italic") => t.face.italic = flag(v, k)?,
                 (Kind::Text(t), "leading") => t.leading = num(v, k)?.clamp(0.5, 5.0),
+                (Kind::Component(c), "each") => c.each = string(v, k)?.into(),
+                (Kind::Component(c), "columns") => c.columns = num(v, k)?.clamp(1.0, 50.0) as u32,
+                (Kind::Component(c), "gap") => c.gap = num(v, k)?.clamp(0.0, 1000.0),
                 (Kind::Component(c), "use") => c.name = string(v, k)?.into(),
                 (Kind::Component(c), "props") => {
                     let Json::Obj(o) = v else { return Err("props must be a table".into()) };
@@ -201,12 +210,12 @@ pub(crate) fn blank(kind: &str) -> Option<Node> {
             let i = Input { ty: 0, name: "".into(), label: String::new(), options: Rc::new([]), column: String::new(), min: 0.0, max: 100.0, size: 13.0 };
             (Kind::Input(i), 180.0, 52.0, none, none, 0.0)
         }
-        "component" => (Kind::Component(Instance { name: "".into(), props: vec![] }), 100.0, 100.0, none, none, 0.0),
+        "component" => (Kind::Component(Instance { name: "".into(), props: vec![], each: "".into(), columns: 1, gap: 16.0 }), 100.0, 100.0, none, none, 0.0),
         _ => return None,
     };
     Some(Node {
         id: 0, x: 0.0, y: 0.0, w, h, rot: 0.0, fill, stroke, stroke_w, opacity: 1.0, link: "".into(), show: "".into(), bind: Rc::new([]),
-        name: "".into(), locked: false, group: 0, dash: 0.0, shadow: 0.0, repeat: false, kind, art: Rc::new([]), shown: true,
+        href: "".into(), every: false, name: "".into(), locked: false, group: 0, dash: 0.0, shadow: 0.0, repeat: false, kind, art: Rc::new([]), shown: true,
     })
 }
 

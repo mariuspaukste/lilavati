@@ -11,6 +11,12 @@ use lilavati_lua::{Lua, Result, TableRef, Value, Vals};
 pub use format::{load, save};
 pub use hook::Live;
 
+/// Today in UTC, for programs with a system clock.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn today() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64 / 86_400)
+}
+
 /// An editor with Lua expressions switched on.
 pub fn editor() -> Editor {
     Editor::new(Box::new(Live::default()))

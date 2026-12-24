@@ -25,6 +25,7 @@ impl Server {
             tool("open", "Open a Lilavati document (.lua or packed .lila), replacing the current one.", file, r#""file""#),
             tool("save", "Save the document. .lua is readable and suits git; .lila is much smaller for large data.", file, r#""file""#),
             tool("export_pdf", "Write the document to a .pdf file. Long tables continue on extra pages.", file, r#""file""#),
+            tool("export_html", "Write the document as a plain web page (.html) with a wide and a phone layout. It needs no scripts, but filters and inputs are fixed at their current values.", file, r#""file""#),
             tool("load_csv", "Load a CSV file from the working folder as a data table.", &format!(r#"{file},"name":{{"type":"string"}}"#), r#""file","name""#),
         ];
         for mut c in lilavati_script::tools() {
@@ -82,6 +83,10 @@ impl Server {
                     s += &format!("; the built-in fonts lack these characters: {}", pdf.missing.iter().collect::<String>());
                 }
                 Ok(s)
+            }
+            "export_html" => {
+                std::fs::write(self.path(a, &["html"])?, self.ed.html()).map_err(io)?;
+                Ok("written".into())
             }
             "load_csv" => {
                 let s = std::fs::read_to_string(self.path(a, &["csv"])?).map_err(io)?;
@@ -145,6 +150,7 @@ fn main() {
         }
     };
     let mut s = Server { ed: lilavati_script::editor(), root };
+    s.ed.set_today(lilavati_script::today());
     let mut out = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };

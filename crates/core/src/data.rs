@@ -277,6 +277,8 @@ pub struct Data {
     pub settings: Rc<[Setting]>,
     /// Read as `prop.<name>` inside a component.
     pub props: Vec<(Rc<str>, Cell)>,
+    /// Days since 1970, told by the host. 0 when it hasn't said.
+    pub today: i64,
     /// Changes whenever anything above, except `props`, does.
     pub rev: u64,
 }

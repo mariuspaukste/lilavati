@@ -83,6 +83,11 @@ impl App {
         match name {
             "@load" => lilavati_script::load(&mut self.ed, arg).map(|_| vec![]),
             "@save" => text(lilavati_script::save(&self.ed)),
+            "@today" => {
+                self.ed.set_today(lilavati_core::date::parse(arg).unwrap_or(0));
+                Ok(vec![])
+            }
+            "@html" => text(self.ed.html()),
             "@pack" => Ok(self.ed.pack()),
             "@lua" => text(lilavati_script::run(&mut self.ed, arg)?),
             "@tools" => text(Json::Arr(lilavati_script::tools()).to_string()),
@@ -115,6 +120,9 @@ impl App {
                 let mut o = Json::obj();
                 if let Some((_, t)) = self.ed.tip_at(p) {
                     o = o.with("text", &*t.text);
+                    if !t.link.is_empty() {
+                        o = o.with("link", &*t.link);
+                    }
                     if let Some((c, v)) = &t.pick {
                         let on = self.ed.doc.data.filter(c) == Some(v);
                         o = o.with("column", &**c).with("value", v.to_json()).with("on", on);
@@ -124,7 +132,9 @@ impl App {
                     o = o.with("component", n);
                 }
                 if let Some(n) = self.ed.node_at(p) {
-                    o = o.with("link", &*n.link);
+                    if o.get("link").is_none() {
+                        o = o.with("link", &*n.href);
+                    }
                     if let Kind::Input(i) = &n.kind {
                         let c = lilavati_core::art::choices(i, &self.ed.doc.data);
                         let v = self.ed.doc.data.input(&i.name).map_or(Json::Null, |v| v.to_json());
@@ -177,7 +187,7 @@ impl App {
             .with("settings", e.doc.data.settings.iter().map(|s| s.to_json()).collect::<Vec<_>>())
             .with("components", e.doc.components.iter().map(|c| Json::obj().with("name", &*c.name).with("w", c.w).with("h", c.h).with("settings", c.settings.iter().map(|s| s.to_json()).collect::<Vec<_>>())).collect::<Vec<_>>())
             .with("title", &*e.doc.title)
-            .with("page", Json::obj().with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single).with("current", e.current()))
+            .with("page", Json::obj().with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single).with("fixed", p.fixed).with("current", e.current()))
             .with("tables", tables)
             .with("filters", filters)
     }

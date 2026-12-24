@@ -25,12 +25,29 @@ impl Editor {
     /// Switch to the phone layout if the screen calls for it.
     pub fn reflow(&mut self) {
         let w = (self.view.w / self.scale).floor();
-        if !self.viewing || self.wide.is_some() || !(280.0..700.0).contains(&w) || self.doc.page.w < w * 1.2 {
+        if !self.viewing || self.doc.page.fixed || self.wide.is_some() || !(280.0..700.0).contains(&w) || self.doc.page.w < w * 1.2 {
             return;
         }
         let page = self.doc.page;
         let doc = &self.doc;
-        let mut f = Flow { from: doc.nodes(), kids: vec![], page_w: page.w, out: doc.nodes().to_vec() };
+        // Elements on every page get a copy on each separate screen, and one at
+        // the top when pages are joined.
+        let mut from: Vec<Node> = vec![];
+        for n in doc.nodes() {
+            if !n.every {
+                from.push(n.clone());
+                continue;
+            }
+            let own = page.at(n.center()[1]);
+            for i in 0..if page.single { page.count } else { 1 } {
+                let mut c = n.clone();
+                c.every = false;
+                c.id = if i == 0 { n.id } else { (1 << 30) + from.len() as Id };
+                c.y += (i as f32 - own as f32) * page.stride();
+                from.push(c);
+            }
+        }
+        let mut f = Flow { from: &from, kids: vec![], page_w: page.w, out: from.clone() };
         f.kids = vec![vec![]; f.from.len()];
         let mut roots: Vec<Vec<usize>> = vec![vec![]; page.count as usize];
         // Running headers and page numbers make no sense once pages are joined.
@@ -254,6 +271,11 @@ impl Flow<'_> {
             Kind::Chart(_) => n.h = (old.h * k).clamp(old.h.min(220.0), old.h.max(220.0)),
             Kind::Image { .. } | Kind::Path { .. } => n.h = old.h * k,
             // Keep a wide block in proportion unless that makes it unreadable.
+            Kind::Component(c) if !c.each.is_empty() => {
+                // Fewer columns, so each copy stays about as wide as it was made.
+                let made = (old.w - c.gap * (c.columns - 1) as f32) / c.columns as f32;
+                c.columns = (((w + c.gap) / (made.min(w) * 0.65 + c.gap)) as u32).clamp(1, c.columns);
+            }
             Kind::Component(_) if k < 1.0 => n.h = old.h * k.max(0.8),
             _ => {}
         }

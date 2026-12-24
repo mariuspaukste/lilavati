@@ -158,14 +158,14 @@ const FIELDS = {
   line: [['stroke', 'Color', 'color'], ['stroke_w', 'Thickness', 'number']],
   path: [['stroke', 'Color', 'paint'], ['stroke_w', 'Thickness', 'number'], ['fill', 'Fill', 'paint'], ['closed', 'Close the shape', 'check']],
   image: [['src', 'Picture', 'image']],
-  component: [],
+  component: [['each', 'Repeat for each row of (Lua)', 'text', 1, 'rows(products)'], ['columns', 'Columns', 'number'], ['gap', 'Gap', 'number']],
   chart: [['title', 'Title', 'text', 1], ['type', 'Type', ['bar', 'hbar', 'stacked', 'line', 'area', 'pie', 'scatter']], ['data', 'Data table', 'table'], ['xcol', 'Group by', 'col'], ['agg', 'Combine by', ['sum', 'avg', 'count', 'min', 'max']], ['by', 'Split by', 'mycol'], ['sort', 'Order', ['none', 'value', 'label']], ['limit', 'Show at most (0 = all)', 'number'], ['goal', 'Goal line', 'maybe'], ['unit', 'Unit after numbers', 'text'], ['size', 'Text size', 'number'], ['ycols', 'Values', 'cols']],
   table: [['data', 'Data table', 'table'], ['size', 'Text size', 'number'], ['total', 'Totals row', 'check'], ['clip', 'Only rows that fit, no extra PDF pages', 'check', 1], ['cols', 'Columns (none ticked shows all)', 'cols'], ['heads', 'Headings, one a line', 'lines'], ['style', 'Lua for each cell: value, col, row', 'code']],
   custom: [['code', 'Lua that draws the widget', 'code']],
   input: [['control', 'Control', ['select', 'toggle', 'slider', 'text']], ['input', 'Name in Lua: input.…', 'text'], ['label', 'Label', 'text'], ['column', 'Filter by column', 'anycol'], ['min', 'Slider from', 'number'], ['max', 'Slider to', 'number'], ['size', 'Text size', 'number'], ['options', 'Choices, one a line', 'lines']],
 };
 const COMMON = [['x', 'X', 'number'], ['y', 'Y', 'number'], ['w', 'Width', 'number'], ['h', 'Height', 'number'], ['rot', 'Rotation', 'number'], ['opacity', 'Opacity, 0 to 1', 'number'], ['shadow', 'Shadow', 'number'], ['dash', 'Dashes (0 = solid)', 'number'], ['name', 'Name in the layer list', 'text', 1], ['locked', 'Lock on the canvas', 'check', 1],
-  ['show', 'Show only when (Lua)', 'text', 1, "input.region == 'North'"], ['link', 'Link, or a page such as #2', 'text', 1, 'https://…'], ['repeat', 'Repeat on pages added for long tables', 'check', 1]];
+  ['show', 'Show only when (Lua)', 'text', 1, "input.region == 'North'"], ['link', 'Link, page (#2) or action (input.tab=costs)', 'text', 1, 'https://…'], ['repeat', 'Repeat on pages added for long tables', 'check', 1], ['every', 'Show on every page', 'check', 1]];
 let propsKey = '';
 const opened = new Set(), closed = new Set();
 
@@ -385,7 +385,7 @@ function showProps(n) {
       section(comp ? 'This copy' : 'Element', [...own, ...FIELDS[n.kind].map(field)]),
       section('Position', [...pick('x', 'y', 'w', 'h', 'rot'), ...alignBox]),
       section('Look', pick('opacity', ...(['rect', 'ellipse', 'image', 'component'].includes(n.kind) ? ['shadow'] : []), ...(['rect', 'ellipse', 'line', 'path'].includes(n.kind) ? ['dash'] : []))),
-      section('Behaviour', pick('name', 'show', 'link', 'repeat', 'locked'), false)]));
+      section('Behaviour', pick('name', 'show', 'link', 'every', 'repeat', 'locked'), false)]));
   box.scrollTop = top;
   if (focus) box.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
 }
@@ -570,6 +570,8 @@ function press(p) {
     pop(spot, [t]);
     return t.focus();
   }
+  const act = /^input\.\w+=/.test(h.link ?? '') && h.link.slice(6).split(/&(?=\w+=)/).map(s => [s.slice(0, s.indexOf('=')), s.slice(s.indexOf('=') + 1)]);
+  if (act) { for (const [name, v] of act) cmd('input', { name, value: v === 'true' ? true : v === 'false' ? false : v !== '' && !isNaN(v) ? +v : v }); return; }
   if (/^#\d+$/.test(h.link)) return turn(+h.link.slice(1) - 1);
   if (h.link) return void el('a', { href: h.link, target: '_blank', rel: 'noopener noreferrer' }).click();
   if (h.column) cmd('filter', h.on ? { column: h.column } : { column: h.column, value: h.value });
@@ -818,10 +820,10 @@ const PAPER = { 'A4 portrait': [794, 1123], 'A4 landscape': [1123, 794], 'Screen
 function pageSheet() {
   const p = state.page, w = el('input', { type: 'number', value: p.w }), h = el('input', { type: 'number', value: p.h }), n = el('input', { type: 'number', min: 1, value: p.count });
   const c = el('input', { type: 'color', value: p.color === 'none' ? '#ffffff' : p.color.slice(0, 7) });
-  const one = el('input', { type: 'checkbox', checked: p.single });
+  const one = el('input', { type: 'checkbox', checked: p.single }), fixed = el('input', { type: 'checkbox', checked: p.fixed });
   const s = el('select', { onchange: () => { if (PAPER[s.value]) [w.value, h.value] = PAPER[s.value]; } }, el('option', {}, 'Custom'), ...Object.entries(PAPER).map(([k, [a, b]]) => el('option', { selected: a === p.w && b === p.h }, k)));
-  sheet('Pages', 'All pages share one size, in pixels. 96 px is one inch.', el('div', { className: 'fields' }, el('label', { className: 'full' }, 'Size', s), el('label', {}, 'Width', w), el('label', {}, 'Height', h), el('label', {}, 'Pages', n), el('label', {}, 'Color', c), el('label', { className: 'check full' }, one, 'Show one page at a time, like a website')),
-    el('div', { className: 'row' }, el('button', { onclick: done }, 'Cancel'), el('button', { className: 'main', onclick: () => { done(); cmd('page', { w: +w.value, h: +h.value, count: +n.value, color: c.value, single: one.checked }); fit(); } }, 'Apply')));
+  sheet('Pages', 'All pages share one size, in pixels. 96 px is one inch.', el('div', { className: 'fields' }, el('label', { className: 'full' }, 'Size', s), el('label', {}, 'Width', w), el('label', {}, 'Height', h), el('label', {}, 'Pages', n), el('label', {}, 'Color', c), el('label', { className: 'check full' }, one, 'Show one page at a time, like a website'), el('label', { className: 'check full' }, fixed, 'On phones keep the layout, don\'t rearrange it')),
+    el('div', { className: 'row' }, el('button', { onclick: done }, 'Cancel'), el('button', { className: 'main', onclick: () => { done(); cmd('page', { w: +w.value, h: +h.value, count: +n.value, color: c.value, single: one.checked, fixed: fixed.checked }); fit(); } }, 'Apply')));
 }
 function replaceDoc(what, go) {
   if (!state.total) return go();
@@ -869,13 +871,13 @@ $('menu').onclick = () => {
   if (limited) return pop([r.right, r.bottom], [['Fit to screen', fit], ['Export PDF', () => exportPdf()], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua']], true);
   pop([r.right, r.bottom], [
     ['Layers', () => { tab = 'layers'; propsOpen = true; propsKey = ''; changed(); }], ['Settings and components', () => { tab = 'settings'; propsOpen = true; propsKey = ''; changed(); }], ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''], ['Lua script', luaSheet], ['Pages', pageSheet], ['Fit to screen', fit], '-',
-    ['Export PDF', () => exportPdf()], ['Export PDF for each…', eachSheet], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua, readable'], ['Save packed', () => download(E.bytes('@pack').slice(), fileName('.lila'), 'application/octet-stream'), null, '.lila, small'], ['Open', () => pick('.lua,.lila,.csv,.tsv,.json', f => /\.(lua|lila)$/i.test(f.name) ? replaceDoc('Open ' + f.name, () => takeFile(f)) : takeFile(f))], '-',
+    ['Export PDF', () => exportPdf()], ['Export PDF for each…', eachSheet], ['Export web page', () => download(E.text('@html'), fileName('.html'), 'text/html'), null, 'HTML'], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua, readable'], ['Save packed', () => download(E.bytes('@pack').slice(), fileName('.lila'), 'application/octet-stream'), null, '.lila, small'], ['Open', () => pick('.lua,.lila,.csv,.tsv,.json', f => /\.(lua|lila)$/i.test(f.name) ? replaceDoc('Open ' + f.name, () => takeFile(f)) : takeFile(f))], '-',
     ['New document', () => replaceDoc('New document', () => load('return { nodes = {} }', 'the blank document'))], ['Examples', examplesSheet], ['Share or publish', shareSheet],
   ], true);
 };
 const example = async () => load(await (await fetch('sample.lua')).text(), 'the example');
 const EXAMPLES = [['sample.lua', 'Sales report', 'Filters, live text, a goal slider'], ['examples/finance.lua', 'Annual results', 'Four pages, pivot table, contents'], ['examples/operations.lua', 'Deliveries dashboard', 'Heat map, targets, worst days'],
-  ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator'], ['examples/template.lua', 'Price sheet template', 'Branding settings, reusable cards']];
+  ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator'], ['examples/template.lua', 'Price sheet template', 'Branding settings, reusable cards'], ['examples/project.lua', 'Project plan', 'Gantt chart, dates, tabs'], ['examples/explorer.lua', 'Café explorer', 'Tap to drill down'], ['examples/loan.lua', 'Loan calculator', 'Sliders and a full schedule'], ['examples/certificate.lua', 'Certificates', 'One page for each person'], ['examples/shop.lua', 'Bookshop website', 'Loops, menu, categories'], ['examples/letters.lua', 'Letters', 'Text with loops and conditions']];
 function examplesSheet() {
   sheet('Examples', 'Open one to see how it is made. All data in them is made up.', el('div', { className: 'cards' }, ...EXAMPLES.map(([f, n, d]) => el('button', { onclick: () => { done(); replaceDoc('Open ' + n, async () => load(await (await fetch(f)).text(), n)); } }, el('b', {}, n), el('small', {}, d)))),
     el('div', { className: 'row' }, el('button', { onclick: done }, 'Close')));
@@ -971,6 +973,11 @@ addEventListener('paste', e => {
 });
 
 // ---- go
+
+/** Scripts can ask for today's date. It changes at midnight, so look now and then. */
+const tellDate = () => { const d = new Date(), p = n => ('' + n).padStart(2, '0'); E.text('@today', `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`); if (state) repaint(3); };
+tellDate();
+setInterval(tellDate, 600000);
 
 theme();
 dark.addEventListener('change', () => { theme(); full(); });

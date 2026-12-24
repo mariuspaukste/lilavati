@@ -77,6 +77,10 @@ pub enum Kind {
 pub struct Instance {
     pub name: Rc<str>,
     pub props: Vec<(Rc<str>, Cell)>,
+    /// Lua list of rows. The component is drawn once for each, with the row as its props.
+    pub each: Rc<str>,
+    pub columns: u32,
+    pub gap: f32,
 }
 
 /// A block built once and used many times. Expressions inside read `prop.<setting>`.
@@ -192,6 +196,10 @@ pub struct Node {
     pub dash: f32,
     /// Blur of a soft shadow below the element.
     pub shadow: f32,
+    /// `link` with its expressions filled in. Derived.
+    pub href: Rc<str>,
+    /// Shown on all pages, at the same place on each.
+    pub every: bool,
     /// Repeat on PDF pages added for long tables (letterheads, footers).
     pub repeat: bool,
     pub kind: Kind,
@@ -317,9 +325,10 @@ impl Node {
     /// Whether data, filters or inputs can change how the node looks.
     pub fn is_live(&self) -> bool {
         !self.show.is_empty()
+            || self.link.contains("{{")
             || !self.bind.is_empty()
             || match &self.kind {
-                Kind::Text(t) => t.text.contains("{{"),
+                Kind::Text(t) => t.text.contains("{{") || t.text.contains("{%"),
                 Kind::Chart(_) | Kind::Table(_) | Kind::Custom { .. } | Kind::Input(_) | Kind::Component(_) => true,
                 _ => false,
             }
@@ -332,6 +341,7 @@ impl Node {
             && self.stroke == o.stroke
             && self.stroke_w == o.stroke_w
             && self.show == o.show
+            && self.link == o.link
             && self.bind == o.bind
             && self.dash == o.dash
             && self.shadow == o.shadow
@@ -376,6 +386,9 @@ impl Node {
         }
         if self.shadow != 0.0 {
             j = j.with("shadow", self.shadow);
+        }
+        if self.every {
+            j = j.with("every", true);
         }
         if self.repeat {
             j = j.with("repeat", true);
@@ -433,6 +446,9 @@ impl Node {
                 .with("size", i.size),
             Kind::Component(c) => j
                 .with("use", &*c.name)
+                .with("each", &*c.each)
+                .with("columns", c.columns)
+                .with("gap", c.gap)
                 .with("props", Json::Obj(c.props.iter().map(|(k, v)| (k.to_string(), v.to_json())).collect())),
         }
     }
@@ -454,6 +470,8 @@ pub struct Page {
     pub count: u32,
     /// Viewing shows one page at a time, like the pages of a website.
     pub single: bool,
+    /// Phones show the page as it is, smaller, instead of rearranging it.
+    pub fixed: bool,
 }
 
 /// Pages are stacked downwards with this much space between them.
@@ -463,6 +481,10 @@ impl Page {
     pub fn rect(&self, i: u32) -> Rect {
         let y = i as f32 * (self.h + PAGE_GAP);
         Rect { x0: 0.0, y0: y, x1: self.w, y1: y + self.h }
+    }
+    /// From the top of one page to the next.
+    pub fn stride(&self) -> f32 {
+        self.h + PAGE_GAP
     }
     /// The page a point belongs to, counting the gap below as part of it.
     pub fn at(&self, y: f32) -> u32 {
@@ -487,7 +509,7 @@ pub struct Doc {
 impl Default for Doc {
     fn default() -> Self {
         Doc {
-            page: Page { w: 794.0, h: 1123.0, color: Color(0xFFFF_FFFF), count: 1, single: false },
+            page: Page { w: 794.0, h: 1123.0, color: Color(0xFFFF_FFFF), count: 1, single: false, fixed: false },
             nodes: vec![],
             bounds: vec![],
             index: HashMap::new(),

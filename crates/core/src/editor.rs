@@ -120,6 +120,13 @@ impl Editor {
             self.overlay_dirty = true;
         }
     }
+    /// Tell scripts what day it is, as days since 1970.
+    pub fn set_today(&mut self, days: i64) {
+        if self.doc.data.today != days {
+            self.doc.data.today = days;
+            self.refresh();
+        }
+    }
     pub(crate) fn mark(&mut self, r: Rect) {
         self.dirty = self.dirty.union(&r);
         self.overlay_dirty = true;
@@ -131,18 +138,20 @@ impl Editor {
         match op {
             Op::Put(at, n) => {
                 let id = n.id;
-                self.mark(n.bounds());
+                self.mark(if n.every { FULL } else { n.bounds() });
                 self.doc.insert(at, n);
                 Op::Del(id)
             }
             Op::Del(id) => {
                 let at = self.doc.pos(id).expect("undo steps only name live nodes");
-                self.mark(self.doc.bounds[at]);
+                self.mark(if self.doc.nodes[at].every { FULL } else { self.doc.bounds[at] });
                 Op::Put(at, self.doc.remove(at))
             }
             Op::Swap(n) => {
                 let at = self.doc.pos(n.id).expect("undo steps only name live nodes");
-                self.mark(self.doc.bounds[at]);
+                // Elements on every page change every page.
+                let all = n.every || self.doc.nodes[at].every;
+                self.mark(if all { FULL } else { self.doc.bounds[at] });
                 self.mark(n.bounds());
                 Op::Swap(self.doc.replace(at, n))
             }

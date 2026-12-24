@@ -129,3 +129,18 @@ fn packed_files() {
     }
     assert!(e.unpack(b"LILA").is_err());
 }
+#[test]
+fn dates() {
+    use lilavati_core::date::*;
+    for d in (-800_000..800_000).step_by(37) {
+        let (y, m, day) = from_days(d);
+        assert_eq!(to_days(y, m, day), d);
+    }
+    assert_eq!(parse("1970-01-01"), Some(0));
+    assert_eq!(format(parse("2026-12-24T10:00").unwrap(), "dddd D MMMM YYYY"), "Thursday 24 December 2026");
+    assert_eq!(format(parse("2026-03-05").unwrap(), "DD.MM.YY ddd MMM – ž"), "05.03.26 Thu Mar – ž");
+    assert_eq!(iso(add_months(parse("2027-10-31").unwrap(), 4)), "2028-02-29");
+    for bad in ["", "24-12-2026", "2026-13-01", "2026-02-29", "2026-1", "12/24/2026", "2026-01-01-01", "x"] {
+        assert_eq!(parse(bad), if bad == "2026-1" { parse("2026-01-01") } else { None }, "{bad}");
+    }
+}

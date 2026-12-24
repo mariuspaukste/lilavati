@@ -1,0 +1,13 @@
+[package]
+name = "lilavati-cli"
+description = "Fill Lilavati templates from the command line"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "lilavati"
+path = "src/main.rs"
+
+[dependencies]
+lilavati-core.workspace = true
+lilavati-script.workspace = true

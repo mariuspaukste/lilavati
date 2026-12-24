@@ -19,9 +19,9 @@ text: {{ lua }} shows live values, e.g. {{ sum(sales.amount) }}; fill is its col
 chart: type bar|hbar|stacked|line|area|pie|scatter, data = table name, xcol, ycols, agg. table: data, cols, total; long tables continue on extra PDF pages. \
 input: control select|toggle|slider|text with input = its name, read in Lua as input.<name>; column makes a select filter that data column. \
 custom: code is Lua that draws with rect{}, ellipse{}, path{}, text{} inside w by h. \
-Any element: show = Lua condition such as input.region == 'North'; link; rot (degrees); opacity; repeat = also draw on continuation pages. Returns the new id.";
+Dates are text like 2026-12-24; Lua has today() days(a,b) adddays addmonths datefmt(d,'D MMM YYYY'). filter.<column> is the active filter, so show = filter.region reveals detail after a chart is tapped. a link of input.tab=costs makes a button or tab that sets an input (input.a=1&b=2 sets two). Text can hold Lua blocks: {% for _, r in ipairs(rows(sales)) do %}- {{ r.city }}\n{% end %}, and {% if x then %}..{% else %}..{% end %}. component: use = its name; each = Lua list of rows repeats it with every row as props, in columns with gap between; heights add up. every = true shows an element on all pages, for menus and footers. link may contain {{ }}. Any element: show = Lua condition such as input.region == 'North'; link; rot (degrees); opacity; repeat = also draw on continuation pages. Returns the new id.";
 
-pub const PROPS: &str = r##""x":{"type":"number"},"y":{"type":"number"},"w":{"type":"number"},"h":{"type":"number"},"rot":{"type":"number"},"fill":{"type":"string"},"stroke":{"type":"string"},"stroke_w":{"type":"number"},"opacity":{"type":"number"},"show":{"type":"string"},"link":{"type":"string"},"repeat":{"type":"boolean"},"radius":{"type":"number"},"points":{"type":"array","description":"[x,y] pairs as fractions of the box","items":{"type":"array","items":{"type":"number"}}},"closed":{"type":"boolean"},"text":{"type":"string"},"size":{"type":"number","description":"font size"},"font":{"enum":["sans","serif","mono"]},"bold":{"type":"boolean"},"italic":{"type":"boolean"},"align":{"enum":["left","center","right"]},"src":{"type":"string","description":"data:image URL"},"md":{"type":"boolean","description":"read **bold**, *italic*, `code`, # headings, - bullets"},"type":{"enum":["bar","hbar","line","area","pie","stacked","scatter"]},"by":{"type":"string","description":"split into one series per value of this column"},"sort":{"enum":["none","value","label"]},"limit":{"type":"integer"},"goal":{"type":"number","description":"reference line"},"unit":{"type":"string","description":"after numbers, e.g. \" €\""},"heads":{"type":"array","items":{"type":"string"},"description":"table headings"},"style":{"type":"string","description":"Lua per table cell; sees value, col, row; returns nil, text, or {text=,color=,fill=,bold=,bar=0..1}"},"data":{"type":"string"},"xcol":{"type":"string"},"ycols":{"type":"array","items":{"type":"string"}},"agg":{"enum":["sum","avg","count","min","max"]},"title":{"type":"string"},"cols":{"type":"array","items":{"type":"string"}},"total":{"type":"boolean"},"clip":{"type":"boolean","description":"show only the rows that fit; no extra PDF pages"},"code":{"type":"string"},"control":{"enum":["select","toggle","slider","text"]},"input":{"type":"string","description":"name of an input in Lua"},"name":{"type":"string","description":"label for the author"},"bind":{"type":"object","description":"property = Lua expression, e.g. {\"fill\":\"setting.accent\"}"},"locked":{"type":"boolean"},"dash":{"type":"number"},"shadow":{"type":"number"},"leading":{"type":"number"},"use":{"type":"string"},"props":{"type":"object"},"label":{"type":"string"},"options":{"type":"array","items":{"type":"string"}},"column":{"type":"string"},"min":{"type":"number"},"max":{"type":"number"},"value":{}"##;
+pub const PROPS: &str = r##""x":{"type":"number"},"y":{"type":"number"},"w":{"type":"number"},"h":{"type":"number"},"rot":{"type":"number"},"fill":{"type":"string"},"stroke":{"type":"string"},"stroke_w":{"type":"number"},"opacity":{"type":"number"},"show":{"type":"string"},"link":{"type":"string"},"repeat":{"type":"boolean"},"radius":{"type":"number"},"points":{"type":"array","description":"[x,y] pairs as fractions of the box","items":{"type":"array","items":{"type":"number"}}},"closed":{"type":"boolean"},"text":{"type":"string"},"size":{"type":"number","description":"font size"},"font":{"enum":["sans","serif","mono"]},"bold":{"type":"boolean"},"italic":{"type":"boolean"},"align":{"enum":["left","center","right"]},"src":{"type":"string","description":"data:image URL"},"md":{"type":"boolean","description":"read **bold**, *italic*, `code`, # headings, - bullets"},"type":{"enum":["bar","hbar","line","area","pie","stacked","scatter"]},"by":{"type":"string","description":"split into one series per value of this column"},"sort":{"enum":["none","value","label"]},"limit":{"type":"integer"},"goal":{"type":"number","description":"reference line"},"unit":{"type":"string","description":"after numbers, e.g. \" €\""},"heads":{"type":"array","items":{"type":"string"},"description":"table headings"},"style":{"type":"string","description":"Lua per table cell; sees value, col, row; returns nil, text, or {text=,color=,fill=,bold=,bar=0..1}"},"data":{"type":"string"},"xcol":{"type":"string"},"ycols":{"type":"array","items":{"type":"string"}},"agg":{"enum":["sum","avg","count","min","max"]},"title":{"type":"string"},"cols":{"type":"array","items":{"type":"string"}},"total":{"type":"boolean"},"clip":{"type":"boolean","description":"show only the rows that fit; no extra PDF pages"},"code":{"type":"string"},"control":{"enum":["select","toggle","slider","text"]},"input":{"type":"string","description":"name of an input in Lua"},"name":{"type":"string","description":"label for the author"},"bind":{"type":"object","description":"property = Lua expression, e.g. {\"fill\":\"setting.accent\"}"},"locked":{"type":"boolean"},"dash":{"type":"number"},"shadow":{"type":"number"},"leading":{"type":"number"},"use":{"type":"string"},"each":{"type":"string","description":"Lua list of rows, e.g. rows(products)"},"columns":{"type":"integer"},"gap":{"type":"number"},"every":{"type":"boolean"},"props":{"type":"object"},"label":{"type":"string"},"options":{"type":"array","items":{"type":"string"}},"column":{"type":"string"},"min":{"type":"number"},"max":{"type":"number"},"value":{}"##;
 
 const IDS: &str = r#""ids":{"type":"array","items":{"type":"integer"},"description":"defaults to the selection"}"#;
 
@@ -35,7 +35,7 @@ pub const COMMANDS: &[Command] = &[
     Command { name: "get", help: "All properties of one element.", props: r#""id":{"type":"integer"}"# },
     Command { name: "list", help: "Pages, data tables, inputs and every element, back to front.", props: "" },
     Command { name: "select", help: "Select elements on the canvas.", props: "$IDS" },
-    Command { name: "page", help: "Set the size of all pages, their color, how many there are, and the document title. A4 is 794 x 1123.", props: r#""w":{"type":"number"},"h":{"type":"number"},"color":{"type":"string"},"count":{"type":"integer"},"title":{"type":"string"},"single":{"type":"boolean","description":"when viewing, show one page at a time, like a website"}"# },
+    Command { name: "page", help: "Set the size of all pages, their color, how many there are, and the document title. A4 is 794 x 1123.", props: r#""w":{"type":"number"},"h":{"type":"number"},"color":{"type":"string"},"count":{"type":"integer"},"title":{"type":"string"},"single":{"type":"boolean","description":"when viewing, show one page at a time, like a website"},"fixed":{"type":"boolean","description":"on phones keep the layout instead of rearranging it into one column"}"# },
     Command { name: "data", help: "Add or replace a data table from csv text, from rows (objects, or arrays plus cols), or computed: lua code that returns a list of row objects made from other tables, e.g. return pivot(sales, 'region', 'month', 'amount'). It recomputes when data, filters or inputs change. url makes the page reload CSV or JSON from that address, every so many seconds. remove=true deletes it.", props: r#""name":{"type":"string"},"lua":{"type":"string"},"url":{"type":"string"},"every":{"type":"integer"},"csv":{"type":"string"},"cols":{"type":"array","items":{"type":"string"}},"rows":{"type":"array"},"remove":{"type":"boolean"}"# },
     Command { name: "filter", help: "Show only rows where a column has this value, in every table that has the column. Leave out value to clear it.", props: r#""column":{"type":"string"},"value":{}"# },
     Command { name: "input", help: "Set the current value of an input.", props: r#""name":{"type":"string"},"value":{}"# },
@@ -225,6 +225,9 @@ impl Editor {
                 if let Some(v) = a.get("single") {
                     p.single = flag(v, "single")?;
                 }
+                if let Some(v) = a.get("fixed") {
+                    p.fixed = flag(v, "fixed")?;
+                }
                 if let Some(v) = a.get("title") {
                     self.doc.title = string(v, "title")?.chars().take(200).collect();
                     self.rev += 1;
@@ -290,7 +293,11 @@ impl Editor {
                     Kind::Input(i) if *i.name == *name => Some(i.column.clone()),
                     _ => None,
                 });
-                let column = column.ok_or_else(|| format!("no input named \"{name}\""))?;
+                // Links may set inputs that have no control, such as the open tab.
+                if name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+                    return Err("an input name can use letters, digits and _".into());
+                }
+                let column = column.unwrap_or_default();
                 self.set_input(&name, v.clone());
                 if !column.is_empty() {
                     self.set_filter(&column, Some(v));
@@ -322,6 +329,9 @@ impl Editor {
                     let at = self.doc.pos(id).unwrap();
                     let n = self.doc.nodes[at].clone();
                     let Kind::Component(c) = &n.kind else { continue };
+                    if !c.each.is_empty() {
+                        return Err("This block repeats for each row. Clear that first to take one copy apart".into());
+                    }
                     let Some(comp) = self.doc.components.iter().find(|x| x.name == c.name).cloned() else { continue };
                     self.apply(Op::Del(id));
                     let (sx, sy) = (n.w / comp.w.max(1.0), n.h / comp.h.max(1.0));
@@ -469,7 +479,7 @@ impl Editor {
 
     pub(crate) fn list(&self) -> Json {
         let p = &self.doc.page;
-        let page = Json::obj().with("title", &*self.doc.title).with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single);
+        let page = Json::obj().with("title", &*self.doc.title).with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single).with("fixed", p.fixed);
         let tables: Vec<Json> = self
             .doc
             .data

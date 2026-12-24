@@ -173,7 +173,7 @@ fn random_edits_undo_and_redo_exactly() {
 
 #[test]
 fn examples_have_no_errors() {
-    for f in ["invoice", "finance", "operations", "website", "template"] {
+    for f in ["invoice", "finance", "operations", "website", "template", "project", "explorer", "loan", "certificate", "shop", "letters"] {
         let src = std::fs::read_to_string(format!("{}/../../web/examples/{f}.lua", env!("CARGO_MANIFEST_DIR"))).unwrap();
         let mut e = editor();
         load(&mut e, &src).unwrap_or_else(|x| panic!("{f}: {x}"));
@@ -192,7 +192,7 @@ fn examples_have_no_errors() {
         e.resize_view(390.0, 700.0, 1.0);
         e.set_viewing(true);
         for n in e.doc.nodes() {
-            assert!(n.x >= -0.5 && n.x + n.w <= 391.0, "{f}: {} sticks out: {} {}", words(&e, n.id), n.x, n.w);
+            assert!(n.x >= -0.5 && n.x + n.w <= if e.doc.page.fixed { e.doc.page.w } else { 390.0 } + 1.0, "{f}: {} sticks out: {} {}", words(&e, n.id), n.x, n.w);
         }
         e.set_viewing(false);
         assert_eq!(s, save(&e), "{f}");
@@ -302,4 +302,53 @@ fn groups_and_locks() {
     e.pointer_down([150.0, 250.0], 0);
     e.pointer_up([150.0, 250.0], 0);
     assert!(e.selection().is_empty());
+}
+
+#[test]
+fn components_repeat_for_rows() {
+    let mut e = editor();
+    let rows: Vec<String> = (0..50).map(|i| format!("Item {i},{}", i % 3)).collect();
+    e.exec("data", &Json::obj().with("name", "p").with("csv", format!("name,k\n{}", rows.join("\n")))).unwrap();
+    ex(&mut e, "component", r#"{"name":"Row","w":200,"h":90,"nodes":[{"kind":"rect","w":200,"h":90,"link":"input.pick={{ prop.name }}"},{"kind":"text","x":10,"y":10,"w":180,"size":14,"text":"{{ prop.name }}"}]}"#);
+    let id = ex(&mut e, "add", r#"{"kind":"component","use":"Row","x":40,"y":40,"w":616,"each":"rows(p)","columns":3,"gap":8}"#).num().unwrap() as u32;
+    let n = e.doc.node(id).unwrap();
+    assert_eq!(n.h, 17.0 * 98.0 - 8.0);
+    assert_eq!(words(&e, id).split('|').count(), 50);
+    assert_eq!(e.pdf().pages, 2);
+    // Following a link inside a copy.
+    e.resize_view(794.0, 1123.0, 1.0);
+    e.set_viewing(true);
+    let (_, t) = e.tip_at([300.0, 60.0]).unwrap();
+    assert_eq!(&*t.link, "input.pick=Item 1");
+    e.set_viewing(false);
+    ex(&mut e, "filter", r#"{"column":"k","value":0}"#);
+    assert_eq!(words(&e, id).split('|').count(), 17);
+    ex(&mut e, "set", &format!(r#"{{"id":{id},"each":"where(rows(p), function(r) return false end)"}}"#));
+    assert_eq!(e.doc.node(id).unwrap().h, 0.0);
+    let h = e.html();
+    assert!(h.contains("<main class=\"wide\">") && !h.contains("<script"));
+}
+#[test]
+fn web_pages_escape_everything() {
+    let mut e = editor();
+    let bad = "<script>alert(1)</script>\"'&";
+    e.exec("page", &Json::obj().with("title", bad)).unwrap();
+    e.exec("add", &Json::obj().with("kind", "text").with("text", bad).with("w", 900u32).with("link", "https://x.test/?a=\"><script>")).unwrap();
+    let h = e.html();
+    assert!(!h.contains("<script"), "{h}");
+}
+
+#[test]
+fn text_templates_loop_and_branch() {
+    let mut e = editor();
+    e.exec("data", &Json::obj().with("name", "s").with("csv", "city,n\nKaunas,2\n\"Vil\"\"n\\ius\",10000")).unwrap();
+    let mut say = |t: &str| {
+        let id = e.exec("add", &Json::obj().with("kind", "text").with("w", 2000u32).with("text", t)).unwrap().num().unwrap() as u32;
+        words(&e, id)
+    };
+    assert_eq!(say("A\n{% for i, r in ipairs(rows(s)) do %}\n{{ i }}: {{ r.city }} {% if r.n > 5 then %}many{% else %}few{% end %}\n{% end %}\nZ"), "A|1: Kaunas few|2: Vil\"n\\ius many|Z");
+    assert_eq!(say("{% local x = nil %}[{{ x }}{{ 10.0 }} {{ 1/4 }}] \\n \"q\" }}"), "[10 0.25] \\n \"q\" }}");
+    assert!(say("{% for %}").contains("line"));
+    assert!(say("{% x").contains("no %}"));
+    assert!(say("{% while true do end %}").starts_with('['));
 }

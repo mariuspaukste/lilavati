@@ -4,6 +4,7 @@
 //! inputs as `input.<name>`, and a few helpers for summing up lists.
 use lilavati_core::art::{CellStyle, Ink, Mark, Prim, Script, Tip};
 use lilavati_core::column::Column;
+use lilavati_core::date;
 use lilavati_core::data::{number, Cell, Data, Table};
 use lilavati_core::font::{Face, FONTS};
 use lilavati_core::model::{Color, Rect};
@@ -16,6 +17,7 @@ struct Host {
     tables: Rc<[Rc<Table>]>,
     filters: Vec<(String, Cell)>,
     marks: Vec<Mark>,
+    today: i64,
 }
 
 struct State {
@@ -45,7 +47,7 @@ impl Live {
             // Compiled code doesn't depend on data, but holds natives by number,
             // which are registered in the same order each time.
             let compiled = self.0.take().map(|s| s.compiled).filter(|c| c.len() < 2000).unwrap_or_default();
-            let mut lua = Lua::new(Host { tables: data.tables.clone(), filters: data.filters.clone(), marks: vec![] });
+            let mut lua = Lua::new(Host { tables: data.tables.clone(), filters: data.filters.clone(), marks: vec![], today: 0 });
             setup(&mut lua);
             let input = lua.table();
             for (n, v) in &data.inputs {
@@ -57,6 +59,12 @@ impl Live {
                 settings.borrow_mut().set_str(&s.name, cell(&s.value));
             }
             lua.globals.borrow_mut().set_str("setting", Value::Table(settings));
+            let filter = lua.table();
+            for (k, v) in &data.filters {
+                filter.borrow_mut().set_str(k, cell(v));
+            }
+            lua.globals.borrow_mut().set_str("filter", Value::Table(filter));
+            lua.host.today = data.today;
             let base = lua.globals.clone();
             self.0 = Some(State { lua, base, compiled, rev: data.rev });
         }
@@ -198,6 +206,22 @@ fn setup(l: &mut Lua<Host>) {
     l.set_native("min", |_, a| Ok(nums(a)?.into_iter().reduce(f64::min).map_or(Value::Nil, Value::from).into()));
     l.set_native("max", |_, a| Ok(nums(a)?.into_iter().reduce(f64::max).map_or(Value::Nil, Value::from).into()));
     l.set_native("count", |_, a| Ok(Value::Int(list(a)?.borrow().arr.iter().filter(|v| v.text().as_deref() != Some("")).count() as i64).into()));
+    l.set_native("_show", |_, a| Ok(match a.first() {
+        None | Some(Value::Nil) => Value::from(""),
+        Some(v) => v.num().filter(|_| !matches!(v, Value::Str(_))).map_or_else(|| Value::from(v.show()), |n| Value::from(lilavati_core::data::number(n))),
+    }.into()));
+    l.set_native("today", |l, _| Ok(if l.host.today == 0 { Value::Nil } else { Value::from(date::iso(l.host.today)) }.into()));
+    l.set_native("days", |_, a| {
+        // days(a, b) is how many days b is after a.
+        let from = day(a, 0)?;
+        Ok(Value::Int(if a.len() > 1 { day(a, 1)? - from } else { from }).into())
+    });
+    l.set_native("adddays", |_, a| Ok(Value::from(date::iso(day(a, 0)? + whole(a, 1)?)).into()));
+    l.set_native("addmonths", |_, a| Ok(Value::from(date::iso(date::add_months(day(a, 0)?, whole(a, 1)?))).into()));
+    l.set_native("datefmt", |_, a| {
+        let f = a.get(1).and_then(Value::text).unwrap_or("D MMMM YYYY".into());
+        Ok(Value::from(date::format(day(a, 0)?, &f)).into())
+    });
     l.set_native("fmt", |_, a| {
         let v = a.first().and_then(Value::num).ok_or("fmt needs a number")?;
         let Some(d) = a.get(1).and_then(Value::int) else { return Ok(Value::from(number(v)).into()) };
@@ -216,6 +240,8 @@ fn setup(l: &mut Lua<Host>) {
     let _ = l.run(
         "function unique(t) local seen, out = {}, {} for _, v in ipairs(t) do if not seen[v] then seen[v] = true out[#out+1] = v end end return out end
          function groupby(keys, vals) local out = {} for i, k in ipairs(keys) do out[k] = (out[k] or 0) + (vals and tonumber(vals[i]) or (vals and 0 or 1)) end return out end
+         function min_date(t) local m for _, d in ipairs(t) do if d ~= '' and (not m or days(d) < days(m)) then m = d end end return m end
+         function max_date(t) local m for _, d in ipairs(t) do if d ~= '' and (not m or days(d) > days(m)) then m = d end end return m end
          function sortby(t, key, desc) local out = {table.unpack(t)}
            table.sort(out, function(a, b) local x, y = a[key], b[key] if type(x) ~= type(y) then x, y = tostring(x), tostring(y) end if desc then return x > y end return x < y end) return out end
          function top(t, n) local out = {} for i = 1, math.min(n, #t) do out[i] = t[i] end return out end
@@ -283,6 +309,20 @@ fn setup(l: &mut Lua<Host>) {
     });
 }
 
+/// A date argument: text such as 2026-12-24, or a day number.
+fn day(a: &[Value], i: usize) -> Result<i64> {
+    match a.get(i) {
+        Some(Value::Str(_)) => {
+            let s = a[i].text().unwrap();
+            date::parse(&s).ok_or_else(|| format!("\"{s}\" is not a date. Write it as 2026-12-24").into())
+        }
+        Some(v) if v.int().is_some_and(|n| n.abs() < 4_000_000) => Ok(v.int().unwrap()),
+        _ => Err("expected a date, such as 2026-12-24".into()),
+    }
+}
+fn whole(a: &[Value], i: usize) -> Result<i64> {
+    a.get(i).and_then(Value::int).filter(|n| n.abs() < 100_000).ok_or_else(|| "expected a whole number".into())
+}
 fn list(a: &[Value]) -> Result<TableRef> {
     match a.first() {
         Some(Value::Table(t)) => Ok(t.clone()),
@@ -341,7 +381,7 @@ fn push(l: &mut Lua<Host>, g: &Get, prim: Prim) -> Result<Vals> {
                 Prim::Path { pts, .. } => pts.iter().fold(Rect::EMPTY, |r, p| r.union(&Rect::new(*p, *p))),
                 Prim::Text { x, y, size, .. } => Rect::new([*x, y - size], [x + size, *y]),
             };
-            Some(Rc::new(Tip { text: v.show().into(), pick: None, area }))
+            Some(Rc::new(Tip { text: v.show().into(), pick: None, link: "".into(), area }))
         }
     };
     l.host.marks.push(Mark { prim, tip });

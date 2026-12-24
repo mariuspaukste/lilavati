@@ -42,7 +42,7 @@ impl Editor {
         Json::obj()
             .with("lilavati", FORMAT)
             .with("title", &*self.doc.title)
-            .with("page", Json::obj().with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single))
+            .with("page", Json::obj().with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single).with("fixed", p.fixed))
             .with("filters", self.filters())
             .with("settings", self.doc.data.settings.iter().map(Setting::to_json).collect::<Vec<_>>())
             .with("components", self.doc.components.iter().map(|c| {
@@ -67,6 +67,7 @@ impl Editor {
         let old = std::mem::take(&mut self.doc);
         let rev = old.data.rev;
         self.doc.data.rev = rev + 1;
+        self.doc.data.today = old.data.today;
         let r = self.fill(j, tables);
         self.open = None;
         if r.is_err() {
