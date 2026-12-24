@@ -173,7 +173,7 @@ fn random_edits_undo_and_redo_exactly() {
 
 #[test]
 fn examples_have_no_errors() {
-    for f in ["invoice", "finance", "operations", "website", "template", "project", "explorer", "loan", "certificate", "shop", "letters", "inspection", "slides", "branches", "lesson", "assessment", "feedback360", "factsheet"] {
+    for f in ["invoice", "finance", "operations", "website", "template", "project", "explorer", "loan", "certificate", "shop", "letters", "inspection", "slides", "branches", "lesson", "assessment", "feedback360", "factsheet", "motivation", "leadership", "workstyle"] {
         let src = std::fs::read_to_string(format!("{}/../../web/examples/{f}.lua", env!("CARGO_MANIFEST_DIR"))).unwrap();
         let mut e = editor();
         load(&mut e, &src).unwrap_or_else(|x| panic!("{f}: {x}"));
@@ -182,7 +182,7 @@ fn examples_have_no_errors() {
         }
         for n in e.doc.nodes() {
             let w = words(&e, n.id);
-            assert!(!["line ", "attempt", "No table", "has no column"].iter().any(|b| w.contains(b)), "{f}: {w}");
+            assert!(!["[line ", "attempt", "No table", "has no column"].iter().any(|b| w.contains(b)), "{f}: {w}");
         }
         let s = save(&e);
         let found: Vec<String> = e.check().iter().map(|p| format!("{} {} {}: {}", p.layout, p.page, p.what, p.text)).collect();
@@ -662,4 +662,59 @@ fn linked_positions_hold() {
     ex(&mut e, "set", &format!(r#"{{"ids":[{id}],"x":300,"y":90}}"#));
     let n = e.doc.node(id).unwrap();
     assert_eq!((n.x, n.y), (60.0, 90.0));
+}
+
+#[test]
+fn payloads_decide_what_is_shown() {
+    let mut e = editor();
+    ex(&mut e, "page", r#"{"flow":"pages"}"#);
+    let send = |e: &mut Editor, s: &str| e.exec("payload", &Json::obj().with("value", s)).unwrap();
+    let say = |e: &mut Editor, s: &str| e.exec("add", &Json::obj().with("kind", "text").with("w", 700.0).with("text", s)).unwrap().num().unwrap() as u32;
+    // Without a payload, a slip is still a mistake.
+    let a = say(&mut e, "{{ setting.a.b }}");
+    assert!(words(&e, a).contains("nil"));
+    send(&mut e, r#"{"customer":{"name":"Rasa","tags":["new","vip"]},"total":"1500","note":"","paid":null,"skills":[
+        {"name":"a","score":7},{"name":"b","score":"9"},{"name":"c","score":7},{"name":"d"},{"name":"e","score":2},{"name":"f","score":0},{"name":"g","score":-1.5}]}"#);
+    let vip = say(&mut e, "{% if payload.total > 1000 then %}VIP{% else %}standard{% end %} {{ payload.customer.name }} {{ payload.customer.tags }}");
+    let none = say(&mut e, "[{{ payload.boss.address.street }}] {% if payload.note then %}note{% end %}{% if payload.paid then %}paid{% end %}{{ #payload.lines }}{% for _, l in ipairs(payload.lines) do %}x{% end %} {{ 'to ' .. payload.boss.name }} {{ fmt(payload.sum * 2, 2) }}");
+    let best = say(&mut e, "{% for _, s in ipairs(top(payload.skills, 3, 'score')) do %}{{ s.name }}{% end %} {% for _, s in ipairs(bottom(payload.skills, 5, 'score')) do %}{{ s.name }}{% end %}");
+    let rest = say(&mut e, "{% for _, s in ipairs(bottom(without(payload.skills, top(payload.skills, 3, 'score')), 5, 'score')) do %}{{ s.name }}{% end %} {{ #top(payload.nothing, 3, 'score') }}");
+    let hint = ex(&mut e, "add", r#"{"kind":"rect","x":0,"y":500,"w":10,"h":10,"show":"payload.total > 1000 and not payload.paid","bind":{"fill":"payload.customer.name == 'Rasa' and '#ff0000' or '#00ff00'"}}"#).num().unwrap() as u32;
+    ex(&mut e, "component", r#"{"name":"Row","nodes":[{"kind":"text","x":0,"y":0,"w":200,"text":"{{ prop.index }}. {{ prop.name }}"}]}"#);
+    let rep = ex(&mut e, "add", r#"{"kind":"component","use":"Row","x":0,"y":600,"w":200,"each":"top(payload.skills, 2, 'score')"}"#).num().unwrap() as u32;
+    assert_eq!(words(&e, vip).replace('|', " "), "VIP Rasa new, vip");
+    assert_eq!(words(&e, none).replace('|', " "), "[] 0 to  –");
+    // Equal scores keep their order, and what has no score isn't ranked.
+    assert_eq!(words(&e, best), "bac gfeac");
+    assert_eq!(words(&e, rest), "gfe 0");
+    assert_eq!(words(&e, rep), "1. b|2. a");
+    let n = e.doc.node(hint).unwrap();
+    assert!(n.shown && n.fill.0 == 0xff0000ff);
+    // Saved with the document, and back.
+    let s = save(&e);
+    let mut f = editor();
+    load(&mut f, &s).unwrap();
+    assert_eq!(s, save(&f));
+    f.unpack(&e.pack()).unwrap();
+    assert_eq!(s, save(&f));
+    // The checker names what the payload lacks.
+    let found = e.check();
+    assert!(found.iter().any(|p| p.what == "not in the payload" && p.text == "boss"), "{:?}", found.iter().map(|p| (p.what, &p.text)).collect::<Vec<_>>());
+    // Another payload, and back.
+    send(&mut e, r#"{"customer":{"name":"Jonas"},"total":90,"paid":true}"#);
+    assert_eq!(words(&e, vip).replace('|', " "), "standard Jonas");
+    assert!(!e.doc.node(hint).unwrap().shown && words(&e, rep).is_empty());
+    assert!(e.undo());
+    assert!(words(&e, vip).starts_with("VIP"));
+    for bad in ["5", "\"x\"", "{", &("[".repeat(40) + &"]".repeat(40))] {
+        assert!(e.exec("payload", &Json::obj().with("value", bad)).is_err(), "{bad}");
+    }
+}
+#[test]
+fn statements_fit_the_score() {
+    let mut e = editor();
+    e.exec("payload", &Json::obj().with("value", r#"{"who":{"short":"Rasa"},"r":[{"trait":"calm","score":9},{"trait":"calm","score":3},{"trait":"calm","score":5},{"trait":"bold","score":9},{"trait":"calm"}]}"#)).unwrap();
+    e.exec("data", &Json::obj().with("name", "lines").with("csv", "trait,from,to,text\ncalm,7,,{name.short} stays calm at {score}\ncalm,,4,easily upset {gone}\ncalm,4,7,like most\n")).unwrap();
+    let id = e.exec("add", &Json::obj().with("kind", "text").with("w", 700.0).with("text", "{% for _, r in ipairs(payload.r) do r.name = payload.who %}<{{ statement(rows(lines), r) }}>{% end %}")).unwrap().num().unwrap() as u32;
+    assert_eq!(words(&e, id), "<Rasa stays calm at 9><easily upset ><like most><><>");
 }

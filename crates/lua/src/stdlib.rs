@@ -51,6 +51,11 @@ pub(crate) fn open<H>(l: &mut Lua<H>) {
     l.set_native("pairs", |l, a| {
         let m = l.meta(arg(a, 0), "__pairs");
         if !m.is_nil() { return Ok(Vals::Many(l.call(&m, a)?)); }
+        if l.lenient && arg(a, 0).is_nil() {
+            let n = l.hidden.borrow().get_str("next");
+            let t = l.table();
+            return Ok(Vals::Many(vec![n, Value::Table(t), Value::Nil]));
+        }
         tab(a, 0)?;
         let n = l.hidden.borrow().get_str("next");
         Ok(Vals::Many(vec![n, a[0].clone(), Value::Nil]))
@@ -64,6 +69,11 @@ pub(crate) fn open<H>(l: &mut Lua<H>) {
     let next = l.globals.borrow().get_str("next");
     l.hidden.borrow_mut().set_str("next", next);
     l.set_native("ipairs", |l, a| {
+        if arg(a, 0).is_nil() && l.lenient {
+            let n = l.hidden.borrow().get_str("ipairs");
+            let t = l.table();
+            return Ok(Vals::Many(vec![n, Value::Table(t), Value::Int(0)]));
+        }
         if arg(a, 0).is_nil() { return Err("ipairs needs a table, not nil".into()); }
         let n = l.hidden.borrow().get_str("ipairs");
         Ok(Vals::Many(vec![n, a[0].clone(), Value::Int(0)]))

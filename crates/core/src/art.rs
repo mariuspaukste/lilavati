@@ -82,6 +82,10 @@ pub trait Script {
     fn draw(&mut self, code: &str, w: f32, h: f32, data: &Data) -> Result<(Vec<Mark>, Option<f32>), String>;
     /// Compute the rows of a table.
     fn table(&mut self, name: &str, code: &str, data: &Data) -> Result<crate::data::Table, String>;
+    /// Fields that were asked of the payload and not there, since the last call.
+    fn missed(&mut self) -> Vec<String> {
+        vec![]
+    }
     /// Style one cell of a table.
     fn cell(&mut self, code: &str, col: &str, table: &crate::data::Table, row: usize, data: &Data) -> Result<CellStyle, String>;
 }
@@ -329,6 +333,10 @@ pub fn repeat(c: &Instance, w: f32, room: f32, env: &mut Env, from: usize) -> Re
                     props.retain(|(k, _)| **k != **name);
                     props.push((name.as_str().into(), col.get(r)));
                 }
+                // Which copy this is, unless the row says something else by that name.
+                if !props.iter().any(|(k, _)| &**k == "index") {
+                    props.push(("index".into(), Cell::Num(r as f64 + 1.0)));
+                }
                 let own = narrowed(&c.only, &props, env.data);
                 lay(&comp, &props, cw, comp.h, &mut Env { data: own.as_ref().unwrap_or(env.data), script: &mut *env.script, assets: &mut *env.assets, components: env.components, depth: env.depth })
             })
@@ -552,7 +560,7 @@ use crate::data::Table as Table2;
 
 /// Round step so that about `n` of them span `range`.
 /// Whether a drawing says how tall it came out, by ending with `return`.
-pub(crate) fn sizes_itself(code: &str) -> bool {
+pub fn sizes_itself(code: &str) -> bool {
     code.trim_end().lines().next_back().is_some_and(|l| l.trim_start().starts_with("return "))
 }
 

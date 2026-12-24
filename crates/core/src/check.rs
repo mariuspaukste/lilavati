@@ -54,6 +54,13 @@ fn contrast(a: Color, b: Color) -> f32 {
     let (a, b) = (light(a), light(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
+fn has(j: &Json, key: &str) -> bool {
+    match j {
+        Json::Arr(a) => a.iter().any(|v| has(v, key)),
+        Json::Obj(o) => o.iter().any(|(k, v)| k == key || has(v, key)),
+        _ => false,
+    }
+}
 fn area(r: &Rect) -> f32 {
     (r.x1 - r.x0).max(0.0) * (r.y1 - r.y0).max(0.0)
 }
@@ -67,6 +74,15 @@ impl Editor {
         let mut out = vec![];
         for t in self.doc.data.tables.iter().filter(|t| !t.error.is_empty()) {
             out.push(Problem { id: 0, layout: "page", page: 1, what: "error", text: format!("table {}: {}", t.name, t.error) });
+        }
+        if *self.doc.data.payload != Json::Null {
+            self.script.missed();
+            self.refresh();
+            // A field that some rows have and others don't is no slip.
+            let known = |k: &str| has(&self.doc.data.payload, k);
+            for k in self.script.missed().into_iter().filter(|k| !known(k)) {
+                out.push(Problem { id: 0, layout: "page", page: 1, what: "not in the payload", text: k });
+            }
         }
         let was = (self.view, self.scale, self.viewing, self.current);
         let flowed = self.unflow();
@@ -163,7 +179,7 @@ impl Editor {
             if w.at.x0 < sheet.x0 - 1.0 || w.at.x1 > sheet.x1 + 1.0 || (w.at.y0 < sheet.y0 - 1.0 || w.at.y1 > sheet.y1 + 1.0) && layout != "phone" {
                 tell(w, "cut off", w.s.to_string());
             }
-            if w.size < 7.0 && !page.fixed {
+            if w.size < if layout == "phone" { 8.5 } else { 7.0 } && !page.fixed {
                 tell(w, "tiny", w.s.to_string());
             }
             for o in words[i + 1..].iter().take_while(|o| o.at.y0 < w.at.y1) {

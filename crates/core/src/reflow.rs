@@ -367,7 +367,7 @@ impl Flow<'_> {
                 // A number that no longer fits its card gets smaller, not wrapped.
                 if old.h < old.line() * 1.5 {
                     let need = n.art.iter().filter_map(|m| if let crate::art::Prim::Text { s, face, .. } = &m.prim { Some(face.width(s, t.size)) } else { None }).fold(0.0, f32::max);
-                    if need > w && need < w * 1.7 && !t.text.contains('\n') {
+                    if need > w && t.size * w / need >= 12.0 && !t.text.contains('\n') {
                         t.size *= w / need * 0.99;
                     }
                 }

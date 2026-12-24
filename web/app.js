@@ -311,6 +311,14 @@ function values(area, apply) {
       ['A line for every row', `{% for _, r in ipairs(rows(${t.name})) do %}\n${t.cols.slice(0, 3).map(c => `{{ ${dot('r', c)} }}`).join(', ')}\n{% end %}`],
     ]);
   }
+  // [path, what it holds, first keys of its rows]
+  group('Payload', (state.payload ?? []).flatMap(([p, is, keys]) => {
+    if (is !== 'list') return [[p, `{{ ${p} }}`]];
+    const line = keys.length ? keys.slice(0, 3).map(k => `{{ ${dot('r', k)} }}`).join(', ') : '{{ r }}', out = [['Every one of ' + p, `{% for _, r in ipairs(${p}) do %}\n${line}\n{% end %}`]];
+    const by = keys.find(k => /score|value|amount|total|percent|rating|points/i.test(k));
+    if (by) for (const [say, f, n] of [['Top 3 of ', 'top', 3], ['Lowest 5 of ', 'bottom', 5]]) out.push([say + p, `{% for _, r in ipairs(${f}(${p}, ${n}, ${JSON.stringify(by)})) do %}\n${line}\n{% end %}`]);
+    return out;
+  }));
   group('Settings', state.settings.filter(x => ident(x.name)).map(x => [x.label || x.name, `{{ setting.${x.name} }}`]));
   group('Page', [['Page number', '{page}'], ['Number of pages', '{pages}'], ['Today', "{{ datefmt(today(), 'D MMMM YYYY') }}"]]);
   s.setAttribute('aria-label', 'Insert a live value');
@@ -804,13 +812,17 @@ async function takeFile(f, p = [scene.width / 2, scene.height / 2]) {
     return;
   }
   if (/\.json$/i.test(f.name)) {
-    const name = tableName(f.name), rows = attempt(() => JSON.parse(s)), r = rows && cmd('data', { name, rows });
+    const name = tableName(f.name), rows = attempt(() => JSON.parse(s));
+    // One object is a payload, a list of rows is a table.
+    if (rows && !Array.isArray(rows)) return sendPayload(rows) && toast('Filled in from ' + f.name + '. Undo brings the old payload back.');
+    const r = rows && cmd('data', { name, rows });
     if (r) toast(`Added table "${name}" with ${r.rows} rows.`);
     return;
   }
   if (/\.html?$/i.test(f.name)) return dropHtml(s, p);
   toast(`${f.name}: use .lua or .lila documents, .csv or .json data, .html, or PNG and JPEG pictures.`);
 }
+const sendPayload = value => { const ok = attempt(() => { E.call('payload', { value }); return true; }); changed(); return ok; };
 function load(src, name) {
   try { E.text(typeof src === 'string' ? '@load' : '@unpack', src); } catch (e) { toast(`Can't open ${name}: ${e.message}`); return false; }
   forgetPictures();
@@ -879,19 +891,20 @@ function dataSheet() {
   const csv = el('textarea', { className: 'code', rows: 8, placeholder: 'month,amount\nJan,120\nFeb,90' });
   csv.setAttribute('aria-label', 'CSV data');
   const name = el('input', { placeholder: 'sales', autocapitalize: 'off', autocomplete: 'off' });
-  const HINTS = { csv: ['Paste CSV, or cells copied from a spreadsheet', 'month,amount\nJan,120\nFeb,90'], lua: ['Lua that returns rows, made from other tables', "return pivot(sales, 'region', 'month', 'amount')"], url: ['Address of a CSV or JSON file', 'https://example.com/data.csv'] };
+  const HINTS = { csv: ['Paste CSV, or cells copied from a spreadsheet', 'month,amount\nJan,120\nFeb,90'], lua: ['Lua that returns rows, made from other tables', "return pivot(sales, 'region', 'month', 'amount')"], url: ['Address of a CSV or JSON file', 'https://example.com/data.csv'], payload: ['JSON of any shape, read as payload.customer.name', '{ "customer": { "name": "Rasa" }, "items": [ { "name": "Lamp", "score": 8 } ] }'] };
   const every = el('input', { type: 'number', min: 0, value: 60 }), often = el('label', { hidden: true }, 'Reload every … seconds (0 = once)', every), what = el('span');
-  const kind = el('select', { onchange: () => { [what.textContent, csv.placeholder] = HINTS[kind.value]; often.hidden = kind.value !== 'url'; } }, el('option', { value: 'csv' }, 'Paste data'), el('option', { value: 'url' }, 'Load from an address'), el('option', { value: 'lua' }, 'Compute in Lua'));
+  const kind = el('select', { onchange: () => { [what.textContent, csv.placeholder] = HINTS[kind.value]; often.hidden = kind.value !== 'url'; name.disabled = kind.value === 'payload'; if (kind.value === 'payload' && !csv.value.trim() && state.payload) csv.value = JSON.stringify(E.call('payload', {}), null, 1); } }, el('option', { value: 'csv' }, 'Paste data'), el('option', { value: 'url' }, 'Load from an address'), el('option', { value: 'lua' }, 'Compute in Lua'), el('option', { value: 'payload' }, 'One JSON payload'));
   kind.onchange();
   const list = el('div', { className: 'tables' }, ...state.tables.map(t => el('div', {}, el('span', {}, el('b', {}, t.name), el('p', { className: 'hint' }, t.error || `${t.rows} rows: ${t.cols.join(', ')}${t.lua ? '. Computed in Lua' : t.url ? `. Loads from ${t.url}` : ''}`)),
     t.lua ? el('button', { onclick: () => { kind.value = 'lua'; name.value = t.name; csv.value = t.lua; kind.onchange(); } }, 'Edit') : null,
     el('button', { className: 'bad', onclick: () => { cmd('data', { name: t.name, remove: true }); dataSheet(); } }, 'Remove'))));
+  if (state.payload) list.prepend(el('div', {}, el('span', {}, el('b', {}, 'payload'), el('p', { className: 'hint' }, state.payload.map(p => p[0]).slice(0, 12).join(', '))), el('button', { onclick: () => { csv.value = ''; kind.value = 'payload'; kind.onchange(); } }, 'Edit'), el('button', { className: 'bad', onclick: () => { cmd('payload', { remove: true }); dataSheet(); } }, 'Remove')));
   sheet.kind = 'data';
   sheet('Data', 'Charts, tables and live text read these. A table with a name already in use is replaced.', list,
     el('div', { className: 'fields' }, el('label', {}, 'Table name', name), el('label', {}, 'Source', kind), often), el('label', {}, what, csv),
     el('div', { className: 'row' }, el('button', { onclick: done }, 'Close'),
       el('button', { onclick: () => pick('.csv,.tsv,.json,text/csv', async f => { await takeFile(f); dataSheet(); }) }, 'Choose file'),
-      el('button', { className: 'main', onclick: () => { if (!csv.value.trim()) return csv.focus(); const v = csv.value, k = kind.value, a = { name: k === 'lua' ? name.value || 'computed' : tableName(name.value || 'data') }; a[k] = k === 'url' ? v.trim() : v; if (k === 'url') a.every = +every.value; const r = attempt(() => E.call('data', a) ?? {}); changed(); if (r) { if (r.notes) added(a.name, r); dataSheet(); if (k === 'url') watchData(true); } } }, 'Add table')));
+      el('button', { className: 'main', onclick: () => { if (!csv.value.trim()) return csv.focus(); if (kind.value === 'payload') { if (sendPayload(csv.value)) dataSheet(); return; } const v = csv.value, k = kind.value, a = { name: k === 'lua' ? name.value || 'computed' : tableName(name.value || 'data') }; a[k] = k === 'url' ? v.trim() : v; if (k === 'url') a.every = +every.value; const r = attempt(() => E.call('data', a) ?? {}); changed(); if (r) { if (r.notes) added(a.name, r); dataSheet(); if (k === 'url') watchData(true); } } }, 'Add table')));
 }
 let script = `-- Every command is doc.<name>{...}. One run is one undo step.
 for i = 0, 11 do
@@ -988,7 +1001,7 @@ $('menu').onclick = () => {
 };
 const example = async () => load(await (await fetch('sample.lua')).text(), 'the example');
 const EXAMPLES = [['sample.lua', 'Sales report', 'Filters, live text, a goal slider'], ['examples/finance.lua', 'Annual results', 'Four pages, pivot table, contents'], ['examples/operations.lua', 'Deliveries dashboard', 'Heat map, targets, worst days'],
-  ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator'], ['examples/template.lua', 'Price sheet template', 'Branding settings, reusable cards'], ['examples/project.lua', 'Project plan', 'Gantt chart, dates, tabs'], ['examples/explorer.lua', 'Café explorer', 'Tap to drill down'], ['examples/loan.lua', 'Loan calculator', 'Sliders and a full schedule'], ['examples/certificate.lua', 'Certificates', 'One page for each person'], ['examples/shop.lua', 'Bookshop website', 'Loops, menu, categories'], ['examples/letters.lua', 'Letters', 'Text with loops and conditions'], ['examples/inspection.lua', 'Inspection report', 'Grows on to new pages'], ['examples/branches.lua', 'Library branches', 'A panel for each branch'], ['examples/slides.lua', 'Talk with slides', 'Live charts, Present mode'], ['examples/lesson.lua', 'Lesson', 'HTML, a live experiment, a video'], ['examples/assessment.lua', 'Assessment report', 'Competencies, tests, interview questions'], ['examples/feedback360.lua', '360° feedback', 'Radar, gaps, comments'], ['examples/factsheet.lua', 'Fund factsheet', 'Returns and risk from monthly prices']];
+  ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator'], ['examples/template.lua', 'Price sheet template', 'Branding settings, reusable cards'], ['examples/project.lua', 'Project plan', 'Gantt chart, dates, tabs'], ['examples/explorer.lua', 'Café explorer', 'Tap to drill down'], ['examples/loan.lua', 'Loan calculator', 'Sliders and a full schedule'], ['examples/certificate.lua', 'Certificates', 'One page for each person'], ['examples/shop.lua', 'Bookshop website', 'Loops, menu, categories'], ['examples/letters.lua', 'Letters', 'Text with loops and conditions'], ['examples/inspection.lua', 'Inspection report', 'Grows on to new pages'], ['examples/branches.lua', 'Library branches', 'A panel for each branch'], ['examples/slides.lua', 'Talk with slides', 'Live charts, Present mode'], ['examples/lesson.lua', 'Lesson', 'HTML, a live experiment, a video'], ['examples/assessment.lua', 'Assessment report', 'Competencies, tests, interview questions'], ['examples/feedback360.lua', '360° feedback', 'Radar, gaps, comments'], ['examples/motivation.lua', 'Motivation report', 'Top 3 and lowest 5 from a payload'], ['examples/leadership.lua', 'Leadership style', 'Nine-square map from a payload'], ['examples/workstyle.lua', 'Work style summary', 'Statements chosen by score'], ['examples/factsheet.lua', 'Fund factsheet', 'Returns and risk from monthly prices']];
 function examplesSheet() {
   sheet('Examples', 'Open one to see how it is made. All data in them is made up.', el('div', { className: 'cards' }, ...EXAMPLES.map(([f, n, d]) => el('button', { onclick: () => { done(); replaceDoc('Open ' + n, async () => load(await (await fetch(f)).text(), n)); } }, el('b', {}, n), el('small', {}, d)))),
     el('div', { className: 'row' }, el('button', { onclick: done }, 'Close')));
@@ -1133,8 +1146,18 @@ if (opens) {
     const r = await fetch(u, { credentials: 'omit' });
     if (!r.ok) throw new Error('error ' + r.status);
     const n = u.pathname.split('/').pop();
+    // The payload may come from an address of its own, or from the page around this one.
     shown = load(/\.lila$/i.test(n) ? new Uint8Array(await r.arrayBuffer()) : await r.text(), n);
     guest = shown;
+    const more = new URLSearchParams(location.search).get('payload');
+    if (shown && more) {
+      const p = new URL(more, location.href);
+      if (p.protocol !== 'https:' && p.origin !== location.origin) throw new Error('the payload address must start with https://');
+      const r = await fetch(p, { credentials: 'omit' });
+      if (!r.ok) throw new Error('the payload answered with error ' + r.status);
+      sendPayload(await r.text());
+      guest = true;
+    }
   } catch (e) { toast(`Can't open the link: ${e.message}`); }
 }
 let kept = null;
@@ -1143,3 +1166,12 @@ if (!shown && (!kept || !load(kept, 'your last document'))) await example();
 changed();
 if (shown) { limited = new URLSearchParams(location.search).has('customize'); setMode(limited ? 'fill' : 'view'); }
 document.documentElement.dataset.ready = '1';
+/** A site that shows a document in a frame or window of its own may fill it in. Only a copy opened by a link takes part. */
+const around = parent !== window ? parent : opener;
+if (shown && around) {
+  addEventListener('message', e => {
+    if (e.source !== around || !e.data?.lilavati || typeof e.data.lilavati.payload !== 'object') return;
+    e.source.postMessage({ lilavati: { filled: !!sendPayload(e.data.lilavati.payload) } }, e.origin === 'null' ? '*' : e.origin);
+  });
+  around.postMessage({ lilavati: { ready: true } }, '*');
+}

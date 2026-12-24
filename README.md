@@ -95,6 +95,32 @@ lilavati letters.lua --each customer -o letters.pdf
 
 An `.html` file made this way needs no script or WASM. It has a wide and a phone layout with real text and links, but its filters and inputs stay as they were when it was made.
 
+### Payloads
+
+Send one JSON value of any shape, and the document reads it as `payload`:
+
+```sh
+lilavati motivation.lua --payload person.json -o report.pdf
+lilavati motivation.lua --payload everyone.json -o "report-{id}.pdf"   # one file for each entry of a list
+```
+
+- **Conditions.** `show = "not payload.paid"` on an element, `{% if payload.total > 1000 then %}…{% else %}…{% end %}` in text and HTML, `bind = { fill = "payload.late and '#c00' or '#080'" }` for a property. A field that is missing, null or empty text counts as nothing and is never an error. **Check layout** names fields that the payload doesn't have, in case one is misspelled.
+- **Repeats.** `{% for _, r in ipairs(payload.items) do %}…{% end %}`, or a component with `each = "payload.items"`, where `prop.index` counts the copies.
+- **Highest and lowest.** `top(payload.skills, 3, "score")`, `bottom(payload.skills, 5, "score")`, and `without(list, other, …)` so that nothing is in both. Entries without a score are left out, and equal scores keep their order.
+- **Statements by score.** Keep sentences in a table with the columns `from`, `to` and `text`, plus any that must match, such as `trait`. `statement(rows(statements), r)` picks the first that fits and fills in `{name}`.
+- **Charts and tables** read data tables. Make one with `lua = "return payload.items"`.
+
+In the page, open a `.json` file or use **Data**, or link to `?open=doc.lua&payload=data.json`. A site can also show a document in a frame and fill it in:
+
+```js
+addEventListener('message', e => {
+  if (e.source === frame.contentWindow && e.data.lilavati?.ready)
+    frame.contentWindow.postMessage({ lilavati: { payload } }, 'https://mariuspaukste.github.io');
+});
+```
+
+[`motivation.lua`](web/examples/motivation.lua), [`leadership.lua`](web/examples/leadership.lua) and [`workstyle.lua`](web/examples/workstyle.lua) are built this way.
+
 ### Two file forms, one document
 
 - **`.lua`** is for people and git: stable ids, one element or row a line, and only what differs from the defaults.

@@ -22,6 +22,8 @@ fn template(s: &str, html: bool) -> Result<String, String> {
             lua.push_str("\" ");
         }
     };
+    // Whether a new line starts here, as far as the text itself goes.
+    let mut fresh = true;
     let mut rest = s;
     while let Some(i) = [rest.find("{%"), rest.find("{{")].into_iter().flatten().min() {
         say(&mut lua, &rest[..i]);
@@ -30,10 +32,13 @@ fn template(s: &str, html: bool) -> Result<String, String> {
         if code {
             lua += &format!("{body}\n");
             // A line holding only a block leaves no empty line behind.
-            let alone = rest[..i].is_empty() || rest[..i].ends_with('\n');
-            rest = after.strip_prefix('\n').filter(|_| alone).unwrap_or(after);
+            let alone = if i == 0 { fresh } else { rest[..i].ends_with('\n') };
+            let cut = after.strip_prefix('\n').filter(|_| alone);
+            fresh = alone;
+            rest = cut.unwrap_or(after);
         } else {
             lua += &format!("_o[#_o + 1] = {}({body}\n) ", if html { "_esc" } else { "_show" });
+            fresh = false;
             rest = after;
         }
     }

@@ -6,6 +6,7 @@ use lilavati_core::art::{CellStyle, Ink, Mark, Prim, Script, Tip};
 use lilavati_core::column::Column;
 use lilavati_core::date;
 use lilavati_core::data::{number, Cell, Data, Table};
+use lilavati_core::json::Json;
 use lilavati_core::font::{Face, FONTS};
 use lilavati_core::model::{Color, Rect};
 use lilavati_lua::{Lua, Result, TableRef, Value, Vals};
@@ -18,6 +19,9 @@ struct Host {
     filters: Vec<(String, Cell)>,
     marks: Vec<Mark>,
     today: i64,
+    payload: Rc<Json>,
+    /// Fields the payload was asked for and didn't have.
+    missed: Vec<String>,
 }
 
 struct State {
@@ -46,8 +50,10 @@ impl Live {
         if self.0.as_ref().is_none_or(|s| s.rev != data.rev) {
             // Compiled code doesn't depend on data, but holds natives by number,
             // which are registered in the same order each time.
+            let missed = self.0.as_mut().map(|s| std::mem::take(&mut s.lua.host.missed)).unwrap_or_default();
             let compiled = self.0.take().map(|s| s.compiled).filter(|c| c.len() < 2000).unwrap_or_default();
-            let mut lua = Lua::new(Host { tables: data.tables.clone(), filters: data.filters.clone(), marks: vec![], today: 0 });
+            let mut lua = Lua::new(Host { tables: data.tables.clone(), filters: data.filters.clone(), marks: vec![], today: 0, payload: data.payload.clone(), missed });
+            lua.lenient = *data.payload != Json::Null;
             setup(&mut lua);
             let input = lua.table();
             for (n, v) in &data.inputs {
@@ -116,23 +122,34 @@ impl Script for Live {
             Value::Bool(b) => Cell::Bool(b),
             Value::Num(n) if !n.is_finite() => Cell::Str("–".into()),
             v @ (Value::Int(_) | Value::Num(_)) => Cell::Num(v.num().unwrap()),
+            v @ Value::Table(_) => Cell::Str(shown(&v).into()),
             v => Cell::Str(v.show().into()),
         })
     }
     fn draw(&mut self, code: &str, w: f32, h: f32, data: &Data) -> std::result::Result<(Vec<Mark>, Option<f32>), String> {
         let s = self.state(data);
         s.lua.host.marks.clear();
-        let tall = s.run(code, false, &[("w", Value::from(w as f64)), ("h", Value::from(h as f64))], BUDGET)?;
+        // Whoever decides the height can't be told it, or each drawing would build on the last.
+        let h = if lilavati_core::art::sizes_itself(code) { Value::Nil } else { Value::from(h as f64) };
+        let tall = s.run(code, false, &[("w", Value::from(w as f64)), ("h", h)], BUDGET)?;
         Ok((std::mem::take(&mut s.lua.host.marks), tall.num().map(|h| h as f32).filter(|h| h.is_finite())))
     }
     fn table(&mut self, name: &str, code: &str, data: &Data) -> std::result::Result<Table, String> {
-        let v = self.state(data).run(code, false, &[], 50_000_000)?;
+        let s = self.state(data);
+        let v = s.run(code, false, &[], 50_000_000)?;
+        // A list that the payload doesn't have is an empty one.
+        if v.is_nil() && s.lua.lenient {
+            return Ok(Table::from_columns(name, vec![], vec![]));
+        }
         let j = crate::to_json(&v, 0)?;
         match j.get("rows") {
             Some(r) => Table::from_json(name, j.get("cols"), r),
             None => Table::from_json(name, None, &j),
         }
         .map_err(|e| format!("{e}. Return a list of rows, such as {{ {{ name = 'a', value = 1 }} }}"))
+    }
+    fn missed(&mut self) -> Vec<String> {
+        self.0.as_mut().map(|s| std::mem::take(&mut s.lua.host.missed)).unwrap_or_default()
     }
     fn cell(&mut self, code: &str, col: &str, table: &Table, row: usize, data: &Data) -> std::result::Result<CellStyle, String> {
         let s = self.state(data);
@@ -171,6 +188,24 @@ fn setup(l: &mut Lua<Host>) {
     // Tables are turned into columns when first used.
     let find = l.native(|l, a| {
         let Some(name) = a.get(1).and_then(Value::text) else { return Ok(Value::Nil.into()) };
+        if name == "payload" && *l.host.payload != Json::Null {
+            let ask = l.native(|l, a| {
+                if let Some(k) = a.get(1).filter(|k| matches!(k, Value::Str(_))).and_then(Value::text) {
+                    if l.host.missed.len() < 50 && !l.host.missed.contains(&k) {
+                        l.host.missed.push(k);
+                    }
+                }
+                Ok(Value::Nil.into())
+            });
+            let meta = l.table();
+            meta.borrow_mut().set_str("__index", ask);
+            let j = l.host.payload.clone();
+            let v = sent(l, &j, &meta);
+            if let Value::Table(own) = &a[0] {
+                own.borrow_mut().set_str("payload", v.clone());
+            }
+            return Ok(v.into());
+        }
         let Some(t) = l.host.tables.iter().find(|t| *t.name == *name).cloned() else { return Ok(Value::Nil.into()) };
         if !t.error.is_empty() {
             return Err(format!("the table {name} has an error").into());
@@ -221,12 +256,13 @@ fn setup(l: &mut Lua<Host>) {
     l.set_native("_show", |_, a| Ok(match a.first() {
         None | Some(Value::Nil) => Value::from(""),
         Some(Value::Num(n)) if !n.is_finite() => Value::from("–"),
+        Some(v @ Value::Table(_)) => Value::from(shown(v)),
         Some(v) => v.num().filter(|_| !matches!(v, Value::Str(_))).map_or_else(|| Value::from(v.show()), |n| Value::from(lilavati_core::data::number(n))),
     }.into()));
     l.set_native("_esc", |_, a| Ok(match a.first() {
         None | Some(Value::Nil) => Value::from(""),
         Some(v) => {
-            let s = v.num().filter(|_| !matches!(v, Value::Str(_))).map_or_else(|| v.show(), number);
+            let s = v.num().filter(|_| !matches!(v, Value::Str(_))).map_or_else(|| if matches!(v, Value::Table(_)) { shown(v) } else { v.show() }, number);
             Value::from(lilavati_core::html::esc(&s))
         }
     }.into()));
@@ -268,10 +304,54 @@ fn setup(l: &mut Lua<Host>) {
          function groupby(keys, vals) local out = {} for i, k in ipairs(keys) do out[k] = (out[k] or 0) + (vals and tonumber(vals[i]) or (vals and 0 or 1)) end return out end
          function min_date(t) local m for _, d in ipairs(t) do if d ~= '' and (not m or days(d) < days(m)) then m = d end end return m end
          function max_date(t) local m for _, d in ipairs(t) do if d ~= '' and (not m or days(d) > days(m)) then m = d end end return m end
-         function sortby(t, key, desc) local out = {table.unpack(t)}
+         function sortby(t, key, desc) local out = {} for i, r in ipairs(t or {}) do out[i] = r end
            table.sort(out, function(a, b) local x, y = a[key], b[key] if type(x) ~= type(y) then x, y = tostring(x), tostring(y) end if desc then return x > y end return x < y end) return out end
-         function top(t, n) local out = {} for i = 1, math.min(n, #t) do out[i] = t[i] end return out end
-         function where(t, f) local out = {} for _, r in ipairs(t) do if f(r) then out[#out+1] = r end end return out end
+         local function ranked(t, n, key, up)
+           if type(n) ~= 'number' then error('say how many, such as top(list, 3, \"score\")', 3) end
+           local list, out = {}, {}
+           for _, r in ipairs(t or {}) do
+             local v if type(r) == 'table' then v = tonumber(r[key]) else v = tonumber(r) end
+             if v and v == v then list[#list+1] = {v, r} end
+           end
+           table.sort(list, function(a, b) if up then return a[1] < b[1] end return a[1] > b[1] end)
+           for i = 1, math.min(math.floor(n), #list) do out[i] = list[i][2] end
+           return out
+         end
+         function top(t, n, key) if key then return ranked(t, n, key, false) end
+           local out = {} for i = 1, math.min(n, #(t or {})) do out[i] = t[i] end return out end
+         function bottom(t, n, key) return ranked(t, n, key or 'score', true) end
+         local function alike(a, b)
+           if a == b or type(a) ~= 'table' or type(b) ~= 'table' then return a == b end
+           for k, v in pairs(a) do if not alike(v, b[k]) then return false end end
+           for k in pairs(b) do if a[k] == nil then return false end end
+           return true
+         end
+         function without(t, ...) local skip, out = {}, {}
+           for _, o in ipairs({...}) do for _, r in ipairs(o) do skip[#skip+1] = r end end
+           for _, r in ipairs(t or {}) do
+             local gone = false
+             for i, s in ipairs(skip) do if alike(r, s) then gone = true table.remove(skip, i) break end end
+             if not gone then out[#out+1] = r end
+           end return out end
+         function fill(text, row) return (tostring(text or ''):gsub('{([%w_%.]+)}', function(path)
+           local v = row for k in path:gmatch('[^%.]+') do if type(v) ~= 'table' then v = nil break end v = v[k] end
+           if v == nil then return '' end return _show(v) end)) end
+         function statement(list, row, key)
+           local score = tonumber(row[key or 'score'])
+           for _, s in ipairs(list or {}) do
+             local ok = true
+             for k, want in pairs(s) do
+               if want ~= '' and k ~= 'text' then
+                 if k == 'from' then ok = ok and score ~= nil and score >= tonumber(want)
+                 elseif k == 'to' then ok = ok and score ~= nil and score <= tonumber(want)
+                 else ok = ok and tostring(row[k]) == tostring(want) end
+               end
+             end
+             if ok then return fill(s.text, row) end
+           end
+           return ''
+         end
+         function where(t, f) local out = {} for _, r in ipairs(t or {}) do if f(r) then out[#out+1] = r end end return out end
          function pivot(t, row, col, val)
            local out, at, heads = {}, {}, unique(t[col] or error('no column ' .. tostring(col)))
            for i, k in ipairs(t[row] or error('no column ' .. tostring(row))) do
@@ -280,7 +360,7 @@ fn setup(l: &mut Lua<Host>) {
              local h, v = tostring(t[col][i]), tonumber(t[val][i]) or 0
              r[h] = r[h] + v r.total = r.total + v
            end return out end
-         function rows(t) local out = {} for c, vals in pairs(t) do for i, v in ipairs(vals) do local r = out[i] if not r then r = {} out[i] = r end r[c] = v end end return out end",
+         function rows(t) if t == nil or t[1] ~= nil then return t or {} end local out = {} for c, vals in pairs(t) do for i, v in ipairs(vals) do local r = out[i] if not r then r = {} out[i] = r end r[c] = v end end return out end",
     )
     .map_err(|e| debug_assert!(false, "{e}"));
     l.set_native("rect", |l, a| {
@@ -355,6 +435,44 @@ fn setup(l: &mut Lua<Host>) {
         drop(t);
         push(l, &g, p)
     });
+}
+
+/// The payload as scripts see it. Empty text counts as nothing, like a field
+/// that isn't there, so `if payload.note then` does what it says.
+fn sent(l: &mut Lua<Host>, j: &Json, meta: &TableRef) -> Value {
+    let t = match j {
+        Json::Arr(a) => {
+            let t = l.table();
+            for (i, v) in a.iter().enumerate() {
+                let v = if let Json::Str(s) = v { Value::from(&**s) } else { sent(l, v, meta) };
+                t.borrow_mut().set(&Value::Int(i as i64 + 1), v);
+            }
+            t
+        }
+        Json::Obj(o) => {
+            let t = l.table();
+            for (k, v) in o {
+                let v = sent(l, v, meta);
+                t.borrow_mut().set(&Value::from(&**k), v);
+            }
+            t
+        }
+        Json::Null => return Value::Nil,
+        Json::Bool(b) => return Value::Bool(*b),
+        Json::Num(n) => return Value::from(*n),
+        Json::Str(s) => return if s.is_empty() { Value::Nil } else { Value::from(&**s) },
+    };
+    t.borrow_mut().meta = Some(meta.clone());
+    Value::Table(t)
+}
+/// A list of words reads as words. Anything else shows its shape.
+fn shown(v: &Value) -> String {
+    match crate::to_json(v, 0) {
+        Ok(Json::Arr(a)) if a.iter().all(|v| !matches!(v, Json::Arr(_) | Json::Obj(_))) => a.iter().map(|v| Cell::from_json(v).to_string()).collect::<Vec<_>>().join(", "),
+        Ok(Json::Obj(o)) if o.is_empty() => String::new(),
+        Ok(j) => j.to_string(),
+        Err(_) => v.show(),
+    }
 }
 
 /// Nothing to write: an empty cell, a missing row, or an average of nothing.

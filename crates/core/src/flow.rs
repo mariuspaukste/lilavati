@@ -467,9 +467,21 @@ fn divide(all: &mut Vec<Piece>, base: f32, end: f32, data: &crate::data::Data, e
             let n = &q.nodes[0].1;
             let head = matches!(&n.kind, Kind::Text(t) if n.h < t.size * t.leading * 1.5 && (t.face.bold || t.size >= 18.0));
             if head && q.bottom() <= end + 0.5 && q.y() > base + 1.0 && q.y() < end - 4.0 {
-                let next = all[i + 1..].iter().filter(|o| o.y() >= q.bottom() - 1.0 && o.beside(q)).min_by(|a, b| a.y().total_cmp(&b.y()));
+                let after = |q: &Piece| all[i + 1..].iter().filter(|o| o.y() >= q.bottom() - 1.0 && o.beside(q)).min_by(|a, b| a.y().total_cmp(&b.y()));
+                let mut q = q;
+                let top = q.y();
+                let mut next = after(q);
+                // A line or two below the heading belong to it.
+                if let Some(o) = next.filter(|o| {
+                    let n = &o.nodes[0].1;
+                    matches!(&n.kind, Kind::Text(t) if n.h < t.size * t.leading * 3.5) && o.y() - q.bottom() < 20.0 && o.bottom() <= end + 0.5
+                }) {
+                    if let Some(p) = after(o) {
+                        (q, next) = (o, Some(p));
+                    }
+                }
                 if next.is_some_and(|o| o.y() >= end - 4.0 && o.y() - q.bottom() < 40.0) {
-                    end = q.y();
+                    end = top;
                 }
             }
         }

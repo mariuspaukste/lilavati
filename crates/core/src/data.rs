@@ -235,6 +235,8 @@ pub struct Data {
     pub settings: Rc<[Setting]>,
     /// Read as `prop.<name>` inside a component.
     pub props: Vec<(Rc<str>, Cell)>,
+    /// What a program sent along, in its own shape. Read as `payload.<field>`.
+    pub payload: Rc<Json>,
     /// Days since 1970, told by the host. 0 when it hasn't said.
     pub today: i64,
     /// Drawing for a PDF rather than a screen.
@@ -243,6 +245,19 @@ pub struct Data {
     pub shots: Rc<Vec<(u32, Rc<str>)>>,
     /// Changes whenever anything above, except `props`, does.
     pub rev: u64,
+}
+
+/// A payload without its empty places: a field that is null and one that isn't
+/// there mean the same.
+pub fn tidy(j: &Json, depth: u32) -> Result<Json, String> {
+    if depth > 24 {
+        return Err("the payload is nested too deeply".into());
+    }
+    Ok(match j {
+        Json::Arr(a) => Json::Arr(a.iter().filter(|v| **v != Json::Null).map(|v| tidy(v, depth + 1)).collect::<Result<_, _>>()?),
+        Json::Obj(o) => Json::Obj(o.iter().filter(|(_, v)| *v != Json::Null).map(|(k, v)| Ok((k.clone(), tidy(v, depth + 1)?))).collect::<Result<_, String>>()?),
+        v => v.clone(),
+    })
 }
 
 impl Data {

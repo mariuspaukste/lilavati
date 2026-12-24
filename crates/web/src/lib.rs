@@ -199,6 +199,7 @@ impl App {
             .with("total", e.doc.nodes().len())
             .with("nodes", nodes)
             .with("view", Json::obj().with("x", v.x).with("y", v.y).with("zoom", v.zoom))
+            .with("payload", outline(&e.doc.data.payload))
             .with("settings", e.doc.data.settings.iter().map(|s| s.to_json()).collect::<Vec<_>>())
             .with("components", e.doc.components.iter().map(|c| Json::obj().with("name", &*c.name).with("w", c.w).with("h", c.h).with("settings", c.settings.iter().map(|s| s.to_json()).collect::<Vec<_>>())).collect::<Vec<_>>())
             .with("title", &*e.doc.title)
@@ -250,4 +251,26 @@ mod ffi {
     pub extern "C" fn out_len() -> usize {
         APP.with_borrow(|x| x.out.len())
     }
+}
+
+/// The fields of a payload for a menu: path, whether it's a list, and the keys
+/// of a list's rows. Null without a payload.
+fn outline(j: &Json) -> Json {
+    fn walk(j: &Json, at: &str, depth: u32, out: &mut Vec<Json>) {
+        let mut say = |is: &str, keys: Vec<Json>| if out.len() < 60 { out.push(vec![Json::from(at), is.into(), keys.into()].into()) };
+        match j {
+            Json::Arr(a) => say("list", if let Some(Json::Obj(o)) = a.first() { o.iter().map(|(k, _)| Json::from(&**k)).collect() } else { vec![] }),
+            Json::Obj(o) if depth < 5 => {
+                for (k, v) in o {
+                    let plain = k.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') && !k.is_empty() && !k.as_bytes()[0].is_ascii_digit();
+                    walk(v, &if plain { format!("{at}.{k}") } else { format!("{at}[{}]", Json::from(&**k)) }, depth + 1, out);
+                }
+            }
+            Json::Obj(_) | Json::Null => {}
+            _ => say("value", vec![]),
+        }
+    }
+    let mut out = vec![];
+    walk(j, "payload", 0, &mut out);
+    if *j == Json::Null { Json::Null } else { out.into() }
 }

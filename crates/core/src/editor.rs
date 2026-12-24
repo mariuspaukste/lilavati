@@ -15,6 +15,7 @@ pub(crate) enum Op {
     Page(Page),
     Tables(Rc<[Rc<Table>]>),
     Settings(Rc<[Setting]>),
+    Payload(Rc<Json>),
     Components(Rc<[Rc<Component>]>),
 }
 
@@ -175,6 +176,10 @@ impl Editor {
             Op::Settings(s) => {
                 self.doc.data.rev += 1;
                 Op::Settings(std::mem::replace(&mut self.doc.data.settings, s))
+            }
+            Op::Payload(p) => {
+                self.doc.data.rev += 1;
+                Op::Payload(std::mem::replace(&mut self.doc.data.payload, p))
             }
             Op::Components(c) => {
                 self.doc.data.rev += 1;

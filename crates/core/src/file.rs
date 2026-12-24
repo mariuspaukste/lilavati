@@ -39,11 +39,12 @@ impl Editor {
     /// The document without the rows of its tables.
     fn outline(&self) -> Json {
         let p = &self.doc.page;
-        Json::obj()
+        let j = Json::obj()
             .with("lilavati", FORMAT)
             .with("title", &*self.doc.title)
-            .with("page", Json::obj().with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single).with("fixed", p.fixed).with("flow", FLOWS[p.flow as usize]))
-            .with("filters", self.filters())
+            .with("page", Json::obj().with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single).with("fixed", p.fixed).with("flow", FLOWS[p.flow as usize]));
+        let j = if *self.doc.data.payload == Json::Null { j } else { j.with("payload", (*self.doc.data.payload).clone()) };
+        j.with("filters", self.filters())
             .with("settings", self.doc.data.settings.iter().map(Setting::to_json).collect::<Vec<_>>())
             .with("components", self.doc.components.iter().map(|c| {
                 Json::obj().with("name", &*c.name).with("w", c.w).with("h", c.h)
@@ -102,6 +103,9 @@ impl Editor {
         }
         if !tables.is_empty() {
             self.doc.data.tables = tables.into_iter().map(Rc::new).collect();
+        }
+        if let Some(p) = j.get("payload") {
+            self.run("payload", &Json::obj().with("value", p.clone()))?;
         }
         for t in j.get("data").and_then(Json::arr).unwrap_or(&[]) {
             // A computed table may need ones further down; it reports trouble where it's used.

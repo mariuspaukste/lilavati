@@ -338,6 +338,8 @@ struct Shape {
     height: f32,
     grow: f32,
     gap: f32,
+    /// Where a table cell puts what it holds: 0 top, 0.5 middle, 1 bottom.
+    fall: Option<f32>,
     /// Center a box narrower than its room.
     middle: bool,
     between: bool,
@@ -402,6 +404,7 @@ impl<'a> Page<'a> {
         st.look.back = Color(0);
         let t = &*e.tag;
         let mut b = Shape {
+            fall: None,
             show: if BLOCKS.contains(&t) { Show::Block } else { Show::Inline },
             margin: [0.0; 4], pad: [0.0; 4], border: [(0.0, st.look.color); 4], back: Color(0), radius: 0.0, width: None, height: 0.0, grow: 0.0, gap: 0.0, middle: false, between: false,
         };
@@ -514,6 +517,7 @@ impl<'a> Page<'a> {
                     let v = v.to_ascii_lowercase();
                     st.look.face.font = if v.contains("mono") || v.contains("courier") { 2 } else if v.contains("sans") || v.contains("arial") || v.contains("helvetica") { 0 } else if ["serif", "georgia", "times"].iter().any(|f| v.contains(f)) { 1 } else { 0 };
                 }
+                "vertical-align" => b.fall = Some(match v { "top" => 0.0, "bottom" => 1.0, _ => 0.5 }),
                 "text-align" => st.align = ["left", "center", "right"].iter().position(|x| *x == v).unwrap_or(0) as u8,
                 "text-decoration" => st.look.under = v.contains("underline"),
                 "text-transform" => st.upper = v == "uppercase",
@@ -547,7 +551,7 @@ impl<'a> Page<'a> {
                     }
                 }
                 // Tables here always share their borders, and boxes include theirs.
-                "border-collapse" | "border-spacing" | "box-sizing" | "vertical-align" | "list-style" | "list-style-type" | "align-items" | "break-inside" | "page-break-inside" | "font-variant-numeric" => {}
+                "border-collapse" | "border-spacing" | "box-sizing" | "list-style" | "list-style-type" | "align-items" | "break-inside" | "page-break-inside" | "font-variant-numeric" => {}
                 k => {
                     let side = |p: &str| k.strip_prefix(p).and_then(|s| SIDES.iter().position(|x| *x == s));
                     if let Some(i) = side("margin-") {
@@ -872,7 +876,7 @@ impl<'a> Page<'a> {
                 cx += cw;
             }
             for (mut m, bx, bw, h, b) in cells {
-                shift(&mut m, 0.0, (tall - h) / 2.0);
+                shift(&mut m, 0.0, (tall - h) * b.fall.unwrap_or(0.5));
                 let at = out.len();
                 out.extend(m);
                 // Neighbours share their border.

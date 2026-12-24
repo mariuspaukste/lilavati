@@ -55,6 +55,10 @@ pub struct Lua<H> {
     pub globals: TableRef,
     /// Built-ins that scripts can't see or replace, whatever `globals` is.
     hidden: TableRef,
+    /// Take nil for "nothing there" instead of a mistake: its fields are nil, it
+    /// has no length, compares as false and adds up to nil. For data from outside,
+    /// where parts may be missing. Unknown globals are still mistakes.
+    pub lenient: bool,
     natives: Vec<Native<H>>,
     strings: Value,
     stack: Vec<Value>,
@@ -85,7 +89,7 @@ impl<H> Drop for Lua<H> {
 impl<H> Lua<H> {
     pub fn new(host: H) -> Lua<H> {
         let mut l = Lua {
-            host, globals: Rc::default(), hidden: Rc::default(), natives: vec![], strings: Value::Nil, stack: vec![], depth: 0,
+            host, globals: Rc::default(), hidden: Rc::default(), lenient: false, natives: vec![], strings: Value::Nil, stack: vec![], depth: 0,
             steps: 0, mem: 0, output: String::new(), seed: 0x2545_F491_4F6C_DD1D, tables: vec![], cells: vec![], sweep: 4096,
         };
         l.tables.push(Rc::downgrade(&l.globals));
@@ -440,6 +444,7 @@ impl<H> Lua<H> {
                 let o = self.eval(&e.0, f)?;
                 let k = self.eval(&e.1, f)?;
                 if let Value::Table(t) = &o { let v = t.borrow().get(&k); if !v.is_nil() { return Ok(v); } }
+                if o.is_nil() && self.lenient && !matches!(e.0, Expr::Global(_)) { return Ok(Value::Nil); }
                 if o.is_nil() { return Err(at(*line, &format!("attempt to index {}, which is nil", describe(&e.0)))); }
                 self.index(&o, &k).map_err(|x| add_line(x, *line))?
             }
@@ -491,6 +496,7 @@ impl<H> Lua<H> {
         match (op, &v) {
             (Un::Len, Value::Table(t)) => Ok(Value::Int(t.borrow().len() as i64)),
             (Un::Neg, v) if v.num().is_some() => Ok(Value::Num(-v.num().unwrap())),
+            (_, Value::Nil) if self.lenient => Ok(if op == Un::Len { Value::Int(0) } else { Value::Nil }),
             (Un::Len, v) => Err(format!("attempt to get the length of a {} value", v.type_name()).into()),
             (_, v) => Err(format!("attempt to do arithmetic on a {} value", v.type_name()).into()),
         }
@@ -505,6 +511,11 @@ impl<H> Lua<H> {
                 let ev = if eq { "__le" } else { "__lt" };
                 let mut m = self.meta(a, ev);
                 if m.is_nil() { m = self.meta(b, ev); }
+                if m.is_nil() && self.lenient {
+                    if a.is_nil() || b.is_nil() { return Ok(false); }
+                    // "87" from a form is as good as 87.
+                    if let (Some(x), Some(y)) = (a.num(), b.num()) { return Ok(if eq { x <= y } else { x < y }); }
+                }
                 if m.is_nil() { return Err(format!("attempt to compare {} with {}", a.type_name(), b.type_name()).into()); }
                 self.call(&m, &[a.clone(), b.clone()])?.first().is_some_and(Value::truthy)
             }
@@ -547,6 +558,11 @@ impl<H> Lua<H> {
         let mut m = self.meta(&a, ev);
         if m.is_nil() { m = self.meta(&b, ev); }
         if !m.is_nil() { return Ok(self.call(&m, &[a, b])?.into_iter().next().unwrap_or(Value::Nil)); }
+        if self.lenient && (a.is_nil() || b.is_nil()) {
+            if op != Op::Concat { return Ok(Value::Nil); }
+            let v = if a.is_nil() { b } else { a };
+            return Ok(if v.is_nil() { Value::from("") } else { Value::Str(self.tostr(&v)?) });
+        }
         if op == Op::Concat {
             let v = if matches!(a, Value::Str(_) | Int(_) | Num(_)) { &b } else { &a };
             return Err(format!("attempt to join a {} value to text", v.type_name()).into());

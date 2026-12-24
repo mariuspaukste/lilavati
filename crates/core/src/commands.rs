@@ -38,6 +38,7 @@ pub const COMMANDS: &[Command] = &[
     Command { name: "select", help: "Select elements on the canvas.", props: "$IDS" },
     Command { name: "page", help: "Set the size of all pages, their color, how many there are, and the document title. A4 is 794 x 1123.", props: r#""w":{"type":"number"},"h":{"type":"number"},"color":{"type":"string"},"count":{"type":"integer"},"title":{"type":"string"},"single":{"type":"boolean","description":"when viewing, show one page at a time, like a website"},"fixed":{"type":"boolean","description":"on phones keep the layout instead of rearranging it into one column"},"flow":{"enum":["off","pages","taller"],"description":"when text, tables or repeated blocks outgrow their place, push what is below them down: on to new pages (best for reports) or by making the page taller (best for websites and dashboards). Shows when viewing and exporting"}"# },
     Command { name: "data", help: "Add or replace a data table from csv text (1 234,50 €, $1,234.50 and 24.12.2026 are understood; notes in the reply say how), from rows (objects, or arrays plus cols), or computed: lua code that returns a list of row objects made from other tables, e.g. return pivot(sales, 'region', 'month', 'amount'). It recomputes when data, filters or inputs change. url makes the page reload CSV or JSON from that address, every so many seconds. remove=true deletes it.", props: r#""name":{"type":"string"},"lua":{"type":"string"},"url":{"type":"string"},"every":{"type":"integer"},"csv":{"type":"string"},"cols":{"type":"array","items":{"type":"string"}},"rows":{"type":"array"},"remove":{"type":"boolean"}"# },
+    Command { name: "payload", help: "Fill the document from one JSON value of any shape, such as an order with its lines or a candidate with scores. Expressions read payload.customer.name; a missing field is nil and never an error. Conditions: show = \"not payload.paid\", {% if payload.total > 1000 then %}. Repeat: {% for _, r in ipairs(payload.items) do %} or a component with each = \"payload.items\". Highest and lowest: top(payload.skills, 3, \"score\"), bottom(payload.skills, 5, \"score\"), without(list, other). For charts, make a computed table: return payload.items. Without value it returns the current payload; remove=true clears it.", props: r#""value":{},"remove":{"type":"boolean"}"# },
     Command { name: "filter", help: "Show only rows where a column has this value, in every table that has the column. Leave out value to clear it.", props: r#""column":{"type":"string"},"value":{}"# },
     Command { name: "input", help: "Set the current value of an input.", props: r#""name":{"type":"string"},"value":{}"# },
     Command { name: "setting", help: "Expose a value for others to change without the full editor, such as a brand color. Link it with bind = {fill = 'setting.accent'} or read {{ setting.company }} in text. With only name and value it changes the value. remove=true deletes it.", props: r#""name":{"type":"string"},"label":{"type":"string"},"type":{"enum":["text","color","number","toggle","choice","image","long"]},"value":{},"options":{"type":"array","items":{"type":"string"}},"group":{"type":"string","description":"heading, e.g. Branding"},"remove":{"type":"boolean"}"# },
@@ -296,6 +297,21 @@ impl Editor {
                     reply = Json::obj().with("columns", t.cols.join(", ")).with("rows", t.len);
                 }
                 Ok(reply)
+            }
+            "payload" => {
+                let new = match a.get("value") {
+                    _ if a.get("remove").and_then(Json::bool) == Some(true) => Json::Null,
+                    // Text is JSON that hasn't been read yet.
+                    Some(Json::Str(s)) => Json::parse(s).map_err(|e| format!("the payload isn't valid JSON: {e}"))?,
+                    Some(v) => v.clone(),
+                    None => return Ok((*self.doc.data.payload).clone()),
+                };
+                if !matches!(new, Json::Obj(_) | Json::Arr(_) | Json::Null) {
+                    return Err("the payload must be a JSON object or list".into());
+                }
+                self.apply(Op::Payload(Rc::new(crate::data::tidy(&new, 0)?)));
+                self.refresh();
+                Ok(Json::Null)
             }
             "filter" => {
                 let col = string(a.get("column").ok_or("filter needs a column")?, "column")?;
