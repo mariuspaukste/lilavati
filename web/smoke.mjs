@@ -26,10 +26,14 @@ E.text('@load', saved);
 assert.equal(E.text('@save'), saved);
 
 // Runaway and deeply nested scripts must fail cleanly, not break the engine.
-for (const bad of ['while true do end', 'local function f() return f() + 1 end f()', 'return ' + '('.repeat(5000), 'local t = {} t.t = t doc.rect(t)', 'x = ("a"):rep(1e12)',
+for (const bad of ['while true do end', 'local function f() return f() + 1 end f()', 'return ' + '('.repeat(5000), 'local t = {} t.t = t doc.rect(t)', 'x = ("a"):rep(1e12)', 'x = ("a"):rep(4294967298)',
   'local f = function(x) return x end for i = 1, 90 do local g = f f = function(x) return g(x) end end local function r(n) return f(n) + r(n + 1) end r(1)'])
   assert.throws(() => E.text('@lua', bad), Error, bad);
 assert.equal(E.text('@save'), saved);
+
+// Sizes are 32 bits here, unlike in the native tests.
+assert.equal(E.text('@lua', 'local t = {1, 2} t[4294967297] = 9 return t[1] .. " " .. t[4294967297] .. " " .. #t').trim(), '1 9 2');
+E.text('@load', saved);
 
 const pdf = E.bytes('@pdf');
 const n = new DataView(pdf.buffer, pdf.byteOffset).getUint32(0, true);

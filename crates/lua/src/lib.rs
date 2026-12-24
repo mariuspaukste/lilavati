@@ -139,7 +139,7 @@ impl<H> Lua<H> {
         Ok(())
     }
     pub(crate) fn alloc(&mut self, n: usize) -> Result<()> {
-        self.mem += n as u64;
+        self.mem = self.mem.saturating_add(n as u64);
         if self.mem > MAX_MEM { return Err("the script used too much memory".into()); }
         self.step(n as u64 / 64)
     }

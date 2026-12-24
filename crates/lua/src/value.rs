@@ -141,6 +141,11 @@ impl Hasher for Fx {
     fn write_i64(&mut self, v: i64) { self.write_u64(v as u64) }
 }
 
+/// Position in the array part, or a position no array has.
+/// `usize` is 32 bits in WASM, so a plain cast would wrap large keys around.
+#[inline]
+fn slot(i: i64) -> usize { if i >= 1 { usize::try_from(i - 1).unwrap_or(usize::MAX) } else { usize::MAX } }
+
 struct Key(Value);
 impl PartialEq for Key { fn eq(&self, o: &Key) -> bool { self.0.raw_eq(&o.0) } }
 impl Eq for Key {}
@@ -179,7 +184,7 @@ impl Table {
     #[inline]
     pub fn get(&self, k: &Value) -> Value {
         if let Value::Int(i) = k {
-            if let Some(v) = self.arr.get((*i as usize).wrapping_sub(1)) { return v.clone(); }
+            if let Some(v) = self.arr.get(slot(*i)) { return v.clone(); }
         }
         if self.items.is_empty() { return Value::Nil; }
         // A few keys are quicker to compare than to hash.
@@ -195,7 +200,7 @@ impl Table {
         let k = Self::norm(k);
         if let Value::Int(i) = k {
             let n = self.arr.len();
-            let at = (i as usize).wrapping_sub(1);
+            let at = slot(i);
             if at < n {
                 if v.is_nil() && at == n - 1 {
                     self.arr.pop();
@@ -252,7 +257,7 @@ impl Table {
     pub fn next(&self, k: &Value) -> Option<Option<(Value, Value)>> {
         let mut i = match Self::norm(k) {
             Value::Nil => 0,
-            Value::Int(i) if i >= 1 && i as usize <= self.arr.len() => i as usize,
+            Value::Int(i) if slot(i) < self.arr.len() => i as usize,
             // The array may have shrunk since the walk passed this key.
             k => match self.index.get(&Key(k)) { Some(i) => self.arr.len() + *i as usize + 1, None => return None },
         };

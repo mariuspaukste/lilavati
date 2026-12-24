@@ -89,7 +89,7 @@ pub(crate) fn open<H>(l: &mut Lua<H>) {
         let n = a.len() as i64;
         let i = if i < 0 { n + i } else { i };
         if i < 1 { return Err("select index out of range".into()); }
-        Ok(Vals::Many(a.get(i as usize..).unwrap_or(&[]).to_vec()))
+        Ok(Vals::Many(a.get(i.min(n + 1) as usize..).unwrap_or(&[]).to_vec()))
     });
     l.set_native("error", |_, a| Err(Error(arg(a, 0).clone())));
     l.set_native("assert", |l, a| {

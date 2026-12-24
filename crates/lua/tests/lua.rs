@@ -52,6 +52,11 @@ fn tables_and_meta() {
     is("local t={1,2,3} table.insert(t,2,9) local r=table.remove(t,1) return r,table.concat(t,' ')", "1 9 2 3");
 }
 #[test]
+fn keys_past_32_bits() {
+    is("local t={1,2} t[4294967297]=9 return t[1],t[4294967297],t[4294967298],#t", "1 9 nil 2");
+    is("return ('abc'):find('a',4294967297), (select('#',select(4294967297,1,2)))", "nil 0");
+}
+#[test]
 fn strings() {
     is("return ('hello world'):find('wor'), ('key=val'):match('(%w+)=(%w+)')", "7 key val");
     is("return ('abc'):gsub('%w','%0%0')", "aabbcc 3");

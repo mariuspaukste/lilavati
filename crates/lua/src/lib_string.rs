@@ -26,9 +26,9 @@ pub(crate) fn open<H>(l: &mut Lua<H>) -> TableRef {
         ("reverse", |l, a| { let mut v = bytes(l, a, 0)?.to_vec(); v.reverse(); Ok(string(v).into()) }),
         ("rep", |l, a| {
             let s = bytes(l, a, 0)?;
-            let n = int(a, 1)?.max(0) as usize;
+            let n = usize::try_from(int(a, 1)?.max(0)).unwrap_or(usize::MAX);
             let sep = if arg(a, 2).is_nil() { "".as_bytes().into() } else { bytes(l, a, 2)? };
-            l.alloc(n.saturating_mul(s.len() + sep.len()).min(1 << 40))?;
+            l.alloc(n.saturating_mul(s.len() + sep.len()))?;
             let mut v = vec![];
             for i in 0..if s.len() + sep.len() == 0 { 0 } else { n } { if i > 0 { v.extend_from_slice(&sep); } v.extend_from_slice(&s); }
             Ok(string(v).into())
@@ -127,7 +127,7 @@ impl<H> Lua<H> {
 fn find<H>(l: &mut Lua<H>, a: &[Value], pos: bool) -> Result<Vals> {
     let (s, p) = (bytes(l, a, 0)?, bytes(l, a, 1)?);
     let i = opt(a, 2, 1)?;
-    let mut at = if i < 0 { (s.len() as i64 + i).max(0) } else { (i - 1).max(0) } as usize;
+    let mut at = if i < 0 { (s.len() as i64 + i).max(0) } else { (i - 1).clamp(0, s.len() as i64 + 1) } as usize;
     if at > s.len() { return Ok(Value::Nil.into()); }
     if pos && (arg(a, 3).truthy() || !p.iter().any(|c| b"^$*+?.([%-".contains(c))) {
         l.step(s.len() as u64 / 16)?;
