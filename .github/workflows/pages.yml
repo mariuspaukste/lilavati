@@ -75,6 +75,7 @@ jobs:
           # Everything Cloudflare needs, in a folder of its own.
           cp -r ../source/worker worker
           cp lilavati.wasm engine.js worker/
+          cp ../source/wrangler.jsonc .
           git init -qb dist
           git config user.name github-actions
           git config user.email github-actions@users.noreply.github.com

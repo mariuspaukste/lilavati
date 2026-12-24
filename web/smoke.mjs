@@ -15,7 +15,9 @@ assert.equal(l.u[0], 1);
 assert.equal(l.u.at(-1), 0);
 assert.ok(l.u.length > 800, `only ${l.u.length} words`);
 
-// Edit, undo, save, load.
+// Edit, undo, save, load. Only a document without a script is changed by hand.
+assert.throws(() => E.call('add', { kind: 'rect' }), /script/);
+E.text('@load', E.text('@flat'));
 const id = E.call('add', { kind: 'text', x: 10, y: 10, text: 'Ačiū {{ 1 + 1 }}' });
 E.input(0, 15, 20, 0); E.input(1, 60, 60, 0); E.input(2, 60, 60, 0);
 assert.notEqual(E.call('get', { id }).x, 10);

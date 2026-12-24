@@ -133,6 +133,8 @@ impl App {
                 self.desk.write(arg);
                 text(self.told().to_string())
             }
+            // The elements that the script made, as a document without a script.
+            "@flat" => text(lilavati_script::save(&self.desk.ed)),
             "@customize" => {
                 let j = Json::parse(arg)?;
                 self.desk.customize(j.get("name").and_then(Json::str).unwrap_or(""), j.get("value").unwrap_or(&Json::Null)).map(|_| vec![])
