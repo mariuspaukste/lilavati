@@ -10,7 +10,8 @@ use lilavati_lua::Value;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-const PRELUDE: &str = include_str!("prelude.lua");
+// One chunk, since the second part uses what the first keeps to itself.
+const PRELUDE: &str = concat!(include_str!("prelude.lua"), "\n", include_str!("insights.lua"));
 const STEPS: u64 = 60_000_000;
 
 pub struct Built {

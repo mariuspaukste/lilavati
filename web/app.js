@@ -4,7 +4,7 @@ import { fromWasm } from './engine.js';
 import { chat } from './claude.js';
 import { live } from './live.js';
 import { together } from './together.js';
-import { editor } from './code.js';
+import { editor, statement } from './code.js';
 
 // ---- start the engine
 
@@ -41,6 +41,7 @@ function repaint(f = 3) {
     if (flags & 1) layer.follow();
     if (flags & 2) draw(oc, E.paint(1), look);
     flags = 0;
+    if (framed.length) outline(framed);
   });
 }
 const layer = live($('live'), { E, repaint, say: toast, pan: (x, y) => send(4, x * dpr, y * dpr), set: (name, value) => cmd('input', { name, value }) });
@@ -646,6 +647,11 @@ function slide(p) {
 }
 function press(p) {
   const h = E.call('@tip', p), i = h.input;
+  // Beside the script, a tap shows the lines that make what was tapped. Choices still work.
+  if (mode === 'script') {
+    if (h.line) { code.go(h.line, true); outline([h.on_id]); } else { code.go(0, true); outline([]); }
+    if (!i && !h.column) return showTip(h.text, p);
+  }
   if (mode === 'fill' && !i && !h.link) { picked = h.component ?? null; if (picked && !wide.matches) propsOpen = true; }
   if (i) {
     const set = value => { closePop(); cmd('input', { name: i.input, value }); };
@@ -665,7 +671,6 @@ function press(p) {
   if (act) { for (const [name, v] of act) cmd('input', { name, value: v === 'true' ? true : v === 'false' ? false : v !== '' && !isNaN(v) ? +v : v }); return; }
   if (/^#\d+$/.test(h.link)) return turn(+h.link.slice(1) - 1);
   if (h.link) return void el('a', { href: h.link, target: '_blank', rel: 'noopener noreferrer' }).click();
-  if (mode === 'script' && h.line && !h.column) return code.go(h.line, true);
   if (h.column) cmd('filter', h.on ? { column: h.column } : { column: h.column, value: h.value });
   changed();
   showTip(h.text, p);
@@ -1001,6 +1006,14 @@ const code = editor($('code'), {
     return m;
   },
   look() { phone = !small(); shapeUp(); },
+  /** The cursor is on this line. Show what it makes, and go there if it is out of sight. */
+  at(n, text) {
+    // The statement may begin above.
+    let from = n;
+    for (let i = n; i > 0 && i > n - 60; i--) { const [a, z] = statement(text, i); if (z >= n && state.lines.some(l => l[1] >= a && l[1] <= z)) from = i; }
+    const [a, z] = statement(text, from);
+    outline(state.lines.filter(l => l[1] >= a && l[1] <= z).map(l => l[0]), true);
+  },
   // Move the line between the two. Without a place, it was let go.
   moved(x, y) {
     if (x == null) { try { localStorage.setItem('lilavati.split', document.body.style.getPropertyValue('--split')); } catch { /* storage is off */ } return; }
@@ -1011,8 +1024,19 @@ const code = editor($('code'), {
 try { const s = localStorage.getItem('lilavati.split'); if (/^\d+(\.\d+)?%$/.test(s)) document.body.style.setProperty('--split', s); } catch { /* storage is off */ }
 // The keyboard of a phone covers the page. Use what is left.
 visualViewport?.addEventListener('resize', () => { document.body.style.height = innerHeight - visualViewport.height > 80 ? visualViewport.height + 'px' : ''; });
+/** Frames around elements, as long as their lines are marked. */
+let framed = [];
+function outline(ids, follow) {
+  framed = ids;
+  const v = E.call('@state').view, b = ids.length ? E.call('@boxes', ids.slice(0, 60)) : [];
+  $('marks').replaceChildren(...b.map(([x, y, w, h]) => { const d = el('div'); d.style.cssText = `left:${(v.x + x * v.zoom) / dpr - 4}px;top:${(v.y + y * v.zoom) / dpr - 4}px;width:${w * v.zoom / dpr + 8}px;height:${h * v.zoom / dpr + 8}px`; return d; }));
+  if (!follow || !b.length) return;
+  const top = Math.min(...b.map(r => r[1])), end = Math.max(...b.map(r => r[1] + r[3])), t = (v.y + top * v.zoom) / dpr, e = (v.y + end * v.zoom) / dpr, room = stage.clientHeight;
+  if (e < 30 || t > room - 30) { send(4, 0, (Math.max(20, (room - (e - t)) / 3) - t) * dpr); outline(ids); }
+}
 function setMode(m) {
   finishText();
+  outline([]);
   code.flush();
   if (m === 'edit' && state?.script) m = 'script';
   const v = m !== 'edit';
@@ -1065,7 +1089,7 @@ $('menu').onclick = () => {
 };
 const example = async () => load(await (await fetch('examples/script.lua')).text(), 'the example');
 const BLANK = 'page{ size = "A4", title = "Untitled" }\n\nheading("Hello")\ntext("Write here. **Insert** has pieces to start with.")\n';
-const EXAMPLES = [['examples/script.lua', 'Sales, as a script', 'Start here: settings, cards, loops'], ['examples/offer.lua', 'Offer from a payload', 'Totals, two languages, a discount rule'], ['examples/studio.lua', 'Dance studio website', 'Cards from data, a filter, one tall page'], ['examples/pulse.lua', 'Support dashboard', 'The script follows a slider'], ['sample.lua', 'Sales report', 'Filters, live text, a goal slider'], ['examples/finance.lua', 'Annual results', 'Four pages, pivot table, contents'], ['examples/operations.lua', 'Deliveries dashboard', 'Heat map, targets, worst days'],
+const EXAMPLES = [['examples/script.lua', 'Sales, as a script', 'Start here: settings, cards, loops'], ['examples/talent.lua', 'Assessment report', 'Scores against a norm, strengths, interview questions'], ['examples/insights.lua', 'Assessment insights', 'Nine-box grid, heat map, funnel, by department'], ['examples/offer.lua', 'Offer from a payload', 'Totals, two languages, a discount rule'], ['examples/studio.lua', 'Dance studio website', 'Cards from data, a filter, one tall page'], ['examples/pulse.lua', 'Support dashboard', 'The script follows a slider'], ['sample.lua', 'Sales report', 'Filters, live text, a goal slider'], ['examples/finance.lua', 'Annual results', 'Four pages, pivot table, contents'], ['examples/operations.lua', 'Deliveries dashboard', 'Heat map, targets, worst days'],
   ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/languages.lua', 'Invoice in six languages', 'Words, dates and money follow the customer'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator'], ['examples/template.lua', 'Price sheet template', 'Branding settings, reusable cards'], ['examples/project.lua', 'Project plan', 'Gantt chart, dates, tabs'], ['examples/explorer.lua', 'Café explorer', 'Tap to drill down'], ['examples/loan.lua', 'Loan calculator', 'Sliders and a full schedule'], ['examples/certificate.lua', 'Certificates', 'One page for each person'], ['examples/shop.lua', 'Bookshop website', 'Loops, menu, categories'], ['examples/letters.lua', 'Letters', 'Text with loops and conditions'], ['examples/inspection.lua', 'Inspection report', 'Grows on to new pages'], ['examples/branches.lua', 'Library branches', 'A panel for each branch'], ['examples/slides.lua', 'Talk with slides', 'Live charts, Present mode'], ['examples/lesson.lua', 'Lesson', 'HTML, a live experiment, a video'], ['examples/assessment.lua', 'Assessment report', 'Competencies, tests, interview questions'], ['examples/feedback360.lua', '360° feedback', 'Radar, gaps, comments'], ['examples/motivation.lua', 'Motivation report', 'Top 3 and lowest 5 from a payload'], ['examples/leadership.lua', 'Leadership style', 'Nine-square map from a payload'], ['examples/workstyle.lua', 'Work style summary', 'Statements chosen by score'], ['examples/factsheet.lua', 'Fund factsheet', 'Returns and risk from monthly prices']];
 function examplesSheet() {
   sheet('Examples', 'Open one to see how it is made. All data in them is made up.', el('div', { className: 'cards' }, ...EXAMPLES.map(([f, n, d]) => el('button', { onclick: () => { done(); replaceDoc('Open ' + n, async () => load(await (await fetch(f)).text(), n)); } }, el('b', {}, n), el('small', {}, d)))),

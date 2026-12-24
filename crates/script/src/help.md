@@ -36,6 +36,14 @@ draw([[ rect{ x=, y=, w=, h=, r=, fill=, tip= } ellipse{…} path{ points = {{0,
 input{ name = "region", label = "Region", options = { "North", "South" } } or column = "region" (filters tables with it), or max = 100 (slider), or type = "toggle" | "text". Read it as input.region: the script runs again when it changes. value = "North" is what it starts with. Without one a list starts with its first choice, and a slider with min.
 Any element: w = 200 with place = "center" | "right"; link = "https://…", "#2" or "input.tab=costs"; on = "screen" | "paper"; show = "Lua condition as text"; x and y together place it freely, out of the flow.
 
+## Assessments and insights
+scales{ { name = "Planning", note = "a strength", value = 8, target = 7, other = 6 }, …, norm = { 4, 7 }, min = 1, max = 10, ends = { "Low", "Average", "High" } }: scores, one below the other, against where most people are. With { left = "Reserved", right = "Outgoing", value = 6 } it is a profile between poles. rows = list and data = "table" work too. other = "Others' rating" names the second dot.
+gauge{ 78, unit = " %", bands = { { to = 40, label = "Low" }, { to = 100, label = "High" } } }, bell(72, { label = "Ieva", group = "1200 managers" }): where a percentile lies.
+heatmap{ "table", x = "skill", y = "person", value = "score", low, mid, high = colors, digits = 0 }: averages, one color from light to dark.
+grid{ "people", x = "performance", y = "potential", label = "name", names = { nine names from bottom left }, min = 0, max = 100 }: a nine-box grid, or four boxes with four names.
+funnel{ { "Applied", 420 }, { "Offered", 9 } }, spread{ "table", x = "score", bins = 10, mark = 60, name = "Pass" }: how many got which score.
+mix("#0b5c7a", "#ffffff", 0.8) is a lighter color.
+
 ## Groups
 row{ a, b, c, widths = { 2, 1 }, gap, align = "center" | "bottom" } side by side.
 card{ a, b, fill, stroke, pad = 16, radius, link } a box around what is in it. column{ a, b } stacks inside a row.

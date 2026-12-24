@@ -76,7 +76,7 @@ impl App {
         let arg = &*String::from_utf8_lossy(if name == "@unpack" { &[] } else { raw });
         // The phone layout is only for looking at. Everything else works on the
         // document itself, and the layout is made again from the result.
-        let flowed = !matches!(name, "@live" | "@playing" | "@view" | "@tip" | "@state" | "@asset" | "@font" | "@tools") && self.desk.ed.unflow();
+        let flowed = !matches!(name, "@live" | "@playing" | "@view" | "@boxes" | "@tip" | "@state" | "@asset" | "@font" | "@tools") && self.desk.ed.unflow();
         let r = if name == "@unpack" { self.desk.unpack(raw).map(|_| vec![]) } else { self.answer(name, arg) };
         if flowed {
             self.desk.ed.reflow();
@@ -186,6 +186,13 @@ impl App {
                 out.extend(p.bytes);
                 Ok(out)
             }
+            // Where elements are on what is shown now: x, y, width, height.
+            "@boxes" => {
+                let ids = Json::parse(arg)?;
+                let d = &self.desk.ed.doc;
+                let of = |j: &Json| d.node(j.num()? as u32).filter(|n| n.shown).map(|n| Json::from(vec![Json::from(n.x), Json::from(n.y), Json::from(n.w), Json::from(n.h)]));
+                text(Json::from(ids.arr().unwrap_or(&[]).iter().filter_map(of).collect::<Vec<_>>()).to_string())
+            }
             "@tip" => {
                 let j = Json::parse(arg)?;
                 let at = |i: usize| j.arr().and_then(|a| a.get(i)).and_then(Json::num).unwrap_or(-1.0) as f32;
@@ -204,8 +211,8 @@ impl App {
                 if let Some(n) = self.desk.ed.component_at(p) {
                     o = o.with("component", n);
                 }
-                if let Some((_, l)) = self.desk.ed.top_at(p).and_then(|n| self.desk.lines.iter().find(|l| l.0 == n)) {
-                    o = o.with("line", *l);
+                if let Some((id, l)) = self.desk.ed.top_at(p).and_then(|n| self.desk.lines.iter().find(|l| l.0 == n)) {
+                    o = o.with("line", *l).with("on_id", *id);
                 }
                 if let Some(n) = self.desk.ed.node_at(p) {
                     if o.get("link").is_none() {

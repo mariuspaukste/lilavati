@@ -1165,3 +1165,26 @@ fn inputs_start_where_the_script_says() {
     d.write(&src.replace("value = 5", "value = 3"));
     assert_eq!(first(&d), "n = 3");
 }
+
+#[test]
+fn pieces_for_assessments_draw() {
+    use lilavati_script::Desk;
+    let mut d = Desk::default();
+    let src = "data('s', 'who,skill,score\\nA,Listening to others,40\\nB,Listening to others,70\\nA,Ž,90')\n\
+        scales{ { name = 'One', value = 3 }, { name = 'Two', note = 'n', value = 9.5, target = 4, other = 2 }, norm = { 4, 7 }, other = 'All' }\n\
+        scales{ { left = 'a', right = 'b', value = 1 }, min = 1, max = 5 }\nscales{ { name = 'P', value = 55 }, min = 0, max = 100, unit = ' %' }\n\
+        gauge{ 78, bands = { { to = 50, label = 'x' }, { to = 100, label = 'y' } } }\ngauge(-5)\nbell(0)\nbell(99.9, { label = 'I' })\n\
+        heatmap{ 's', x = 'skill', y = 'who', value = 'score' }\ngrid{ 's', x = 'score', y = 'score', label = 'who', names = { 'a', 'b', 'c', 'd' } }\nfunnel{ { 'In', 10 }, { 'Out', 0 } }\nspread{ 's', x = 'score', mark = 60 }";
+    for w in [794.0, 390.0] {
+        d.open(&format!("page{{ w = {w}, h = 1400, margin = 30 }}\n{src}")).unwrap();
+        for n in d.ed.doc.nodes() {
+            assert!(n.art.len() > 1 && n.h > 20.0, "{:?}", n.to_json(&[]).to_string());
+        }
+        let wrong: Vec<String> = d.ed.check().iter().filter(|p| p.what == "error" || p.what == "cut off").map(|p| p.text.clone()).collect();
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+    for (bad, words) in [("scales{}", "no rows"), ("scales{ { name = 'a' } }", "no value"), ("heatmap{ 'nope', x = 'a', y = 'b', value = 'c' }", "no data named"), ("spread{ { 1, 2 }, bins = 2 }\ngauge('x')", "number"), ("text(mix('red', '#ffffff', 1))", "color")] {
+        assert!(!d.write(bad), "{bad}");
+        assert!(d.mistake.as_ref().unwrap().what.contains(words), "{bad}: {}", d.mistake.as_ref().unwrap().what);
+    }
+}
