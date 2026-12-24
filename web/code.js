@@ -1,7 +1,7 @@
 // The script of the document, beside what it makes.
 import { OPTIONS, SHAPES } from './words.js';
 const WORDS = new Set('and break do else elseif end false for function goto if in local nil not or repeat return then true until while'.split(' '));
-const OURS = new Set('scales gauge bell heatmap grid funnel spread mix page title theme setting customized data sample text heading note html web raw json image video draw line box chart table input row column card kpi space newpage footer header sum avg min max count unique groupby sortby top bottom without where pivot rows fmt money datefmt today days adddays addmonths plural tr payload filter'.split(' '));
+const OURS = new Set('waterfall treemap facts scales gauge bell heatmap grid funnel spread mix page title theme setting customized data sample text heading note html web raw json image video draw line box chart table input row column card kpi space newpage footer header sum avg min max count unique groupby sortby top bottom without where pivot rows fmt money datefmt today days adddays addmonths plural tr payload filter'.split(' '));
 const TOKEN = /(--\[(=*)\[[\s\S]*?(?:\]\2\]|$)|--[^\n]*)|("(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?|\[(=*)\[[\s\S]*?(?:\]\4\]|$))|(\b0x[\da-fA-F]+|\b\d+\.?\d*(?:[eE][-+]?\d+)?)|([A-Za-z_]\w*)|([^\w"'[-]+|[[-])/g;
 const safe = s => s.replace(/[&<]/g, c => c === '&' ? '&amp;' : '&lt;');
 /** The words with their places, and for each the call it stands in. */
@@ -72,6 +72,7 @@ const PIECES = [
   ['Scores on a scale', 'scales{\n  { name = "First skill", note = "a strength", value = 8, target = 7 },\n  { name = "Second skill", value = 4, target = 6 },\n  norm = { 4, 7 },\n}'],
   ['Between two poles', 'scales{\n  { left = "Reserved", right = "Outgoing", value = 6 },\n  { left = "Likes the known", right = "Looks for the new", value = 3 },\n  norm = { 4, 7 },\n}'],
   ['Gauge', 'gauge{ 78, unit = " %", bands = { { to = 40, label = "Low" }, { to = 70, label = "Fair" }, { to = 100, label = "High" } }, w = 260 }'], ['Percentile on a curve', 'bell(72, { group = "1200 people", w = 320 })'],
+  ['Number with a trend', 'kpi("Sales", "1 240", { change = 0.12, note = "than last month", trend = { 8, 9, 7, 11, 12 } })'], ['Steps to a result', 'waterfall{ { "2025", 120 }, { "New", 45 }, { "Left", -18 }, { "2026", total = true } }'], ['Parts of a whole', 'treemap{ "TABLE", name = "COLUMN", value = "NUMBER" }'],
   ['Heat map', 'heatmap{ "TABLE", x = "COLUMN", y = "OTHER", value = "NUMBER" }'], ['Funnel', 'funnel{ { "Invited", 260 }, { "Interviewed", 41 }, { "Offered", 9 } }'], ['Spread of scores', 'spread{ "TABLE", x = "NUMBER", bins = 8 }'],
   ['Web content', 'web[[\n<style>\n  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 16px; }\n  .tiles div { padding: 18px; border-radius: 12px; background: #eef3f8; }\n</style>\n<div class="tiles">\n  {% for i = 1, 3 do %}\n  <div><b>Tile {{ i }}</b></div>\n  {% end %}\n</div>\n]]'],
   ['HTML', 'html([[\n<p>Any <b>HTML</b> with <span style="color:#c5352b">styles</span></p>\n]])'], ['New page', 'newpage()'], ['Page number', 'footer("Page {page} of {pages}")'],
@@ -91,11 +92,17 @@ export function editor(box, { el, pop, write, moved, tables, look, at }) {
   area.setAttribute('aria-label', 'Script');
   under.setAttribute('aria-hidden', 'true');
   nums.setAttribute('aria-hidden', 'true');
-  const said = el('button', { className: 'said', onclick: () => { if (wrong) go(wrong); } }), add = el('button', { onclick: () => insert() }, '+ Insert');
+  const said = el('button', { className: 'said', onclick: () => { if (wrong) go(wrong); } }), add = el('button', { onclick: () => insert() }, '+ Insert'), seek = el('button', { onclick: () => search(box.querySelector('.find').hidden), title: 'Find, replace, and jump (Ctrl+F)' }, 'Find');
   const band = el('div', { className: 'band', hidden: true }), page = el('div', { className: 'sheet' }, band, nums, under, area), view = el('div', { className: 'scroll' }, page), grip = el('div', { className: 'grip' });
   const shape = el('button', { onclick: () => look() });
   const strip = el('div', { className: 'strip', hidden: true });
-  box.append(grip, view, strip, el('div', { className: 'bar' }, add, said, shape));
+  const what = el('input', { type: 'search', placeholder: 'Find', ariaLabel: 'Find', autocapitalize: 'off', autocomplete: 'off', spellcheck: false }), by = el('input', { placeholder: 'Replace with', ariaLabel: 'Replace with', autocapitalize: 'off', autocomplete: 'off', spellcheck: false });
+  const count = el('small', { ariaLive: 'polite' }), parts_ = el('div', { className: 'jump' }), marks = el('div', { className: 'hits' });
+  const find = el('div', { className: 'find', hidden: true },
+    el('div', {}, what, count, el('button', { onclick: () => step(-1), ariaLabel: 'Previous' }, '↑'), el('button', { onclick: () => step(1), ariaLabel: 'Next' }, '↓'), el('button', { onclick: () => search(false), ariaLabel: 'Close' }, '✕')),
+    el('div', {}, by, el('button', { onclick: () => swap(false) }, 'Replace'), el('button', { onclick: () => swap(true) }, 'All')), parts_);
+  page.prepend(marks);
+  box.append(grip, view, strip, find, el('div', { className: 'bar' }, add, seek, said, shape));
   let timer = 0, wrong = 0, marked = 0, last = null;
 
   function show() {
@@ -151,7 +158,7 @@ export function editor(box, { el, pop, write, moved, tables, look, at }) {
     said.classList.toggle('bad', !!m);
     show();
   }
-  const changed = () => { note(); mark(0); show(); help(); clearTimeout(timer); timer = setTimeout(flush, 180); };
+  const changed = () => { if (!find.hidden) queueMicrotask(look_up); note(); mark(0); show(); help(); clearTimeout(timer); timer = setTimeout(flush, 180); };
   area.oninput = changed;
   const type = s => put(area.selectionStart, area.selectionEnd, s);
   area.onkeydown = e => {
@@ -219,7 +226,7 @@ export function editor(box, { el, pop, write, moved, tables, look, at }) {
     else if (last.kind === 'text' && !/^".*"$/s.test(last.s) && last.s[0] === '"') {
       const typed = last.s.slice(1);
       if (before?.s === '=') choose(out.at(-3)?.s, last.at, typed, '"');
-      else if (['chart', 'table', 'heatmap', 'grid', 'spread'].includes(fn)) for (const x of all) if (x.name.startsWith(typed)) take(x.name, last.at, `"${x.name}"`, 'data');
+      else if (['chart', 'table', 'heatmap', 'grid', 'spread', 'treemap', 'facts'].includes(fn)) for (const x of all) if (x.name.startsWith(typed)) take(x.name, last.at, `"${x.name}"`, 'data');
     } else if (last.s === '=' && before?.kind === 'word') choose(before.s, at, '', (t[at - 1] === ' ' ? '' : ' ') + '"');
     if (!chips.length) return values(0);
     offer = chips[0].do;
@@ -276,6 +283,97 @@ export function editor(box, { el, pop, write, moved, tables, look, at }) {
     clearTimeout(document.at);
     document.at = setTimeout(() => { const l = area.value.split('\n'); at(n, l); if (!offer && l[n - 1]?.trim()) values(n); }, 120);
   });
+  // ---- find, replace, and the parts of the script to jump to
+  let hits = [], hit = 0;
+  /** The places where the words stand. Small letters find large ones too. */
+  function look_up() {
+    const q = what.value, t = area.value;
+    hits = [];
+    if (q) {
+      const same = q !== q.toLowerCase(), a = same ? t : t.toLowerCase(), b = same ? q : q.toLowerCase();
+      // Some letters change length when made small, and then places would be off.
+      if (a.length === t.length) for (let i = a.indexOf(b); i >= 0 && hits.length < 5000; i = a.indexOf(b, i + b.length)) hits.push(i);
+    }
+    hit = Math.min(hit, Math.max(0, hits.length - 1));
+    count.textContent = q ? hits.length ? `${hit + 1} of ${hits.length}` : 'none' : '';
+    draw_hits();
+    parts_.hidden = !!q;
+    if (!q) outline();
+  }
+  function draw_hits() {
+    const h = parseFloat(getComputedStyle(area).lineHeight), t = area.value;
+    marks.replaceChildren(...find.hidden ? [] : hits.slice(0, 400).map((p, i) => {
+      const start = t.lastIndexOf('\n', p - 1) + 1, n = t.slice(0, p).split('\n').length;
+      const b = el('b', { className: i === hit ? 'on' : '' });
+      b.style.cssText = `top:${10 + (n - 1) * h}px;left:calc(10px + ${p - start}ch);width:${Math.min(what.value.length, 200)}ch;height:${h}px`;
+      return b;
+    }));
+  }
+  function step(d) {
+    if (!hits.length) return;
+    hit = (hit + d + hits.length) % hits.length;
+    look_up();
+    const n = area.value.slice(0, hits[hit]).split('\n').length;
+    go(n, true);
+    draw_hits();
+    const on = marks.querySelector('.on');
+    if (on) view.scrollLeft = Math.max(0, on.offsetLeft - view.clientWidth * 0.6);
+    at(n, area.value.split('\n'));
+  }
+  function swap(all) {
+    if (!hits.length) return;
+    const q = what.value.length, t = area.value;
+    if (all) {
+      const n = hits.length;
+      let out = '', from = 0;
+      for (const p of hits) { out += t.slice(from, p) + by.value; from = p + q; }
+      put(0, t.length, out + t.slice(from), 0);
+      look_up();
+      count.textContent = `${n} replaced`;
+    } else {
+      const p = hits[hit];
+      put(p, p + q, by.value);
+      look_up();
+      // On to the next one after what was just put in.
+      const next = hits.findIndex(x => x >= p + by.value.length);
+      hit = next < 0 ? 0 : next;
+      look_up();
+    }
+  }
+  function outline() {
+    const seen = [];
+    area.value.split('\n').forEach((l, i) => {
+      const m = /^\s*(?:local\s+\w+\s*=\s*)?(heading|data|sample|setting|newpage|page)\s*[({]?\s*"?([^"]*)/.exec(l), f = /^\s*(?:local\s+)?function\s+([\w.:]+)/.exec(l), c = /^-- +(.{2,40}?)\.?$/.exec(l);
+      const h = !m && /\bheading\s*\(\s*"([^"]+)"/.exec(l);
+      if (h) seen.push([h[1], 'heading', i + 1]);
+      else if (f) seen.push([f[1] + '()', 'function', i + 1]);
+      else if (m && m[1] === 'newpage') seen.push(['New page', '', i + 1]);
+      else if (m && m[1] === 'page') seen.push(['Page', 'size', i + 1]);
+      else if (m && m[1] === 'sample') seen.push(['Payload', 'example', i + 1]);
+      else if (m && (m[1] !== 'heading' || /"/.test(l))) seen.push([m[1] === 'setting' ? /label\s*=\s*"([^"]*)"/.exec(l)?.[1] ?? m[2] : m[2], m[1], i + 1]);
+      else if (c && i > 1) seen.push([c[1], '', i + 1]);
+    });
+    parts_.replaceChildren(...seen.slice(0, 200).map(([name, kind, n]) => el('button', { onclick: () => { if (box.clientWidth < 460) search(false); go(n, true); at(n, area.value.split('\n')); } }, name.slice(0, 40) || '…', el('small', {}, `${kind} ${n}`.trim()))));
+  }
+  function search(open) {
+    find.hidden = !open;
+    seek.setAttribute('aria-pressed', open);
+    if (open) {
+      const s = area.value.slice(area.selectionStart, area.selectionEnd);
+      if (s && !s.includes('\n')) what.value = s;
+      hit = 0;
+      look_up();
+      // On a phone the keyboard would hide the list of parts.
+      if (matchMedia('(pointer: fine)').matches) { what.focus(); what.select(); }
+    } else { hits = []; draw_hits(); }
+  }
+  what.oninput = () => { hit = 0; look_up(); if (hits.length) { go(area.value.slice(0, hits[0]).split('\n').length, true); draw_hits(); } };
+  what.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); step(e.shiftKey ? -1 : 1); } };
+  by.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); swap(false); } };
+  box.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); search(true); }
+    else if (e.key === 'Escape' && !find.hidden && !area.matches(':focus')) { e.preventDefault(); search(false); area.focus({ preventScroll: true }); }
+  });
   function insert() {
     const r = add.getBoundingClientRect(), t = tables()[0];
     const fill = s => s.replace(/TABLE/g, t?.name ?? 'costs').replace(/COLUMN/g, t?.text ?? t?.cols[0] ?? 'item').replace(/NUMBER/g, t?.number ?? 'amount').replace(/OTHER/g, t?.cols.find(c => c !== t.text) ?? 'item');
@@ -309,6 +407,7 @@ export function editor(box, { el, pop, write, moved, tables, look, at }) {
         note();
         view.scrollTop = top;
         mark(0);
+        if (!find.hidden) look_up();
       }
       tell(mistake);
     },

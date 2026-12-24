@@ -427,8 +427,8 @@ fn setup(l: &mut Lua<Host>) {
          function groupby(keys, vals) local out = {} for i, k in ipairs(keys) do out[k] = (out[k] or 0) + (vals and tonumber(vals[i]) or (vals and 0 or 1)) end return out end
          function min_date(t) local m for _, d in ipairs(t) do if d ~= '' and (not m or days(d) < days(m)) then m = d end end return m end
          function max_date(t) local m for _, d in ipairs(t) do if d ~= '' and (not m or days(d) > days(m)) then m = d end end return m end
-         function sortby(t, key, desc) local out = {} for i, r in ipairs(t or {}) do out[i] = r end
-           table.sort(out, function(a, b) local x, y = a[key], b[key] if type(x) ~= type(y) then x, y = tostring(x), tostring(y) end if type(x) == 'string' then if desc then return before(y, x) end return before(x, y) end if desc then return x > y end return x < y end) return out end
+         function sortby(t, key, desc) local out = {} for i, r in ipairs(t or {}) do local v if type(key) == 'function' then v = key(r) else v = r[key] end out[i] = {v, r, i} end
+           table.sort(out, function(a, b) local x, y = a[1], b[1] if x == y then return a[3] < b[3] end if type(x) ~= type(y) then x, y = tostring(x), tostring(y) end if type(x) == 'string' then if desc then return before(y, x) end return before(x, y) end if desc then return x > y end return x < y end) for i = 1, #out do out[i] = out[i][2] end return out end
          local function ranked(t, n, key, up)
            if type(n) ~= 'number' then error('say how many, such as top(list, 3, \"score\")', 3) end
            local list, out = {}, {}

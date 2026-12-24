@@ -539,7 +539,8 @@ fn finish(q: &mut Piece, data: &crate::data::Data, env: &mut Env) {
     match (&q.made, q.cut) {
         _ if !q.stale => {}
         (Kind::Table(t), Cut::Rows(from)) => {
-            if let Ok((art, _)) = table(t, n.w, n.h, data, env.script, from) {
+            if let Ok((mut art, _)) = table(t, n.w, n.h, data, env.script, from) {
+                crate::art::tint(&mut art, n.fill);
                 n.art = art.into();
             }
         }
@@ -561,8 +562,9 @@ fn cut(q: &mut Piece, room: f32, data: &crate::data::Data, env: &mut Env) -> Opt
     let kind = q.made.clone();
     let left = match (&kind, q.cut) {
         (Kind::Table(t), Cut::Rows(from)) => {
-            let (art, next) = table(t, n.w, room.max(t.row() * 2.0), data, env.script, from).ok()?;
+            let (mut art, next) = table(t, n.w, room.max(t.row() * 2.0), data, env.script, from).ok()?;
             let next = next?;
+            crate::art::tint(&mut art, n.fill);
             q.stale = false;
             n.h = t.row() * (next - from + 1) as f32;
             n.art = art.into();

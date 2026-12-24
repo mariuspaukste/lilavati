@@ -302,10 +302,31 @@ pub fn build(n: &mut Node, env: &mut Env) {
             Err(e) => notice(&e, w, h),
         },
     };
+    if matches!(n.kind, Kind::Input(_) | Kind::Table(_)) {
+        tint(&mut marks, n.fill);
+    }
     if n.shadow > 0.0 && !matches!(n.kind, Kind::Text(_) | Kind::Path { .. }) {
         marks.splice(0..0, shadow(n));
     }
     n.art = marks.into();
+}
+
+/// Inputs and tables are drawn in the usual blue. Give them the element's own color.
+pub(crate) fn tint(marks: &mut [Mark], to: Color) {
+    if !to.visible() {
+        return;
+    }
+    let own = |c: &mut Color| {
+        if c.0 & 0xFFFF_FF00 == SERIES[0] & 0xFFFF_FF00 {
+            c.0 = to.0 & 0xFFFF_FF00 | c.0 & 255;
+        }
+    };
+    for m in marks {
+        if let Prim::Rect { ink, .. } | Prim::Ellipse { ink, .. } = &mut m.prim {
+            own(&mut ink.fill);
+            own(&mut ink.stroke);
+        }
+    }
 }
 
 /// Stacked faint shapes stand in for a blur, so PDFs show it too.
@@ -677,6 +698,26 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
 
     let stacked = CHARTS[c.ty as usize] == "stacked";
     let goal = c.goal.map(|g| g as f64);
+    if let Some(g) = goal {
+        // The line is named above the chart, where no bar can be in the way.
+        let s = format!("{} {}{}", l.words.goal, l.number(g), c.unit);
+        let need = SANS.width(&s, fs) + fs * 2.0;
+        let after = m.last().and_then(|m| if let Prim::Text { x, y, s, size, face, .. } = &m.prim { Some((x + face.width(s, *size), *y)) } else { None });
+        let y = match after.filter(|(x, _)| x + fs + need <= w) {
+            Some((_, y)) => y,
+            None => {
+                let y = top + SANS.baseline(fs);
+                top += lh + fs * 0.5;
+                y
+            }
+        };
+        let x = (w - need).max(0.0);
+        for i in 0..2 {
+            let at = x + i as f32 * fs * 0.85;
+            m.push(Prim::Path { pts: [[at, y - fs * 0.35], [at + fs * 0.55, y - fs * 0.35]].into(), closed: false, ink: Ink::line(INK2, 1.5) }.into());
+        }
+        m.push(label(w, y, s, fs, SANS, INK2, 2));
+    }
     let (mut lo, mut hi) = (goal.unwrap_or(0.0).min(0.0), goal.unwrap_or(0.0).max(c.top.unwrap_or(0.0) as f64).max(0.0));
     for row in &vals {
         if stacked {
@@ -729,7 +770,7 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
             }
         }
         if let Some(g) = goal {
-            goal_line(&mut m, &l, c, g, [px(g), top], [px(g), top + ph], w);
+            goal_line(&mut m, [px(g), top], [px(g), top + ph]);
         }
         return Ok(m);
     }
@@ -753,7 +794,7 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
     }
     let line = |m: &mut Vec<Mark>| {
         if let Some(g) = goal {
-            goal_line(m, &l, c, g, [left, py(g)], [w, py(g)], w);
+            goal_line(m, [left, py(g)], [w, py(g)]);
         }
     };
     if stacked {
@@ -827,19 +868,13 @@ fn tick(l: &Lang, v: f64, st: f64) -> String {
     if st < 0.01 { l.fixed(v, (-st.log10()).ceil().clamp(0.0, 9.0) as usize, false) } else { l.short(v) }
 }
 
-fn goal_line(m: &mut Vec<Mark>, l: &Lang, c: &Chart, g: f64, a: [f32; 2], b: [f32; 2], w: f32) {
+fn goal_line(m: &mut Vec<Mark>, a: [f32; 2], b: [f32; 2]) {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let n = (dx.hypot(dy) / 10.0).clamp(1.0, 400.0) as usize;
     for i in 0..n {
         let at = |f: f32| [a[0] + dx * (i as f32 + f) / n as f32, a[1] + dy * (i as f32 + f) / n as f32];
         m.push(Prim::Path { pts: [at(0.0), at(0.6)].into(), closed: false, ink: Ink::line(INK2, 1.5) }.into());
     }
-    let s = format!("{} {}{}", l.words.goal, l.number(g), c.unit);
-    let (x, y) = if dy == 0.0 { (w, a[1] - c.size * 0.4) } else { (w, a[1] + c.size) };
-    // A pale plate keeps the label readable over bars.
-    let sw = SANS.width(&s, c.size);
-    m.push(bar(x - sw - 4.0, y - c.size, sw + 4.0, c.size * 1.3, 2.0, 0xFFFF_FFE0));
-    m.push(label(x, y, s, c.size, SANS, INK2, 2));
 }
 
 fn scatter(c: &Chart, t: &Table2, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
@@ -1194,7 +1229,9 @@ fn control(i: &Input, w: f32, h: f32, data: &Data) -> Vec<Mark> {
     }
     let mut top = 0.0;
     if !i.label.is_empty() {
-        m.push(label(0.0, SANS.baseline(fs), fit(&i.label, SANS, fs, w), fs, SANS, INK2, 0));
+        // A slider shows its value at the end of the same line.
+        let taken = if CONTROLS[i.ty as usize] == "slider" { SANS.width(&data.lang().number(val.num().unwrap_or(i.min as f64)), fs) + fs } else { 0.0 };
+        m.push(label(0.0, SANS.baseline(fs), fit(&i.label, SANS, fs, (w - taken).max(fs * 2.0)), fs, SANS, INK2, 0));
         top = fs * 1.6;
     }
     let bh = (h - top - 1.0).max(4.0);

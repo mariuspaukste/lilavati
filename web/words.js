@@ -20,14 +20,15 @@ export const OPTIONS = {
   bell: { label: 'text', group: 'text', h: 'number', color: 'color', ...ANY },
   heatmap: { x: 'column', y: 'column', value: 'column', low: 'color', mid: 'color', high: 'color', min: 'number', max: 'number', digits: 'number', row_h: 'number' },
   grid: { x: 'column', y: 'column', label: 'column', names: 'list', n: 'number', min: 'number', max: 'number', xname: 'text', yname: 'text', h: 'number', color: 'color' },
-  funnel: { color: 'color' }, spread: { x: 'column', bins: 'number', min: 'number', max: 'number', mark: 'number', name: 'text', title: 'text', h: 'number', color: 'color' },
+  funnel: { color: 'color' }, waterfall: { unit: 'text', digits: 'number', up: 'color', down: 'color', h: 'number', color: 'color' }, treemap: { name: 'column', value: 'column', limit: 'number', unit: 'text', digits: 'number', h: 'number', color: 'color' }, facts: { by: 'column', value: 'column', agg: ['sum', 'avg'] },
+  kpi: { change: 'number', note: 'text', better: ['up', 'down'], trend: 'list', fill: 'color' }, spread: { x: 'column', bins: 'number', min: 'number', max: 'number', mark: 'number', name: 'text', title: 'text', h: 'number', color: 'color' },
 };
 /** What is put in for a word. | is where the cursor goes. */
 export const SHAPES = {
   chart: 'chart{ "|", x = "", y = "" }', table: 'table{ "|" }', row: 'row{\n  |\n}', card: 'card{\n  |\n}', column: 'column{\n  |\n}', text: 'text("|")', heading: 'heading("|")', note: 'note("|")', kpi: 'kpi("|", "")', page: 'page{ size = "A4", title = "|" }',
   theme: 'theme{ accent = "|" }', setting: 'setting("|", "", { label = "", group = "Branding" })', data: 'data("|", [[\n\n]])', image: 'image("|", { h = 60 })', input: 'input{ name = "|", label = "", options = {  } }', footer: 'footer("Page {page} of {pages}|")', html: 'html([[\n<p>|</p>\n]])',
   scales: 'scales{ { name = "|", value = 7 }, { name = "", value = 5 }, norm = { 4, 7 } }', gauge: 'gauge{ |70, unit = " %", bands = { { to = 40, label = "Low" }, { to = 70, label = "Fair" }, { to = 100, label = "High" } } }', bell: 'bell(|72, { group = "Everyone" })',
-  heatmap: 'heatmap{ "|", x = "", y = "", value = "" }', grid: 'grid{ "|", x = "", y = "", label = "name" }', funnel: 'funnel{ { "|", 100 }, { "", 40 } }', spread: 'spread{ "|", x = "", bins = 10 }',
+  heatmap: 'heatmap{ "|", x = "", y = "", value = "" }', grid: 'grid{ "|", x = "", y = "", label = "name" }', funnel: 'funnel{ { "|", 100 }, { "", 40 } }', spread: 'spread{ "|", x = "", bins = 10 }', waterfall: 'waterfall{ { "|", 100 }, { "More", 40 }, { "Less", -15 }, { "Now", total = true } }', treemap: 'treemap{ "|", name = "", value = "" }', facts: 'facts("|", { by = "", value = "" })',
   money: 'money(|)', fmt: 'fmt(|, 1)', sum: 'sum(|)', avg: 'avg(|)', rows: 'rows(|)', top: 'top(rows(|), 3, "")', bottom: 'bottom(rows(|), 3, "")', sortby: 'sortby(rows(|), "", true)', where: 'where(rows(|), function(r) return r. end)', datefmt: 'datefmt(|)', unique: 'unique(|)', tr: 'tr{ en = "|" }',
   newpage: 'newpage()|', space: 'space(|20)', line: 'line()|', theme_colors: 'colors = {  }', for: 'for i, r in ipairs(rows(|)) do\n  \nend', if: 'if | then\n  \nend', function: 'local function |()\n  \nend',
 };

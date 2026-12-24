@@ -27,7 +27,7 @@ newpage(), space(20), footer("Page {page} of {pages}"), header("…") on every p
 heading("Title"), heading("Part", { level = 2 }): the first is large, others smaller.
 text("With **bold**, *italic*, [link](https://…), [link to page 2](#2), [colored]{#c5352b}\n- bullets", { size, bold, color, align = "center" | "right", font, leading })
 note("small and gray")
-kpi("Label", "value", "small line"): a card with a number.
+kpi("Label", "value", "small line"): a card with a number. Or { change = 0.12, note = "than last month", better = "down", trend = { 4, 6, 5, 9 } }: an arrow in green or red with 12 %, and a small line of how it went.
 chart{ "table", x = "column", y = "column" or { "a", "b" }, type = "bar" | "hbar" | "stacked" | "line" | "area" | "pie" | "radar" | "scatter", by = "column that splits into series", agg = "sum" | "avg" | "count" | "min" | "max", sort = "value" | "label", limit = 10, goal = 100, unit = " €", title, names = { series names }, colors, h = 260 }
 table{ "table", cols = { "a", "b" }, heads = { "A", "B" }, total = true, cell = [[ Lua with value, col, row that returns text, or { text=, color=, fill=, bold=, bar=0..1 } ]] }
 image("https://… or data:", { w = 200 }), video("https://…"), line(), box{ h = 8, color = "#…" }
@@ -44,6 +44,8 @@ gauge{ 78, unit = " %", bands = { { to = 40, label = "Low" }, { to = 100, label 
 heatmap{ "table", x = "skill", y = "person", value = "score", low, mid, high = colors, digits = 0 }: averages, one color from light to dark.
 grid{ "people", x = "performance", y = "potential", label = "name", names = { nine names from bottom left }, min = 0, max = 100 }: a nine-box grid, or four boxes with four names.
 funnel{ { "Applied", 420 }, { "Offered", 9 } }, spread{ "table", x = "score", bins = 10, mark = 60, name = "Pass" }: how many got which score.
+waterfall{ { "2025", 120 }, { "New", 45 }, { "Left", -18 }, { "2026", total = true }, unit = " k" }: what steps made of a number. treemap{ "costs", name = "item", value = "amount", limit = 24 }: parts of a whole.
+facts("sales", { by = "month", value = "amount", agg = "avg" }) finds what stands out, for sentences and kpi: best and worst (each with name, value, share), first, last, total, average, change (last against the one before), since_first, items.
 mix("#0b5c7a", "#ffffff", 0.8) is a lighter color.
 
 ## Groups
@@ -60,6 +62,6 @@ sample{ customer = { name = "…" } } is an example of what a program will send.
 Live text: {{ sum(sales.amount) }} inside a text is worked out again when someone filters by tapping a chart. Plain Lua (..) is worked out when the script runs.
 
 ## Helpers
-sum avg min max count(list), unique(list), groupby(keys, values) → map, sortby(rows, "key", true for descending), top(rows, 3, "key"), bottom(rows, 5, "key"), without(list, other), where(rows, function), pivot(table, "row", "col", "value")
+sum avg min max count(list), unique(list), groupby(keys, values) → map, sortby(rows, "key" or function(r), true for descending), top(rows, 3, "key"), bottom(rows, 5, "key"), without(list, other), where(rows, function), pivot(table, "row", "col", "value")
 fmt(n, 2), money(n, "EUR", 0), datefmt("2026-12-24", "long" | "short" | "month" | "D MMM"), today(), days(a, b), adddays(d, n), addmonths(d, n), plural(n, "diena", "dienos", "dienų"), tr{ en = "Total", lt = "Iš viso" }
 page{ lang = "lt" } sets numbers, dates, tr{ } and sorting for what comes after it, so put page{ } near the top. lang = "payload.language or en" follows the reader.

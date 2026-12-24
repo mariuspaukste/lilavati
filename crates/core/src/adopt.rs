@@ -71,6 +71,7 @@ impl Editor {
             self.apply(Op::Tables(d.tables.clone()));
         }
         self.doc.extra = other.doc.extra.clone();
+        self.doc.groups = other.doc.groups.clone();
 
         let gone: Vec<Id> = self.doc.nodes.iter().map(|n| n.id).filter(|id| other.doc.pos(*id).is_none()).collect();
         for id in gone {

@@ -319,7 +319,8 @@ impl Editor {
                     }
                     if let (Kind::Table(t), true) = (&n.kind, whose.at(n.center()[1]) == i) {
                         if first || from.is_some() {
-                            if let Ok((m, rest)) = table(t, n.w, n.h, &self.doc.data, &mut *self.script, from.unwrap_or(0)) {
+                            if let Ok((mut m, rest)) = table(t, n.w, n.h, &self.doc.data, &mut *self.script, from.unwrap_or(0)) {
+                                crate::art::tint(&mut m, n.fill);
                                 part = Some(m);
                                 more.extend(rest.filter(|_| pages.len() < 5000 && !t.clip).map(|r| (n.id, r)));
                             }

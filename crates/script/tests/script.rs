@@ -1241,3 +1241,47 @@ fn embedded_lua() {
     let e = run("web[[\n<p>{{ 1 </p>]]").unwrap_err();
     assert!(e.contains("}}"), "{e}");
 }
+
+/// Helpers for insights: what stands out, sorting by a function, numbers with
+/// a trend, steps and areas. Whatever they get, they draw or say what's wrong.
+#[test]
+fn insights() {
+    let run = |s: &str| {
+        let mut d = lilavati_script::Desk::default();
+        d.open(&format!("data(\"t\", {{ {{ m = \"a\", v = 10 }}, {{ m = \"b\", v = 30 }}, {{ m = \"a\", v = 5 }}, {{ m = \"c\", v = 24 }} }})\n{s}")).map(|_| {
+            let bad: Vec<String> = d.ed.check().iter().map(|p| p.text.clone()).collect();
+            let first = d.ed.doc.nodes().iter().find_map(|n| if let lilavati_core::model::Kind::Text(t) = &n.kind { Some(t.text.to_string()) } else { None }).unwrap_or_default();
+            (first, bad)
+        })
+    };
+    let ok = |s: &str| { let (t, bad) = run(s).unwrap(); assert!(bad.is_empty(), "{s}: {bad:?}"); t };
+    assert_eq!(ok("local f = facts(\"t\", { by = \"m\", value = \"v\" }) text(f.best.name .. f.worst.name .. f.total .. \" \" .. fmt(f.change, 2) .. \" \" .. fmt(f.since_first, 2) .. \" \" .. f.count)"), "ba69 -0.20 0.60 3");
+    assert_eq!(ok("local o = {} for i, r in ipairs(sortby(rows(t), function(r) return -r.v end)) do o[i] = r.v end text(table.concat(o, \" \"))"), "30 24 10 5");
+    for s in ["kpi(\"A\", 1, { change = 0.12, trend = { 1, 2 }, note = \"than before\" })", "kpi(\"A\", 1, { change = 0 })", "kpi(\"A\", 1, { change = \"new\", trend = {} })", "kpi(\"A\", 1, { trend = { 5, 5, 5 }, fill = \"#ffffff\" })", "kpi(\"A\", 1, \"b\")",
+        "waterfall{ { \"a\", 5 }, { \"b\", -9 }, { \"c\", total = true } }", "waterfall{ { \"a\", 0 } }", "treemap{ \"t\", name = \"m\", value = \"v\" }", "treemap{ \"t\", name = \"m\", value = \"v\", limit = 2, h = 60 }",
+        "grid{ \"t\", x = \"v\", y = \"v\", label = \"m\", names = { \"One\", \"Two\", \"Three\", \"Four\" } }"] {
+        ok(s);
+    }
+    for (s, say) in [("waterfall{ 5 }", "steps"), ("waterfall{}", "no steps"), ("treemap{ \"x\", name = \"m\", value = \"v\" }", "no data"), ("treemap{ \"t\", name = \"m\", value = \"m\" }", "above 0"), ("facts(\"t\", {})", "needs by"), ("kpi(\"A\", 1, { trend = { \"x\" } })", "list of numbers")] {
+        let e = run(s).unwrap_err();
+        assert!(e.contains(say), "{s}: {e}");
+    }
+}
+
+/// On a phone, what a script put together stays together and in order.
+#[test]
+fn phone_keeps_groups() {
+    let mut d = lilavati_script::Desk::default();
+    d.open("page{ size = \"screen\" }\nrow{ column{ heading(\"A title that is rather long\"), note(\"under it\") }, note(\"right\", { align = \"right\" }) }\nrow{ kpi(\"a\", 1), kpi(\"b\", 2), kpi(\"c\", 3), kpi(\"d\", 4) }\nrow{ card{ input{ name = \"x\", max = 5 } }, column{ heading(\"Ranking\"), chart{ \"t\", x = \"m\", y = \"v\" } }, widths = { 1, 3 } }\nfooter(\"last\")\ndata(\"t\", { { m = \"a\", v = 1 } })").unwrap();
+    d.ed.set_viewing(true);
+    d.ed.resize_view(390.0, 800.0, 1.0);
+    let at = |s: &str| d.ed.doc.nodes().iter().find_map(|n| if let lilavati_core::model::Kind::Text(t) = &n.kind { (&*t.text == s).then_some([n.x, n.y, n.w]) } else { None }).unwrap_or_else(|| panic!("{s}"));
+    let chart = d.ed.doc.nodes().iter().find(|n| matches!(n.kind, lilavati_core::model::Kind::Chart(_))).unwrap();
+    assert!(at("under it")[1] > at("A title that is rather long")[1]);
+    assert_eq!(at("a")[1], at("b")[1]);
+    assert_eq!(at("c")[1], at("d")[1]);
+    assert!(at("c")[1] > at("a")[1]);
+    assert!(chart.y > at("Ranking")[1] && chart.x == at("Ranking")[0] && chart.w > 340.0);
+    assert!(at("last")[1] > chart.y + chart.h);
+    assert!(d.ed.doc.nodes().iter().all(|n| n.x >= 0.0 && n.x + n.w <= 390.5));
+}

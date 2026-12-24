@@ -126,6 +126,7 @@ end
 setmetatable(table, { __call = function(_, a, b)
   local t = args("table", "data", a, b)
   if t[1] then t.cols = t.cols or t[1] t[1] = nil end
+  t.fill = t.fill or t.color or look.accent t.color = nil
   if type(t.cell) == "string" then t.style = t.cell t.cell = nil end
   return put(t, "table")
 end })
@@ -133,6 +134,7 @@ local ask = input
 function control(a, b)
   local t = args("input", "input", a, b)
   if t.name then t.input = t.name t.name = nil end
+  t.fill = t.fill or t.color or look.accent t.color = nil
   if t.type then t.control = t.type t.type = nil end
   if t.value ~= nil then doc.starts[#doc.starts + 1] = { t.input, t.value } t.value = nil end
   if not t.control then t.control = (t.options or t.column) and "select" or t.max and "slider" or "text" end
@@ -154,7 +156,14 @@ function column(t) return group("column", t) end
 function card(t) return group("card", t) end
 -- A number with its name, for dashboards.
 function kpi(label, value, more)
-  return card(merge({ note(label), text(value, { size = 24, bold = true }) }, type(more) == "string" and { [3] = note(more) } or more or {}))
+  local parts = { note(label), text(value, { size = 24, bold = true }) }
+  if type(more) == "string" then parts[3] = note(more) more = nil end
+  local o = merge(more or {})
+  if o.change ~= nil or o.trend or o.note then
+    parts[3] = _under{ change = o.change, trend = o.trend, note = o.note, better = o.better }
+    o.change, o.trend, o.note, o.better = nil, nil, nil, nil
+  end
+  return card(merge(parts, o))
 end
 function space(n) return put({ h = n or 20 }, "space") end
 function newpage() return put({}, "break") end
@@ -166,7 +175,7 @@ end
 function footer(a, b) return always("footer", a, b, doc.page.h - 40) end
 function header(a, b) return always("header", a, b, 22) end
 
-local OWN = { items = 1, before = 1, pad = 1, gap = 1, widths = 1, grow = 1 }
+local OWN = { items = 1, before = 1, pad = 1, gap = 1, widths = 1, grow = 1, least = 1 }
 function _finish(result)
   if result ~= nil then
     -- An older kind of file, which returns the whole document.
@@ -193,7 +202,7 @@ function _finish(result)
       w = e.w
     end
     e.place = nil
-    local tree = { before = e.before, stay = e._stay, h = e.h }
+    local tree = { before = e.before, stay = e._stay, h = e.h, least = e.least }
     if k == "space" or k == "break" then tree.k = k return tree end
     if k == "column" then tree.k, tree.gap, tree.items = k, e.gap or gap, stack(e.items, x, w) return tree end
     if k == "card" then
@@ -211,7 +220,7 @@ function _finish(result)
       end
       left = left - g * (#e.items - 1)
       if left < 0 then fail("the row is " .. math.ceil(-left) .. " too wide") end
-      tree.k, tree.align, tree.items = k, e.align, {}
+      tree.k, tree.align, tree.gap, tree.items = k, e.align, g, {}
       for i, c in ipairs(e.items) do
         local cw = parts[i] == 0 and c.w or left * parts[i] / math.max(share, 0.001)
         tree.items[i] = lay(c, x, cw)
@@ -225,12 +234,12 @@ function _finish(result)
     return tree
   end
   doc.tree = { gap = gap, margin = margin, items = stack(flow, margin, doc.page.w - 2 * margin) }
-  for _, e in ipairs(loose) do emit(e) end
+  for _, e in ipairs(loose) do emit(e) if not e.every then doc.tree.free = true end end
   doc.nodes = nodes
   return doc
 end
 
 -- Words that data can't take for its name.
 taken = {}
-for _, w in ipairs{ "page", "title", "theme", "customized", "setting", "data", "sample", "text", "heading", "note", "html", "web", "raw", "json", "image", "video", "draw", "line", "box", "chart", "table", "control", "input", "filter", "row", "column", "card", "kpi", "space", "newpage", "footer", "header", "mix", "scales", "gauge", "bell", "heatmap", "grid", "funnel", "spread",
+for _, w in ipairs{ "page", "title", "theme", "customized", "setting", "data", "sample", "text", "heading", "note", "html", "web", "raw", "json", "image", "video", "draw", "line", "box", "chart", "table", "control", "input", "filter", "row", "column", "card", "kpi", "space", "newpage", "footer", "header", "mix", "scales", "gauge", "bell", "heatmap", "grid", "funnel", "spread", "waterfall", "treemap", "facts",
   "sum", "avg", "min", "max", "count", "unique", "groupby", "sortby", "top", "bottom", "without", "where", "pivot", "rows", "fmt", "money", "datefmt", "today", "days", "adddays", "addmonths", "plural", "tr", "lang", "paper", "payload", "string", "math" } do taken[w] = true end

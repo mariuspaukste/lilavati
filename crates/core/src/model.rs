@@ -574,6 +574,8 @@ pub struct Doc {
     pub data: Data,
     pub components: Rc<[Rc<Component>]>,
     pub title: String,
+    /// What a script put into rows, cards and columns. Not saved, since the script says it.
+    pub groups: Option<Rc<crate::reflow::Groups>>,
     /// Parts of the file that this version doesn't know, kept for saving.
     pub extra: Vec<(String, Json)>,
 }
@@ -592,6 +594,7 @@ impl Default for Doc {
             components: Rc::new([]),
             title: "Untitled".into(),
             extra: vec![],
+            groups: None,
         }
     }
 }

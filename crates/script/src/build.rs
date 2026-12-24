@@ -219,6 +219,10 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
             }
         }
         load(&mut ed, &j)?;
+        // With things placed freely, only their places tell what belongs together.
+        if t.get("free").is_none() {
+            ed.doc.groups = Some(Rc::new(lilavati_core::reflow::Groups::read(&t)));
+        }
     }
     Ok(Built { ed, lines, asked, starts })
 }

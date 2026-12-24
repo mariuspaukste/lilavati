@@ -7,6 +7,9 @@ use crate::flow::drawn;
 use crate::model::*;
 use std::rc::Rc;
 
+mod phone;
+pub use phone::Groups;
+
 const EDGE: f32 = 16.0;
 const GAP: f32 = 12.0;
 
@@ -103,12 +106,21 @@ impl Editor {
         // Elements on every page get a copy on each separate screen, and one at
         // the top when pages are joined.
         let mut from: Vec<Node> = vec![];
+        let groups = doc.groups.clone().filter(|_| !page.single);
+        let mut feet = vec![];
         for n in doc.nodes() {
             if !n.every {
                 from.push(n.clone());
                 continue;
             }
             let own = page.at(n.center()[1]);
+            if groups.is_some() {
+                // Running headers are for pages, and there are none now.
+                if n.center()[1] - page.rect(own).y0 < page.h / 2.0 {
+                    continue;
+                }
+                feet.push(from.len());
+            }
             for i in 0..if page.single { page.count } else { 1 } {
                 let mut c = n.clone();
                 c.every = false;
@@ -135,7 +147,16 @@ impl Editor {
         let mut heights = vec![];
         let mut starts = vec![];
         let mut y = 0.0;
-        for r in &roots {
+        if let Some(g) = &groups {
+            let h = f.grouped(g, &feet, w, &mut build);
+            // Where each page of the wide layout begins now, for links to it.
+            for i in 0..page.count {
+                let first = f.from.iter().zip(&f.out).filter(|(a, b)| b.shown && page.at(a.y + 1.0) == i).map(|(_, b)| b.y).fold(f32::MAX, f32::min);
+                starts.push(if first == f32::MAX { h } else if i == 0 { 0.0 } else { (first - 8.0).max(0.0) });
+            }
+            heights.push(h);
+        }
+        for r in roots.iter().filter(|_| groups.is_none()) {
             if page.single {
                 y = 0.0;
             }
