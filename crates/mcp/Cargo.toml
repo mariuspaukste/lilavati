@@ -1,0 +1,9 @@
+[package]
+name = "lilavati-mcp"
+description = "MCP server for Lilavati documents"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+lilavati-core.workspace = true
+lilavati-script.workspace = true

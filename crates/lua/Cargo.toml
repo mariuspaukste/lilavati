@@ -1,0 +1,8 @@
+[package]
+name = "lilavati-lua"
+description = "A small, sandboxed Lua 5.4 subset interpreter with no dependencies"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+

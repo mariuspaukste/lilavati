@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/lua", "crates/script", "crates/web", "crates/mcp"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[workspace.dependencies]
+lilavati-core = { path = "crates/core" }
+lilavati-lua = { path = "crates/lua" }
+lilavati-script = { path = "crates/script" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -1,0 +1,457 @@
+//! The document: pages, data and a z-ordered list of nodes.
+use crate::art::Mark;
+use crate::data::Data;
+use crate::font::{Face, FONTS};
+use crate::json::Json;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+pub type Id = u32;
+
+/// 0xRRGGBBAA. Zero alpha means "none".
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Color(pub u32);
+
+impl Color {
+    pub fn parse(s: &str) -> Result<Color, String> {
+        if s == "none" || s == "transparent" {
+            return Ok(Color(0));
+        }
+        let bad = || format!("bad color \"{s}\": use #rgb, #rrggbb, #rrggbbaa or none");
+        let h = s.strip_prefix('#').ok_or_else(bad)?;
+        if !h.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err(bad());
+        }
+        let v = u32::from_str_radix(h, 16).map_err(|_| bad())?;
+        Ok(Color(match h.len() {
+            3 => (v >> 8 & 15) * 0x1100_0000 | (v >> 4 & 15) * 0x11_0000 | (v & 15) * 0x1100 | 0xFF,
+            6 => v << 8 | 0xFF,
+            8 => v,
+            _ => return Err(bad()),
+        }))
+    }
+    pub fn css(self) -> String {
+        match self.0 & 0xFF {
+            0 => "none".into(),
+            0xFF => format!("#{:06x}", self.0 >> 8),
+            _ => format!("#{:08x}", self.0),
+        }
+    }
+    pub fn visible(self) -> bool {
+        self.0 & 0xFF != 0
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Text {
+    pub text: Rc<str>,
+    pub size: f32,
+    pub face: Face,
+    /// 0 left, 1 center, 2 right
+    pub align: u8,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Kind {
+    Rect { radius: f32 },
+    Ellipse,
+    /// Points are fractions of the node's box. Two points make a line.
+    Path { pts: Rc<[[f32; 2]]>, closed: bool },
+    Text(Text),
+    Image { asset: u32 },
+    Chart(Chart),
+    /// Rows of a data table. `cols` empty means all of them.
+    Table { data: Rc<str>, cols: Rc<[String]>, size: f32, total: bool },
+    /// Lua code that draws the node.
+    Custom { code: Rc<str> },
+    Input(Input),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Chart {
+    /// Index into `CHARTS`.
+    pub ty: u8,
+    pub data: Rc<str>,
+    pub x: String,
+    pub y: Rc<[String]>,
+    /// Index into `AGGS`.
+    pub agg: u8,
+    pub title: String,
+    pub size: f32,
+}
+pub const CHARTS: [&str; 5] = ["bar", "hbar", "line", "area", "pie"];
+pub const AGGS: [&str; 5] = ["sum", "avg", "count", "min", "max"];
+
+/// A control whose value expressions can read as `input.<name>`.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Input {
+    /// Index into `CONTROLS`.
+    pub ty: u8,
+    pub name: Rc<str>,
+    pub label: String,
+    pub options: Rc<[String]>,
+    /// When set, the choices come from this data column and picking one filters by it.
+    pub column: String,
+    pub min: f32,
+    pub max: f32,
+    pub size: f32,
+}
+pub const CONTROLS: [&str; 4] = ["select", "toggle", "slider", "text"];
+
+impl Kind {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Kind::Rect { .. } => "rect",
+            Kind::Ellipse => "ellipse",
+            Kind::Path { pts, .. } if pts.len() == 2 => "line",
+            Kind::Path { .. } => "path",
+            Kind::Text(_) => "text",
+            Kind::Image { .. } => "image",
+            Kind::Chart(_) => "chart",
+            Kind::Table { .. } => "table",
+            Kind::Custom { .. } => "custom",
+            Kind::Input(_) => "input",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Node {
+    pub id: Id,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    /// Degrees, clockwise, about the center.
+    pub rot: f32,
+    pub fill: Color,
+    pub stroke: Color,
+    pub stroke_w: f32,
+    pub opacity: f32,
+    /// Opened when the node is tapped in view mode, and in the PDF.
+    pub link: Rc<str>,
+    /// Lua condition. The node is shown when it is empty or true.
+    pub show: Rc<str>,
+    /// Repeat on PDF pages added for long tables (letterheads, footers).
+    pub repeat: bool,
+    pub kind: Kind,
+    /// What the node paints, in box coordinates. Derived.
+    pub art: Rc<[Mark]>,
+    /// Result of `show`. Derived.
+    pub shown: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Rect {
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+}
+
+impl Rect {
+    pub const EMPTY: Rect = Rect { x0: f32::MAX, y0: f32::MAX, x1: f32::MIN, y1: f32::MIN };
+    pub fn new(a: [f32; 2], b: [f32; 2]) -> Rect {
+        Rect { x0: a[0].min(b[0]), y0: a[1].min(b[1]), x1: a[0].max(b[0]), y1: a[1].max(b[1]) }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.x0 > self.x1 || self.y0 > self.y1
+    }
+    #[inline]
+    pub fn hits(&self, o: &Rect) -> bool {
+        self.x0 <= o.x1 && self.x1 >= o.x0 && self.y0 <= o.y1 && self.y1 >= o.y0
+    }
+    pub fn contains(&self, o: &Rect) -> bool {
+        self.x0 <= o.x0 && self.x1 >= o.x1 && self.y0 <= o.y0 && self.y1 >= o.y1
+    }
+    pub fn union(&self, o: &Rect) -> Rect {
+        Rect { x0: self.x0.min(o.x0), y0: self.y0.min(o.y0), x1: self.x1.max(o.x1), y1: self.y1.max(o.y1) }
+    }
+    pub fn grow(&self, d: f32) -> Rect {
+        Rect { x0: self.x0 - d, y0: self.y0 - d, x1: self.x1 + d, y1: self.y1 + d }
+    }
+    pub fn center(&self) -> [f32; 2] {
+        [(self.x0 + self.x1) / 2.0, (self.y0 + self.y1) / 2.0]
+    }
+}
+
+pub fn rotate(p: [f32; 2], deg: f32) -> [f32; 2] {
+    if deg == 0.0 {
+        return p;
+    }
+    let (s, c) = deg.to_radians().sin_cos();
+    [p[0] * c - p[1] * s, p[0] * s + p[1] * c]
+}
+
+impl Node {
+    pub fn center(&self) -> [f32; 2] {
+        [self.x + self.w / 2.0, self.y + self.h / 2.0]
+    }
+    /// World point to unrotated coordinates relative to the box's top left.
+    pub fn to_local(&self, p: [f32; 2]) -> [f32; 2] {
+        let c = self.center();
+        let q = rotate([p[0] - c[0], p[1] - c[1]], -self.rot);
+        [q[0] + self.w / 2.0, q[1] + self.h / 2.0]
+    }
+    pub fn to_world(&self, p: [f32; 2]) -> [f32; 2] {
+        let c = self.center();
+        let q = rotate([p[0] - self.w / 2.0, p[1] - self.h / 2.0], self.rot);
+        [q[0] + c[0], q[1] + c[1]]
+    }
+    pub fn corners(&self) -> [[f32; 2]; 4] {
+        [[0.0, 0.0], [self.w, 0.0], [self.w, self.h], [0.0, self.h]].map(|p| self.to_world(p))
+    }
+    /// The box as placed, without the stroke. What alignment and snapping use.
+    pub fn frame(&self) -> Rect {
+        if self.rot == 0.0 {
+            return Rect { x0: self.x, y0: self.y, x1: self.x + self.w, y1: self.y + self.h };
+        }
+        self.corners().iter().fold(Rect::EMPTY, |r, p| r.union(&Rect::new(*p, *p)))
+    }
+    /// Everything the node can paint.
+    pub fn bounds(&self) -> Rect {
+        let pad = match &self.kind {
+            // Glyphs may reach a little outside their line box.
+            Kind::Text(t) => t.size * 0.3,
+            _ if self.stroke.visible() => self.stroke_w / 2.0,
+            _ => 0.0,
+        };
+        self.frame().grow(pad)
+    }
+
+    pub fn hit(&self, p: [f32; 2], tol: f32) -> bool {
+        let [x, y] = self.to_local(p);
+        if x < -tol || y < -tol || x > self.w + tol || y > self.h + tol {
+            return false;
+        }
+        match &self.kind {
+            Kind::Ellipse => {
+                let (rx, ry) = (self.w / 2.0 + tol, self.h / 2.0 + tol);
+                let (dx, dy) = ((x - self.w / 2.0) / rx, (y - self.h / 2.0) / ry);
+                dx * dx + dy * dy <= 1.0
+            }
+            Kind::Path { pts, closed } => {
+                let at = |i: usize| [pts[i][0] * self.w, pts[i][1] * self.h];
+                let r = tol + self.stroke_w / 2.0;
+                let n = pts.len();
+                let segs = if *closed { n } else { n - 1 };
+                if (0..segs).any(|i| seg_dist2([x, y], at(i), at((i + 1) % n)) <= r * r) {
+                    return true;
+                }
+                if !self.fill.visible() || n < 3 {
+                    return false;
+                }
+                let mut inside = false;
+                for i in 0..n {
+                    let (a, b) = (at(i), at((i + 1) % n));
+                    if (a[1] > y) != (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0] {
+                        inside = !inside;
+                    }
+                }
+                inside
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether data, filters or inputs can change how the node looks.
+    pub fn is_live(&self) -> bool {
+        !self.show.is_empty()
+            || match &self.kind {
+                Kind::Text(t) => t.text.contains("{{"),
+                Kind::Chart(_) | Kind::Table { .. } | Kind::Custom { .. } | Kind::Input(_) => true,
+                _ => false,
+            }
+    }
+    /// Whether the art depends on anything that differs between the two.
+    pub(crate) fn same_art(&self, o: &Node) -> bool {
+        self.w == o.w
+            && self.h == o.h
+            && self.fill == o.fill
+            && self.stroke == o.stroke
+            && self.stroke_w == o.stroke_w
+            && self.show == o.show
+            && self.kind == o.kind
+    }
+
+    pub fn to_json(&self, assets: &[Rc<str>]) -> Json {
+        let mut j = Json::obj()
+            .with("id", self.id)
+            .with("kind", self.kind.name())
+            .with("x", self.x)
+            .with("y", self.y)
+            .with("w", self.w)
+            .with("h", self.h);
+        if self.rot != 0.0 {
+            j = j.with("rot", self.rot);
+        }
+        j = j.with("fill", self.fill.css()).with("stroke", self.stroke.css()).with("stroke_w", self.stroke_w);
+        if self.opacity != 1.0 {
+            j = j.with("opacity", self.opacity);
+        }
+        if !self.link.is_empty() {
+            j = j.with("link", &*self.link);
+        }
+        if !self.show.is_empty() {
+            j = j.with("show", &*self.show);
+        }
+        if self.repeat {
+            j = j.with("repeat", true);
+        }
+        let strs = |v: &[String]| v.iter().map(|s| Json::from(&**s)).collect::<Vec<_>>();
+        match &self.kind {
+            Kind::Rect { radius } => j.with("radius", *radius),
+            Kind::Ellipse => j,
+            Kind::Path { pts, closed } => j
+                .with("points", pts.iter().map(|p| Json::Arr(vec![p[0].into(), p[1].into()])).collect::<Vec<_>>())
+                .with("closed", *closed),
+            Kind::Text(t) => j
+                .with("text", &*t.text)
+                .with("size", t.size)
+                .with("font", FONTS[t.face.font as usize])
+                .with("bold", t.face.bold)
+                .with("italic", t.face.italic)
+                .with("align", ["left", "center", "right"][t.align as usize]),
+            Kind::Image { asset } => match assets.get(*asset as usize) {
+                Some(src) => j.with("src", &**src),
+                None => j,
+            },
+            Kind::Chart(c) => j
+                .with("type", CHARTS[c.ty as usize])
+                .with("data", &*c.data)
+                .with("xcol", &*c.x)
+                .with("ycols", strs(&c.y))
+                .with("agg", AGGS[c.agg as usize])
+                .with("title", &*c.title)
+                .with("size", c.size),
+            Kind::Table { data, cols, size, total } => {
+                j.with("data", &**data).with("cols", strs(cols)).with("size", *size).with("total", *total)
+            }
+            Kind::Custom { code } => j.with("code", &**code),
+            Kind::Input(i) => j
+                .with("control", CONTROLS[i.ty as usize])
+                .with("name", &*i.name)
+                .with("label", &*i.label)
+                .with("options", strs(&i.options))
+                .with("column", &*i.column)
+                .with("min", i.min)
+                .with("max", i.max)
+                .with("size", i.size),
+        }
+    }
+}
+
+fn seg_dist2(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let l = dx * dx + dy * dy;
+    let t = if l > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l).clamp(0.0, 1.0) } else { 0.0 };
+    let (ex, ey) = (a[0] + t * dx - p[0], a[1] + t * dy - p[1]);
+    ex * ex + ey * ey
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Page {
+    pub w: f32,
+    pub h: f32,
+    pub color: Color,
+    pub count: u32,
+}
+
+/// Pages are stacked downwards with this much space between them.
+pub const PAGE_GAP: f32 = 40.0;
+
+impl Page {
+    pub fn rect(&self, i: u32) -> Rect {
+        let y = i as f32 * (self.h + PAGE_GAP);
+        Rect { x0: 0.0, y0: y, x1: self.w, y1: y + self.h }
+    }
+    /// The page a point belongs to, counting the gap below as part of it.
+    pub fn at(&self, y: f32) -> u32 {
+        ((y / (self.h + PAGE_GAP)).floor().max(0.0) as u32).min(self.count - 1)
+    }
+}
+
+/// Nodes in paint order. `bounds` mirrors `nodes`, packed tightly so culling
+/// and hit tests only touch 16 bytes a node.
+pub struct Doc {
+    pub page: Page,
+    pub(crate) nodes: Vec<Node>,
+    pub(crate) bounds: Vec<Rect>,
+    index: HashMap<Id, u32>,
+    pub(crate) next: Id,
+    pub assets: Vec<Rc<str>>,
+    pub data: Data,
+    pub title: String,
+}
+
+impl Default for Doc {
+    fn default() -> Self {
+        Doc {
+            page: Page { w: 794.0, h: 1123.0, color: Color(0xFFFF_FFFF), count: 1 },
+            nodes: vec![],
+            bounds: vec![],
+            index: HashMap::new(),
+            next: 1,
+            assets: vec![],
+            data: Data::default(),
+            title: "Untitled".into(),
+        }
+    }
+}
+
+impl Doc {
+    pub fn nodes(&self) -> &[Node] {
+        &self.nodes
+    }
+    pub fn pos(&self, id: Id) -> Option<usize> {
+        self.index.get(&id).map(|i| *i as usize)
+    }
+    pub fn node(&self, id: Id) -> Option<&Node> {
+        self.pos(id).map(|i| &self.nodes[i])
+    }
+    pub(crate) fn insert(&mut self, at: usize, n: Node) {
+        let at = at.min(self.nodes.len());
+        self.next = self.next.max(n.id + 1);
+        self.bounds.insert(at, n.bounds());
+        self.nodes.insert(at, n);
+        self.reindex(at, self.nodes.len());
+    }
+    pub(crate) fn remove(&mut self, at: usize) -> Node {
+        self.bounds.remove(at);
+        let n = self.nodes.remove(at);
+        self.index.remove(&n.id);
+        self.reindex(at, self.nodes.len());
+        n
+    }
+    pub(crate) fn replace(&mut self, at: usize, n: Node) -> Node {
+        self.bounds[at] = n.bounds();
+        std::mem::replace(&mut self.nodes[at], n)
+    }
+    pub(crate) fn shift(&mut self, from: usize, to: usize) {
+        if from < to {
+            self.nodes[from..=to].rotate_left(1);
+            self.bounds[from..=to].rotate_left(1);
+        } else {
+            self.nodes[to..=from].rotate_right(1);
+            self.bounds[to..=from].rotate_right(1);
+        }
+        self.reindex(from.min(to), from.max(to) + 1);
+    }
+    fn reindex(&mut self, a: usize, b: usize) {
+        for i in a..b {
+            self.index.insert(self.nodes[i].id, i as u32);
+        }
+    }
+    /// Topmost node under a point.
+    pub fn hit(&self, p: [f32; 2], tol: f32) -> Option<Id> {
+        let r = Rect::new(p, p).grow(tol);
+        (0..self.nodes.len()).rev().find(|&i| self.bounds[i].hits(&r) && self.nodes[i].hit(p, tol)).map(|i| self.nodes[i].id)
+    }
+    pub fn asset(&mut self, src: &str) -> u32 {
+        if let Some(i) = self.assets.iter().position(|a| &**a == src) {
+            return i as u32;
+        }
+        self.assets.push(src.into());
+        self.assets.len() as u32 - 1
+    }
+}

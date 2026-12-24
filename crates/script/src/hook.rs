@@ -1,0 +1,282 @@
+//! Evaluates `{{ expressions }}`, `show` conditions and custom widgets.
+//!
+//! Scripts see each data table as columns (`sales.amount` is a list), the
+//! inputs as `input.<name>`, and a few helpers for summing up lists.
+use lilavati_core::art::{Ink, Mark, Prim, Script, Tip};
+use lilavati_core::data::{number, Cell, Data, Table};
+use lilavati_core::font::{Face, FONTS};
+use lilavati_core::model::{Color, Rect};
+use lilavati_lua::{Lua, Result, TableRef, Value, Vals};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+#[derive(Default)]
+struct Host {
+    tables: Rc<[Rc<Table>]>,
+    filters: Vec<(String, Cell)>,
+    marks: Vec<Mark>,
+}
+
+struct State {
+    lua: Lua<Host>,
+    base: TableRef,
+    compiled: HashMap<String, std::result::Result<Value, String>>,
+    rev: u64,
+}
+
+/// The Lua engine behind a document. Rebuilt when data, filters or inputs change.
+#[derive(Default)]
+pub struct Live(Option<State>);
+
+const BUDGET: u64 = 5_000_000;
+
+fn cell(c: &Cell) -> Value {
+    match c {
+        Cell::Num(n) => Value::from(*n),
+        Cell::Str(s) => Value::from(&**s),
+        Cell::Bool(b) => Value::Bool(*b),
+    }
+}
+
+impl Live {
+    fn state(&mut self, data: &Data) -> &mut State {
+        if self.0.as_ref().is_none_or(|s| s.rev != data.rev) {
+            // Compiled code doesn't depend on data, but holds natives by number,
+            // which are registered in the same order each time.
+            let compiled = self.0.take().map(|s| s.compiled).filter(|c| c.len() < 2000).unwrap_or_default();
+            let mut lua = Lua::new(Host { tables: data.tables.clone(), filters: data.filters.clone(), marks: vec![] });
+            setup(&mut lua);
+            let input = lua.table();
+            for (n, v) in &data.inputs {
+                input.borrow_mut().set_str(n, cell(v));
+            }
+            lua.globals.borrow_mut().set_str("input", Value::Table(input));
+            let base = lua.globals.clone();
+            self.0 = Some(State { lua, base, compiled, rev: data.rev });
+        }
+        self.0.as_mut().unwrap()
+    }
+}
+
+impl State {
+    /// Run code with globals of its own, so widgets can't disturb each other.
+    fn run(&mut self, src: &str, expr: bool, vars: &[(&str, f32)]) -> std::result::Result<Value, String> {
+        let l = &mut self.lua;
+        let f = match self.compiled.get(src) {
+            Some(f) => f.clone(),
+            None => {
+                let f = if expr { l.load(&format!("return {src}")).or_else(|e| l.load(src).map_err(|_| e)) } else { l.load(src) };
+                let f = f.map_err(|e| e.to_string());
+                self.compiled.insert(src.into(), f.clone());
+                f
+            }
+        }?;
+        let (g, meta) = (l.table(), l.table());
+        meta.borrow_mut().set_str("__index", Value::Table(self.base.clone()));
+        for (k, v) in vars {
+            g.borrow_mut().set_str(k, *v as f64);
+        }
+        g.borrow_mut().meta = Some(meta);
+        l.globals = g;
+        l.set_budget(BUDGET);
+        l.output.clear();
+        let r = l.call(&f, &[]);
+        l.globals = self.base.clone();
+        r.map(|v| v.into_iter().next().unwrap_or(Value::Nil)).map_err(|e| e.to_string())
+    }
+}
+
+impl Script for Live {
+    fn eval(&mut self, expr: &str, data: &Data) -> std::result::Result<Cell, String> {
+        Ok(match self.state(data).run(expr, true, &[])? {
+            Value::Nil => Cell::Bool(false),
+            Value::Bool(b) => Cell::Bool(b),
+            v @ (Value::Int(_) | Value::Num(_)) => Cell::Num(v.num().unwrap()),
+            v => Cell::Str(v.show().into()),
+        })
+    }
+    fn draw(&mut self, code: &str, w: f32, h: f32, data: &Data) -> std::result::Result<Vec<Mark>, String> {
+        let s = self.state(data);
+        s.lua.host.marks.clear();
+        s.run(code, false, &[("w", w), ("h", h)])?;
+        Ok(std::mem::take(&mut s.lua.host.marks))
+    }
+}
+
+fn setup(l: &mut Lua<Host>) {
+    l.set_budget(BUDGET);
+    // Tables are turned into columns when first used.
+    let find = l.native(|l, a| {
+        let Some(name) = a.get(1).and_then(Value::text) else { return Ok(Value::Nil.into()) };
+        let Some(t) = l.host.tables.iter().find(|t| *t.name == *name).cloned() else { return Ok(Value::Nil.into()) };
+        let d = Data { filters: l.host.filters.clone(), ..Data::default() };
+        let out = l.table();
+        for c in &t.cols {
+            let v = l.table();
+            out.borrow_mut().set_str(c, Value::Table(v));
+        }
+        let cols: Vec<Value> = t.cols.iter().map(|c| out.borrow().get_str(c)).collect();
+        for r in d.rows(&t, "") {
+            for (c, v) in cols.iter().zip(r) {
+                if let Value::Table(c) = c {
+                    c.borrow_mut().arr.push(cell(v));
+                }
+            }
+        }
+        if let Value::Table(own) = &a[0] {
+            own.borrow_mut().set_str(&name, Value::Table(out.clone()));
+        }
+        Ok(Value::Table(out).into())
+    });
+    let meta = l.table();
+    meta.borrow_mut().set_str("__index", find);
+    l.globals.borrow_mut().meta = Some(meta.clone());
+    let data = l.table();
+    data.borrow_mut().meta = Some(meta);
+    l.globals.borrow_mut().set_str("data", Value::Table(data));
+
+    l.set_native("sum", |_, a| Ok(Value::from(nums(a)?.iter().sum::<f64>()).into()));
+    l.set_native("avg", |_, a| {
+        let n = nums(a)?;
+        Ok(Value::from(if n.is_empty() { 0.0 } else { n.iter().sum::<f64>() / n.len() as f64 }).into())
+    });
+    l.set_native("min", |_, a| Ok(nums(a)?.into_iter().reduce(f64::min).map_or(Value::Nil, Value::from).into()));
+    l.set_native("max", |_, a| Ok(nums(a)?.into_iter().reduce(f64::max).map_or(Value::Nil, Value::from).into()));
+    l.set_native("count", |_, a| Ok(Value::Int(list(a)?.borrow().arr.iter().filter(|v| v.text().as_deref() != Some("")).count() as i64).into()));
+    l.set_native("fmt", |_, a| {
+        let v = a.first().and_then(Value::num).ok_or("fmt needs a number")?;
+        let Some(d) = a.get(1).and_then(Value::int) else { return Ok(Value::from(number(v)).into()) };
+        let s = format!("{:.*}", d.clamp(0, 12) as usize, v.abs());
+        let (int, frac) = s.split_once('.').map_or((&*s, None), |(i, f)| (i, Some(f)));
+        let mut o = number(int.parse().unwrap_or(0.0));
+        if v < 0.0 {
+            o.insert(0, '-');
+        }
+        if let Some(f) = frac {
+            o.push('.');
+            o.push_str(f);
+        }
+        Ok(Value::from(o).into())
+    });
+    let _ = l.run(
+        "function unique(t) local seen, out = {}, {} for _, v in ipairs(t) do if not seen[v] then seen[v] = true out[#out+1] = v end end return out end
+         function groupby(keys, vals) local out = {} for i, k in ipairs(keys) do out[k] = (out[k] or 0) + (vals and tonumber(vals[i]) or (vals and 0 or 1)) end return out end
+         function rows(t) local out = {} for c, vals in pairs(t) do for i, v in ipairs(vals) do local r = out[i] if not r then r = {} out[i] = r end r[c] = v end end return out end",
+    )
+    .map_err(|e| debug_assert!(false, "{e}"));
+    l.set_native("rect", |l, a| {
+        let g = Get::new(a)?;
+        let p = Prim::Rect { x: g.num("x", 0.0)?, y: g.num("y", 0.0)?, w: g.num("w", 0.0)?.max(0.0), h: g.num("h", 0.0)?.max(0.0), r: g.num("r", 0.0)?, ink: g.ink(true)? };
+        push(l, &g, p)
+    });
+    l.set_native("ellipse", |l, a| {
+        let g = Get::new(a)?;
+        let p = Prim::Ellipse { x: g.num("x", 0.0)?, y: g.num("y", 0.0)?, w: g.num("w", 0.0)?.max(0.0), h: g.num("h", 0.0)?.max(0.0), ink: g.ink(true)? };
+        push(l, &g, p)
+    });
+    l.set_native("path", |l, a| {
+        let g = Get::new(a)?;
+        let Value::Table(t) = g.0.borrow().get_str("points") else { return Err("path needs points = {{x, y}, ...}".into()) };
+        let pts: Vec<[f32; 2]> = t
+            .borrow()
+            .arr
+            .iter()
+            .map(|p| match p {
+                Value::Table(p) => match &p.borrow().arr[..] {
+                    [x, y] => Ok([number_of(x)?, number_of(y)?]),
+                    _ => Err("each point must be {x, y}".into()),
+                },
+                _ => Err("each point must be {x, y}".into()),
+            })
+            .collect::<Result<_>>()?;
+        if pts.len() < 2 {
+            return Ok(Vals::Zero);
+        }
+        let closed = g.0.borrow().get_str("closed").truthy();
+        let p = Prim::Path { pts: pts.into(), closed, ink: g.ink(closed)? };
+        push(l, &g, p)
+    });
+    l.set_native("text", |l, a| {
+        let g = Get::new(a)?;
+        let t = g.0.borrow();
+        let s = t.get_str("text");
+        let s = s.num().filter(|_| s.text().is_none()).map_or_else(|| s.show(), number);
+        let pick = |k: &str, of: &[&str]| -> Result<u8> {
+            match t.get_str(k) {
+                Value::Nil => Ok(0),
+                v => of.iter().position(|o| *o == v.show()).map(|i| i as u8).ok_or_else(|| format!("{k} must be one of {}", of.join(", ")).into()),
+            }
+        };
+        let face = Face { font: pick("font", &FONTS)?, bold: t.get_str("bold").truthy(), italic: t.get_str("italic").truthy() };
+        let align = pick("align", &["left", "center", "right"])?;
+        let color = g.color("fill")?.unwrap_or(Color(0x1919_19ff));
+        let p = Prim::Text { x: g.num("x", 0.0)?, y: g.num("y", 0.0)?, s: s.replace('\n', " ").into(), size: g.num("size", 14.0)?.clamp(1.0, 2000.0), face, color, align };
+        drop(t);
+        push(l, &g, p)
+    });
+}
+
+fn list(a: &[Value]) -> Result<TableRef> {
+    match a.first() {
+        Some(Value::Table(t)) => Ok(t.clone()),
+        Some(Value::Nil) | None => Err("this column doesn't exist".into()),
+        _ => Err("expected a column, such as sales.amount".into()),
+    }
+}
+fn nums(a: &[Value]) -> Result<Vec<f64>> {
+    Ok(list(a)?.borrow().arr.iter().filter(|v| v.text().is_none()).filter_map(Value::num).collect())
+}
+fn number_of(v: &Value) -> Result<f32> {
+    match v.num() {
+        Some(n) if n.abs() < 1e7 => Ok(n as f32),
+        _ => Err(format!("expected a number, not {}", v.show()).into()),
+    }
+}
+
+struct Get(TableRef);
+impl Get {
+    fn new(a: &[Value]) -> Result<Get> {
+        match a.first() {
+            Some(Value::Table(t)) => Ok(Get(t.clone())),
+            _ => Err("drawing functions take a table, such as rect{x=0, y=0, w=10, h=10}".into()),
+        }
+    }
+    fn num(&self, k: &str, or: f32) -> Result<f32> {
+        match self.0.borrow().get_str(k) {
+            Value::Nil => Ok(or),
+            v => number_of(&v).map_err(|e| format!("{k}: {e}").into()),
+        }
+    }
+    fn color(&self, k: &str) -> Result<Option<Color>> {
+        match self.0.borrow().get_str(k) {
+            Value::Nil => Ok(None),
+            v => Ok(Some(Color::parse(&v.show())?)),
+        }
+    }
+    fn ink(&self, filled: bool) -> Result<Ink> {
+        let stroke = self.color("stroke")?;
+        // With no colors given, still draw something visible.
+        let fill = self.color("fill")?.unwrap_or(if filled && stroke.is_none() { Color(0x257d_e0ff) } else { Color(0) });
+        let stroke = stroke.unwrap_or(if filled { Color(0) } else { Color(0x1919_19ff) });
+        Ok(Ink { fill, stroke, width: self.num("stroke_w", 1.0)?.max(0.0) })
+    }
+}
+
+fn push(l: &mut Lua<Host>, g: &Get, prim: Prim) -> Result<Vals> {
+    if l.host.marks.len() >= 20_000 {
+        return Err("the widget draws too many shapes".into());
+    }
+    let tip = match g.0.borrow().get_str("tip") {
+        Value::Nil => None,
+        v => {
+            let area = match &prim {
+                Prim::Rect { x, y, w, h, .. } | Prim::Ellipse { x, y, w, h, .. } | Prim::Image { x, y, w, h, .. } => Rect::new([*x, *y], [x + w, y + h]),
+                Prim::Path { pts, .. } => pts.iter().fold(Rect::EMPTY, |r, p| r.union(&Rect::new(*p, *p))),
+                Prim::Text { x, y, size, .. } => Rect::new([*x, y - size], [x + size, *y]),
+            };
+            Some(Rc::new(Tip { text: v.show().into(), pick: None, area }))
+        }
+    };
+    l.host.marks.push(Mark { prim, tip });
+    Ok(Vals::Zero)
+}

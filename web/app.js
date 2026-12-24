@@ -1,0 +1,659 @@
+import { draw, FAMILY, forgetPictures } from './draw.js';
+import { fromWasm } from './engine.js';
+import { chat } from './claude.js';
+
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v);
+  }
+  e.append(...kids.filter(k => k != null));
+  return e;
+};
+const icon = d => { const s = el('span'); s.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`; return s.firstChild; };
+const ICONS = {
+  undo: 'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3', redo: 'm15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3', menu: 'M12 5v.01M12 12v.01M12 19v.01',
+  ask: 'M4 5h16v11H9l-5 4zM8 10h.01M12 10h.01M16 10h.01', select: 'M5 3l14 8-6 2-3 6z', hand: 'M8 13V6a1.5 1.5 0 0 1 3 0v5V4.5a1.5 1.5 0 0 1 3 0V11 6a1.5 1.5 0 0 1 3 0v8c0 4-2 7-6 7-3 0-4-1-6-4l-2-3.500a1.500 1.500 0 0 1 2.500-1.500z',
+  text: 'M5 6V4h14v2M12 4v16M9 20h6', rect: 'M4 6h16v12H4z', ellipse: 'M12 5a8 7 0 1 0 0 14 8 7 0 0 0 0-14z', line: 'M5 19 19 5', pen: 'M4 20c3-8 5-1 8-6s4-7 8-9',
+  image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-2 4 4M15.500 9.500v.01', chart: 'M4 20h16M7 20v-7M12 20V6M17 20v-10', table: 'M4 5h16v14H4zM4 10h16M4 14.500h16M10 5v14',
+  input: 'M3 8h18v8H3zM15 11l2 2 2-2', custom: 'm8 8-4 4 4 4M16 8l4 4-4 4M13.500 6l-3 12',
+  copy: 'M9 9h11v11H9zM5 15H4V4h11v1', up: 'M12 19V5M6 11l6-6 6 6', down: 'M12 5v14M6 13l6 6 6-6', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5', close: 'M6 6l12 12M18 6 6 18',
+};
+
+// ---- start the engine
+
+const native = new URLSearchParams(location.search).has('native');
+const E = native ? (await import('./engine-native.js')).connect() : await fromWasm(await fetch('lilavati.wasm'));
+await Promise.all(FAMILY.map(async (_, i) => document.fonts.add(await new FontFace('lila' + i, E.bytes('@font', '' + i).slice().buffer).load())));
+
+const scene = $('scene'), overlay = $('overlay'), stage = $('stage');
+const sc = scene.getContext('2d'), oc = overlay.getContext('2d');
+const wide = matchMedia('(min-width: 900px)'), dark = matchMedia('(prefers-color-scheme: dark)');
+let dpr = 1, viewing = false, state, frame = 0, propsOpen = false, editing = null, savedRev = -1;
+let look;
+const theme = () => { look = { shadow: dark.matches ? '#00000030' : '#1c234010', accent: '#2b6cf0', dpr }; };
+
+const NAMES = { rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', path: 'Drawing', text: 'Text', image: 'Picture', chart: 'Chart', table: 'Table', custom: 'Lua widget', input: 'Input' };
+
+function toast(msg) {
+  $('toast').textContent = msg;
+  $('toast').hidden = false;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => { $('toast').hidden = true; }, 3000 + msg.length * 40);
+}
+/** Run something that may fail, and say so if it does. */
+function attempt(f) { try { return f(); } catch (e) { toast(e.message); } }
+const cmd = (name, arg = {}) => { const r = attempt(() => E.call(name, arg)); changed(); return r; };
+
+let flags = 0;
+function repaint(f = 3) {
+  flags |= f;
+  frame ||= requestAnimationFrame(() => {
+    frame = 0;
+    if (flags & 1) draw(sc, E.paint(0), look, i => E.text('@asset', '' + i), full);
+    if (flags & 2) draw(oc, E.paint(1), look);
+    flags = 0;
+  });
+}
+const full = () => { send(6, scene.width, scene.height, dpr); };
+/** Pass an event to the engine and act on its answer. */
+function send(...a) {
+  const f = E.input(...a);
+  if (f & 3) repaint(f & 3);
+  if (f & 4) editText();
+  return f;
+}
+
+function resize() {
+  const old = dpr;
+  dpr = Math.min(devicePixelRatio || 1, 3);
+  theme();
+  const w = Math.round(stage.clientWidth * dpr), h = Math.round(stage.clientHeight * dpr);
+  if (!w || !h || (scene.width === w && scene.height === h && old === dpr)) return;
+  const first = scene.width === 300;
+  for (const c of [scene, overlay]) { c.width = w; c.height = h; }
+  full();
+  if (first || viewing) fit();
+  if (editing) placeEditor();
+}
+const fit = () => { send(9, 0, (wide.matches ? 32 : 10) * dpr, viewing || !wide.matches ? 1 : 0); };
+
+// ---- panels that follow the document
+
+/** Call after anything that may have changed the document. */
+function changed() {
+  repaint(3);
+  state = E.call('@state');
+  document.title = `${state.title} – Lilavati`;
+  if (document.activeElement !== $('title')) $('title').value = state.title;
+  $('undo').disabled = !state.undo;
+  $('redo').disabled = !state.redo;
+  for (const b of $('tools').children) b.setAttribute('aria-pressed', b.dataset.tool === '' + state.tool);
+  $('chips').replaceChildren(...(state.filters.map(f => {
+    const b = el('button', { onclick: () => cmd('filter', { column: f.column }) }, `${f.column}: ${f.value} ✕`);
+    b.setAttribute('aria-label', `Clear filter ${f.column}`);
+    return b;
+  })));
+  const n = state.nodes[0], some = state.count > 0 && !viewing;
+  $('quick').hidden = !some || (!wide.matches && !!editing);
+  if (some) {
+    $('quick').replaceChildren(
+      el('button', { className: 'wide', onclick: () => { propsOpen = !propsOpen; changed(); } }, propsOpen ? 'Done' : 'Edit ' + (state.count > 1 ? state.count + ' items' : NAMES[n.kind].toLowerCase())),
+      ...[['copy', 'Duplicate', 'duplicate', {}], ['up', 'Bring forward', 'order', { to: 'up' }], ['down', 'Send backward', 'order', { to: 'down' }], ['trash', 'Delete', 'delete', {}]]
+        .map(([i, l, c, a]) => { const b = el('button', { className: 'icon', title: l, onclick: () => cmd(c, a) }, icon(ICONS[i])); b.setAttribute('aria-label', l); return b; }));
+  }
+  const talk = !$('chat').hidden;
+  $('props').hidden = !(some && (wide.matches || propsOpen)) || talk;
+  if (!some) propsOpen = false;
+  if (!$('props').hidden) showProps(n);
+  document.body.classList.toggle('side', !$('props').hidden || talk);
+  document.body.classList.toggle('talk', talk);
+  document.body.classList.toggle('viewing', viewing);
+  if (state.rev !== savedRev) { clearTimeout(changed.t); changed.t = setTimeout(keep, 700); }
+}
+
+let warned = false;
+function keep() {
+  if (state.rev === savedRev) return;
+  try { localStorage.setItem('lilavati.doc', E.text('@save')); savedRev = state.rev; warned = false; } catch {
+    if (!warned) toast('This document is too big to keep in the browser. Save it to a file from the menu.');
+    warned = true;
+  }
+}
+addEventListener('visibilitychange', () => { if (document.hidden) keep(); });
+
+const table = n => state.tables.find(t => t.name === n);
+const lines = v => (Array.isArray(v) ? v : []).join('\n');
+// key, label, type, extra
+const FIELDS = {
+  text: [['size', 'Size', 'number'], ['font', 'Font', ['sans', 'serif', 'mono']], ['align', 'Align', ['left', 'center', 'right']], ['fill', 'Color', 'color'], ['bold', 'Bold', 'check'], ['italic', 'Italic', 'check'], ['text', 'Text', 'area']],
+  rect: [['fill', 'Fill', 'paint'], ['stroke', 'Border', 'paint'], ['stroke_w', 'Border width', 'number'], ['radius', 'Corner radius', 'number']],
+  ellipse: [['fill', 'Fill', 'paint'], ['stroke', 'Border', 'paint'], ['stroke_w', 'Border width', 'number']],
+  line: [['stroke', 'Color', 'color'], ['stroke_w', 'Thickness', 'number']],
+  path: [['stroke', 'Color', 'paint'], ['stroke_w', 'Thickness', 'number'], ['fill', 'Fill', 'paint'], ['closed', 'Close the shape', 'check']],
+  image: [],
+  chart: [['title', 'Title', 'text', 1], ['type', 'Type', ['bar', 'hbar', 'line', 'area', 'pie']], ['data', 'Data table', 'table'], ['xcol', 'Group by', 'col'], ['agg', 'Combine by', ['sum', 'avg', 'count', 'min', 'max']], ['size', 'Text size', 'number'], ['ycols', 'Values', 'cols']],
+  table: [['data', 'Data table', 'table'], ['size', 'Text size', 'number'], ['total', 'Totals row', 'check'], ['cols', 'Columns (none ticked shows all)', 'cols']],
+  custom: [['code', 'Lua that draws the widget', 'code']],
+  input: [['control', 'Control', ['select', 'toggle', 'slider', 'text']], ['name', 'Name in Lua: input.…', 'text'], ['label', 'Label', 'text'], ['column', 'Filter by column', 'anycol'], ['min', 'Slider from', 'number'], ['max', 'Slider to', 'number'], ['size', 'Text size', 'number'], ['options', 'Choices, one a line', 'lines']],
+};
+const COMMON = [['x', 'X', 'number'], ['y', 'Y', 'number'], ['w', 'Width', 'number'], ['h', 'Height', 'number'], ['rot', 'Rotation', 'number'], ['opacity', 'Opacity, 0 to 1', 'number'],
+  ['show', 'Show only when (Lua)', 'text', 1, "input.region == 'North'"], ['link', 'Link', 'text', 1, 'https://…'], ['repeat', 'Repeat on pages added for long tables', 'check', 1]];
+let propsKey = '';
+
+function showProps(n) {
+  const box = $('props');
+  const key = JSON.stringify([n, state.count, state.tables.map(t => [t.name, t.cols])]);
+  // Leave the panel alone while its values are current, so focus isn't lost.
+  if (key === propsKey && box.children.length) return;
+  propsKey = key;
+  const focus = document.activeElement?.dataset?.key, top = box.scrollTop;
+  const set = (k, v) => cmd('set', { [k]: v });
+  const field = ([k, label, type, fullWidth, hint]) => {
+    const v = n[k];
+    if (Array.isArray(type)) {
+      const s = el('select', { onchange: () => set(k, s.value) }, ...type.map(o => el('option', { value: o, selected: o === v }, o)));
+      s.dataset.key = k;
+      return el('label', {}, label, s);
+    }
+    if (type === 'check') {
+      const c = el('input', { type: 'checkbox', checked: !!v, onchange: () => set(k, c.checked) });
+      c.dataset.key = k;
+      return el('label', { className: 'check' + (fullWidth ? ' full' : '') }, c, label);
+    }
+    if (type === 'color' || type === 'paint') {
+      const none = v === 'none', c = el('input', { type: 'color', value: none ? '#ffffff' : v.slice(0, 7), onchange: () => set(k, c.value + (none ? '' : v.slice(7))) });
+      c.setAttribute('aria-label', label);
+      c.dataset.key = k;
+      const off = type === 'paint' ? el('button', { onclick: () => set(k, none ? '#257de0' : 'none') }, 'None') : null;
+      off?.setAttribute('aria-pressed', none);
+      return el('div', {}, el('label', {}, label), el('div', { className: 'color' }, c, off));
+    }
+    if (type === 'table' || type === 'col' || type === 'anycol') {
+      const opts = type === 'table' ? state.tables.map(t => t.name) : type === 'col' ? table(n.data)?.cols ?? [] : ['', ...new Set(state.tables.flatMap(t => t.cols))];
+      if (!opts.includes(v)) opts.unshift(v);
+      const s = el('select', { onchange: () => set(k, s.value) }, ...opts.map(o => el('option', { value: o, selected: o === v }, o || 'None')));
+      s.dataset.key = k;
+      return el('label', {}, label, s);
+    }
+    if (type === 'cols') {
+      const all = table(n.data)?.cols ?? [], on = Array.isArray(v) ? v : [];
+      const f = el('fieldset', { className: 'full' }, el('legend', {}, label));
+      for (const c of all) {
+        const b = el('input', { type: 'checkbox', checked: on.includes(c), onchange: () => set(k, b.checked ? [...on, c] : on.filter(x => x !== c)) });
+        b.dataset.key = k + ':' + c;
+        f.append(el('label', { className: 'check' }, b, c));
+      }
+      return f;
+    }
+    if (type === 'area' || type === 'code' || type === 'lines') {
+      const a = el('textarea', { value: type === 'lines' ? lines(v) : v, rows: type === 'code' ? 12 : 3, spellcheck: type === 'area', className: type === 'code' ? 'code' : '', onchange: () => set(k, type === 'lines' ? a.value.split('\n').map(s => s.trim()).filter(Boolean) : a.value) });
+      a.dataset.key = k;
+      return el('label', { className: 'full' }, label, a);
+    }
+    const i = el('input', { type, value: type === 'number' ? +(+v || 0).toFixed(2) : v ?? '', step: 'any', placeholder: hint ?? '', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, onchange: () => { if (type !== 'number') set(k, i.value); else if (i.value !== '') set(k, +i.value); } });
+    if (k === 'opacity') i.value = +(n.opacity ?? 1).toFixed(2);
+    i.dataset.key = k;
+    return el('label', { className: fullWidth ? 'full' : '' }, label, i);
+  };
+  const many = state.count > 1;
+  const align = el('div', { className: 'row full' }, ...['left', 'center', 'right', 'top', 'middle', 'bottom'].map(to => el('button', { onclick: () => cmd('align', { to }) }, to[0].toUpperCase() + to.slice(1))));
+  const alignBox = [el('p', { className: 'hint full' }, many ? 'Align with each other' : 'Align on the page'), align];
+  const list = many
+    ? [['fill', 'Fill', 'paint'], ['stroke', 'Border', 'paint'], ['opacity', 'Opacity, 0 to 1', 'number']].map(field)
+    : [...FIELDS[n.kind], ...COMMON.filter(f => !(n.kind === 'text' && f[0] === 'h'))].map(field);
+  box.replaceChildren(el('h2', {}, many ? `${state.count} items` : NAMES[n.kind]),
+    !many && n.shown === false ? el('p', { className: 'hint' }, 'Hidden right now by its condition.') : '',
+    el('div', { className: 'fields' }, ...list, ...alignBox));
+  box.scrollTop = top;
+  if (focus) box.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+}
+
+// ---- typing on the canvas
+
+function editText() {
+  changed();
+  const n = state.nodes[0];
+  if (!n || n.kind !== 'text' || editing) return;
+  const t = el('textarea', { id: 'editor', value: n.text, spellcheck: false });
+  t.setAttribute('aria-label', 'Text');
+  const face = (['sans', 'serif', 'mono'].indexOf(n.font) * 2) + +n.bold;
+  Object.assign(t.style, { font: `${n.italic ? 'italic ' : ''}${n.size}px lila${face}, ${FAMILY[face]}`, lineHeight: 1.3, color: n.fill, textAlign: n.align });
+  editing = { t, n };
+  t.oninput = () => { t.style.height = 0; t.style.height = t.scrollHeight + 'px'; placeEditor(); };
+  t.onblur = finishText;
+  t.onkeydown = e => { e.stopPropagation(); if (e.key === 'Escape') t.blur(); };
+  stage.append(t);
+  send(10, n.id);
+  placeEditor();
+  t.oninput();
+  t.focus({ preventScroll: true });
+  t.select();
+  $('quick').hidden = !wide.matches;
+}
+function placeEditor() {
+  const { t, n } = editing, v = E.call('@state').view, z = v.zoom / dpr;
+  t.style.width = n.w + 'px';
+  // The box turns about its center, which moves as the text grows.
+  const h = t.offsetHeight || n.h, a = (n.rot || 0) * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
+  const cx = n.x + n.w / 2, cy = n.y + h / 2;
+  const x = cx + (-n.w / 2 * cos + h / 2 * sin), y = cy + (-n.w / 2 * sin - h / 2 * cos);
+  t.style.transform = `translate(${v.x / dpr + x * z}px,${v.y / dpr + y * z}px) scale(${z}) rotate(${n.rot || 0}deg)`;
+}
+function finishText() {
+  if (!editing) return;
+  const { t, n } = editing;
+  editing = null;
+  t.onblur = null;
+  t.remove();
+  send(10, 0);
+  if (!t.value.trim()) cmd('delete', { id: n.id });
+  else if (t.value !== n.text) cmd('set', { id: n.id, text: t.value });
+  changed();
+}
+
+// ---- pointers on the canvas
+
+const at = e => { const r = overlay.getBoundingClientRect(); return [(e.clientX - r.left) * dpr, (e.clientY - r.top) * dpr]; };
+const mods = e => (e.shiftKey ? 1 : 0) | (e.pointerType === 'touch' ? 2 : 0);
+const fingers = new Map();
+let pinch = null, slider = null, started = null, panning = false;
+
+overlay.addEventListener('pointerdown', e => {
+  closePop();
+  if (editing) { finishText(); if (e.pointerType === 'touch') return; }
+  if (document.activeElement !== overlay) document.activeElement?.blur?.();
+  overlay.focus({ preventScroll: true });
+  if (e.button === 2) return;
+  attempt(() => overlay.setPointerCapture(e.pointerId));
+  const p = at(e);
+  fingers.set(e.pointerId, p);
+  if (fingers.size === 2) {
+    // A second finger turns a drag into a pinch.
+    send(3);
+    slider = started = null;
+    const [a, b] = [...fingers.values()];
+    pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };
+    return;
+  }
+  if (fingers.size > 2) return;
+  started = { p, moved: false };
+  if (viewing) {
+    const h = E.call('@tip', p);
+    if (h.input?.control === 'slider') { slider = h; slide(p); return; }
+  }
+  if (e.button === 1) { send(7, 1); panning = true; }
+  send(0, ...p, mods(e));
+});
+overlay.addEventListener('pointermove', e => {
+  const p = at(e);
+  if (!fingers.has(e.pointerId)) { if (viewing && e.pointerType === 'mouse') hover(p); return; }
+  fingers.set(e.pointerId, p);
+  if (pinch) {
+    if (fingers.size < 2) return;
+    const [a, b] = [...fingers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    send(4, m[0] - pinch.m[0], m[1] - pinch.m[1]);
+    if (pinch.d > 1 && d > 1) send(5, ...m, d / pinch.d);
+    pinch = { d, m };
+    return;
+  }
+  if (!started) return;
+  if (Math.hypot(p[0] - started.p[0], p[1] - started.p[1]) > 6 * dpr) started.moved = true;
+  if (slider) return slide(p);
+  send(1, ...p, mods(e));
+});
+function lift(e) {
+  if (!fingers.delete(e.pointerId)) return;
+  if (pinch) { if (!fingers.size) pinch = null; return; }
+  if (!started) return;
+  const p = at(e), tap = !started.moved;
+  started = null;
+  if (slider) { slider = null; changed(); return; }
+  if (e.type === 'pointercancel') send(3); else send(2, ...p, mods(e));
+  if (panning) { panning = false; send(7, 0); }
+  if (viewing && tap && e.type !== 'pointercancel') press(p); else if (!editing) changed();
+}
+overlay.addEventListener('pointerup', lift);
+overlay.addEventListener('pointercancel', lift);
+overlay.addEventListener('pointerleave', () => { $('tip').hidden = true; });
+overlay.addEventListener('contextmenu', e => e.preventDefault());
+overlay.addEventListener('wheel', e => {
+  e.preventDefault();
+  $('tip').hidden = true;
+  const k = e.deltaMode ? 24 : 1;
+  if (e.ctrlKey || e.metaKey) send(5, ...at(e), Math.exp(-e.deltaY * k * .008));
+  else if (e.shiftKey && !e.deltaX) send(4, -e.deltaY * k * dpr, 0);
+  else send(4, -e.deltaX * k * dpr, -e.deltaY * k * dpr);
+  if (editing) placeEditor();
+}, { passive: false });
+
+// ---- view mode: hover values, filters, controls
+
+function hover(p) {
+  const h = E.call('@tip', p);
+  overlay.style.cursor = h.input || h.link || h.column ? 'pointer' : '';
+  showTip(h.text, p);
+}
+function showTip(text, p) {
+  const t = $('tip');
+  t.hidden = !text;
+  if (!text) return;
+  t.textContent = text;
+  const x = p[0] / dpr, y = p[1] / dpr;
+  t.style.left = Math.max(4, Math.min(x + 12, stage.clientWidth - t.offsetWidth - 4)) + 'px';
+  t.style.top = (y - t.offsetHeight - 12 < 0 ? y + 18 : y - t.offsetHeight - 12) + 'px';
+}
+function slide(p) {
+  const { x, w, min, max, size, name } = slider.input, v = E.call('@state').view, r = size * .55;
+  const k = Math.max(0, Math.min(1, ((p[0] - v.x) / v.zoom - x - r) / (w - 2 * r)));
+  const step = max - min > 20 ? 1 : (max - min) / 100;
+  attempt(() => E.call('input', { name, value: +(min + Math.round(k * (max - min) / step) * step).toFixed(4) }));
+  repaint(3);
+}
+function press(p) {
+  const h = E.call('@tip', p), i = h.input;
+  if (i) {
+    const set = value => { closePop(); cmd('input', { name: i.name, value }); };
+    if (i.control === 'toggle') return set(h.value !== true);
+    const v = E.call('@state').view, r = overlay.getBoundingClientRect();
+    const spot = [r.left + (v.x + i.x * v.zoom) / dpr, r.top + (v.y + (i.y + i.h) * v.zoom) / dpr];
+    if (i.control === 'select') {
+      const all = i.column ? ['', ...h.choices] : h.choices;
+      return pop(spot, all.map(c => [c === '' ? 'All' : '' + c, () => set(c), c === h.value]));
+    }
+    const t = el('input', { value: h.value ?? '', onchange: () => set(t.value), onkeydown: e => { if (e.key === 'Enter') t.blur(); } });
+    t.setAttribute('aria-label', i.label || i.name);
+    pop(spot, [t]);
+    return t.focus();
+  }
+  if (h.link) return void open(h.link, '_blank', 'noopener,noreferrer');
+  if (h.column) cmd('filter', h.on ? { column: h.column } : { column: h.column, value: h.value });
+  changed();
+  showTip(h.text, p);
+  if (h.text) { clearTimeout(press.t); press.t = setTimeout(() => { $('tip').hidden = true; }, 2500); }
+}
+
+/** A small menu. Items are [label, action, checked, note], '-', or elements. */
+function pop([x, y], items, right) {
+  const box = $('pop');
+  box.replaceChildren(...items.map(i => {
+    if (i === '-') return el('hr');
+    if (i instanceof Node) return i;
+    const b = el('button', { onclick: () => { closePop(); i[1](); } }, i[0], i[3] ? el('small', {}, i[3]) : null);
+    b.setAttribute('role', i[2] == null ? 'menuitem' : 'menuitemradio');
+    if (i[2] != null) b.setAttribute('aria-checked', i[2]);
+    return b;
+  }));
+  box.setAttribute('role', 'menu');
+  box.hidden = false;
+  box.style.left = Math.max(8, Math.min(right ? x - box.offsetWidth : x, innerWidth - box.offsetWidth - 8)) + 'px';
+  box.style.top = Math.max(8, Math.min(y + 4, innerHeight - box.offsetHeight - 8)) + 'px';
+  box.querySelector('[aria-checked=true], button')?.focus();
+}
+const closePop = () => { $('pop').hidden = true; };
+addEventListener('pointerdown', e => { if (!$('pop').hidden && !$('pop').contains(e.target)) closePop(); }, true);
+
+// ---- the toolbar: tap to add, or drag onto the page
+
+const TOOLS = [['select', 'Select', 0], ['hand', 'Pan', 1], ['text', 'Text'], ['chart', 'Chart'], ['table', 'Table'], ['input', 'Input'], ['image', 'Picture'], ['rect', 'Box', 2], ['ellipse', 'Ellipse', 3], ['line', 'Line', 4], ['pen', 'Draw', 5], ['custom', 'Lua']];
+const SIZE = { text: [240, 31], chart: [360, 240], table: [480, 300], input: [180, 52], rect: [160, 100], ellipse: [120, 120], custom: [240, 140], line: [160, 0] };
+
+function place(kind, p) {
+  if (kind === 'image') { place.at = p; return pick('image/png,image/jpeg', f => addPicture(f, p)); }
+  const v = E.call('@state').view, [w, h] = SIZE[kind];
+  const x = Math.round((p[0] - v.x) / v.zoom - w / 2), y = Math.round((p[1] - v.y) / v.zoom - h / 2);
+  const id = cmd('add', { kind, x, y, w, h });
+  if (id == null) return;
+  cmd('select', { id });
+  if (kind === 'text' && !wide.matches) editText();
+  else if (kind !== 'text' && !['rect', 'ellipse', 'line'].includes(kind)) { propsOpen = true; changed(); }
+}
+for (const [kind, label, tool] of TOOLS) {
+  const b = el('button', {}, icon(ICONS[kind]), label);
+  if (tool != null) b.dataset.tool = tool;
+  let drag = null;
+  b.addEventListener('pointerdown', e => {
+    if (tool === 0 || tool === 1 || tool === 5) return;
+    drag = { x: e.clientX, y: e.clientY, ghost: null };
+    // Mice drag any way; fingers scroll the bar sideways and drag upwards.
+    if (e.pointerType === 'mouse') e.preventDefault();
+    attempt(() => b.setPointerCapture(e.pointerId));
+  });
+  b.addEventListener('pointermove', e => {
+    if (!drag) return;
+    if (!drag.ghost && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 10) { drag.ghost = el('div', { id: 'ghost' }, icon(ICONS[kind])); document.body.append(drag.ghost); }
+    if (drag.ghost) Object.assign(drag.ghost.style, { left: e.clientX + 'px', top: e.clientY + 'px' });
+  });
+  const end = e => {
+    const d = drag;
+    drag = null;
+    if (!d?.ghost) return;
+    d.ghost.remove();
+    b.dragged = true;
+    setTimeout(() => { b.dragged = false; }, 50);
+    const r = overlay.getBoundingClientRect();
+    if (e.type === 'pointerup' && e.clientX > r.left && e.clientX < r.right && e.clientY > r.top && e.clientY < r.bottom) place(kind, at(e));
+  };
+  b.addEventListener('pointerup', end);
+  b.addEventListener('pointercancel', end);
+  b.addEventListener('click', () => {
+    if (b.dragged) return;
+    if (tool != null) { send(7, tool); return changed(); }
+    place(kind, [scene.width / 2, scene.height / 2]);
+  });
+  $('tools').append(b);
+}
+
+// ---- files
+
+function pick(accept, use) {
+  const f = $('file');
+  f.accept = accept;
+  f.value = '';
+  f.onchange = () => { if (f.files[0]) use(f.files[0]); };
+  f.click();
+}
+async function addPicture(file, p) {
+  try {
+    const bmp = await createImageBitmap(file), k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+    const c = el('canvas', { width: Math.max(1, bmp.width * k | 0), height: Math.max(1, bmp.height * k | 0) }), x = c.getContext('2d');
+    x.drawImage(bmp, 0, 0, c.width, c.height);
+    // Photos stay small as JPEG. Anything see-through has to be PNG.
+    const px = file.type === 'image/png' ? x.getImageData(0, 0, c.width, c.height).data : [];
+    let clear = false;
+    for (let i = 3; i < px.length; i += 4) if (px[i] < 255) { clear = true; break; }
+    const src = clear ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', .88);
+    const v = state.view, w = Math.min(c.width, state.page.w * .5), h = w * c.height / c.width;
+    const id = cmd('add', { kind: 'image', src, w, h, x: (p[0] - v.x) / v.zoom - w / 2, y: (p[1] - v.y) / v.zoom - h / 2 });
+    if (id != null) cmd('select', { id });
+  } catch { toast(`${file.name} isn't a picture this browser can read.`); }
+}
+const tableName = s => { let n = s.replace(/\.[^.]*$/, '').trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^(\d|$)/, 't$1'); return n || 'data'; };
+async function takeFile(f, p = [scene.width / 2, scene.height / 2]) {
+  if (f.type.startsWith('image/')) return addPicture(f, p);
+  const s = await f.text();
+  if (/\.lua$/i.test(f.name)) return load(s, f.name);
+  if (/\.(csv|tsv|txt)$/i.test(f.name) || f.type.includes('csv')) {
+    const name = tableName(f.name), r = cmd('data', { name, csv: s });
+    if (r) toast(`Added table "${name}" with ${r.rows} rows.`);
+    return;
+  }
+  if (/\.json$/i.test(f.name)) {
+    const name = tableName(f.name), rows = attempt(() => JSON.parse(s)), r = rows && cmd('data', { name, rows });
+    if (r) toast(`Added table "${name}" with ${r.rows} rows.`);
+    return;
+  }
+  toast(`${f.name}: use .lua documents, .csv or .json data, or PNG and JPEG pictures.`);
+}
+function load(src, name) {
+  try { E.text('@load', src); } catch (e) { toast(`Can't open ${name}: ${e.message}`); return false; }
+  forgetPictures();
+  fit();
+  changed();
+  return true;
+}
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', async e => {
+  e.preventDefault();
+  const p = at(e), files = [...e.dataTransfer.files], text = e.dataTransfer.getData('text/plain');
+  for (const f of files) await takeFile(f, p);
+  if (!files.length && text) dropText(text, p);
+});
+function dropText(text, p) {
+  const v = state.view, id = cmd('add', { kind: 'text', text: text.slice(0, 20000), size: 16, w: 320, x: (p[0] - v.x) / v.zoom - 160, y: (p[1] - v.y) / v.zoom });
+  if (id != null) cmd('select', { id });
+}
+function download(data, name, type) {
+  const url = URL.createObjectURL(new Blob([data], { type }));
+  el('a', { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+const fileName = ext => (state.title.replace(/[^\p{L}\p{N} _-]+/gu, '').trim() || 'document') + ext;
+
+function exportPdf() {
+  attempt(() => {
+    const b = E.bytes('@pdf'), n = new DataView(b.buffer, b.byteOffset).getUint32(0, true);
+    const info = JSON.parse(new TextDecoder().decode(b.subarray(4, 4 + n)));
+    download(b.slice(4 + n), fileName('.pdf'), 'application/pdf');
+    toast(info.missing ? `Saved, but the PDF fonts lack these characters: ${info.missing}` : `Saved a ${info.pages}-page PDF.`);
+  });
+}
+function exportPng() {
+  const v = state.view, page = Math.max(0, Math.min(state.page.count - 1, Math.floor(((scene.height / 2 - v.y) / v.zoom) / (state.page.h + 40))));
+  const k = Math.min(2, 8000 / Math.max(state.page.w, state.page.h)), c = el('canvas', { width: Math.round(state.page.w * k), height: Math.round(state.page.h * k) });
+  const list = E.paint(2, page, k), x = c.getContext('2d');
+  draw(x, list, null, i => E.text('@asset', '' + i), () => {});
+  c.toBlob(b => b && download(b, fileName('.png'), 'image/png'));
+}
+
+// ---- dialogs
+
+function sheet(title, hint, ...body) {
+  const d = $('sheet');
+  d.replaceChildren(el('h2', {}, title), hint ? el('p', { className: 'hint' }, hint) : '', ...body);
+  if (!d.open) d.showModal();
+  return d;
+}
+const done = () => $('sheet').close();
+
+function dataSheet() {
+  const csv = el('textarea', { className: 'code', rows: 8, placeholder: 'month,amount\nJan,120\nFeb,90' });
+  csv.setAttribute('aria-label', 'CSV data');
+  const name = el('input', { placeholder: 'sales', autocapitalize: 'off', autocomplete: 'off' });
+  const list = el('div', { className: 'tables' }, ...state.tables.map(t => el('div', {}, el('span', {}, el('b', {}, t.name), el('p', { className: 'hint' }, `${t.rows} rows: ${t.cols.join(', ')}`)),
+    el('button', { className: 'bad', onclick: () => { cmd('data', { name: t.name, remove: true }); dataSheet(); } }, 'Remove'))));
+  sheet('Data', 'Charts, tables and live text read these. A table with a name already in use is replaced.', list,
+    el('label', {}, 'Table name', name), el('label', {}, 'Paste CSV, or cells copied from a spreadsheet', csv),
+    el('div', { className: 'row' }, el('button', { onclick: done }, 'Close'),
+      el('button', { onclick: () => pick('.csv,.tsv,.json,text/csv', async f => { await takeFile(f); dataSheet(); }) }, 'Choose file'),
+      el('button', { className: 'main', onclick: () => { if (!csv.value.trim()) return csv.focus(); if (cmd('data', { name: tableName(name.value || 'data'), csv: csv.value })) dataSheet(); } }, 'Add table')));
+}
+let script = `-- Every command is doc.<name>{...}. One run is one undo step.
+for i = 0, 11 do
+  local a = i / 12 * 2 * math.pi
+  doc.ellipse{ x = 380 + 90 * math.cos(a), y = 300 + 90 * math.sin(a),
+    w = 34, h = 34, fill = "#257de0", opacity = 0.3 + i / 18 }
+end`;
+function luaSheet() {
+  const code = el('textarea', { className: 'code', rows: 14, value: script, spellcheck: false, autocapitalize: 'off', oninput: () => { script = code.value; } });
+  code.setAttribute('aria-label', 'Lua script');
+  const out = el('pre', { hidden: true });
+  const say = (s, bad) => { out.hidden = !s; out.textContent = s; out.className = bad ? 'bad' : ''; };
+  const run = () => { try { say(E.text('@lua', code.value) || 'Done.'); } catch (e) { say(e.message, true); } changed(); };
+  code.onkeydown = e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') run(); };
+  sheet('Lua script', 'Changes the document. If it fails, nothing changes.', code, out,
+    el('div', { className: 'row' }, el('button', { onclick: done }, 'Close'), el('button', { className: 'main', onclick: run }, 'Run')));
+}
+const PAPER = { 'A4 portrait': [794, 1123], 'A4 landscape': [1123, 794], 'Screen 16:9': [1280, 720], 'Phone': [390, 844], 'Square': [1080, 1080], 'Letter': [816, 1056] };
+function pageSheet() {
+  const p = state.page, w = el('input', { type: 'number', value: p.w }), h = el('input', { type: 'number', value: p.h }), n = el('input', { type: 'number', min: 1, value: p.count });
+  const c = el('input', { type: 'color', value: p.color === 'none' ? '#ffffff' : p.color.slice(0, 7) });
+  const s = el('select', { onchange: () => { if (PAPER[s.value]) [w.value, h.value] = PAPER[s.value]; } }, el('option', {}, 'Custom'), ...Object.entries(PAPER).map(([k, [a, b]]) => el('option', { selected: a === p.w && b === p.h }, k)));
+  sheet('Pages', 'All pages share one size, in pixels. 96 px is one inch.', el('div', { className: 'fields' }, el('label', { className: 'full' }, 'Size', s), el('label', {}, 'Width', w), el('label', {}, 'Height', h), el('label', {}, 'Pages', n), el('label', {}, 'Color', c)),
+    el('div', { className: 'row' }, el('button', { onclick: done }, 'Cancel'), el('button', { className: 'main', onclick: () => { done(); cmd('page', { w: +w.value, h: +h.value, count: +n.value, color: c.value }); fit(); } }, 'Apply')));
+}
+function replaceDoc(what, go) {
+  if (!state.total) return go();
+  sheet(what, 'This replaces the document you have open. Save it first if you want to keep it.',
+    el('div', { className: 'row' }, el('button', { onclick: done }, 'Cancel'), el('button', { onclick: save }, 'Save a copy'), el('button', { className: 'main', onclick: () => { done(); go(); } }, 'Replace')));
+}
+const save = () => download(E.text('@save'), fileName('.lua'), 'text/x-lua');
+
+// ---- top bar and keys
+
+$('undo').append(icon(ICONS.undo));
+$('redo').append(icon(ICONS.redo));
+$('ask').append(icon(ICONS.ask));
+$('menu').append(icon(ICONS.menu));
+$('undo').onclick = () => cmd('undo');
+$('redo').onclick = () => cmd('redo');
+$('title').onchange = () => cmd('page', { title: $('title').value.trim() || 'Untitled' });
+$('title').onkeydown = e => { if (e.key === 'Enter') $('title').blur(); };
+function setMode(v) {
+  finishText();
+  viewing = v;
+  $('mode').textContent = v ? 'Edit' : 'View';
+  $('tip').hidden = true;
+  overlay.style.cursor = '';
+  send(8, v ? 1 : 0);
+  changed();
+  requestAnimationFrame(() => { resize(); fit(); });
+}
+$('mode').onclick = () => setMode(!viewing);
+const talk = chat($('chat'), { engine: E, el, icon: n => icon(ICONS[n]), changed, close: () => { $('chat').hidden = true; changed(); } });
+$('ask').onclick = () => { $('chat').hidden = !$('chat').hidden; changed(); if (!$('chat').hidden) talk.open(); };
+$('menu').onclick = () => {
+  const r = $('menu').getBoundingClientRect();
+  pop([r.right, r.bottom], [
+    ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''], ['Lua script', luaSheet], ['Pages', pageSheet], ['Fit to screen', fit], '-',
+    ['Export PDF', exportPdf], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua'], ['Open', () => pick('.lua,.csv,.tsv,.json', f => /\.lua$/i.test(f.name) ? replaceDoc('Open ' + f.name, () => takeFile(f)) : takeFile(f))], '-',
+    ['New document', () => replaceDoc('New document', () => load('return { nodes = {} }', 'the blank document'))], ['Load the example', () => replaceDoc('Load the example', example)],
+  ], true);
+};
+const example = async () => load(await (await fetch('sample.lua')).text(), 'the example');
+
+addEventListener('pointerdown', () => stage.classList.remove('keys'), true);
+addEventListener('keydown', e => {
+  if (e.key === 'Tab') stage.classList.add('keys');
+  if (e.key === 'Escape') closePop();
+  if (e.target.closest?.('input, textarea, select, dialog, #chat')) return;
+  const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  const go = f => { e.preventDefault(); f(); };
+  if (mod && k === 'z') return go(() => cmd(e.shiftKey ? 'redo' : 'undo'));
+  if (mod && k === 'y') return go(() => cmd('redo'));
+  if (mod && k === 's') return go(save);
+  if (viewing) { if (k === 'escape') setMode(false); return; }
+  if (mod && k === 'd') return go(() => cmd('duplicate'));
+  if (mod && k === 'a') return go(() => cmd('select', { ids: E.call('list').nodes.map(n => n.id) }));
+  if (mod) return;
+  if (k === 'delete' || k === 'backspace') return go(() => cmd('delete'));
+  if (k === 'escape') return go(() => { send(3); send(7, 0); cmd('select', { ids: [] }); });
+  if (k === 'enter' && state.nodes[0]?.kind === 'text' && e.target === overlay) return go(editText);
+  const step = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[k];
+  if (step && state.count) go(() => {
+    const d = e.shiftKey ? 10 : 1;
+    attempt(() => E.text('@lua', `for _, id in ipairs{${selected().join()}} do local n = doc.get(id) doc.set(id, { x = n.x + ${step[0] * d}, y = n.y + ${step[1] * d} }) end`));
+    changed();
+  });
+});
+const selected = () => state.ids;
+overlay.addEventListener('dblclick', () => { if (!viewing && state.nodes[0]?.kind === 'text') editText(); });
+addEventListener('paste', e => {
+  if (viewing || e.target.closest?.('input, textarea, dialog')) return;
+  const mid = [scene.width / 2, scene.height / 2], f = [...e.clipboardData.files], t = e.clipboardData.getData('text/plain');
+  if (f.length) f.forEach(x => takeFile(x, mid)); else if (t.trim()) dropText(t, mid);
+});
+
+// ---- go
+
+theme();
+dark.addEventListener('change', () => { theme(); full(); });
+wide.addEventListener('change', () => changed());
+new ResizeObserver(resize).observe(stage);
+resize();
+let kept = null;
+try { kept = localStorage.getItem('lilavati.doc'); } catch { /* storage is off */ }
+if (!kept || !load(kept, 'your last document')) await example();
+changed();
+document.documentElement.dataset.ready = '1';

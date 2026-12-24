@@ -1,0 +1,43 @@
+// Runs the built WASM the way the page does. Usage: node web/smoke.mjs dist/lilavati.wasm
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { fromWasm } from './engine.js';
+
+globalThis.Response ??= class {};
+const E = await fromWasm(await readFile(process.argv[2]));
+E.input(6, 800, 600, 1);
+E.text('@load', await readFile(new URL('sample.lua', import.meta.url), 'utf8'));
+const s = E.call('@state');
+assert.equal(s.title, 'Sales report');
+assert.ok(s.total > 10);
+let l = E.paint(0);
+assert.equal(l.u[0], 1);
+assert.equal(l.u.at(-1), 0);
+assert.ok(l.u.length > 1000);
+
+// Edit, undo, save, load.
+const id = E.call('add', { kind: 'text', x: 10, y: 10, text: 'Ačiū {{ 1 + 1 }}' });
+E.input(0, 15, 20, 0); E.input(1, 60, 60, 0); E.input(2, 60, 60, 0);
+assert.notEqual(E.call('get', { id }).x, 10);
+E.call('undo');
+assert.equal(E.call('get', { id }).x, 10);
+const saved = E.text('@save');
+E.text('@load', saved);
+assert.equal(E.text('@save'), saved);
+
+// Runaway and deeply nested scripts must fail cleanly, not break the engine.
+for (const bad of ['while true do end', 'local function f() return f() + 1 end f()', 'return ' + '('.repeat(5000), 'local t = {} t.t = t doc.rect(t)', 'x = ("a"):rep(1e12)',
+  'local f = function(x) return x end for i = 1, 90 do local g = f f = function(x) return g(x) end end local function r(n) return f(n) + r(n + 1) end r(1)'])
+  assert.throws(() => E.text('@lua', bad), Error, bad);
+assert.equal(E.text('@save'), saved);
+
+const pdf = E.bytes('@pdf');
+const n = new DataView(pdf.buffer, pdf.byteOffset).getUint32(0, true);
+assert.equal(Buffer.from(pdf.subarray(4 + n, 9 + n)).toString(), '%PDF-');
+for (let i = 0; i < 6; i++) assert.ok(E.bytes('@font', '' + i).length > 10000);
+
+const t = performance.now();
+E.text('@lua', 'for i = 1, 10000 do doc.rect{ x = i % 100 * 7, y = i // 100 * 11, w = 6, h = 9 } end');
+const made = performance.now();
+for (let i = 0; i < 50; i++) { E.input(4, i % 2 ? 1 : -1, 0); E.paint(0); }
+console.log(`ok: 10,000 elements by script in ${(made - t).toFixed(0)} ms, full repaint list in ${((performance.now() - made) / 50).toFixed(2)} ms`);

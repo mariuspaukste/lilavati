@@ -1,0 +1,12 @@
+[package]
+name = "lilavati-web"
+description = "Lilavati in the browser"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+lilavati-core.workspace = true
+lilavati-script.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]

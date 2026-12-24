@@ -1,0 +1,206 @@
+//! Tables, filters and input values that widgets read.
+use crate::json::Json;
+use std::rc::Rc;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cell {
+    Num(f64),
+    /// Empty means missing.
+    Str(Rc<str>),
+    Bool(bool),
+}
+
+impl Cell {
+    /// Reads "1 234.5"-free plain numbers as numbers, anything else as text.
+    pub fn parse(s: &str) -> Cell {
+        let t = s.trim();
+        let numeric = t.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '-' | '+' | '.'));
+        // Keep codes such as 007 as text.
+        let code = t.len() > 1 && t.starts_with('0') && t.as_bytes()[1].is_ascii_digit();
+        match t.parse::<f64>() {
+            Ok(n) if numeric && !code && n.is_finite() => Cell::Num(n),
+            _ => Cell::Str(t.into()),
+        }
+    }
+    pub fn from_json(j: &Json) -> Cell {
+        match j {
+            Json::Num(n) => Cell::Num(*n),
+            Json::Bool(b) => Cell::Bool(*b),
+            Json::Str(s) => Cell::Str(s.as_str().into()),
+            Json::Null => Cell::Str("".into()),
+            other => Cell::Str(other.to_string().into()),
+        }
+    }
+    pub fn to_json(&self) -> Json {
+        match self {
+            Cell::Num(n) => Json::Num(*n),
+            Cell::Str(s) => Json::Str(s.to_string()),
+            Cell::Bool(b) => Json::Bool(*b),
+        }
+    }
+    pub fn num(&self) -> Option<f64> {
+        if let Cell::Num(n) = self { Some(*n) } else { None }
+    }
+}
+
+impl std::fmt::Display for Cell {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Cell::Num(n) => f.write_str(&number(*n)),
+            Cell::Str(s) => f.write_str(s),
+            Cell::Bool(b) => write!(f, "{b}"),
+        }
+    }
+}
+
+/// Up to two decimals, thousands grouped with thin gaps ("12 345.5").
+pub fn number(n: f64) -> String {
+    // Leave four digits alone, so years read as years.
+    grouped(n, n.abs() >= 9999.995)
+}
+/// Like `number`, but the caller decides on grouping, to match a whole column.
+pub fn grouped(n: f64, group: bool) -> String {
+    let s = format!("{:.2}", n.abs());
+    let (int, frac) = s.split_once('.').unwrap_or((&s, ""));
+    let mut out = String::new();
+    if n < 0.0 && s != "0.00" {
+        out.push('-');
+    }
+    for (i, c) in int.chars().enumerate() {
+        if i > 0 && group && (int.len() - i) % 3 == 0 {
+            out.push('\u{a0}');
+        }
+        out.push(c);
+    }
+    let frac = frac.trim_end_matches('0');
+    if !frac.is_empty() {
+        out.push('.');
+        out.push_str(frac);
+    }
+    out
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Table {
+    pub name: Rc<str>,
+    pub cols: Vec<String>,
+    pub rows: Vec<Vec<Cell>>,
+}
+
+impl Table {
+    pub fn col(&self, name: &str) -> Option<usize> {
+        self.cols.iter().position(|c| c == name)
+    }
+
+    pub fn from_csv(name: &str, src: &str) -> Result<Table, String> {
+        let first = src.lines().next().unwrap_or("");
+        let sep = [',', ';', '\t'].into_iter().max_by_key(|s| (first.matches(*s).count(), *s == ',')).unwrap();
+        let mut rows: Vec<Vec<String>> = vec![];
+        let (mut row, mut cur, mut quoted) = (vec![], String::new(), false);
+        let mut it = src.trim_start_matches('\u{feff}').chars().peekable();
+        while let Some(c) = it.next() {
+            match c {
+                '"' if quoted && it.peek() == Some(&'"') => {
+                    it.next();
+                    cur.push('"');
+                }
+                '"' if quoted || cur.is_empty() => quoted = !quoted,
+                c if quoted => cur.push(c),
+                c if c == sep => row.push(std::mem::take(&mut cur)),
+                '\r' => {}
+                '\n' => {
+                    row.push(std::mem::take(&mut cur));
+                    rows.push(std::mem::take(&mut row));
+                }
+                c => cur.push(c),
+            }
+        }
+        if !cur.is_empty() || !row.is_empty() {
+            row.push(cur);
+            rows.push(row);
+        }
+        rows.retain(|r| r.iter().any(|c| !c.trim().is_empty()));
+        if rows.is_empty() {
+            return Err("the CSV is empty".into());
+        }
+        let cols: Vec<String> = rows.remove(0).iter().map(|c| c.trim().to_string()).collect();
+        let n = cols.len();
+        let rows = rows
+            .into_iter()
+            .map(|r| (0..n).map(|i| r.get(i).map_or(Cell::Str("".into()), |c| Cell::parse(c))).collect())
+            .collect();
+        Ok(Table { name: name.into(), cols, rows })
+    }
+
+    /// Rows as arrays (with `cols`) or as objects.
+    pub fn from_json(name: &str, cols: Option<&Json>, rows: &Json) -> Result<Table, String> {
+        let list = rows.arr().or(if *rows == Json::obj() { Some(&[]) } else { None }).ok_or("rows must be a list")?;
+        let mut names: Vec<String> =
+            cols.and_then(Json::arr).unwrap_or(&[]).iter().filter_map(|c| c.str().map(String::from)).collect();
+        if names.is_empty() {
+            for r in list {
+                if let Json::Obj(o) = r {
+                    for (k, _) in o {
+                        if !names.contains(k) {
+                            names.push(k.clone());
+                        }
+                    }
+                }
+            }
+        }
+        if names.is_empty() {
+            return Err("no columns: give cols, or rows as objects".into());
+        }
+        let blank = Json::Null;
+        let rows = list
+            .iter()
+            .map(|r| {
+                let at = |i: usize| match r {
+                    Json::Arr(a) => a.get(i),
+                    r => r.get(&names[i]),
+                };
+                (0..names.len()).map(|i| Cell::from_json(at(i).unwrap_or(&blank))).collect()
+            })
+            .collect();
+        Ok(Table { name: name.into(), cols: names, rows })
+    }
+
+    pub fn to_json(&self) -> Json {
+        Json::obj()
+            .with("name", &*self.name)
+            .with("cols", self.cols.iter().map(|c| Json::from(&**c)).collect::<Vec<_>>())
+            .with("rows", self.rows.iter().map(|r| Json::Arr(r.iter().map(Cell::to_json).collect())).collect::<Vec<_>>())
+    }
+}
+
+#[derive(Default)]
+pub struct Data {
+    pub tables: Rc<[Rc<Table>]>,
+    /// Column name and wanted value. Applies to every table with that column.
+    pub filters: Vec<(String, Cell)>,
+    pub inputs: Vec<(Rc<str>, Cell)>,
+    /// Changes whenever anything above does.
+    pub rev: u64,
+}
+
+impl Data {
+    pub fn table(&self, name: &str) -> Option<&Rc<Table>> {
+        self.tables.iter().find(|t| &*t.name == name)
+    }
+    pub fn input(&self, name: &str) -> Option<&Cell> {
+        self.inputs.iter().find(|(n, _)| &**n == name).map(|(_, v)| v)
+    }
+    pub fn filter(&self, col: &str) -> Option<&Cell> {
+        self.filters.iter().find(|(c, _)| c == col).map(|(_, v)| v)
+    }
+    /// Rows that pass the filters, ignoring the filter on `except`.
+    pub fn rows<'a>(&self, t: &'a Table, except: &str) -> impl Iterator<Item = &'a Vec<Cell>> {
+        let tests: Vec<(usize, Cell)> = self
+            .filters
+            .iter()
+            .filter(|(c, _)| c != except)
+            .filter_map(|(c, v)| t.col(c).map(|i| (i, v.clone())))
+            .collect();
+        t.rows.iter().filter(move |r| tests.iter().all(|(i, v)| r[*i] == *v))
+    }
+}

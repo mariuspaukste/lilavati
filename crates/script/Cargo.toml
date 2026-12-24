@@ -1,0 +1,9 @@
+[package]
+name = "lilavati-script"
+description = "Lua bindings for the Lilavati editor"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+lilavati-core.workspace = true
+lilavati-lua.workspace = true

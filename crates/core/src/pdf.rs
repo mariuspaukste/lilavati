@@ -1,0 +1,420 @@
+//! PDF export with embedded, subset fonts, selectable text and links.
+use crate::art::{table, Ink, Mark, Prim};
+use crate::editor::Editor;
+use crate::font::{u16be, u32be, Face, Font, SLANT};
+use crate::image::{base64, decode, Picture};
+use crate::model::*;
+use std::collections::BTreeMap;
+use std::fmt::Write;
+
+/// CSS pixels to PDF points.
+const PT: f32 = 0.75;
+
+pub struct Pdf {
+    pub bytes: Vec<u8>,
+    pub pages: usize,
+    /// Characters the built-in fonts don't have. They print as empty boxes.
+    pub missing: Vec<char>,
+}
+
+#[derive(Default)]
+struct Out {
+    buf: Vec<u8>,
+    at: Vec<usize>,
+}
+impl Out {
+    fn id(&mut self) -> usize {
+        self.at.push(0);
+        self.at.len()
+    }
+    fn obj(&mut self, id: usize, body: &str) {
+        self.at[id - 1] = self.buf.len();
+        self.buf.extend(format!("{id} 0 obj\n{body}\nendobj\n").bytes());
+    }
+    fn stream(&mut self, id: usize, dict: &str, body: &[u8]) {
+        self.at[id - 1] = self.buf.len();
+        self.buf.extend(format!("{id} 0 obj\n<<{dict}/Length {}>>\nstream\n", body.len()).bytes());
+        self.buf.extend_from_slice(body);
+        self.buf.extend_from_slice(b"\nendstream\nendobj\n");
+    }
+}
+
+struct Ctx {
+    /// Glyphs used per font file, with the character each stands for.
+    used: [BTreeMap<u16, char>; 6],
+    missing: Vec<char>,
+    alphas: Vec<u8>,
+    images: Vec<u32>,
+}
+
+fn text_string(s: &str) -> String {
+    let mut o = String::from("<FEFF");
+    for u in s.encode_utf16() {
+        let _ = write!(o, "{u:04X}");
+    }
+    o.push('>');
+    o
+}
+/// Links are ASCII; anything else is percent-encoded and brackets are escaped.
+fn uri_string(s: &str) -> String {
+    let mut o = String::from("(");
+    for b in s.bytes() {
+        match b {
+            b'(' | b')' | b'\\' => {
+                o.push('\\');
+                o.push(b as char);
+            }
+            0x21..=0x7E => o.push(b as char),
+            _ => {
+                let _ = write!(o, "%{b:02X}");
+            }
+        }
+    }
+    o.push(')');
+    o
+}
+fn rgb(c: Color) -> [f32; 3] {
+    [24, 16, 8].map(|s| (c.0 >> s & 255) as f32 / 255.0)
+}
+
+impl Ctx {
+    fn alpha(&mut self, o: &mut String, a: f32) {
+        let a = (a * 255.0).round() as u8;
+        if !self.alphas.contains(&a) {
+            self.alphas.push(a);
+        }
+        let _ = writeln!(o, "/A{a} gs");
+    }
+    fn paint(&mut self, o: &mut String, ink: &Ink, closed: bool, opacity: f32, path: &str) {
+        let line = ink.stroke.visible() && ink.width > 0.0;
+        let fa = (ink.fill.0 & 255) as f32 / 255.0 * opacity;
+        let sa = (ink.stroke.0 & 255) as f32 / 255.0 * opacity;
+        if ink.fill.visible() {
+            let [r, g, b] = rgb(ink.fill);
+            self.alpha(o, fa);
+            let _ = writeln!(o, "{r:.3} {g:.3} {b:.3} rg\n{path}f");
+        }
+        if line {
+            let [r, g, b] = rgb(ink.stroke);
+            self.alpha(o, sa);
+            let _ = writeln!(o, "{r:.3} {g:.3} {b:.3} RG {:.3} w\n{path}{}", ink.width, if closed { "s" } else { "S" });
+        }
+    }
+
+    fn prim(&mut self, o: &mut String, p: &Prim, opacity: f32) {
+        let mut d = String::new();
+        match p {
+            Prim::Rect { x, y, w, h, r, ink } => {
+                let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+                if r < 0.01 {
+                    let _ = writeln!(d, "{x:.3} {y:.3} {w:.3} {h:.3} re");
+                } else {
+                    let (x1, y1, k) = (x + w, y + h, r * 0.4477);
+                    let _ = writeln!(
+                        d,
+                        "{:.3} {y:.3} m {:.3} {y:.3} l {:.3} {y:.3} {x1:.3} {:.3} {x1:.3} {:.3} c {x1:.3} {:.3} l {x1:.3} {:.3} {:.3} {y1:.3} {:.3} {y1:.3} c {:.3} {y1:.3} l {:.3} {y1:.3} {x:.3} {:.3} {x:.3} {:.3} c {x:.3} {:.3} l {x:.3} {:.3} {:.3} {y:.3} {:.3} {y:.3} c h",
+                        x + r, x1 - r, x1 - k, y + k, y + r, y1 - r, y1 - k, x1 - k, x1 - r, x + r, x + k, y1 - k, y1 - r, y + r, y + k, x + k, x + r
+                    );
+                }
+                self.paint(o, ink, true, opacity, &d);
+            }
+            Prim::Ellipse { x, y, w, h, ink } => {
+                let (rx, ry) = (w / 2.0, h / 2.0);
+                let (cx, cy, kx, ky) = (x + rx, y + ry, rx * 0.5523, ry * 0.5523);
+                let _ = writeln!(d, "{:.3} {cy:.3} m", cx + rx);
+                for (a, b, c) in [
+                    ([cx + rx, cy + ky], [cx + kx, cy + ry], [cx, cy + ry]),
+                    ([cx - kx, cy + ry], [cx - rx, cy + ky], [cx - rx, cy]),
+                    ([cx - rx, cy - ky], [cx - kx, cy - ry], [cx, cy - ry]),
+                    ([cx + kx, cy - ry], [cx + rx, cy - ky], [cx + rx, cy]),
+                ] {
+                    let _ = writeln!(d, "{:.3} {:.3} {:.3} {:.3} {:.3} {:.3} c", a[0], a[1], b[0], b[1], c[0], c[1]);
+                }
+                d.push_str("h\n");
+                self.paint(o, ink, true, opacity, &d);
+            }
+            Prim::Path { pts, closed, ink } => {
+                for (i, p) in pts.iter().enumerate() {
+                    let _ = writeln!(d, "{:.3} {:.3} {}", p[0], p[1], if i == 0 { 'm' } else { 'l' });
+                }
+                self.paint(o, ink, *closed, opacity, &d);
+            }
+            Prim::Text { x, y, s, size, face, color, align } => {
+                let w = face.width(s, *size);
+                let x = x - [0.0, w / 2.0, w][*align as usize];
+                let [r, g, b] = rgb(*color);
+                self.alpha(o, (color.0 & 255) as f32 / 255.0 * opacity);
+                let f = face.font();
+                let _ = write!(o, "BT {r:.3} {g:.3} {b:.3} rg /F{} {size:.3} Tf 1 0 {:.3} -1 {x:.3} {y:.3} Tm [<", face.file(), if face.italic { SLANT } else { 0.0 });
+                for c in s.chars() {
+                    let g = f.glyph(c);
+                    if g == 0 && !self.missing.contains(&c) {
+                        self.missing.push(c);
+                    }
+                    self.used[face.file()].entry(g).or_insert(c);
+                    let _ = write!(o, "{g:04X}");
+                    // Line widths were computed with a guess for missing glyphs. Keep to it.
+                    let gap = (f.glyph_width(g) - f.advance(c)) * 1000.0;
+                    if gap.abs() > 0.5 {
+                        let _ = write!(o, "> {gap:.0} <");
+                    }
+                }
+                o.push_str(">] TJ ET\n");
+            }
+            Prim::Image { x, y, w, h, asset } => {
+                if !self.images.contains(asset) {
+                    self.images.push(*asset);
+                }
+                self.alpha(o, opacity);
+                let _ = writeln!(o, "q {w:.3} 0 0 {:.3} {x:.3} {:.3} cm /I{asset} Do Q", -h, y + h);
+            }
+        }
+    }
+}
+
+impl Editor {
+    pub fn pdf(&self) -> Pdf {
+        let page = self.doc.page;
+        let mut cx = Ctx { used: Default::default(), missing: vec![], alphas: vec![], images: vec![] };
+        // Content and links of each finished page.
+        let mut pages: Vec<(String, Vec<([f32; 4], String)>)> = vec![];
+        for i in 0..page.count {
+            let area = page.rect(i);
+            let nodes: Vec<&Node> = (0..self.doc.nodes.len())
+                .filter(|k| self.doc.nodes[*k].shown && self.doc.bounds[*k].hits(&area))
+                .map(|k| &self.doc.nodes[k])
+                .collect();
+            // Where each long table continues.
+            let mut next: Vec<(Id, usize)> = vec![];
+            let mut first = true;
+            loop {
+                let mut o = String::new();
+                let mut links = vec![];
+                if page.color.visible() {
+                    let ink = Ink { fill: page.color, ..Ink::default() };
+                    let _ = writeln!(o, "q {PT} 0 0 {PT} 0 0 cm");
+                    cx.prim(&mut o, &Prim::Rect { x: 0.0, y: 0.0, w: page.w, h: page.h, r: 0.0, ink }, 1.0);
+                    o.push_str("Q\n");
+                }
+                let mut more = vec![];
+                for n in &nodes {
+                    let from = next.iter().find(|(id, _)| *id == n.id).map(|x| x.1);
+                    if !first && from.is_none() && !n.repeat {
+                        continue;
+                    }
+                    let mut part: Option<Vec<Mark>> = None;
+                    // Continued parts use the whole page, below any repeated header.
+                    let mut n: std::borrow::Cow<Node> = std::borrow::Cow::Borrowed(n);
+                    if !first && from.is_some() && n.rot == 0.0 {
+                        let top = nodes
+                            .iter()
+                            .filter(|r| r.repeat && r.frame().y1 <= n.y)
+                            .map(|r| r.frame().y1 + 16.0)
+                            .fold(area.y0 + 48.0, f32::max)
+                            .min(n.y);
+                        let c = n.to_mut();
+                        c.h += c.y - top;
+                        c.y = top;
+                    }
+                    if let (Kind::Table { data, cols, size, total }, true) = (&n.kind, page.at(n.center()[1]) == i) {
+                        if first || from.is_some() {
+                            if let Ok((m, rest)) = table(data, cols, *size, *total, n.w, n.h, &self.doc.data, from.unwrap_or(0)) {
+                                part = Some(m);
+                                more.extend(rest.filter(|_| pages.len() < 5000).map(|r| (n.id, r)));
+                            }
+                        }
+                    }
+                    let (s, c) = n.rot.to_radians().sin_cos();
+                    let p = n.to_world([0.0, 0.0]);
+                    // Flip: documents count down from the top, PDF counts up from the bottom.
+                    let _ = writeln!(
+                        o, "q {:.4} {:.4} {:.4} {:.4} {:.3} {:.3} cm",
+                        c * PT, -s * PT, -s * PT, -c * PT, p[0] * PT, (page.h - (p[1] - area.y0)) * PT
+                    );
+                    for m in part.as_deref().unwrap_or(&n.art[..]) {
+                        cx.prim(&mut o, &m.prim, n.opacity);
+                    }
+                    o.push_str("Q\n");
+                    if !n.link.is_empty() {
+                        let f = n.frame();
+                        let y = |v: f32| (page.h - (v - area.y0)) * PT;
+                        links.push(([f.x0 * PT, y(f.y1), f.x1 * PT, y(f.y0)], n.link.to_string()));
+                    }
+                }
+                pages.push((o, links));
+                first = false;
+                next = more;
+                if next.is_empty() {
+                    break;
+                }
+            }
+        }
+        self.write_pdf(cx, pages)
+    }
+
+    fn write_pdf(&self, cx: Ctx, pages: Vec<(String, Vec<([f32; 4], String)>)>) -> Pdf {
+        let page = self.doc.page;
+        let mut out = Out::default();
+        out.buf.extend_from_slice(b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
+        let (cat, tree, info, res) = (out.id(), out.id(), out.id(), out.id());
+        let mut fonts = String::new();
+        for (i, used) in cx.used.iter().enumerate().filter(|(_, u)| !u.is_empty()) {
+            let id = write_font(&mut out, i, used);
+            let _ = write!(fonts, "/F{i} {id} 0 R ");
+        }
+        let mut images = String::new();
+        for a in &cx.images {
+            let src = self.doc.assets.get(*a as usize).map_or("", |s| &**s);
+            let pic = decode(&base64(src.split_once(',').map_or("", |s| s.1)));
+            let id = out.id();
+            let _ = write!(images, "/I{a} {id} 0 R ");
+            let head = |w: u32, h: u32, cs: &str| format!("/Type/XObject/Subtype/Image/Width {w}/Height {h}/ColorSpace/{cs}/BitsPerComponent 8");
+            match pic {
+                Some(Picture::Jpeg { w, h, channels, data }) => {
+                    let cs = match channels {
+                        1 => "DeviceGray",
+                        4 => "DeviceCMYK",
+                        _ => "DeviceRGB",
+                    };
+                    out.stream(id, &format!("{}/Filter/DCTDecode", head(w, h, cs)), &data);
+                }
+                Some(Picture::Raw { w, h, rgb, alpha }) => {
+                    let mut d = head(w, h, "DeviceRGB");
+                    if let Some(a) = alpha {
+                        let m = out.id();
+                        out.stream(m, &head(w, h, "DeviceGray"), &a);
+                        let _ = write!(d, "/SMask {m} 0 R");
+                    }
+                    out.stream(id, &d, &rgb);
+                }
+                None => out.stream(id, &head(1, 1, "DeviceGray"), &[0xEE]),
+            }
+        }
+        let gs: String = cx.alphas.iter().map(|a| format!("/A{a}<</ca {0:.3}/CA {0:.3}>>", *a as f32 / 255.0)).collect();
+        out.obj(res, &format!("<</Font<<{fonts}>>/XObject<<{images}>>/ExtGState<<{gs}>>>>"));
+        let mut kids = String::new();
+        for (body, links) in &pages {
+            let (id, content) = (out.id(), out.id());
+            let _ = write!(kids, "{id} 0 R ");
+            out.stream(content, "", format!("1 j 1 J\n{body}").as_bytes());
+            let notes: String = links
+                .iter()
+                .map(|(r, u)| format!("<</Type/Annot/Subtype/Link/Border[0 0 0]/Rect[{:.2} {:.2} {:.2} {:.2}]/A<</S/URI/URI{}>>>>", r[0], r[1], r[2], r[3], uri_string(u)))
+                .collect();
+            out.obj(id, &format!(
+                "<</Type/Page/Parent {tree} 0 R/MediaBox[0 0 {:.2} {:.2}]/Resources {res} 0 R/Contents {content} 0 R/Annots[{notes}]>>",
+                page.w * PT, page.h * PT
+            ));
+        }
+        out.obj(tree, &format!("<</Type/Pages/Kids[{kids}]/Count {}>>", pages.len()));
+        out.obj(info, &format!("<</Title{}/Producer(Lilavati)>>", text_string(&self.doc.title)));
+        out.obj(cat, &format!("<</Type/Catalog/Pages {tree} 0 R/ViewerPreferences<</DisplayDocTitle true>>>>"));
+        let xref = out.buf.len();
+        let mut t = format!("xref\n0 {}\n0000000000 65535 f \n", out.at.len() + 1);
+        for a in &out.at {
+            let _ = write!(t, "{a:010} 00000 n \n");
+        }
+        let _ = write!(t, "trailer\n<</Size {}/Root {cat} 0 R/Info {info} 0 R>>\nstartxref\n{xref}\n%%EOF\n", out.at.len() + 1);
+        out.buf.extend(t.bytes());
+        Pdf { bytes: out.buf, pages: pages.len(), missing: cx.missing }
+    }
+}
+
+fn write_font(out: &mut Out, file: usize, used: &BTreeMap<u16, char>) -> usize {
+    let face = Face { font: file as u8 / 2, bold: file % 2 == 1, italic: false };
+    let f = face.font();
+    let name = format!("LILAVA+Lila{}{}", ["Sans", "Serif", "Mono"][file / 2], if face.bold { "-Bold" } else { "" });
+    let (id, cid, desc, data, uni) = (out.id(), out.id(), out.id(), out.id(), out.id());
+    let bytes = subset(f, used);
+    out.stream(data, &format!("/Length1 {}", bytes.len()), &bytes);
+    let k = |v: f32| (v * 1000.0).round();
+    out.obj(desc, &format!(
+        "<</Type/FontDescriptor/FontName/{name}/Flags {}/FontBBox[{} {} {} {}]/ItalicAngle 0/Ascent {}/Descent {}/CapHeight 700/StemV {}/FontFile2 {data} 0 R>>",
+        [4, 6, 5][file / 2], k(f.bbox[0]), k(f.bbox[1]), k(f.bbox[2]), k(f.bbox[3]), k(f.ascent), k(f.descent), if face.bold { 140 } else { 80 }
+    ));
+    let widths: String = used.keys().map(|g| format!("{g}[{}]", k(f.glyph_width(*g)))).collect();
+    out.obj(cid, &format!(
+        "<</Type/Font/Subtype/CIDFontType2/BaseFont/{name}/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/FontDescriptor {desc} 0 R/CIDToGIDMap/Identity/DW 600/W[{widths}]>>"
+    ));
+    let mut m = String::from("/CIDInit/ProcSet findresource begin 12 dict begin begincmap/CMapName/L def/CMapType 2 def\n1 begincodespacerange<0000><FFFF>endcodespacerange\n");
+    let list: Vec<_> = used.iter().filter(|(g, _)| **g != 0).collect();
+    for part in list.chunks(100) {
+        let _ = writeln!(m, "{} beginbfchar", part.len());
+        for (g, c) in part {
+            let mut b = [0; 2];
+            let _ = write!(m, "<{g:04X}><");
+            for u in c.encode_utf16(&mut b) {
+                let _ = write!(m, "{u:04X}");
+            }
+            m.push_str(">\n");
+        }
+        m.push_str("endbfchar\n");
+    }
+    m.push_str("endcmap CMapName currentdict/CMap defineresource pop end end");
+    out.stream(uni, "", m.as_bytes());
+    out.obj(id, &format!("<</Type/Font/Subtype/Type0/BaseFont/{name}/Encoding/Identity-H/DescendantFonts[{cid} 0 R]/ToUnicode {uni} 0 R>>"));
+    id
+}
+
+/// The font with every unused outline dropped. Glyph numbers stay the same.
+fn subset(f: &Font, used: &BTreeMap<u16, char>) -> Vec<u8> {
+    let (head, loca, glyf) = (f.table(b"head"), f.table(b"loca"), f.table(b"glyf"));
+    let long = u16be(head, 50) == 1;
+    let n = u16be(f.table(b"maxp"), 4) as usize;
+    let at = |g: usize| if long { u32be(loca, g * 4) as usize } else { u16be(loca, g * 2) as usize * 2 };
+    let mut keep = vec![false; n];
+    let mut todo: Vec<usize> = used.keys().map(|g| *g as usize).chain([0]).collect();
+    while let Some(g) = todo.pop() {
+        if g >= n || std::mem::replace(&mut keep[g], true) {
+            continue;
+        }
+        let b = &glyf[at(g)..at(g + 1)];
+        // Accented letters are built from other glyphs, which must stay too.
+        if b.len() > 10 && u16be(b, 0) & 0x8000 != 0 {
+            let mut i = 10;
+            loop {
+                let flags = u16be(b, i);
+                todo.push(u16be(b, i + 2) as usize);
+                i += 4 + if flags & 1 != 0 { 4 } else { 2 };
+                i += if flags & 8 != 0 { 2 } else if flags & 0x40 != 0 { 4 } else if flags & 0x80 != 0 { 8 } else { 0 };
+                if flags & 0x20 == 0 {
+                    break;
+                }
+            }
+        }
+    }
+    let (mut g2, mut l2) = (vec![], vec![]);
+    for g in 0..n {
+        l2.extend((g2.len() as u32).to_be_bytes());
+        if keep[g] {
+            g2.extend_from_slice(&glyf[at(g)..at(g + 1)]);
+            g2.resize(g2.len().next_multiple_of(4), 0);
+        }
+    }
+    l2.extend((g2.len() as u32).to_be_bytes());
+    let mut h2 = head.to_vec();
+    h2[50..52].copy_from_slice(&1u16.to_be_bytes());
+    let tables: [(&[u8; 4], &[u8]); 7] = [
+        (b"cmap", f.table(b"cmap")), (b"glyf", &g2), (b"head", &h2), (b"hhea", f.table(b"hhea")),
+        (b"hmtx", f.table(b"hmtx")), (b"loca", &l2), (b"maxp", f.table(b"maxp")),
+    ];
+    let mut out = vec![0, 1, 0, 0, 0, 7, 0, 64, 0, 2, 0, 48];
+    let mut off = 12 + 16 * tables.len();
+    for (tag, b) in &tables {
+        let sum = b.chunks(4).fold(0u32, |s, c| {
+            let mut w = [0; 4];
+            w[..c.len()].copy_from_slice(c);
+            s.wrapping_add(u32::from_be_bytes(w))
+        });
+        out.extend_from_slice(*tag);
+        out.extend(sum.to_be_bytes());
+        out.extend((off as u32).to_be_bytes());
+        out.extend((b.len() as u32).to_be_bytes());
+        off += b.len().next_multiple_of(4);
+    }
+    for (_, b) in &tables {
+        out.extend_from_slice(b);
+        out.resize(out.len().next_multiple_of(4), 0);
+    }
+    out
+}

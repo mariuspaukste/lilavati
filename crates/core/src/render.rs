@@ -1,0 +1,209 @@
+//! Display lists: flat arrays of 32-bit words that a page can draw without
+//! calling back. Numbers are f32 bits; counts, colors and codes are u32.
+use crate::art::{Ink, Prim};
+use crate::editor::{Editor, FULL};
+use crate::interact::{line_ends, Drag, HANDLES};
+use crate::model::*;
+
+pub const END: u32 = 0;
+/// x y w h in device pixels: clip to this and clear it.
+pub const CLIP: u32 = 1;
+/// a b c d e f, opacity: transform for what follows.
+pub const NODE: u32 = 2;
+/// x y w h r, ink
+pub const RECT: u32 = 3;
+/// x y w h, ink
+pub const ELLIPSE: u32 = 4;
+/// n closed, n points, ink
+pub const PATH: u32 = 5;
+/// x y size face align color bytes, UTF-8 padded to words
+pub const TEXT: u32 = 6;
+/// x y w h asset
+pub const IMAGE: u32 = 7;
+/// x y w h color: a page with its shadow
+pub const PAGE: u32 = 8;
+/// four corners
+pub const BOX: u32 = 9;
+/// x y shape angle
+pub const HANDLE: u32 = 10;
+/// x y x y
+pub const GUIDE: u32 = 11;
+/// x y w h
+pub const MARQUEE: u32 = 12;
+
+#[derive(Default)]
+pub struct List {
+    pub words: Vec<u32>,
+}
+
+impl List {
+    fn op(&mut self, op: u32, f: &[f32]) {
+        self.words.push(op);
+        self.words.extend(f.iter().map(|v| v.to_bits()));
+    }
+    fn ink(&mut self, i: &Ink) {
+        let w = if i.stroke.visible() { i.width } else { 0.0 };
+        self.words.extend([i.fill.0, i.stroke.0, w.to_bits()]);
+    }
+    pub fn prim(&mut self, p: &Prim) {
+        match p {
+            Prim::Rect { x, y, w, h, r, ink } => {
+                self.op(RECT, &[*x, *y, *w, *h, r.min(w / 2.0).min(h / 2.0).max(0.0)]);
+                self.ink(ink);
+            }
+            Prim::Ellipse { x, y, w, h, ink } => {
+                self.op(ELLIPSE, &[*x, *y, *w, *h]);
+                self.ink(ink);
+            }
+            Prim::Path { pts, closed, ink } => {
+                self.words.extend([PATH, pts.len() as u32, *closed as u32]);
+                self.words.extend(pts.iter().flatten().map(|v| v.to_bits()));
+                self.ink(ink);
+            }
+            Prim::Text { x, y, s, size, face, color, align } => {
+                self.op(TEXT, &[*x, *y, *size]);
+                let f = face.file() as u32 | (face.italic as u32) << 8;
+                self.words.extend([f, *align as u32, color.0, s.len() as u32]);
+                for c in s.as_bytes().chunks(4) {
+                    let mut b = [0; 4];
+                    b[..c.len()].copy_from_slice(c);
+                    self.words.push(u32::from_le_bytes(b));
+                }
+            }
+            Prim::Image { x, y, w, h, asset } => {
+                self.op(IMAGE, &[*x, *y, *w, *h]);
+                self.words.push(*asset);
+            }
+        }
+    }
+    fn node(&mut self, n: &Node, zoom: f32, ox: f32, oy: f32, opacity: f32) {
+        let (s, c) = n.rot.to_radians().sin_cos();
+        let o = n.to_world([0.0, 0.0]);
+        self.op(NODE, &[c * zoom, s * zoom, -s * zoom, c * zoom, o[0] * zoom + ox, o[1] * zoom + oy, opacity]);
+        for m in n.art.iter() {
+            self.prim(&m.prim);
+        }
+    }
+}
+
+impl Editor {
+    pub fn needs_paint(&self) -> (bool, bool) {
+        (!self.dirty.is_empty(), self.overlay_dirty)
+    }
+
+    /// Paint what changed since the last call.
+    pub fn paint(&mut self, out: &mut List) {
+        out.words.clear();
+        let d = std::mem::replace(&mut self.dirty, Rect::EMPTY);
+        let v = self.view;
+        if d.is_empty() {
+            out.words.push(END);
+            return;
+        }
+        // Whole pixels, with a margin for antialiased edges.
+        let (a, b) = if d == FULL || d.x0 == f32::MIN {
+            ([0.0, 0.0], [v.w, v.h])
+        } else {
+            let (a, b) = (v.to_px([d.x0, d.y0]), v.to_px([d.x1, d.y1]));
+            (
+                [(a[0] - 2.0).floor().clamp(0.0, v.w), (a[1] - 2.0).floor().clamp(0.0, v.h)],
+                [(b[0] + 2.0).ceil().clamp(0.0, v.w), (b[1] + 2.0).ceil().clamp(0.0, v.h)],
+            )
+        };
+        if b[0] <= a[0] || b[1] <= a[1] {
+            out.words.push(END);
+            return;
+        }
+        out.op(CLIP, &[a[0], a[1], b[0] - a[0], b[1] - a[1]]);
+        let area = Rect::new(v.to_doc(a), v.to_doc(b));
+        let page = self.doc.page;
+        for i in 0..page.count {
+            let r = page.rect(i);
+            if r.grow(12.0 / v.zoom).hits(&area) {
+                let p = v.to_px([r.x0, r.y0]);
+                out.op(PAGE, &[p[0], p[1], page.w * v.zoom, page.h * v.zoom]);
+                out.words.push(page.color.0);
+            }
+        }
+        for (n, b) in self.doc.nodes.iter().zip(&self.doc.bounds) {
+            if !b.hits(&area) || n.id == self.editing {
+                continue;
+            }
+            // Hidden elements stay faintly visible while editing, or they'd be lost.
+            let opacity = if n.shown {
+                n.opacity
+            } else if self.viewing {
+                continue;
+            } else {
+                n.opacity * 0.25
+            };
+            if (b.x1 - b.x0).max(b.y1 - b.y0) * v.zoom < 0.4 {
+                continue;
+            }
+            out.node(n, v.zoom, v.x, v.y, opacity);
+        }
+        out.words.push(END);
+    }
+
+    /// Selection, handles and guides, drawn on their own layer.
+    pub fn paint_overlay(&mut self, out: &mut List) {
+        self.overlay_dirty = false;
+        out.words.clear();
+        let v = self.view;
+        out.op(CLIP, &[0.0, 0.0, v.w, v.h]);
+        for id in &self.sel {
+            if let Some(n) = self.doc.node(*id) {
+                let c = n.corners().map(|p| v.to_px(p));
+                out.op(BOX, &[c[0][0], c[0][1], c[1][0], c[1][1], c[2][0], c[2][1], c[3][0], c[3][1]]);
+            }
+        }
+        if let ([id], false) = (&self.sel[..], matches!(self.drag, Drag::Move { .. })) {
+            if let Some(n) = self.doc.node(*id).filter(|_| self.editing == 0) {
+                let mut handle = |p: [f32; 2], shape: u32| {
+                    let p = v.to_px(p);
+                    out.op(HANDLE, &p);
+                    out.words.extend([shape, n.rot.to_bits()]);
+                };
+                if matches!(&n.kind, Kind::Path { pts, .. } if pts.len() == 2) {
+                    for p in line_ends(n) {
+                        handle(p, 1);
+                    }
+                } else {
+                    let small = n.w.min(n.h) * v.zoom < 36.0 * self.dpr();
+                    for i in self.handles(n).filter(|i| !small || i % 2 == 0) {
+                        handle(n.to_world([HANDLES[i][0] * n.w, HANDLES[i][1] * n.h]), 0);
+                    }
+                    handle(self.rotate_knob(n), 2);
+                }
+            }
+        }
+        for g in &self.guides {
+            let (a, b) = (v.to_px([g[0], g[1]]), v.to_px([g[2], g[3]]));
+            out.op(GUIDE, &[a[0].clamp(0.0, v.w), a[1].clamp(0.0, v.h), b[0].clamp(0.0, v.w), b[1].clamp(0.0, v.h)]);
+        }
+        if let Drag::Marquee { at, to } = &self.drag {
+            let r = Rect::new(v.to_px(*at), v.to_px(*to));
+            out.op(MARQUEE, &[r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0]);
+        }
+        out.words.push(END);
+    }
+
+    /// One page at a given scale, for picture export.
+    pub fn paint_page(&self, page: u32, scale: f32, out: &mut List) {
+        out.words.clear();
+        let r = self.doc.page.rect(page.min(self.doc.page.count - 1));
+        out.op(CLIP, &[0.0, 0.0, self.doc.page.w * scale, self.doc.page.h * scale]);
+        out.op(PAGE, &[0.0, 0.0, self.doc.page.w * scale, self.doc.page.h * scale]);
+        out.words.push(self.doc.page.color.0);
+        for (n, b) in self.doc.nodes.iter().zip(&self.doc.bounds) {
+            if n.shown && b.hits(&r) {
+                out.node(n, scale, 0.0, -r.y0 * scale, n.opacity);
+            }
+        }
+        out.words.push(END);
+    }
+
+    pub fn take_edit_request(&mut self) -> bool {
+        std::mem::take(&mut self.ask_edit)
+    }
+}

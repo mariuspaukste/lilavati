@@ -1,0 +1,203 @@
+//! The editor behind a small C-style interface, so the page needs no
+//! generated glue: numbers in, bytes out through one shared buffer.
+use lilavati_core::editor::{Editor, View};
+use lilavati_core::font::FILES;
+use lilavati_core::interact::Tool;
+use lilavati_core::json::Json;
+use lilavati_core::model::*;
+use lilavati_core::render::List;
+
+pub struct App {
+    pub ed: Editor,
+    list: List,
+    /// The last reply.
+    pub out: Vec<u8>,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        App { ed: lilavati_script::editor(), list: List::default(), out: vec![] }
+    }
+}
+
+const TOOLS: [Tool; 6] = [Tool::Select, Tool::Hand, Tool::Rect, Tool::Ellipse, Tool::Line, Tool::Pen];
+
+impl App {
+    /// Pointer, view and mode changes. Returns flags: 1 repaint the scene,
+    /// 2 repaint the overlay, 4 start editing the selected text.
+    pub fn input(&mut self, kind: u32, a: f32, b: f32, c: f32) -> u32 {
+        let e = &mut self.ed;
+        match kind {
+            0 => e.pointer_down([a, b], c as u32),
+            1 => e.pointer_move([a, b], c as u32),
+            2 => e.pointer_up([a, b], c as u32),
+            3 => e.pointer_cancel(),
+            4 => e.pan(a, b),
+            5 => e.zoom_at([a, b], c),
+            6 => e.resize_view(a, b, c),
+            7 => e.set_tool(TOOLS[(a as usize).min(5)]),
+            8 => e.set_viewing(a != 0.0),
+            9 => e.fit(a as u32, b, c != 0.0),
+            10 => e.set_editing(a as u32),
+            11 => e.set_view(View { x: a, y: b, zoom: c, ..e.view() }),
+            _ => {}
+        }
+        let (scene, over) = e.needs_paint();
+        scene as u32 | (over as u32) << 1 | (e.take_edit_request() as u32) << 2
+    }
+
+    /// Fill `out` with a display list: 0 scene, 1 overlay, 2 a page at a scale.
+    pub fn paint(&mut self, which: u32, page: u32, scale: f32) {
+        match which {
+            0 => self.ed.paint(&mut self.list),
+            1 => self.ed.paint_overlay(&mut self.list),
+            _ => self.ed.paint_page(page, scale, &mut self.list),
+        }
+        self.out.clear();
+        self.out.extend(self.list.words.iter().flat_map(|w| w.to_le_bytes()));
+    }
+
+    /// Text in, text out. The first byte of the reply is 1 for success.
+    /// Commands starting with @ are for the page; the rest are editor commands.
+    pub fn exec(&mut self, name: &str, arg: &str) {
+        let r = self.answer(name, arg);
+        self.out.clear();
+        self.out.push(r.is_ok() as u8);
+        self.out.extend(match r {
+            Ok(b) => b,
+            Err(e) => e.into_bytes(),
+        });
+    }
+
+    fn answer(&mut self, name: &str, arg: &str) -> Result<Vec<u8>, String> {
+        let text = |s: String| Ok(s.into_bytes());
+        match name {
+            "@load" => lilavati_script::load(&mut self.ed, arg).map(|_| vec![]),
+            "@save" => text(lilavati_script::save(&self.ed)),
+            "@lua" => text(lilavati_script::run(&mut self.ed, arg)?),
+            "@tools" => text(Json::Arr(lilavati_script::tools()).to_string()),
+            "@state" => text(self.state().to_string()),
+            "@asset" => text(arg.parse().ok().and_then(|i: usize| self.ed.doc.assets.get(i)).map(|s| s.to_string()).unwrap_or_default()),
+            "@font" => Ok(arg.parse().ok().and_then(|i: usize| FILES.get(i)).ok_or("no such font")?.to_vec()),
+            "@pdf" => {
+                let p = self.ed.pdf();
+                let missing: String = p.missing.iter().take(20).collect();
+                let head = Json::obj().with("pages", p.pages).with("missing", missing).to_string();
+                let mut out = (head.len() as u32).to_le_bytes().to_vec();
+                out.extend(head.bytes());
+                out.extend(p.bytes);
+                Ok(out)
+            }
+            "@tip" => {
+                let j = Json::parse(arg)?;
+                let at = |i: usize| j.arr().and_then(|a| a.get(i)).and_then(Json::num).unwrap_or(-1.0) as f32;
+                let p = [at(0), at(1)];
+                let mut o = Json::obj();
+                if let Some((_, t)) = self.ed.tip_at(p) {
+                    o = o.with("text", &*t.text);
+                    if let Some((c, v)) = &t.pick {
+                        let on = self.ed.doc.data.filter(c) == Some(v);
+                        o = o.with("column", &**c).with("value", v.to_json()).with("on", on);
+                    }
+                }
+                if let Some(n) = self.ed.node_at(p) {
+                    o = o.with("link", &*n.link);
+                    if let Kind::Input(i) = &n.kind {
+                        let c = lilavati_core::art::choices(i, &self.ed.doc.data);
+                        let v = self.ed.doc.data.input(&i.name).map_or(Json::Null, |v| v.to_json());
+                        o = o
+                            .with("input", n.to_json(&[]))
+                            .with("value", v)
+                            .with("choices", c.iter().map(|c| c.to_json()).collect::<Vec<_>>());
+                    }
+                }
+                text(o.to_string())
+            }
+            _ => {
+                let a = if arg.is_empty() { Json::obj() } else { Json::parse(arg)? };
+                text(lilavati_script::call_tool(&mut self.ed, name, &a)?.to_string())
+            }
+        }
+    }
+
+    /// What the page's own controls show.
+    fn state(&self) -> Json {
+        let e = &self.ed;
+        let (undo, redo) = e.can_undo();
+        let v = e.view();
+        let nodes: Vec<Json> = e
+            .selection()
+            .iter()
+            .take(1)
+            .filter_map(|i| e.doc.node(*i))
+            .map(|n| n.to_json(&[]).with("shown", n.shown))
+            .collect();
+        let p = e.doc.page;
+        let tables: Vec<Json> = e
+            .doc
+            .data
+            .tables
+            .iter()
+            .map(|t| Json::obj().with("name", &*t.name).with("rows", t.rows.len()).with("cols", t.cols.iter().map(|c| Json::from(&**c)).collect::<Vec<_>>()))
+            .collect();
+        let filters: Vec<Json> = e.doc.data.filters.iter().map(|(c, v)| Json::obj().with("column", &**c).with("value", v.to_json())).collect();
+        Json::obj()
+            .with("undo", undo)
+            .with("redo", redo)
+            .with("rev", e.rev as f64)
+            .with("tool", TOOLS.iter().position(|t| *t == e.tool()).unwrap_or(0))
+            .with("count", e.selection().len())
+            .with("ids", e.selection().iter().map(|i| Json::from(*i)).collect::<Vec<_>>())
+            .with("total", e.doc.nodes().len())
+            .with("nodes", nodes)
+            .with("view", Json::obj().with("x", v.x).with("y", v.y).with("zoom", v.zoom))
+            .with("title", &*e.doc.title)
+            .with("page", Json::obj().with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count))
+            .with("tables", tables)
+            .with("filters", filters)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+mod ffi {
+    use super::App;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static APP: RefCell<App> = RefCell::new(App::default());
+        static ARG: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// Make room for `n` bytes of argument and say where to put them.
+    #[no_mangle]
+    pub extern "C" fn arg(n: usize) -> *mut u8 {
+        ARG.with_borrow_mut(|a| {
+            a.clear();
+            a.resize(n, 0);
+            a.as_mut_ptr()
+        })
+    }
+    #[no_mangle]
+    pub extern "C" fn input(kind: u32, a: f32, b: f32, c: f32) -> u32 {
+        APP.with_borrow_mut(|x| x.input(kind, a, b, c))
+    }
+    #[no_mangle]
+    pub extern "C" fn paint(which: u32, page: u32, scale: f32) {
+        APP.with_borrow_mut(|x| x.paint(which, page, scale))
+    }
+    /// The argument buffer holds the name (`split` bytes), then the argument.
+    #[no_mangle]
+    pub extern "C" fn exec(split: usize) {
+        let a = ARG.take();
+        let (n, v) = a.split_at(split.min(a.len()));
+        APP.with_borrow_mut(|x| x.exec(&String::from_utf8_lossy(n), &String::from_utf8_lossy(v)))
+    }
+    #[no_mangle]
+    pub extern "C" fn out() -> *const u8 {
+        APP.with_borrow(|x| x.out.as_ptr())
+    }
+    #[no_mangle]
+    pub extern "C" fn out_len() -> usize {
+        APP.with_borrow(|x| x.out.len())
+    }
+}

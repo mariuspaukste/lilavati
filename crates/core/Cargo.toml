@@ -1,0 +1,8 @@
+[package]
+name = "lilavati-core"
+description = "Document model, editing commands, interaction and display lists for a canvas editor"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+

@@ -1,0 +1,86 @@
+use lilavati_core::data::*;
+use lilavati_core::editor::*;
+use lilavati_core::font::*;
+use lilavati_core::json::Json;
+
+#[test]
+fn wrapping() {
+    let f = Face::default();
+    let w = |s, px: f32| wrap(s, f, 10.0, px);
+    let one = f.width("world", 10.0);
+    assert_eq!(w("hello world", one + 0.1), ["hello", "world"]);
+    assert_eq!(w("a\n\nb", 50.0), ["a", "", "b"]);
+    assert_eq!(w("", 50.0), [""]);
+    assert_eq!(w("hello   ", 500.0), ["hello"]);
+    assert_eq!(w("abc", 0.0), ["a", "b", "c"]);
+    let t = "the quick brown fox jumps over an extraordinarily-long-unbroken-word and stops";
+    for px in [20.0, 60.0, 140.0] {
+        let l = w(t, px);
+        assert_eq!(l.concat().replace(' ', ""), t.replace(' ', ""));
+        assert!(l.iter().all(|l| f.width(l, 10.0) <= px + 0.1), "{l:?}");
+    }
+    assert!("ąčęėįšųūžĄČĘĖĮŠŲŪŽ€„“–".chars().all(|c| f.font().glyph(c) != 0));
+}
+#[test]
+fn csv() {
+    let t = Table::from_csv("t", "\u{feff}a;b;c\r\n1;\"x;\"\"y\"\"\";007\r\n-2.5;;1e3\r\n\r\n").unwrap();
+    assert_eq!(t.cols, ["a", "b", "c"]);
+    assert_eq!(t.rows.len(), 2);
+    assert_eq!(t.rows[0][1], Cell::Str("x;\"y\"".into()));
+    assert_eq!(t.rows[0][2], Cell::Str("007".into()));
+    assert_eq!(t.rows[1][2], Cell::Num(1000.0));
+    assert!(Table::from_csv("t", "  \n").is_err());
+    assert_eq!(number(1234567.891), "1\u{a0}234\u{a0}567.89");
+    assert_eq!(number(-0.001), "0");
+    assert_eq!(number(2026.0), "2026");
+}
+#[test]
+fn json() {
+    let s = r#"{"a":[1,-2.5,1e3,"x\n\"\u00e9\ud83d\ude00"],"b":null,"c":true}"#;
+    let j = Json::parse(s).unwrap();
+    assert_eq!(Json::parse(&j.to_string()).unwrap(), j);
+    for bad in ["", "{", "[1,]", "{\"a\"}", "nul", "1 2", "\"\\x\"", "\"\\u12\""] {
+        assert!(Json::parse(bad).is_err(), "{bad}");
+    }
+    assert!(Json::parse(&"[".repeat(9999)).is_err());
+}
+#[test]
+fn schemas_and_errors() {
+    assert_eq!(tools().len(), COMMANDS.len());
+    let mut e = Editor::default();
+    for (c, a) in [("add", r#"{"kind":"rect","fil":"x"}"#), ("add", r#"{"kind":"rect","fill":"red"}"#), ("set", r#"{"id":9,"x":1}"#), ("nope", "{}"), ("add", r#"{"kind":"rect","x":1e99}"#), ("add", r#"{"kind":"image","src":"https://x.test/a.png"}"#), ("add", r##"{"kind":"rect","fill":"#é1"}"##), ("order", r#"{"to":"front"}"#)] {
+        let r = e.exec(c, &Json::parse(a).unwrap());
+        assert!(r.is_err() || c == "order", "{c} {a}");
+        assert!(e.doc.nodes().is_empty());
+    }
+}
+#[test]
+fn order_and_pointer() {
+    let mut e = Editor::default();
+    e.resize_view(800.0, 800.0, 1.0);
+    let ids: Vec<u32> = (0..4).map(|i| e.exec("add", &Json::obj().with("kind", "rect").with("x", i * 5u32)).unwrap().num().unwrap() as u32).collect();
+    let mut go = |to: &str, w: &[usize]| {
+        e.exec("order", &Json::obj().with("ids", w.iter().map(|i| Json::from(ids[*i])).collect::<Vec<_>>()).with("to", to)).unwrap();
+        e.doc.nodes().iter().map(|n| ids.iter().position(|i| *i == n.id).unwrap()).collect::<Vec<_>>()
+    };
+    assert_eq!(go("front", &[0, 1]), [2, 3, 0, 1]);
+    assert_eq!(go("back", &[0, 1]), [0, 1, 2, 3]);
+    assert_eq!(go("up", &[0, 1]), [2, 0, 1, 3]);
+    assert_eq!(go("down", &[0, 1]), [0, 1, 2, 3]);
+    // Resize from the bottom right corner keeps the top left still, rotated or not.
+    for rot in [0u32, 30, 90, 200] {
+        let mut e = Editor::default();
+        e.resize_view(800.0, 800.0, 1.0);
+        let id = e.exec("add", &Json::obj().with("kind", "rect").with("x", 200u32).with("y", 200u32).with("rot", rot)).unwrap().num().unwrap() as u32;
+        e.exec("select", &Json::obj().with("id", id)).unwrap();
+        let n = e.doc.node(id).unwrap().clone();
+        let c = n.to_world([n.w, n.h]);
+        e.pointer_down(c, 0);
+        e.pointer_move([c[0] + 40.0, c[1] + 25.0], 0);
+        e.pointer_up([c[0] + 40.0, c[1] + 25.0], 0);
+        let m = e.doc.node(id).unwrap();
+        let (a, b) = (n.to_world([0.0, 0.0]), m.to_world([0.0, 0.0]));
+        assert!((a[0] - b[0]).hypot(a[1] - b[1]) < 0.01, "{rot}: {a:?} {b:?}");
+        assert!(m.w != n.w || m.h != n.h);
+    }
+}
