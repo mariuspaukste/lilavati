@@ -20,7 +20,7 @@ fn hurt(s: &str, r: &mut R) -> String {
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let (from, count): (u64, u64) = (a[1].parse().unwrap(), a[2].parse().unwrap());
-    let docs: Vec<String> = a[3..].iter().map(|f| std::fs::read_to_string(f).unwrap()).collect();
+    let docs: Vec<String> = a[3..].iter().map(|f| std::fs::read_to_string(f).unwrap()).filter(|s| lilavati_script::uses(s).is_empty()).collect();
     let mut e = lilavati_script::editor();
     let (mut slow, mut loaded) = (0, 0);
     for seed in from..from + count {

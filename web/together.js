@@ -1,6 +1,6 @@
 // A document that lives on a server, open in several places at once. Changes
 // travel as whole documents and are joined element by element by the engine.
-export function together({ E, address, start, update, busy, say, status, library }) {
+export function together({ E, address, start, update, busy, say, status, library = () => {} }) {
   // `met` says that this connection has told where the document is.
   let ws, met = false, base = null, settled = null, may = 'view', wait = 1000, left = false, timer = 0, sent = null;
   const text = () => E.text('@save');
