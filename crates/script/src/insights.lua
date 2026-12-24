@@ -18,6 +18,24 @@ function mix(a, b, t)
 end
 local function tint(c, t) return mix(c, "#ffffff", t) end
 local function dark(c) local r, g, b = bytes(c) return r * 0.3 + g * 0.59 + b * 0.11 < 150 end
+-- Colors for several series: the accent first, then others that can be told
+-- from it. Two that belong together, such as now and before, get two shades.
+function _series(accent, pair)
+  if pair then return { accent, mix(accent, "#ffffff", 0.58) } end
+  local function hue(c)
+    local r, g, b = bytes(c)
+    local hi, lo = math.max(r, g, b), math.min(r, g, b)
+    if hi - lo < 24 then return nil end
+    local h = hi == r and (g - b) / (hi - lo) or hi == g and 2 + (b - r) / (hi - lo) or 4 + (r - g) / (hi - lo)
+    return h * 60 % 360
+  end
+  local out, own = { accent }, hue(accent)
+  for _, c in ipairs{ "#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647" } do
+    local d = own and math.abs(hue(c) - own) or 180
+    if math.min(d, 360 - d) > 24 then out[#out + 1] = c end
+  end
+  return out
+end
 local function piece(t, code)
   local d = {}
   for k, v in pairs(t) do if k ~= "w" and k ~= "x" and k ~= "y" and k ~= "show" and k ~= "on" and k ~= "link" and k ~= "place" and k ~= "least" then d[k] = v end end
@@ -156,8 +174,8 @@ function heatmap(a, b)
     if not cells[1 .. x] then cells[1 .. x] = true xs[#xs + 1] = x end
     if v then cells[y][x] = cells[y][x] and { cells[y][x][1] + v, cells[y][x][2] + 1 } or { v, 1 } end
   end
-  local out = {}
-  for i, y in ipairs(ys) do out[i] = {} for k, x in ipairs(xs) do local c = cells[y][x] if c then local v = c[1] / c[2] out[i][k] = v lo, hi = math.min(lo, v), math.max(hi, v) end end end
+  local out, whole = {}, true
+  for i, y in ipairs(ys) do out[i] = {} for k, x in ipairs(xs) do local c = cells[y][x] if c then local v = c[1] / c[2] out[i][k] = v whole = whole and v % 1 == 0 lo, hi = math.min(lo, v), math.max(hi, v) end end end
   if #ys == 0 then fail("heatmap: " .. t.data .. " has no rows") end
   local high = t.high or t.color or look.accent
   local low = t.low or tint(high, 0.88)
@@ -168,7 +186,7 @@ function heatmap(a, b)
     local c = t.mid and (f < 0.5 and mix(low, t.mid, f * 2) or mix(t.mid, high, f * 2 - 1)) or mix(low, high, f)
     paint[i][k] = { v, c, dark(c) and "#ffffff" or look.color }
   end end end
-  return piece({ xs = xs, ys = ys, cells = paint, digits = t.digits or 1, title = t.title, w = t.w, x = nil, y = nil, row_h = t.row_h, color = t.color }, [[
+  return piece({ xs = xs, ys = ys, cells = paint, digits = t.digits or (whole and 0 or 1), title = t.title, w = t.w, x = nil, y = nil, row_h = t.row_h, color = t.color }, [[
 local left, rh = math.min(w * 0.34, 190), d.row_h or 30
 local cw, y = (w - left) / #d.xs, 0
 local function wide(t) return select(2, t:gsub("[^\128-\191]", "")) * 6 end
@@ -197,7 +215,7 @@ for i, name in ipairs(d.ys) do
     local c, x = d.cells[i][k], left + (k - 1) * cw
     if c then
       rect{ x = x + 1, y = y + 1, w = cw - 2, h = rh - 2, r = 3, fill = c[2], tip = name .. ", " .. d.xs[k] .. ": " .. fmt(c[1], d.digits) }
-      if cw > 26 then text{ x = x + cw / 2, y = y + rh / 2 + 4, text = fmt(c[1], c[1] % 1 == 0 and 0 or d.digits), size = 11.5, fill = c[3], align = "center" } end
+      if cw > 26 then text{ x = x + cw / 2, y = y + rh / 2 + 4, text = fmt(c[1], d.digits), size = 11.5, fill = c[3], align = "center" } end
     else rect{ x = x + 1, y = y + 1, w = cw - 2, h = rh - 2, r = 3, fill = "#f4f5f8" } end
   end
 end

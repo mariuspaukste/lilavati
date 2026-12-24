@@ -131,7 +131,7 @@ function chart(a, b)
   -- Short names for what people say.
   if t.of then t.data = t.of t.of = nil end
   if t.xcol == nil and not (t.x and t.y and t.w) then t.xcol, t.ycols = t.x, type(t.y) == "table" and t.y or t.ycols or (t.y and { t.y }) t.x, t.y = nil, nil end
-  if not t.colors then t.colors = look.colors or (#(t.ycols or {}) < 2 and not t.by and t.type ~= "pie") and { look.accent } or nil end
+  if not t.colors then t.colors = look.colors or (#(t.ycols or {}) < 2 and not t.by and t.type ~= "pie") and { look.accent } or _series(look.accent, #(t.ycols or {}) == 2 and not t.by) end
   return put(t, "chart")
 end
 setmetatable(table, { __call = function(_, a, b)

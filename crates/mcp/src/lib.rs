@@ -44,7 +44,8 @@ pub fn call(desk: &mut Desk, name: &str, a: &Json) -> Result<Answer, String> {
     // Large enough to read, small enough to look at in one go.
     let width = if view == View::Phone { 560.0 } else { wide.clamp(700.0, 1100.0) };
     let s = desk.ed.shot(view, (num("page").unwrap_or(1.0).max(1.0) - 1.0) as u32, width, num("top").unwrap_or(0.0) as f32, 1500.0);
-    let mut text = if s.pages > 1 { format!("Page {} of {}. ", (num("page").unwrap_or(1.0).max(1.0) as u32).min(s.pages), s.pages) } else { String::new() };
+    let asked = num("page").unwrap_or(1.0) as u32;
+    let mut text = if asked > s.pages { format!("There is no page {asked}. This is the last one, {}. ", s.pages) } else if s.pages > 1 { format!("Page {} of {}. ", (num("page").unwrap_or(1.0).max(1.0) as u32).min(s.pages), s.pages) } else { String::new() };
     if s.to < s.tall - 1.0 || s.from > 0.0 {
         text += &format!("From {:.0} to {:.0} of {:.0} px. ", s.from, s.to, s.tall);
         if s.to < s.tall - 1.0 {

@@ -368,10 +368,18 @@ impl Place<'_> {
             }
             let mut h = self.put(c, 0.0);
             // A heading goes along with what it is about.
-            let with = match list.get(i + 1) {
-                Some(next) if c.get("stay").and_then(Json::bool) == Some(true) && !is(next, "break") => gap + self.put(next, 0.0).min(page.h * 0.5),
-                _ => 0.0,
-            };
+            let mut with = 0.0;
+            if c.get("stay").and_then(Json::bool) == Some(true) {
+                // A short note under the heading belongs to it.
+                for next in list[i + 1..].iter().take(3).take_while(|n| !is(n, "break")) {
+                    let h = self.put(next, 0.0);
+                    with += gap + h.min(page.h * 0.5);
+                    let note = is(next, "node") && h < 50.0 && self.ed.doc.node(num(next, "n").unwrap_or(0.0) as u32).is_some_and(|n| matches!(n.kind, Kind::Text(_)));
+                    if !note {
+                        break;
+                    }
+                }
+            }
             let end = page.h - margin;
             let table = is(c, "node") && self.ed.doc.node(num(c, "n").unwrap_or(0.0) as u32).is_some_and(|n| matches!(n.kind, Kind::Table(_)));
             if paged && y > margin && y + h + with > end {

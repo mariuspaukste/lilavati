@@ -1389,3 +1389,12 @@ fn pdf_structure_and_pictures() {
     // Looking changes nothing.
     assert_eq!(d.ed.pdf().bytes, pdf.bytes);
 }
+
+/// A heading, with a note under it, goes to the next page along with its chart.
+#[test]
+fn headings_stay_with_their_chart() {
+    let mut d = lilavati_script::Desk::default();
+    d.open("page{ size = \"A4\" }\nbox{ h = 700 }\nheading(\"H\")\nnote(\"what it shows\")\ndata(\"t\", { { a = \"x\", n = 1 } })\nchart{ \"t\", x = \"a\", y = \"n\", h = 300 }").unwrap();
+    let p = d.ed.doc.page;
+    assert_eq!(d.ed.doc.nodes().iter().map(|n| p.at(n.y)).collect::<Vec<_>>(), [0, 1, 1, 1]);
+}
