@@ -13,21 +13,29 @@ export function together({ E, address, start, update, busy, say, status }) {
     sent = { text: mine, id: Math.random().toString(36).slice(2) };
     ws.send(JSON.stringify({ type: 'edit', rev: base.rev, text: mine, id: sent.id }));
   };
+  // One after the other, and never under someone's finger.
+  const queue = [];
+  const next = () => {
+    if (!queue.length) return;
+    if (busy()) { clearTimeout(next.t); next.t = setTimeout(next, 200); return; }
+    take(queue.shift());
+    next();
+  };
   const take = m => {
-    // Never under someone's finger.
-    if (busy()) { setTimeout(() => take(m), 200); return; }
+    // The change was no change, such as moving something back.
+    if (m.type === 'same') { if (sent) { settled = sent.text; sent = null; api.touch(); } return; }
     if (m.rev < base.rev) return;
-    const mine = text(), own = sent && m.for === sent.id;
+    // Whether this has my last change, also when the answer to it was lost.
+    const mine = text(), own = sent && (m.for === sent.id || m.done?.includes(sent.id));
     try {
       if (mine === settled) E.text('@adopt', m.text);
-      // The answer to a change has it already, maybe under other numbers.
       else if (mine !== m.text) E.call('@join', { base: own ? sent.text : base.text, theirs: m.text });
     } catch (e) { say(`Can't take over a change: ${e.message}`); return; }
     const now = text();
     if (mine === settled || now === m.text) settled = now;
     else { settled = m.text; api.touch(); }
     base = { rev: m.rev, text: m.text };
-    if (own || m.late) sent = null;
+    if (own || m.late || m.done) sent = null;
     update(m.by);
   };
   const connect = () => {
@@ -39,16 +47,15 @@ export function together({ E, address, start, update, busy, say, status }) {
       if (m.type === 'doc') {
         if (m.may) may = m.may;
         status(may);
-        if (base) take(m);
-        else { base = { rev: m.rev, text: m.text }; start(m); settled = text(); }
+        if (base) { queue.push(m); next(); }
+        else { E.text('@block', '' + m.block); base = { rev: m.rev, text: m.text }; start(m); settled = text(); }
       } else if (m.type === 'clashes') say(`Changed by both at once, and the other stayed: ${m.clashes[0]}${m.clashes.length > 1 ? `, and ${m.clashes.length - 1} more` : ''}`);
-      else if (m.type === 'same') { settled = sent?.text ?? settled; sent = null; }
+      else if (m.type === 'same') { queue.push(m); next(); }
       else if (m.type === 'gone') { say('This document was deleted. What you see is still here; use Save to keep it.'); api.leave(); }
       else if (m.type === 'error') { sent = null; say(`The change was not taken: ${m.message}`); }
     };
     ws.onclose = () => {
       if (left) return;
-      sent = null;
       status('offline');
       setTimeout(connect, wait);
       wait = Math.min(wait * 2, 30000);

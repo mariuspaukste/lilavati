@@ -1201,7 +1201,7 @@ if (meet && !shown) {
     const badge = $('live-badge'), WORDS = { connecting: 'Connecting…', offline: 'Offline. Your changes wait', edit: 'Together', view: 'Live' };
     let mark = 0;
     shown = await new Promise(ok => {
-      const late = setTimeout(() => { toast("The shared document doesn't answer yet. It will show here when it does."); ok(false); }, 8000);
+      const late = setTimeout(() => { toast("The shared document doesn't answer. Check the connection and open the link again."); shared?.leave(); shared = null; ok(false); }, 8000);
       shared = together({
         E, address: u, say: toast,
         busy: () => !!editing || pressed > 0,

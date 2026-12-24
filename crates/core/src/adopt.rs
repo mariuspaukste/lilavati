@@ -5,6 +5,12 @@ use crate::model::*;
 use std::rc::Rc;
 
 impl Editor {
+    /// Number new elements from the `n`th block on, so that people who add at
+    /// the same time never pick the same number. 0 goes back to counting on.
+    pub fn set_block(&mut self, n: u32) {
+        self.doc.block = if n == 0 { 0 } else { 1 + (n - 1) % 65_000 * BLOCK };
+        self.doc.renumber();
+    }
     /// Become what `other` holds. Only what differs is touched, so the
     /// selection, the view and the undo steps stay.
     pub fn adopt(&mut self, mut other: Editor) {

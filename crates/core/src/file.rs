@@ -157,6 +157,7 @@ impl Editor {
         let rev = old.data.rev;
         self.doc.data.rev = rev + 1;
         self.doc.data.today = old.data.today;
+        self.doc.block = old.block;
         self.lenient = true;
         let r = self.fill(j, tables);
         self.lenient = false;
@@ -228,7 +229,7 @@ impl Editor {
             }
             self.add(n).map_err(|e| format!("element {}: {e}", i + 1))?;
         }
-        self.doc.next = self.doc.nodes.iter().map(|n| n.id).max().unwrap_or(0) + 1;
+        self.doc.renumber();
         if let Some(Json::Obj(f)) = j.get("filters") {
             for (c, v) in f {
                 self.set_filter(c, Some(Cell::from_json(v)));

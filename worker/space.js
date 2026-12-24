@@ -12,7 +12,7 @@ const OWN = [
   tool('remove_document', 'Delete a document for good. Ask the person first.', { name }, ['name'], { destructiveHint: true }),
 ];
 const text = (t, isError = false) => ({ content: [{ type: 'text', text: typeof t === 'string' ? t : JSON.stringify(t) }], isError });
-const clean = n => String(n ?? '').trim().replace(/[\u0000-\u001f/\\]+/g, ' ').slice(0, 80);
+const clean = n => String(n ?? '').trim().replace(/[\s/\\]+/g, ' ').slice(0, 80);
 
 export class Space {
   /** store: get(key), put(key, value), delete(key), list(prefix) with strings and bytes. send(name, message). */
@@ -22,6 +22,8 @@ export class Space {
     this.send = send;
     this.address = address;
     this.open = null;
+    // Everyone who adds elements has numbers of their own. These are Claude's.
+    engine.text('@block', '1');
   }
 
   info(n) { const j = this.store.get('doc:' + n); return j ? JSON.parse(j) : null; }
@@ -31,12 +33,12 @@ export class Space {
     const i = this.info(n);
     if (!i) throw new Error(`there is no document "${n}"`);
     this.E.bytes('@unpack', this.store.get(`version:${n}:${i.rev}`));
-    return this.open = { name: n, rev: i.rev, text: this.E.text('@save') };
+    return this.open = { name: n, rev: i.rev, text: this.E.text('@save'), done: i.done ?? [] };
   }
   create(n) {
     this.E.text('@load', 'return { nodes = {} }');
     this.E.call('page', { title: n });
-    this.open = { name: n, rev: 0, text: '' };
+    this.open = { name: n, rev: 0, text: '', done: [] };
     this.keep('new');
   }
   /** Save what the engine holds, if it changed, and tell everyone who looks. */
@@ -44,15 +46,20 @@ export class Space {
     const o = this.open, now = this.E.text('@save');
     if (now === o.text) return false;
     o.text = now;
+    if (reply) o.done = [...o.done, reply].slice(-30);
     o.rev++;
     this.store.put(`version:${o.name}:${o.rev}`, this.E.bytes('@pack').slice());
-    this.store.put('doc:' + o.name, JSON.stringify({ rev: o.rev, time: Date.now() }));
+    this.store.put('doc:' + o.name, JSON.stringify({ rev: o.rev, time: Date.now(), done: o.done }));
     this.store.delete(`version:${o.name}:${o.rev - KEEP}`);
     this.send(o.name, { type: 'doc', rev: o.rev, text: now, by, for: reply });
     return true;
   }
   /** What a page gets when it connects. */
-  hello(n, may) { const o = this.load(n); return { type: 'doc', name: n, rev: o.rev, text: o.text, may }; }
+  hello(n, may) {
+    const o = this.load(n), block = (+this.store.get('blocks') || 1) + 1;
+    this.store.put('blocks', '' + block);
+    return { type: 'doc', name: n, rev: o.rev, text: o.text, may, block, done: o.done };
+  }
 
   /** Someone changed the document in the page, starting from version `rev`. */
   edit(n, { rev, text: theirs, id }) {
@@ -119,7 +126,7 @@ export class Space {
     const names = () => this.store.list('doc:').map(k => k.slice(4));
     const at = this.current(session);
     switch (n) {
-      case 'documents': return { open: this.info(at) ? at : null, documents: names().map(name => ({ name, ...this.info(name) })).sort((a, b) => b.time - a.time).map(d => ({ name: d.name, changed: new Date(d.time).toISOString() })) };
+      case 'documents': return { open: this.info(at) ? at : null, documents: names().map(name => ({ name, time: this.info(name).time })).sort((a, b) => b.time - a.time).map(d => ({ name: d.name, changed: new Date(d.time).toISOString() })) };
       case 'open': {
         const want = clean(a.name);
         if (!want) throw new Error('open needs a name');

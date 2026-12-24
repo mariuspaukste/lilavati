@@ -82,6 +82,10 @@ impl App {
         let text = |s: String| Ok(s.into_bytes());
         match name {
             "@load" => lilavati_script::load(&mut self.ed, arg).map(|_| vec![]),
+            "@block" => {
+                self.ed.set_block(arg.parse().unwrap_or(0));
+                Ok(vec![])
+            }
             // Another state of this document, from someone else who has it open.
             "@adopt" => lilavati_script::adopt(&mut self.ed, &lilavati_script::read(arg)?).map(|_| vec![]),
             "@join" => {

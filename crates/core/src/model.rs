@@ -567,6 +567,9 @@ pub struct Doc {
     pub(crate) bounds: Vec<Rect>,
     index: HashMap<Id, u32>,
     pub(crate) next: Id,
+    /// Where new numbers start when several people add at once, each with
+    /// `BLOCK` numbers of their own. 0 when nobody else does.
+    pub(crate) block: Id,
     pub assets: Vec<Rc<str>>,
     pub data: Data,
     pub components: Rc<[Rc<Component>]>,
@@ -583,6 +586,7 @@ impl Default for Doc {
             bounds: vec![],
             index: HashMap::new(),
             next: 1,
+            block: 0,
             assets: vec![],
             data: Data::default(),
             components: Rc::new([]),
@@ -592,7 +596,14 @@ impl Default for Doc {
     }
 }
 
+pub(crate) const BLOCK: Id = 1 << 14;
+
 impl Doc {
+    /// The first number free for new elements.
+    pub(crate) fn renumber(&mut self) {
+        let own = |id: &Id| self.block == 0 || (self.block..self.block + BLOCK).contains(id);
+        self.next = self.nodes.iter().map(|n| n.id).filter(own).max().map_or(self.block.max(1), |m| m + 1);
+    }
     pub fn nodes(&self) -> &[Node] {
         &self.nodes
     }
@@ -604,7 +615,9 @@ impl Doc {
     }
     pub(crate) fn insert(&mut self, at: usize, n: Node) {
         let at = at.min(self.nodes.len());
-        self.next = self.next.max(n.id + 1);
+        if self.block == 0 || (self.block..self.block + BLOCK).contains(&n.id) {
+            self.next = self.next.max(n.id + 1);
+        }
         self.bounds.insert(at, n.bounds());
         self.nodes.insert(at, n);
         self.reindex(at, self.nodes.len());

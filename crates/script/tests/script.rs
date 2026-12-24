@@ -1015,3 +1015,18 @@ fn two_people_edit_at_once() {
         assert_eq!(save(&b), joined, "round {round}, joined");
     }
 }
+#[test]
+fn numbers_from_different_blocks_never_meet() {
+    let (mut a, mut b) = (editor(), editor());
+    let add = |e: &mut Editor| e.exec("add", &Json::obj().with("kind", "rect")).unwrap().num().unwrap() as u32;
+    a.set_block(1);
+    b.set_block(3);
+    let first = add(&mut b);
+    assert_eq!((add(&mut a), first), (1, 2 * (1 << 14) + 1));
+    // Taking over others' elements doesn't move the counter.
+    let j = b.save();
+    lilavati_script::adopt(&mut a, &j).unwrap();
+    assert_eq!(add(&mut a), 2);
+    a.load(&b.save()).unwrap();
+    assert_eq!((add(&mut a), add(&mut a), add(&mut b)), (1, 2, first + 1));
+}

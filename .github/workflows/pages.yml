@@ -31,6 +31,8 @@ jobs:
         with:
           name: site
           path: dist
+      - name: Several people and Claude at once
+        run: node worker/test.mjs dist/lilavati.wasm
       # Browsers keep files for ten minutes. Versioned addresses make sure that
       # nobody runs a mix of old and new ones.
       - name: Stamp the files with their version
