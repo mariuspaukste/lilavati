@@ -99,7 +99,7 @@ pub trait Script {
     fn cell(&mut self, code: &str, col: &str, table: &crate::data::Table, row: usize, data: &Data) -> Result<CellStyle, String>;
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, Debug)]
 pub struct CellStyle {
     pub text: Option<String>,
     pub color: Option<Color>,
@@ -107,6 +107,10 @@ pub struct CellStyle {
     pub bold: bool,
     /// Fraction of the cell to fill with a bar.
     pub bar: Option<f32>,
+    pub align: Option<u8>,
+    /// How many columns and rows it covers. 0 is one.
+    pub cols: u32,
+    pub rows: u32,
 }
 
 pub struct NoScript;
@@ -130,8 +134,8 @@ pub const SERIES: [u32; 8] = [
     0x257de0ff, 0xf47230ff, 0x00b894ff, 0xf2a600ff, 0xee7facff, 0x008a17ff, 0x6a4ce2ff, 0xec4647ff,
 ];
 const OTHER: u32 = 0x9a9992ff;
-const INK: u32 = 0x191919ff;
-const INK2: u32 = 0x666666ff;
+pub(crate) const INK: u32 = 0x191919ff;
+pub(crate) const INK2: u32 = 0x666666ff;
 const GRID: u32 = 0xe4e3deff;
 const AXIS: u32 = 0xb9b8b1ff;
 const SANS: Face = Face { font: 0, bold: false, italic: false };
@@ -302,6 +306,14 @@ pub fn build(n: &mut Node, env: &mut Env) {
             Err(e) => notice(&e, w, h),
         },
     };
+    if let Kind::Text(Text { cut: [top, end], .. }) = n.kind {
+        if top > 0.0 || end > 0.0 {
+            let end = if end > 0.0 { end.min(n.h) } else { n.h };
+            marks = crate::flow::split(&crate::flow::split(&marks, end).0, top).1;
+            crate::markup::shift(&mut marks, 0.0, -top);
+            n.h = (end - top).max(0.0);
+        }
+    }
     if matches!(n.kind, Kind::Input(_) | Kind::Table(_)) {
         tint(&mut marks, n.fill);
     }
@@ -1076,120 +1088,7 @@ fn radar(
     }
 }
 
-/// Draws rows from `from` on. Returns the row to continue at, if any are left.
-impl TableView {
-    /// Height of a row.
-    pub fn row(&self) -> f32 {
-        (self.size * 1.9).round()
-    }
-}
-/// Height that shows every row from `from` on.
-pub fn table_height(v: &TableView, data: &Data, from: usize) -> f32 {
-    let rows = data.table(&v.data).map_or(0, |t| data.rows(t, "").len().saturating_sub(from));
-    v.row() * (rows + 1 + v.total as usize) as f32
-}
-
-pub fn table(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script, from: usize) -> Result<(Vec<Mark>, Option<usize>), String> {
-    let (name, cols, fs, total) = (&*v.data, &v.cols, v.size, v.total);
-    if data.tables.is_empty() {
-        return Err("No data yet. Add a table to fill this.".into());
-    }
-    let t = data.table(name).ok_or_else(|| format!("No table \"{name}\"."))?;
-    if !t.error.is_empty() {
-        return Err(format!("{name}: {}", t.error));
-    }
-    let idx: Vec<usize> = if cols.is_empty() {
-        (0..t.cols.len()).collect()
-    } else {
-        cols.iter().map(|c| t.col(c).ok_or_else(|| format!("\"{name}\" has no column \"{c}\"."))).collect::<Result<_, _>>()?
-    };
-    let l = data.lang();
-    let rows = data.rows(t, "");
-    let at = |r: &u32, i: usize| t.cell(*r as usize, i);
-    let num = |r: &u32, i: usize| t.columns[i].num(*r as usize);
-    let rh = v.row();
-    let fits = ((h / rh + 0.01) as usize).saturating_sub(1).max(1);
-    let left = rows.len().saturating_sub(from);
-    // The totals row needs a line of its own on the last part.
-    let mut shown = left.min(fits);
-    if total && shown == left && left == fits && fits > 1 {
-        shown -= 1;
-    }
-    let last = shown == left;
-    // Share the width by content, sampled so huge tables stay quick.
-    let heads: Vec<String> = v.heads.iter().map(|h| expand(h, data, script, false)).collect();
-    let head = |c: usize| heads.get(c).filter(|h| !h.is_empty()).unwrap_or(&t.cols[idx[c]]);
-    let want: Vec<f32> = idx
-        .iter()
-        .enumerate()
-        .map(|(c, &i)| {
-            let big = rows.iter().take(200).any(|r| num(r, i).is_some_and(|v| v.abs() >= 9999.995));
-            let raw = |r: &u32| num(r, i).map_or_else(|| at(r, i).to_string(), |v| l.grouped(v, big));
-            let mut body = rows.iter().take(if v.style.is_empty() { 200 } else { 0 }).map(|r| SANS.width(&raw(r), fs)).fold(0.0, f32::max);
-            // Styling may change the words, so ask it for some rows.
-            for r in rows.iter().take(if v.style.is_empty() { 0 } else { 40 }) {
-                let st = script.cell(&v.style, &t.cols[i], t, *r as usize, data).unwrap_or_default();
-                body = body.max((if st.bold { BOLD } else { SANS }).width(&st.text.unwrap_or_else(|| raw(r)), fs));
-            }
-            if total && rows.first().is_some_and(|r| num(r, i).is_some()) {
-                body = body.max(BOLD.width(&l.number(rows.iter().filter_map(|r| num(r, i)).sum()), fs));
-            }
-            body.max(BOLD.width(head(c), fs)).min(fs * 24.0)
-        })
-        .collect();
-    // When it's tight, first give up space between columns, then text size.
-    let inner = want.iter().sum::<f32>();
-    let n = idx.len().max(1) as f32;
-    let pad = ((w - inner) / (2.0 * n)).clamp(fs * 0.3, fs * 0.7);
-    let small = ((w - 2.0 * pad * n) / inner.max(1.0)).clamp(0.6, 1.0);
-    let fs = fs * small;
-    let want: Vec<f32> = want.iter().map(|v| v * small + 2.0 * pad).collect();
-    let k = w / want.iter().sum::<f32>().max(1.0);
-    let base = rh / 2.0 + fs * 0.35;
-    let mut m = vec![];
-    let mut x = 0.0;
-    for (c, &i) in idx.iter().enumerate() {
-        let cw = want[c] * k;
-        let right = rows.iter().take(50).all(|r| num(r, i).is_some() || at(r, i) == Cell::Str("".into())) && !rows.is_empty();
-        let (tx, al) = if right { (x + cw - pad, 2) } else { (x + pad, 0) };
-        let big = rows.iter().take(5000).any(|r| num(r, i).is_some_and(|v| v.abs() >= 9999.995));
-        m.push(label(tx, base, fit(head(c), BOLD, fs, cw - pad * 2.0 + 0.5), fs, BOLD, INK, al));
-        for (r, row) in rows[from.min(rows.len())..].iter().take(shown).enumerate() {
-            let s = num(row, i).map_or_else(|| at(row, i).to_string(), |v| l.grouped(v, big));
-            let y = rh * (r + 1) as f32;
-            let mut st = CellStyle::default();
-            if !v.style.is_empty() {
-                st = script.cell(&v.style, &t.cols[i], t, *row as usize, data).map_err(|e| format!("style: {e}"))?;
-            }
-            if let Some(f) = st.fill {
-                m.push(bar(x, y, cw, rh, 0.0, f.0));
-            }
-            if let Some(b) = st.bar {
-                m.push(bar(x + 2.0, y + rh * 0.18, (cw - 4.0) * b.clamp(0.0, 1.0), rh * 0.64, 2.0, SERIES[0] & 0xFFFF_FF00 | 0x38));
-            }
-            let s = st.text.unwrap_or(s);
-            if !s.is_empty() {
-                let face = if st.bold { BOLD } else { SANS };
-                m.push(label(tx, base + y, fit(&s, face, fs, cw - pad * 2.0 + 0.5), fs, face, st.color.map_or(INK, |c| c.0), al));
-            }
-        }
-        if total && last {
-            let y = base + rh * (shown + 1) as f32;
-            if right {
-                let sum: f64 = rows.iter().filter_map(|r| num(r, i)).sum();
-                m.push(label(tx, y, l.number(sum), fs, BOLD, INK, al));
-            } else if c == 0 {
-                m.push(label(tx, y, l.words.total.as_str(), fs, BOLD, INK, al));
-            }
-        }
-        x += cw;
-    }
-    for r in 1..=shown + 1 {
-        let y = rh * r as f32;
-        m.push(Prim::Path { pts: [[0.0, y], [w, y]].into(), closed: false, ink: Ink::line(if r == 1 { INK2 } else { GRID }, 1.0) }.into());
-    }
-    Ok((m, (shown < left).then_some(from + shown)))
-}
+pub use crate::grid::{table, table_height};
 
 /// Choices of a select, from its options or its data column.
 pub fn choices(i: &Input, data: &Data) -> Vec<Cell> {

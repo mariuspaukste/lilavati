@@ -5,7 +5,8 @@ use lilavati_core::art;
 use lilavati_core::data::{Cell, Data, Table};
 use lilavati_core::editor::Editor;
 use lilavati_core::json::Json;
-use lilavati_core::model::Kind;
+use lilavati_core::flow::line_tops;
+use lilavati_core::model::{Flowing, Kind, Node, TableView};
 use lilavati_lua::Value;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -241,13 +242,14 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     load(&mut ed, &j)?;
     if let Some(t) = tree {
         // Heights are known once everything has been drawn.
-        let mut place = Place { ed: &mut ed, at: HashMap::new() };
+        let mut place = Place { ed: &mut ed, at: HashMap::new(), parts: vec![] };
         let (count, tall) = place.pages(&t);
-        let at = place.at;
+        let (at, parts) = (place.at, place.parts);
         if let Json::Obj(o) = &mut j {
             for (k, v) in o.iter_mut() {
                 match (&**k, v) {
-                    ("nodes", Json::Arr(a)) => for n in a {
+                    ("nodes", Json::Arr(a)) => {
+                        for n in a.iter_mut() {
                         if let (Some(id), Json::Obj(o)) = (n.get("id").and_then(Json::num), &mut *n) {
                             if let Some((y, h)) = at.get(&(id as u32)) {
                                 o.retain(|(k, _)| k != "y" && k != "h");
@@ -255,7 +257,9 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
                                 o.push(("h".into(), Json::from(*h)));
                             }
                         }
-                    },
+                        }
+                        divided(a, &parts, &mut lines);
+                    }
                     ("page", Json::Obj(p)) => {
                         p.retain(|(k, _)| k != "count" && (k != "h" || tall.is_none()));
                         p.push(("count".into(), Json::from(count)));
@@ -277,10 +281,41 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     Ok(Built { ed, lines, asked, starts, parts })
 }
 
+/// Give each part of a divided element its own copy of it.
+fn divided(nodes: &mut Vec<Json>, parts: &[Part], lines: &mut Vec<(u32, u32)>) {
+    let mut spare = 1 << 28;
+    let mut out = Vec::with_capacity(nodes.len() + parts.len());
+    for n in nodes.drain(..) {
+        let id = n.get("id").and_then(Json::num).unwrap_or(-1.0);
+        let mut own = parts.iter().filter(|p| p.of as f64 == id).peekable();
+        if own.peek().is_none() {
+            out.push(n);
+            continue;
+        }
+        let line = lines.iter().find(|l| l.0 as f64 == id).map(|l| l.1);
+        for p in own {
+            let Json::Obj(mut o) = n.clone() else { continue };
+            o.retain(|(k, _)| !["y", "h", "cut"].contains(&&**k));
+            o.push(("y".into(), Json::from(p.y)));
+            o.push(("h".into(), Json::from(p.h)));
+            o.push(("cut".into(), Json::Arr(p.cut.map(Json::from).to_vec())));
+            if p.cut[0] > 0.0 {
+                spare += 1;
+                o.retain(|(k, _)| k != "id");
+                o.push(("id".into(), Json::from(spare)));
+                lines.extend(line.map(|l| (spare, l)));
+            }
+            out.push(Json::Obj(o));
+        }
+    }
+    *nodes = out;
+}
+
 struct Place<'a> {
     ed: &'a mut Editor,
     /// Where each element goes: y and height.
     at: HashMap<u32, (f32, f32)>,
+    parts: Vec<Part>,
 }
 fn num(j: &Json, k: &str) -> Option<f32> {
     j.get(k).and_then(Json::num).map(|v| v as f32)
@@ -348,59 +383,228 @@ impl Place<'_> {
         }
         at - y
     }
+    fn node(&self, t: &Json) -> Option<&Node> {
+        is(t, "node").then(|| self.ed.doc.node(num(t, "n").unwrap_or(0.0) as u32)).flatten()
+    }
+    /// Everything on the page in order, with the space above it. Columns that
+    /// may be divided, or are taller than a page, are taken apart.
+    fn steps<'t>(&mut self, t: &'t Json, gap: f32, room: f32, to: &mut Vec<Step<'t>>) {
+        for (i, c) in items(t).iter().enumerate() {
+            let above = if i > 0 { num(t, "gap").unwrap_or(0.0) } else { gap } + num(c, "before").unwrap_or(0.0);
+            let h = self.put(c, 0.0);
+            let from = to.len();
+            let keep = c.get("keep").and_then(Json::bool);
+            if is(c, "column") && !items(c).is_empty() && (keep == Some(false) || h > room) {
+                self.steps(c, above, room, to);
+            } else {
+                // A small table looks better in one piece.
+                let small = h < room / 3.0 && self.node(c).is_some_and(|n| matches!(n.kind, Kind::Table(_)));
+                to.push(Step { t: c, gap: above, h, new: Side::No, stick: None, after: Side::No, keep: keep.unwrap_or(small) });
+            }
+            if let (Some(first), Some(new)) = (to.get_mut(from), c.get("newpage")) {
+                first.new = Side::of(new);
+            }
+            if let Some(last) = to.last_mut() {
+                last.stick = c.get("stay").and_then(Json::bool).or(last.stick);
+                if let Some(a) = c.get("after") {
+                    last.after = Side::of(a);
+                }
+            }
+        }
+    }
+    /// Heights at which a text may end on one page and go on, on the next.
+    fn breaks(&self, s: &Step) -> Vec<f32> {
+        let Some(n) = self.node(s.t).filter(|n| matches!(n.kind, Kind::Text(_)) && !s.keep && n.rot == 0.0) else { return vec![] };
+        let least = |k: &str| num(s.t, k).unwrap_or(2.0).max(1.0) as usize;
+        let all = line_tops(&n.art, true);
+        let lines = all.len() + 1;
+        let good = line_tops(&n.art, false);
+        all.iter().enumerate().filter(|(i, y)| i + 1 >= least("orphans") && lines - i > least("widows") && good.contains(y)).map(|(_, y)| *y).collect()
+    }
+    fn table(&self, s: &Step) -> Option<TableView> {
+        match self.node(s.t).map(|n| &n.kind) {
+            Some(Kind::Table(t)) if !t.clip && !s.keep => Some(t.clone()),
+            _ => None,
+        }
+    }
+    /// The least of it that can stand at the bottom of a page.
+    fn least(&self, s: &Step) -> f32 {
+        if let Some(t) = self.table(s) {
+            return s.h.min(t.row() * (t.lead(0) + 3) as f32);
+        }
+        self.breaks(s).first().map_or(s.h, |y| y.min(s.h))
+    }
     /// Fill pages from top to bottom. Gives their number, and the height of a
     /// page that is as tall as its content.
+    ///
+    /// The rules are those of word processors and of CSS: something may begin
+    /// a new page, stay with what follows, or stay in one piece. A text leaves
+    /// at least two lines on each side. When not all of it is possible, what
+    /// follows is let go first, then the wish to stay in one piece.
     fn pages(&mut self, t: &Json) -> (u32, Option<f32>) {
         let page = self.ed.doc.page;
-        let (gap, margin) = (num(t, "gap").unwrap_or(0.0), num(t, "margin").unwrap_or(0.0));
-        let paged = page.flow == lilavati_core::model::Flowing::Pages;
-        let is = |c: &Json, k: &str| c.get("k").and_then(Json::str) == Some(k);
-        let (mut n, mut y, mut tall) = (0, margin, 0.0f32);
-        let list = items(t);
-        for (i, c) in list.iter().enumerate() {
-            if is(c, "break") {
+        let margin = num(t, "margin").unwrap_or(0.0);
+        let paged = page.flow == Flowing::Pages;
+        let (end, room) = (page.h - margin, page.h - 2.0 * margin);
+        let mut steps = vec![];
+        self.steps(t, 0.0, if paged { room } else { f32::MAX }, &mut steps);
+        for s in steps.iter_mut() {
+            // What can't be on one page has to be divided.
+            s.keep &= s.h <= room;
+        }
+        // A short note below a heading belongs to it.
+        for i in 1..steps.len() {
+            let short = steps[i].h < 50.0 && self.node(steps[i].t).is_some_and(|n| matches!(n.kind, Kind::Text(_)));
+            if steps[i].stick.is_none() {
+                let near = i > 1 && steps[i - 1].stick == Some(true) && steps[i - 2].stick == Some(true) && !is_head(&steps[i - 1], self);
+                steps[i].stick = Some(short && steps[i - 1].stick == Some(true) && !near && steps.get(i + 1).is_some_and(|n| n.stick != Some(true)));
+            }
+        }
+        let (mut n, mut y, mut tall) = (0u32, margin, 0.0f32);
+        // Whether this page began because the last one was full.
+        let mut full = false;
+        for i in 0..steps.len() {
+            let s = steps[i];
+            let new = if is(s.t, "break") { Side::of(s.t.get("side").unwrap_or(&Json::Bool(true))) } else if i > 0 && steps[i - 1].after != Side::No { steps[i - 1].after } else { s.new };
+            // Nothing comes before the first page, except for the side it is on.
+            if new != Side::No && (i > 0 || new != Side::Any) {
                 tall = tall.max(y);
-                (n, y) = (n + 1, margin);
+                if y > margin || full || is(s.t, "break") {
+                    (n, y) = (n + 1, margin);
+                }
+                if new == Side::Right && n % 2 == 1 || new == Side::Left && n % 2 == 0 {
+                    n += 1;
+                }
+                full = false;
+            }
+            if is(s.t, "break") {
+                continue;
+            }
+            if is(s.t, "space") {
+                // Space between things is lost where a page ends.
+                if !full || y > margin {
+                    y += if y > margin { s.gap } else { 0.0 } + s.h;
+                }
                 continue;
             }
             if y > margin {
-                y += gap + num(c, "before").unwrap_or(0.0);
+                y += s.gap;
             }
-            let mut h = self.put(c, 0.0);
-            // A heading goes along with what it is about.
-            let mut with = 0.0;
-            if c.get("stay").and_then(Json::bool) == Some(true) {
-                // A short note under the heading belongs to it.
-                for next in list[i + 1..].iter().take(3).take_while(|n| !is(n, "break")) {
-                    let h = self.put(next, 0.0);
-                    with += gap + h.min(page.h * 0.5);
-                    let note = is(next, "node") && h < 50.0 && self.ed.doc.node(num(next, "n").unwrap_or(0.0) as u32).is_some_and(|n| matches!(n.kind, Kind::Text(_)));
-                    if !note {
-                        break;
+            if !paged {
+                self.set(s.t, page.rect(n).y0 + y);
+                y += s.h;
+                continue;
+            }
+            if y > margin && y + self.together(&steps, i, room) > end + 0.5 {
+                (n, y, full) = (n + 1, margin, true);
+            }
+            if y + s.h <= end + 0.5 {
+                self.set(s.t, page.rect(n).y0 + y);
+                y += s.h;
+                continue;
+            }
+            // It goes on, on the next page.
+            let table = self.table(&s);
+            let breaks = self.breaks(&s);
+            let id = num(s.t, "n").unwrap_or(0.0) as u32;
+            let (w, mut from) = (self.ed.doc.node(id).map_or(0.0, |n| n.w), 0.0f32);
+            let mut parts: Vec<Part> = vec![];
+            loop {
+                let left = end - y;
+                let (to, h) = if let Some(t) = &table {
+                    let part = TableView { cut: [from, 0.0], ..t.clone() };
+                    match self.ed.table_ends(&part, w, left) {
+                        Some(to) => (to as f32, t.row() * (to as f32 - from + t.lead(from as usize) as f32)),
+                        None => (0.0, art::table_height(&part, &self.ed.doc.data, 0)),
                     }
-                }
-            }
-            let end = page.h - margin;
-            let table = is(c, "node") && self.ed.doc.node(num(c, "n").unwrap_or(0.0) as u32).is_some_and(|n| matches!(n.kind, Kind::Table(_)));
-            if paged && y > margin && y + h + with > end {
-                if table && end - y > 160.0 {
-                    // Its other rows go on by themselves on the next page.
-                    h = end - y;
+                } else if s.h - from <= left + 0.5 {
+                    (0.0, s.h - from)
                 } else {
-                    (n, y) = (n + 1, margin);
+                    breaks.iter().rev().find(|b| **b > from + 1.0 && **b - from <= left + 0.5).map_or((0.0, s.h - from), |b| (*b, b - from))
+                };
+                parts.push(Part { of: id, cut: [from, to], y: page.rect(n).y0 + y, h });
+                y += h;
+                if to == 0.0 {
+                    break;
                 }
+                from = to;
+                (n, y, full) = (n + 1, margin, true);
             }
-            let top = page.rect(n).y0;
-            self.put(c, top + y);
-            if table && h > end - y && paged {
-                h = end - y;
+            if parts.len() > 1 {
+                self.at.insert(id, (parts[0].y, parts[0].h));
+                self.parts.extend(parts);
+            } else {
+                self.set(s.t, parts[0].y);
             }
-            if let (true, Some(id)) = (is(c, "node"), num(c, "n")) {
-                self.at.insert(id as u32, (top + y, h));
-            }
-            y += h;
         }
         let tall = tall.max(y) + margin;
-        (n + 1, (!paged && page.flow == lilavati_core::model::Flowing::Taller).then_some(tall.max(page.h * 0.4)))
+        (n + 1, (!paged && page.flow == Flowing::Taller).then_some(tall.max(page.h * 0.4)))
     }
+    fn set(&mut self, t: &Json, y: f32) {
+        self.put(t, y);
+    }
+    /// How much has to fit for step `i` to begin here: itself, and what it stays with.
+    fn together(&self, steps: &[Step], i: usize, room: f32) -> f32 {
+        let least = self.least(&steps[i]);
+        let mut sum = 0.0;
+        for (k, s) in steps.iter().enumerate().skip(i) {
+            sum += if k > i { s.gap } else { 0.0 };
+            let ends = steps.get(k + 1).is_none_or(|n| is(n.t, "break") || n.new != Side::No) || s.after != Side::No;
+            if s.stick != Some(true) || ends {
+                sum += if k == i { least } else { self.least(s) };
+                return if sum > room { least } else { sum };
+            }
+            sum += s.h;
+            if sum > room {
+                return least;
+            }
+        }
+        sum
+    }
+}
+fn is(c: &Json, k: &str) -> bool {
+    c.get("k").and_then(Json::str) == Some(k)
+}
+fn is_head(s: &Step, p: &Place) -> bool {
+    s.h > 0.0 && p.node(s.t).is_some_and(|n| matches!(&n.kind, Kind::Text(t) if t.face.bold))
+}
+
+/// Which page something begins on.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Side {
+    No,
+    Any,
+    /// In a book, the first page is on the right.
+    Left,
+    Right,
+}
+impl Side {
+    fn of(j: &Json) -> Side {
+        match j.str() {
+            Some("left") => Side::Left,
+            Some("right") => Side::Right,
+            None if j.bool() != Some(true) => Side::No,
+            _ => Side::Any,
+        }
+    }
+}
+/// Something on its way to a page.
+#[derive(Clone, Copy)]
+struct Step<'t> {
+    t: &'t Json,
+    /// Space above, unless it begins the page.
+    gap: f32,
+    h: f32,
+    new: Side,
+    after: Side,
+    /// Whether it goes along with the next.
+    stick: Option<bool>,
+    keep: bool,
+}
+/// Part of a text or table that goes over several pages.
+struct Part {
+    of: u32,
+    cut: [f32; 2],
+    y: f32,
+    h: f32,
 }

@@ -1398,3 +1398,92 @@ fn headings_stay_with_their_chart() {
     let p = d.ed.doc.page;
     assert_eq!(d.ed.doc.nodes().iter().map(|n| p.at(n.y)).collect::<Vec<_>>(), [0, 1, 1, 1]);
 }
+
+fn laid(src: &str) -> lilavati_script::Desk {
+    let mut d = lilavati_script::Desk::default();
+    d.open(&format!("page{{ size = \"A4\", margin = 56, gap = 14 }}\n{src}")).unwrap();
+    d
+}
+/// The page each element is on, from 0.
+fn on(d: &lilavati_script::Desk) -> Vec<u32> {
+    d.ed.doc.nodes().iter().map(|n| d.ed.doc.page.at(n.y)).collect()
+}
+const LONG: &str = "(\"Several words that make up a sentence, and then some. \"):rep(20)";
+
+#[test]
+fn paragraph_rules() {
+    // Room for a few lines: the text goes on, on the next page, and what follows stands right below it.
+    let d = laid(&format!("box{{ h = 900 }}\ntext({LONG})\ntext(\"after\")"));
+    assert_eq!(on(&d), [0, 0, 1, 1]);
+    let n = d.ed.doc.nodes();
+    assert!((n[3].y - n[2].y - n[2].h - 14.0).abs() < 0.5);
+    // In one piece.
+    assert_eq!(on(&laid(&format!("box{{ h = 900 }}\ntext({LONG}, {{ keep = true }})"))), [0, 1]);
+    // More lines than there is room for must come before the end of the page.
+    assert_eq!(on(&laid(&format!("box{{ h = 900 }}\ntext({LONG}, {{ orphans = 6 }})"))), [0, 1]);
+    // Never one line alone, on either side.
+    for h in 850..960 {
+        let d = laid(&format!("box{{ h = {h} }}\ntext({LONG})"));
+        for n in d.ed.doc.nodes().iter().skip(1) {
+            assert!(n.h > 28.0, "{h}: {}", n.h);
+        }
+    }
+    // Stays with the next one, over several steps, and lets go when that can't be.
+    assert_eq!(on(&laid("box{ h = 900 }\ntext(\"a\", { stick = true })\ntext(\"b\", { stick = true })\nbox{ h = 200 }")), [0, 1, 1, 1]);
+    assert_eq!(on(&laid("box{ h = 900 }\ntext(\"a\", { stick = true })\nbox{ h = 1000 }")), [0, 0, 1]);
+    assert_eq!(on(&laid("heading(\"T\")\nbox{ h = 850 }\nheading(\"a\", { stick = false })\nbox{ h = 200 }")), [0, 0, 0, 1]);
+}
+
+#[test]
+fn page_rules() {
+    assert_eq!(on(&laid("text(\"a\")\ntext(\"b\", { newpage = true })\ntext(\"c\", { newpage = \"right\", after = true })\ntext(\"d\")\ntext(\"e\", { newpage = \"left\" })")), [0, 1, 2, 3, 5]);
+    // One page for each, however it is said, and none before the first.
+    assert_eq!(on(&laid("card{ text(\"a\"), newpage = true, after = true }\nnewpage()\ntext(\"b\", { newpage = true })")), [0, 0, 1]);
+    // Groups stay whole if they fit on a page, unless told otherwise.
+    let two = "column{ KEEP box{ h = 100 }, box{ h = 100 } }";
+    assert_eq!(on(&laid(&format!("box{{ h = 850 }}\n{}", two.replace("KEEP", "")))), [0, 1, 1]);
+    assert_eq!(on(&laid(&format!("box{{ h = 850 }}\n{}", two.replace("KEEP", "keep = false,")))), [0, 0, 1]);
+    // Space is lost where a page ends.
+    let d = laid("box{ h = 1000 }\nspace(100)\nbox{ h = 50 }");
+    assert_eq!(d.ed.doc.nodes()[1].y - d.ed.doc.page.rect(1).y0, 56.0);
+}
+
+#[test]
+fn table_rules() {
+    let rows = "local o = {} for i = 1, 60 do o[i] = { g = \"G\" .. (i - 1) // 6, n = i } end data(\"t\", o)";
+    let d = laid(&format!("{}\nbox{{ h = 500 }}\ntable{{ \"t\", merge = \"g\", total = true }}\ntext(\"after\")", rows.replace("60", "54")));
+    assert_eq!(on(&d), [0, 0, 1, 1]);
+    let cuts: Vec<[f32; 2]> = d.ed.doc.nodes().iter().filter_map(|n| if let lilavati_core::model::Kind::Table(t) = &n.kind { Some(t.cut) } else { None }).collect();
+    // Each part goes on where the last one ended, between groups.
+    assert!(cuts.len() == 2 && cuts[0][1] == cuts[1][0] && cuts[0][1] % 6.0 == 0.0 && cuts[1][1] == 0.0, "{cuts:?}");
+    // Not a single row alone, whatever room there is.
+    for h in (300..900).step_by(7) {
+        let d = laid(&format!("{rows}\nbox{{ h = {h} }}\ntable{{ \"t\" }}"));
+        let mut at = 0.0;
+        for n in d.ed.doc.nodes().iter().skip(1) {
+            let lilavati_core::model::Kind::Table(t) = &n.kind else { continue };
+            assert_eq!(t.cut[0], at);
+            assert!(t.cut[1] == 0.0 && 60.0 - at >= 2.0 || t.cut[1] - at >= 2.0, "{h}: {:?}", t.cut);
+            at = t.cut[1];
+        }
+        assert_eq!(at, 0.0);
+    }
+}
+
+#[test]
+fn merged_cells() {
+    use lilavati_core::art::Prim;
+    let words = |d: &lilavati_script::Desk| -> Vec<String> { d.ed.doc.nodes().iter().flat_map(|n| n.art.iter()).filter_map(|m| if let Prim::Text { s, .. } = &m.prim { Some(s.to_string()) } else { None }).collect() };
+    let data = "data(\"t\", { { a = \"x\", b = \"p\", n = 1 }, { a = \"x\", b = \"p\", n = 2 }, { a = \"y\", b = \"p\", n = 3 } })\n";
+    let count = |d: &lilavati_script::Desk, w: &str| words(d).iter().filter(|s| *s == w).count();
+    let d = laid(&format!("{data}table{{ \"t\", cols = {{ \"a\", \"b\", \"n\" }}, merge = true, groups = {{ {{ \"G\", 2 }}, \"\" }} }}"));
+    // A cell doesn't go on where the one to its left ends.
+    assert_eq!((count(&d, "x"), count(&d, "y"), count(&d, "p"), count(&d, "G")), (1, 1, 2, 1));
+    let d = laid(&format!("{data}table{{ \"t\", cols = {{ \"a\", \"b\", \"n\" }}, cell = [[ if col == \"a\" and row.n == 1 then return {{ text = \"all\", cols = 9, rows = 9 }} end ]] }}"));
+    assert_eq!(words(&d), ["a", "b", "n", "all"]);
+    let d = laid("html[[<table><tr><td rowspan=2>one<td>two</tr><tr><td>three</tr></table>]]");
+    let at: Vec<f32> = d.ed.doc.nodes()[0].art.iter().filter_map(|m| if let Prim::Text { x, .. } = &m.prim { Some(*x) } else { None }).collect();
+    assert!(at.len() == 3 && at[1] == at[2] && at[1] > at[0]);
+    // An unknown column is told.
+    assert!(lilavati_script::Desk::default().open(&format!("{data}table{{ \"t\", merge = \"zz\" }}")).is_ok());
+}

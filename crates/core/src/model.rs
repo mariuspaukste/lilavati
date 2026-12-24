@@ -53,6 +53,9 @@ pub struct Text {
     pub md: bool,
     /// Line height as a multiple of the size.
     pub leading: f32,
+    /// The part of it that this shows, from one height to another. 0 is up to
+    /// the end. Long texts go on, on the next page.
+    pub cut: [f32; 2],
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -124,8 +127,20 @@ pub struct TableView {
     /// Show only the rows that fit, instead of continuing on more PDF pages.
     pub clip: bool,
     /// Lua run for each cell with `value`, `col` and `row`. Returns nil, text,
-    /// or a table with text, color, fill, bold, bar.
+    /// or a table with text, color, fill, bold, bar, align, and cols and rows
+    /// for how many cells it covers.
     pub style: Rc<str>,
+    /// Columns where equal values below each other become one cell. "*" is
+    /// every column of words.
+    pub merge: Rc<[String]>,
+    /// A line above the headings. The same name next to itself is one cell.
+    pub groups: Rc<[String]>,
+    /// Lines around every cell, not only between rows.
+    pub borders: bool,
+    /// Headings come again where the table goes on, on another page.
+    pub again: bool,
+    /// The rows this part shows, from one up to another. 0 is up to the end.
+    pub cut: [f32; 2],
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -450,7 +465,8 @@ impl Node {
                 .with("italic", t.face.italic)
                 .with("align", ["left", "center", "right"][t.align as usize])
                 .with("md", t.md)
-                .with("leading", t.leading),
+                .with("leading", t.leading)
+                .with("cut", t.cut.map(Json::from).to_vec()),
             Kind::Image { asset } => match assets.get(*asset as usize) {
                 Some(src) => j.with("src", &**src),
                 None => j,
@@ -478,7 +494,12 @@ impl Node {
                 .with("size", t.size)
                 .with("total", t.total)
                 .with("clip", t.clip)
-                .with("style", &*t.style),
+                .with("style", &*t.style)
+                .with("merge", strs(&t.merge))
+                .with("groups", strs(&t.groups))
+                .with("borders", t.borders)
+                .with("repeat_head", t.again)
+                .with("cut", t.cut.map(Json::from).to_vec()),
             Kind::Html(h) => j.with("html", &*h.html).with("paper", &*h.paper).with("live", LIVES[h.live as usize]),
             Kind::Video { src, poster, title } => {
                 let j = j.with("video", &**src).with("title", &**title);

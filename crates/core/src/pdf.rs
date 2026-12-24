@@ -55,6 +55,8 @@ struct Tag {
     page: usize,
     marks: Vec<u32>,
     kids: Vec<Tag>,
+    /// How many columns and rows a cell covers, and what a heading is for.
+    cell: [usize; 2],
 }
 /// A heading, for the list of contents beside the pages.
 struct Head {
@@ -225,7 +227,7 @@ impl Ctx {
         id
     }
     /// Draw an element and say what it is.
-    fn node(&mut self, o: &mut String, n: &Node, art: &[Prim], head: Option<u8>, page: usize) {
+    fn node(&mut self, o: &mut String, n: &Node, art: &[Prim], head: Option<u8>, page: usize, cells: &[crate::grid::Box]) {
         let text = words(art);
         let plain = |s: &mut Ctx, o: &mut String| {
             o.push_str("/Artifact BMC\n");
@@ -242,22 +244,41 @@ impl Ctx {
             o.push_str("/Artifact BMC\n");
             art.iter().filter(|p| !matches!(p, Prim::Text { .. })).for_each(|p| self.prim(o, p, n.opacity));
             o.push_str("EMC\n");
-            let mut cells: Vec<(f32, f32, &Prim)> = art.iter().filter_map(|p| if let Prim::Text { x, y, .. } = p { Some((*y, *x, p)) } else { None }).collect();
-            cells.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            let mut said: Vec<(&Prim, bool)> = art.iter().filter(|p| matches!(p, Prim::Text { .. })).map(|p| (p, false)).collect();
             let mut rows: Vec<Tag> = vec![];
-            let mut last = f32::MIN;
-            for (y, _, p) in cells {
-                if y - last > 2.0 {
-                    rows.push(Tag { role: "TR", alt: String::new(), page, marks: vec![], kids: vec![] });
-                    last = y;
+            let mut order: Vec<&crate::grid::Box> = cells.iter().collect();
+            order.sort_by_key(|c| (c.row, c.col));
+            for c in order {
+                while rows.len() <= c.row {
+                    rows.push(Tag { role: "TR", alt: String::new(), page, marks: vec![], kids: vec![], cell: [0; 2] });
                 }
-                let role = if rows.len() == 1 { "TH" } else { "TD" };
-                let id = self.tag(o, role);
-                self.prim(o, p, n.opacity);
-                o.push_str("EMC\n");
-                rows.last_mut().unwrap().kids.push(Tag { role, alt: String::new(), page, marks: vec![id], kids: vec![] });
+                let role = if c.head { "TH" } else { "TD" };
+                let [x, y, w, h] = c.at;
+                let own = |p: &Prim| matches!(p, Prim::Text { x: a, y: b, .. } if *a > x - 0.5 && *a < x + w + 0.5 && *b > y && *b < y + h);
+                let mut marks = vec![];
+                if said.iter().any(|(p, done)| !done && own(p)) {
+                    marks.push(self.tag(o, role));
+                    for (p, done) in said.iter_mut().filter(|(p, done)| !done && own(p)) {
+                        self.space = true;
+                        self.prim(o, p, n.opacity);
+                        *done = true;
+                    }
+                    o.push_str("EMC\n");
+                }
+                rows[c.row].kids.push(Tag { role, alt: String::new(), page, marks, kids: vec![], cell: [c.cols, c.rows] });
             }
-            self.tags.push(Tag { role: "Table", alt: String::new(), page, marks: vec![], kids: rows });
+            // Such as how many rows there are more.
+            let rest: Vec<&Prim> = said.iter().filter(|s| !s.1).map(|s| s.0).collect();
+            if !rest.is_empty() {
+                let id = self.tag(o, "P");
+                rest.iter().for_each(|p| self.prim(o, p, n.opacity));
+                o.push_str("EMC\n");
+                self.tags.push(Tag { role: "P", alt: String::new(), page, marks: vec![id], kids: vec![], cell: [0; 2] });
+            }
+            if rows.is_empty() {
+                return;
+            }
+            self.tags.push(Tag { role: "Table", alt: String::new(), page, marks: vec![], kids: rows, cell: [0; 2] });
             return;
         }
         let (role, alt) = match &n.kind {
@@ -277,7 +298,7 @@ impl Ctx {
             self.prim(o, p, n.opacity);
         }
         o.push_str("EMC\n");
-        self.tags.push(Tag { role, alt: alt.trim().chars().take(1500).collect(), page, marks: vec![id], kids: vec![] });
+        self.tags.push(Tag { role, alt: alt.trim().chars().take(1500).collect(), page, marks: vec![id], kids: vec![], cell: [0; 2] });
     }
 }
 
@@ -294,7 +315,14 @@ fn write_tag(out: &mut Out, t: &Tag, parent: usize, pages: &[usize], owner: &mut
         let k = write_tag(out, k, id, pages, owner);
         let _ = write!(kids, "{k} 0 R ");
     }
-    let alt = if t.alt.is_empty() { String::new() } else { format!("/Alt{}", text_string(&t.alt)) };
+    let mut alt = if t.alt.is_empty() { String::new() } else { format!("/Alt{}", text_string(&t.alt)) };
+    if t.cell[0] > 0 {
+        let of = |k: &str, n: usize| if n > 1 { format!("/{k} {n}") } else { String::new() };
+        let all = format!("{}{}{}", if t.role == "TH" { "/Scope/Column" } else { "" }, of("ColSpan", t.cell[0]), of("RowSpan", t.cell[1]));
+        if !all.is_empty() {
+            let _ = write!(alt, "/A<</O/Table{all}>>");
+        }
+    }
     out.obj(id, &format!("<</S/{}/P {parent} 0 R/Pg {} 0 R/K[{kids}]{alt}>>", t.role, pages[t.page]));
     id
 }
@@ -495,7 +523,11 @@ impl Editor {
                             cx.heads.push(Head { level, text, page: now, y: (page.h - (n.y - area.y0) + 8.0) * PT });
                         }
                     }
-                    cx.node(&mut o, &n, &art, head, now);
+                    let cells = match &n.kind {
+                        Kind::Table(t) => crate::grid::cells(t, n.w, n.h, &self.doc.data, &mut *self.script, from.unwrap_or(0)),
+                        _ => vec![],
+                    };
+                    cx.node(&mut o, &n, &art, head, now, &cells);
                     o.push_str("Q\n");
                     let mut link = |f: Rect, to: &str| {
                         if !to.is_empty() && input_link(to).is_none() {

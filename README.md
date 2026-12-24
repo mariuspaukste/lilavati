@@ -42,6 +42,28 @@ table{ "sales", total = true }
 - **Assessments and insights.** `scales`, `gauge`, `bell`, `heatmap`, `grid`, `funnel` and `spread`. See [`talent.lua`](web/examples/talent.lua) and [`insights.lua`](web/examples/insights.lua).
 - **Everything it can say** is in [`help.md`](crates/script/src/help.md), the same guide that Claude reads.
 
+### Tables and pages
+
+```lua
+table{ "plan", merge = { "region", "city" }, groups = { "", "", { "2026", 3 } }, borders = true, total = true }
+text("Read this with the table.", { stick = true })
+```
+
+`merge` makes one cell of equal values, `groups` puts names over several columns, and `cell` can return `cols` and `rows` to cover more. The PDF tells screen readers about merged cells too. In HTML, `colspan` and `rowspan` work.
+
+Rules for paper, which any element takes, with what they are called elsewhere:
+
+| Here | Word | CSS | What it does |
+|---|---|---|---|
+| `stick = true` | Keep with next | `break-after: avoid` | on one page with what follows; headings do this by themselves |
+| `keep = true` | Keep lines together | `break-inside: avoid` | not divided if it fits on a page |
+| `newpage = true` | Page break before | `break-before: page` | begins a page; `"left"` and `"right"` for books |
+| `after = true` | | `break-after: page` | the next one begins a page |
+| `orphans = 2`, `widows = 2` | Widow/Orphan control | the same | least lines of a text before and after |
+| `repeat_head = false` | Repeat as header row | | headings of a table only once |
+
+When they can't all be kept, `stick` gives way first, then `keep`. Rows with a merged cell stay together if they can, and otherwise the cell says its words again on the next page.
+
 ### Components and libraries
 
 ```lua

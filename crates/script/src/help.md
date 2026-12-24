@@ -48,6 +48,12 @@ waterfall{ { "2025", 120 }, { "New", 45 }, { "Left", -18 }, { "2026", total = tr
 facts("sales", { by = "month", value = "amount", agg = "avg" }) finds what stands out, for sentences and kpi: best and worst (each with name, value, share), first, last, total, average, change (last against the one before), since_first, items.
 mix("#0b5c7a", "#ffffff", 0.8) is a lighter color.
 
+Merged cells in table{ }: merge = "region" or { "region", "city" } makes one cell of equal values below each other, merge = true does so in every column of words. groups = { "", { "2026", 3 } } puts names above the headings, here one over the last three columns. cell = [[ … return { text = "Closed", cols = 3, rows = 2, align = "center" } ]] covers three columns and two rows. borders = true draws lines around every cell. In html and web, colspan and rowspan work as usual.
+
+## Where pages end
+Pages fill by themselves by the usual rules: a heading stays with what follows, at least two lines of a text and two rows of a table stand on each side, headings of a table come again, rows with a merged cell stay together if they can, a sum is never alone, space is dropped at the end of a page. Any element, card, row, column or component also takes:
+stick = true (stays with the next one; false lets a heading go), keep = true (not divided; false lets a column or a small table be divided), newpage = true | "left" | "right" (begins a page, or one on that side of a book), after = true | "left" | "right" (the next one begins a page). Texts: orphans = 3, widows = 3 (least lines before and after). Tables: repeat_head = false. newpage("right") works too. A non-breaking space (\u{a0}) keeps two words on one line.
+
 ## Groups
 row{ a, b, c, widths = { 2, 1 }, gap, align = "center" | "bottom" } side by side.
 card{ a, b, fill, stroke, pad = 16, radius, link } a box around what is in it. column{ a, b } stacks inside a row.

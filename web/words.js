@@ -1,17 +1,18 @@
 // What the editor knows about the words of a script: which options each takes
 // and what may stand there. Lists are choices, 'color', 'number', 'text',
 // 'flag', 'table' and 'column' are kinds. Only for help while writing.
-const ALIGN = ['left', 'center', 'right'], ANY = { w: 'number', place: ALIGN, link: 'text', on: ['screen', 'paper'], show: 'text' };
+const ALIGN = ['left', 'center', 'right'], ANY = { w: 'number', place: ALIGN, link: 'text', on: ['screen', 'paper'], show: 'text', stick: 'flag', keep: 'flag', newpage: 'flag', after: 'flag' };
+const PAPER = { stick: 'flag', keep: 'flag', newpage: 'flag', after: 'flag' };
 const WRITING = { size: 'number', bold: 'flag', italic: 'flag', color: 'color', align: ALIGN, font: ['sans', 'serif', 'mono'], leading: 'number' };
 export const OPTIONS = {
   page: { size: ['A4', 'A4 landscape', 'Letter', 'screen', 'web', 'square'], margin: 'number', gap: 'number', title: 'text', color: 'color', langs: 'list', lang: ['en', 'en-US', 'lt', 'lv', 'et', 'pl', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'sv', 'nb', 'da', 'fi', 'cs', 'uk', 'ru'], flow: ['pages', 'taller', 'off'], single: 'flag' },
   theme: { accent: 'color', color: 'color', soft: 'color', size: 'number', font: ['sans', 'serif', 'mono'], colors: 'list' },
   setting: { label: 'text', group: 'text', type: ['color', 'text', 'long', 'number', 'toggle', 'choice', 'image'], options: 'list' },
-  text: { ...WRITING, ...ANY }, heading: { level: 'number', ...WRITING, ...ANY }, note: { ...WRITING, ...ANY }, footer: WRITING, header: WRITING,
+  text: { ...WRITING, orphans: 'number', widows: 'number', ...ANY }, heading: { level: 'number', ...WRITING, ...ANY }, note: { ...WRITING, ...ANY }, footer: WRITING, header: WRITING,
   chart: { x: 'column', y: 'column', type: ['bar', 'hbar', 'stacked', 'line', 'area', 'pie', 'radar', 'scatter'], by: 'column', agg: ['sum', 'avg', 'count', 'min', 'max'], sort: ['none', 'value', 'label'], limit: 'number', goal: 'number', unit: 'text', title: 'text', names: 'list', colors: 'list', top: 'number', h: 'number', size: 'number', ...ANY },
-  table: { cols: 'list', heads: 'list', total: 'flag', cell: 'text', size: 'number', h: 'number', ...ANY },
-  row: { widths: 'list', gap: 'number', align: ['top', 'center', 'bottom'] }, column: { gap: 'number' },
-  card: { fill: 'color', stroke: 'color', pad: 'number', radius: 'number', gap: 'number', link: 'text', shadow: 'number', w: 'number' },
+  table: { cols: 'list', heads: 'list', total: 'flag', cell: 'text', merge: 'column', groups: 'list', borders: 'flag', repeat_head: 'flag', size: 'number', h: 'number', ...ANY },
+  row: { widths: 'list', gap: 'number', align: ['top', 'center', 'bottom'], ...PAPER }, column: { gap: 'number', ...PAPER },
+  card: { fill: 'color', stroke: 'color', pad: 'number', radius: 'number', gap: 'number', link: 'text', shadow: 'number', w: 'number', ...PAPER },
   image: { h: 'number', ...ANY }, video: { title: 'text', ...ANY }, html: { h: 'number', paper: 'text', ...ANY }, web: { h: 'number', paper: 'text', ...ANY }, line: { color: 'color' }, box: { h: 'number', color: 'color', radius: 'number', ...ANY },
   input: { name: 'text', label: 'text', options: 'list', column: 'column', type: ['select', 'toggle', 'slider', 'text'], min: 'number', max: 'number', value: 'text', ...ANY },
   language: { w: 'number', label: 'text' }, use: {}, component: {},

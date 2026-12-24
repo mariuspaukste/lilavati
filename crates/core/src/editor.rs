@@ -412,3 +412,10 @@ impl Editor {
     }
 
 }
+
+impl Editor {
+    /// The row that a page with room for `h` ends before, if the table is longer.
+    pub fn table_ends(&mut self, v: &TableView, w: f32, h: f32) -> Option<usize> {
+        crate::grid::ends(v, w, h, &self.doc.data, &mut *self.script, 0)
+    }
+}

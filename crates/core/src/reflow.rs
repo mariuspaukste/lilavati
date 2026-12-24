@@ -109,6 +109,20 @@ impl Editor {
         let groups = doc.groups.clone().filter(|_| !page.single);
         let mut feet = vec![];
         for n in doc.nodes() {
+            // Without pages, what was divided between them is whole again.
+            if let Kind::Text(Text { cut, .. }) | Kind::Table(TableView { cut, .. }) = &n.kind {
+                if cut[0] > 0.0 {
+                    continue;
+                }
+                if cut[1] > 0.0 {
+                    let mut n = n.clone();
+                    if let Kind::Text(Text { cut, .. }) | Kind::Table(TableView { cut, .. }) = &mut n.kind {
+                        *cut = [0.0; 2];
+                    }
+                    from.push(n);
+                    continue;
+                }
+            }
             if !n.every {
                 from.push(n.clone());
                 continue;

@@ -100,7 +100,7 @@ end
 -- An example of what a program will send. Used until it does.
 function sample(t) if _payload(t) then doc.payload = t end return payload end
 
-function text(a, b) local t = args("text", "text", a, b) t.text = tostring(t.text) t.size = t.size or look.size t.fill = t.fill or t.color or look.color t.color = nil t.font = t.font or look.font if t.md == nil then t.md = true end return put(t, "text") end
+function text(a, b) local t = args("text", "text", a, b) t.text = tostring(t.text):gsub("[ \n]+$", "") t.size = t.size or look.size t.fill = t.fill or t.color or look.color t.color = nil t.font = t.font or look.font if t.md == nil then t.md = true end return put(t, "text") end
 local LEVEL, titled = { 30, 20, 15 }, false
 function heading(a, b)
   if type(b) == "number" then b = { level = b } end
@@ -110,6 +110,7 @@ function heading(a, b)
   t._level = n
   t.text, t.size, t.bold, t.before = tostring(t.text), t.size or LEVEL[n] or 15, true, t.before or (#flow > 0 and 12 or nil)
   t.fill, t.color, t.font, t._stay = t.fill or t.color or look.color, nil, t.font or look.font, true
+  if t.stick ~= nil then t._stay = t.stick end
   return put(t, "text")
 end
 function note(a, b) return text(a, merge({ size = look.size - 2, color = look.soft }, b or {})) end
@@ -138,6 +139,16 @@ setmetatable(table, { __call = function(_, a, b)
   local t = args("table", "data", a, b)
   if t[1] then t.cols = t.cols or t[1] t[1] = nil end
   t.fill = t.fill or t.color or look.accent t.color = nil
+  -- Columns to merge: true for all with words, one name, or several.
+  if t.merge == true then t.merge = { "*" } elseif type(t.merge) == "string" then t.merge = { t.merge } elseif not t.merge then t.merge = nil end
+  -- Names above the headings: one for each column, or { "2026", 3 } for three.
+  if t.groups then
+    local all = {}
+    for _, g in ipairs(t.groups) do
+      if type(g) == "table" then for _ = 1, g[2] or 1 do all[#all + 1] = tostring(g[1] or "") end else all[#all + 1] = tostring(g) end
+    end
+    t.groups = all
+  end
   if type(t.cell) == "string" then t.style = t.cell t.cell = nil end
   return put(t, "table")
 end })
@@ -243,7 +254,7 @@ function kpi(label, value, more)
   return card(merge(parts, o))
 end
 function space(n) return put({ h = n or 20 }, "space") end
-function newpage() return put({}, "break") end
+function newpage(side) return put({ side = side or true }, "break") end
 local function always(what, a, b, y)
   local t = args(what, "text", a, b)
   t = merge({ size = 11, color = look.soft, x = margin, y = y, w = doc.page.w - 2 * margin }, t) t.every = true
@@ -255,7 +266,7 @@ function header(a, b) return always("header", a, b, 22) end
 -- Elements of one's own: component("Score", { title = "Skill", value = 5 }, function(p) return card{ … } end)
 -- and from then on Score{ title = "Listening", value = 8 }. What stands in { } without a name is p.inside.
 local home, made = nil, {}
-local PASS = { w = 1, place = 1, show = 1, on = 1, before = 1, grow = 1, least = 1 }
+local PASS = { w = 1, place = 1, show = 1, on = 1, before = 1, grow = 1, least = 1, stick = 1, keep = 1, newpage = 1, after = 1 }
 function component(name, props, make)
   if type(props) == "function" then props, make = {}, props end
   if type(name) ~= "string" or not name:match("^%a[%w_]*$") then fail('component needs a name of letters, such as component("Score", { value = 5 }, function(p) … end)') end
@@ -329,7 +340,7 @@ function use(name)
   flow, loose, doc.title, doc.page, margin, gap, home, titled, doc.starts, doc.lang = table.unpack(was, 1, 10)
 end
 
-local OWN = { items = 1, before = 1, pad = 1, gap = 1, widths = 1, grow = 1, least = 1 }
+local OWN = { items = 1, before = 1, pad = 1, gap = 1, widths = 1, grow = 1, least = 1, stick = 1, keep = 1, newpage = 1, after = 1, orphans = 1, widows = 1 }
 function _finish(result)
   if result ~= nil then
     -- An older kind of file, which returns the whole document.
@@ -358,7 +369,8 @@ function _finish(result)
       w = e.w
     end
     e.place = nil
-    local tree = { before = e.before, stay = e._stay, h = e.h, least = e.least }
+    local tree = { before = e.before, h = e.h, least = e.least, side = e.side, keep = e.keep, newpage = e.newpage, after = e.after, orphans = e.orphans, widows = e.widows }
+    tree.stay = e.stick if tree.stay == nil then tree.stay = e._stay end
     if k == "space" or k == "break" then tree.k = k return tree end
     if k == "column" then tree.k, tree.gap, tree.items = k, e.gap or gap, stack(e.items, x, w) return tree end
     if k == "card" then

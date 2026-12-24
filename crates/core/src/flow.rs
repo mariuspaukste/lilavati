@@ -81,7 +81,7 @@ pub(crate) fn drawn(n: &Node) -> f32 {
 
 /// Tops of the lines in a text's marks, leaving out places where a cut would
 /// strand a heading.
-fn line_tops(art: &[Mark], any: bool) -> Vec<f32> {
+pub fn line_tops(art: &[Mark], any: bool) -> Vec<f32> {
     let mut lines: Vec<(f32, f32)> = vec![];
     for m in art {
         if let Prim::Text { y, size, .. } = &m.prim {
@@ -109,7 +109,7 @@ fn line_tops(art: &[Mark], any: bool) -> Vec<f32> {
     tops
 }
 /// Divide a drawing at a height. Boxes that reach across are cut in two.
-fn split(art: &[Mark], at: f32) -> (Vec<Mark>, Vec<Mark>) {
+pub(crate) fn split(art: &[Mark], at: f32) -> (Vec<Mark>, Vec<Mark>) {
     let (mut a, mut b) = (vec![], vec![]);
     for m in art {
         let middle = match &m.prim {
@@ -522,7 +522,7 @@ fn divide(all: &mut Vec<Piece>, base: f32, end: f32, data: &crate::data::Data, e
 fn can_cut(q: &Piece, room: f32, env: &mut Env) -> bool {
     let n = &q.nodes[0].1;
     match (&q.made, q.cut) {
-        (Kind::Table(t), Cut::Rows(_)) => room >= t.row() * 3.0,
+        (Kind::Table(t), Cut::Rows(_)) => room >= t.row() * (t.lead(1) + 2) as f32,
         (Kind::Component(c), Cut::Blocks(from)) => repeat(c, n.w, 0.0, env, from).is_ok_and(|r| r.1 <= room),
         (_, Cut::Lines) => line_tops(&n.art, false).iter().filter(|y| **y <= room).count() >= 2,
         (_, Cut::Box) => room >= 24.0,
@@ -562,11 +562,11 @@ fn cut(q: &mut Piece, room: f32, data: &crate::data::Data, env: &mut Env) -> Opt
     let kind = q.made.clone();
     let left = match (&kind, q.cut) {
         (Kind::Table(t), Cut::Rows(from)) => {
-            let (mut art, next) = table(t, n.w, room.max(t.row() * 2.0), data, env.script, from).ok()?;
+            let (mut art, next) = table(t, n.w, room.max(t.row() * (t.lead(from) + 1) as f32), data, env.script, from).ok()?;
             let next = next?;
             crate::art::tint(&mut art, n.fill);
             q.stale = false;
-            n.h = t.row() * (next - from + 1) as f32;
+            n.h = t.row() * (next - from.max(t.cut[0] as usize) + t.lead(from.max(t.cut[0] as usize))) as f32;
             n.art = art.into();
             n.kind = done;
             rest.kind = n.kind.clone();

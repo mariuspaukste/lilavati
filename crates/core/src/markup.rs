@@ -373,7 +373,7 @@ pub(crate) fn still(html: &str, w: f32, ink: Color, paper: Option<Rc<Lang>>, ass
     Still { art, height, foreign: p.foreign }
 }
 
-fn shift(m: &mut [Mark], dx: f32, dy: f32) {
+pub(crate) fn shift(m: &mut [Mark], dx: f32, dy: f32) {
     if dx != 0.0 || dy != 0.0 {
         let mut n = crate::props::blank("rect").unwrap();
         (n.x, n.y) = (dx, dy);
@@ -768,7 +768,8 @@ impl<'a> Page<'a> {
 
     #[allow(clippy::too_many_arguments)]
     fn table(&mut self, e: &'a El, st: &Style, x: f32, y: f32, w: f32, full: bool, out: &mut Vec<Mark>, path: &mut Vec<&'a El>) -> f32 {
-        type Cell<'b> = (&'b El, Style, Shape, usize);
+        // With the columns and rows it covers, and the column it begins in.
+        type Cell<'b> = (&'b El, Style, Shape, usize, usize, usize);
         let mut rows: Vec<Vec<Cell<'a>>> = vec![];
         let lines = e.get("border").is_some_and(|b| b != "0");
         let own = e.get("width").is_some() || full;
@@ -812,10 +813,28 @@ impl<'a> Page<'a> {
                 if lines && cb.border[0].0 == 0.0 {
                     cb.border = [(1.0, Color(0x9aa0_aaff)); 4];
                 }
-                (c, cs, cb, c.get("colspan").and_then(|n| n.parse().ok()).unwrap_or(1usize).clamp(1, 50))
+                (c, cs, cb, c.get("colspan").and_then(|n| n.parse().ok()).unwrap_or(1usize).clamp(1, 50), c.get("rowspan").and_then(|n| n.parse().ok()).unwrap_or(1usize), 0)
             }).collect());
         }
-        let n = rows.iter().map(|r| r.iter().map(|c| c.3).sum()).max().unwrap_or(0usize);
+        // Cells from rows above take places in the rows they reach into.
+        let count = rows.len();
+        let mut busy: Vec<usize> = vec![];
+        for (at, r) in rows.iter_mut().enumerate() {
+            let mut i = 0;
+            for c in r.iter_mut() {
+                while busy.get(i).is_some_and(|b| *b > at) {
+                    i += 1;
+                }
+                c.4 = if c.4 == 0 { count - at } else { c.4.min(count - at) };
+                c.5 = i;
+                if busy.len() < i + c.3 {
+                    busy.resize(i + c.3, 0);
+                }
+                busy[i..i + c.3].fill(at + c.4);
+                i += c.3;
+            }
+        }
+        let n = rows.iter().flatten().map(|c| c.5 + c.3).max().unwrap_or(0usize);
         if n == 0 || path.iter().filter(|p| p.tag == "table").count() > 4 {
             return 0.0;
         }
@@ -824,8 +843,8 @@ impl<'a> Page<'a> {
         // Columns with a width of their own keep it while the others share the rest.
         let mut set = vec![0.0f32; n];
         for r in &rows {
-            let mut i = 0;
-            for (c, s, b, span) in r {
+            for (c, s, b, span, _, i) in r {
+                let i = *i;
                 let side = b.pad[1] + b.pad[3] + b.border[1].0.max(b.border[3].0);
                 let s = Style { align: 0, ..s.clone() };
                 for (to, room) in [(&mut least, 1.0), (&mut most, 1e5)] {
@@ -837,7 +856,6 @@ impl<'a> Page<'a> {
                 if let (Some(w), 1, true) = (b.width, *span, i < n) {
                     set[i] = set[i].max(w);
                 }
-                i += span;
             }
         }
         for i in 0..n {
@@ -858,37 +876,41 @@ impl<'a> Page<'a> {
         } else {
             least.iter().map(|m| m * target / lo).collect()
         };
-        let mut yy = y;
-        for r in &rows {
-            let mut cx = x;
-            let mut i = 0;
-            let mut cells = vec![];
-            let mut tall = 0.0f32;
-            for (c, s, b, span) in r {
-                let cw: f32 = cols[i..(i + span).min(n)].iter().sum();
-                i += span;
+        let mut cells = vec![];
+        let mut tall = vec![0.0f32; count];
+        for (at, r) in rows.iter().enumerate() {
+            for (c, s, b, span, down, i) in r {
+                let cx = x + cols[..*i].iter().sum::<f32>();
+                let cw: f32 = cols[*i..(i + span).min(n)].iter().sum();
                 let edge = b.border.map(|e| e.0);
                 let mut m = vec![];
                 path.push(c);
-                let h = self.fill(c, s, cx + b.pad[3] + edge[3], yy + b.pad[0] + edge[0], (cw - b.pad[1] - b.pad[3] - edge[1].max(edge[3])).max(1.0), &mut m, path) + b.pad[0] + b.pad[2] + edge[0].max(edge[2]);
+                let h = self.fill(c, s, cx + b.pad[3] + edge[3], b.pad[0] + edge[0], (cw - b.pad[1] - b.pad[3] - edge[1].max(edge[3])).max(1.0), &mut m, path) + b.pad[0] + b.pad[2] + edge[0].max(edge[2]);
                 path.pop();
-                tall = tall.max(h).max(b.height);
-                cells.push((m, cx, cw, h, b));
-                cx += cw;
+                if *down == 1 {
+                    tall[at] = tall[at].max(h).max(b.height);
+                }
+                cells.push((m, cx, cw, h, b, at, *down));
             }
-            for (mut m, bx, bw, h, b) in cells {
-                shift(&mut m, 0.0, (tall - h) * b.fall.unwrap_or(0.5));
-                let at = out.len();
-                out.extend(m);
-                // Neighbours share their border.
-                let half = b.border.map(|e| e.0 / 2.0);
-                // Colors reach a little under the next cell, or a thin line shows between them.
-                let more = if b.back.0 & 255 == 255 && b.border[1].0 == 0.0 && bx + bw < x + cols.iter().sum::<f32>() - 1.0 { 0.6 } else { 0.0 };
-                self.frame(b, bx - half[3], yy - half[0], bw + half[1] + half[3] + more, tall + half[0] + half[2], at, out);
-            }
-            yy += tall;
         }
-        yy - y
+        // What a cell over several rows still needs goes to the last of them.
+        for (_, _, _, h, b, at, down) in cells.iter().filter(|c| c.6 > 1) {
+            let have: f32 = tall[*at..at + down].iter().sum();
+            tall[at + down - 1] += (h.max(b.height) - have).max(0.0);
+        }
+        for (mut m, bx, bw, h, b, at, down) in cells {
+            let yy = y + tall[..at].iter().sum::<f32>();
+            let tall: f32 = tall[at..at + down].iter().sum();
+            shift(&mut m, 0.0, yy + (tall - h) * b.fall.unwrap_or(0.5));
+            let at = out.len();
+            out.extend(m);
+            // Neighbours share their border.
+            let half = b.border.map(|e| e.0 / 2.0);
+            // Colors reach a little under the next cell, or a thin line shows between them.
+            let more = if b.back.0 & 255 == 255 && b.border[1].0 == 0.0 && bx + bw < x + cols.iter().sum::<f32>() - 1.0 { 0.6 } else { 0.0 };
+            self.frame(b, bx - half[3], yy - half[0], bw + half[1] + half[3] + more, tall + half[0] + half[2], at, out);
+        }
+        tall.iter().sum()
     }
 
     /// Pictures, controls, and stand-ins for what only a browser can show.

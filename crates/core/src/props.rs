@@ -153,6 +153,14 @@ pub(crate) fn patch(n: &mut Node, a: &Json, assets: &mut Vec<Rc<str>>) -> Result
                 (Kind::Table(t), "total") => t.total = flag(v, k)?,
                 (Kind::Table(t), "clip") => t.clip = flag(v, k)?,
                 (Kind::Table(t), "style") => t.style = string(v, k)?.into(),
+                (Kind::Table(t), "merge") => t.merge = strings(v, k)?,
+                (Kind::Table(t), "groups") => t.groups = strings(v, k)?,
+                (Kind::Table(t), "borders") => t.borders = flag(v, k)?,
+                (Kind::Table(t), "repeat_head") => t.again = flag(v, k)?,
+                (Kind::Table(TableView { cut, .. }) | Kind::Text(Text { cut, .. }), "cut") => {
+                    let at = |i: usize| v.arr().and_then(|a| a.get(i)).and_then(Json::num).unwrap_or(0.0).max(0.0) as f32;
+                    *cut = [at(0), at(1)];
+                }
                 (Kind::Chart(c), "by") => c.by = string(v, k)?.into(),
                 (Kind::Chart(c), "sort") => c.sort = pick(v, k, &SORTS)?,
                 (Kind::Chart(c), "limit") => c.limit = num(v, k)?.max(0.0) as u32,
@@ -213,7 +221,7 @@ pub(crate) fn blank(kind: &str) -> Option<Node> {
         "line" => (line(), 200.0, 0.0, none, ink, 2.0),
         "path" => (line(), 100.0, 100.0, none, ink, 3.0),
         "text" => {
-            let t = Text { text: "Text".into(), size: 24.0, face: Face::default(), align: 0, md: false, leading: crate::font::LINE_HEIGHT };
+            let t = Text { text: "Text".into(), size: 24.0, face: Face::default(), align: 0, md: false, leading: crate::font::LINE_HEIGHT, cut: [0.0; 2] };
             (Kind::Text(t), 240.0, 31.0, ink, none, 0.0)
         }
         "image" => (Kind::Image { asset: u32::MAX }, 200.0, 200.0, none, none, 0.0),
@@ -222,7 +230,7 @@ pub(crate) fn blank(kind: &str) -> Option<Node> {
             (Kind::Chart(c), 360.0, 240.0, none, none, 0.0)
         }
         "table" => {
-            let t = TableView { data: "".into(), cols: Rc::new([]), heads: Rc::new([]), size: 12.0, total: false, clip: false, style: "".into() };
+            let t = TableView { data: "".into(), cols: Rc::new([]), heads: Rc::new([]), size: 12.0, total: false, clip: false, style: "".into(), merge: Rc::new([]), groups: Rc::new([]), borders: false, again: true, cut: [0.0; 2] };
             (Kind::Table(t), 480.0, 300.0, none, none, 0.0)
         }
         "custom" => {
