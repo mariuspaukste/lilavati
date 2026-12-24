@@ -26,14 +26,14 @@ for (let round = 0; round < +(process.argv[3] ?? 12); round++) {
   globalThis.WebSocket = class {
     readyState = 0;
     constructor() {
-      realTimeout(() => { this.readyState = 1; sockets.add(this); this.down(space.hello('Plan', 'edit')); }, dice(10));
+      realTimeout(() => { if (this.readyState === 3) return; this.readyState = 1; sockets.add(this); this.down(space.hello('Plan', 'edit')); }, dice(10));
     }
     // Messages stay in order, each with a delay of its own.
     queue = Promise.resolve();
     down(m) { const s = JSON.stringify(m), d = dice(12); this.queue = this.queue.then(() => new Promise(r => realTimeout(r, d))).then(() => { if (this.readyState === 1) this.onmessage({ data: s }); }); }
     up = Promise.resolve();
     send(s) { const d = dice(12); this.up = this.up.then(() => new Promise(r => realTimeout(r, d))).then(() => { if (this.readyState !== 1) return; const r = space.edit('Plan', JSON.parse(s)); if (r) this.down(r); }); }
-    close() { this.readyState = 3; sockets.delete(this); realTimeout(() => this.onclose?.(), 1); }
+    close() { if (this.readyState === 3) return; this.readyState = 3; sockets.delete(this); realTimeout(() => this.onclose?.(), 1); }
   };
   const claude = (name, args) => space.mcp({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, 's').result;
   claude('open', { name: 'Plan' });

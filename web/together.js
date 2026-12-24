@@ -44,8 +44,9 @@ export function together({ E, address, start, update, busy, say, status }) {
   };
   const connect = () => {
     status('connecting');
-    ws = new WebSocket(address);
+    const own = ws = new WebSocket(address);
     ws.onmessage = e => {
+      if (own !== ws || own.readyState > 1) return;
       wait = 1000;
       const m = JSON.parse(e.data);
       if (m.type === 'doc') {
@@ -59,8 +60,10 @@ export function together({ E, address, start, update, busy, say, status }) {
       else if (m.type === 'error') { sent = null; say(`The change was not taken: ${m.message}`); }
     };
     ws.onclose = () => {
-      if (left) return;
+      if (left || own !== ws) return;
+      // The next connection starts with the whole document again.
       met = false;
+      queue.length = 0;
       status('offline');
       setTimeout(connect, wait);
       wait = Math.min(wait * 2, 30000);
