@@ -81,7 +81,8 @@ export class Space {
       this.open = null;
       return { type: 'error', message: e.message };
     }
-    if (!this.keep('person', id)) return { type: 'same' };
+    const now = this.open;
+    if (!this.keep('person', id)) return now.text === theirs ? { type: 'same' } : { type: 'doc', rev: now.rev, text: now.text, for: id };
     return clashes.length ? { type: 'clashes', clashes } : null;
   }
 
