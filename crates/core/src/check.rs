@@ -75,9 +75,18 @@ impl Editor {
         for t in self.doc.data.tables.iter().filter(|t| !t.error.is_empty()) {
             out.push(Problem { id: 0, layout: "page", page: 1, what: "error", text: format!("table {}: {}", t.name, t.error) });
         }
+        self.script.missed();
+        self.script.untranslated();
+        self.script.failed();
+        self.refresh();
+        let known = |e: &str| self.doc.data.tables.iter().any(|t| *t.error == *e);
+        for e in self.script.failed().into_iter().filter(|e| !known(e)) {
+            out.push(Problem { id: 0, layout: "page", page: 1, what: "error", text: e });
+        }
+        for w in self.script.untranslated() {
+            out.push(Problem { id: 0, layout: "page", page: 1, what: "not translated", text: w });
+        }
         if *self.doc.data.payload != Json::Null {
-            self.script.missed();
-            self.refresh();
             // A field that some rows have and others don't is no slip.
             let known = |k: &str| has(&self.doc.data.payload, k);
             for k in self.script.missed().into_iter().filter(|k| !known(k)) {

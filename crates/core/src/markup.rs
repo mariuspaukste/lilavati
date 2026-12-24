@@ -2,6 +2,7 @@
 //! tables, boxes, rows) is laid out here, so it looks the same on the page and
 //! in a PDF. Anything else sets `foreign`: the web page then runs the real
 //! thing in a frame, and paper gets the best stand-in we can draw.
+use crate::lang::Lang;
 use crate::art::{label, place, Ink, Mark, Prim, Tip};
 use crate::font::{wrap, Face};
 use crate::image::{base64, size};
@@ -347,7 +348,7 @@ struct Shape {
 
 struct Page<'a> {
     assets: &'a mut Vec<Rc<str>>,
-    paper: bool,
+    paper: Option<Rc<Lang>>,
     rules: Vec<Rule>,
     foreign: bool,
 }
@@ -360,7 +361,7 @@ pub(crate) struct Still {
     pub foreign: bool,
 }
 
-pub(crate) fn still(html: &str, w: f32, ink: Color, paper: bool, assets: &mut Vec<Rc<str>>) -> Still {
+pub(crate) fn still(html: &str, w: f32, ink: Color, paper: Option<Rc<Lang>>, assets: &mut Vec<Rc<str>>) -> Still {
     let root = parse(html);
     let mut p = Page { assets, paper, rules: vec![], foreign: false };
     p.collect(&root);
@@ -919,7 +920,7 @@ impl<'a> Page<'a> {
                 let w = aw.unwrap_or(if e.tag == "audio" { 300.0 } else { 480.0 }).min(room);
                 let h = if e.tag == "audio" { 90.0 } else { ah.map_or(w * 0.5625, |h| h * w / aw.unwrap_or(w).max(1.0)) };
                 let poster = e.get("poster").filter(|p| p.starts_with("data:image/")).map(|p| asset(self.assets, p));
-                let mut m = film(src, e.get("title").or(e.get("aria-label")).unwrap_or(""), poster, w, h, self.paper, self.assets);
+                let mut m = film(src, e.get("title").or(e.get("aria-label")).unwrap_or(""), poster, w, h, self.paper.clone(), self.assets);
                 shift(&mut m, at(w), y);
                 out.extend(m);
                 h
@@ -1025,7 +1026,7 @@ pub fn qr(s: &str, x: f32, y: f32, w: f32, ink: Color) -> Option<Vec<Mark>> {
 
 /// A video, sound or web page that isn't running. On screen it invites a tap.
 /// On paper it carries a code to scan.
-pub(crate) fn film(src: &str, title: &str, poster: Option<u32>, w: f32, h: f32, paper: bool, assets: &[Rc<str>]) -> Vec<Mark> {
+pub(crate) fn film(src: &str, title: &str, poster: Option<u32>, w: f32, h: f32, paper: Option<Rc<Lang>>, assets: &[Rc<str>]) -> Vec<Mark> {
     const WHITE: u32 = 0xffff_ffff;
     let mut m: Vec<Mark> = vec![Prim::Rect { x: 0.0, y: 0.0, w, h, r: 0.0, ink: Ink::fill(0x1b20_2cff) }.into()];
     let web = src.starts_with("https://") || src.starts_with("http://");
@@ -1039,8 +1040,8 @@ pub(crate) fn film(src: &str, title: &str, poster: Option<u32>, w: f32, h: f32, 
         m.push(Prim::Image { x: (w - pw) / 2.0, y: (h - ph) / 2.0, w: pw, h: ph, asset }.into());
     }
     let code = (h * 0.55).clamp(56.0, 120.0);
-    let scan = paper && web && w > code * 1.6 && h > code + 8.0;
-    if !(scan && picture.is_none()) {
+    let scan = paper.filter(|_| web && w > code * 1.6 && h > code + 8.0);
+    if !(scan.is_some() && picture.is_none()) {
         let r = (w.min(h) * 0.13).clamp(12.0, 44.0);
         let (cx, cy) = (w / 2.0, h / 2.0);
         m.push(Prim::Ellipse { x: cx - r, y: cy - r, w: 2.0 * r, h: 2.0 * r, ink: Ink::fill(0xffff_ffe0) }.into());
@@ -1048,7 +1049,7 @@ pub(crate) fn film(src: &str, title: &str, poster: Option<u32>, w: f32, h: f32, 
         m.push(Prim::Path { pts, closed: true, ink: Ink::fill(0x1b20_2cff) }.into());
     }
     let mut room = w - 24.0;
-    if scan {
+    if scan.is_some() {
         let (x, y) = (w - code - 8.0, h - code - 8.0);
         if let Some(q) = qr(src, x + code * 0.09, y + code * 0.09, code * 0.82, Color(0xff)) {
             m.push(Prim::Rect { x, y, w: code, h: code, r: 3.0, ink: Ink::fill(WHITE) }.into());
@@ -1058,9 +1059,9 @@ pub(crate) fn film(src: &str, title: &str, poster: Option<u32>, w: f32, h: f32, 
     }
     let host = src.split("//").nth(1).and_then(|s| s.split('/').next()).unwrap_or("").trim_start_matches("www.");
     let words = match (title, scan) {
-        ("", true) => format!("Scan to open: {host}"),
-        (t, true) => format!("{t}. Scan to open: {host}"),
-        (t, false) => t.into(),
+        ("", Some(l)) => format!("{}: {host}", l.words.scan),
+        (t, Some(l)) => format!("{t}. {}: {host}", l.words.scan),
+        (t, None) => t.into(),
     };
     let lines = wrap(&words, Face { bold: true, ..Face::default() }, 14.0, room.max(20.0));
     let n = lines.len().min((h / 19.0) as usize);

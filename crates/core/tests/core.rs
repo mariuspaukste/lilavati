@@ -3,6 +3,7 @@ use lilavati_core::commands::*;
 use lilavati_core::editor::*;
 use lilavati_core::font::*;
 use lilavati_core::json::Json;
+use lilavati_core::lang::built_in;
 
 #[test]
 fn wrapping() {
@@ -60,9 +61,9 @@ fn csv() {
     assert_eq!(t.cell(0, 2), Cell::Str("007".into()));
     assert_eq!(t.cell(1, 2), Cell::Num(1000.0));
     assert!(Table::from_csv("t", "  \n").is_err());
-    assert_eq!(number(1234567.891), "1\u{a0}234\u{a0}567.89");
-    assert_eq!(number(-0.001), "0");
-    assert_eq!(number(2026.0), "2026");
+    assert_eq!(built_in()[0].number(1234567.891), "1\u{a0}234\u{a0}567.89");
+    assert_eq!(built_in()[0].number(-0.001), "0");
+    assert_eq!(built_in()[0].number(2026.0), "2026");
 }
 #[test]
 fn json() {
@@ -166,8 +167,8 @@ fn dates() {
         assert_eq!(to_days(y, m, day), d);
     }
     assert_eq!(parse("1970-01-01"), Some(0));
-    assert_eq!(format(parse("2026-12-24T10:00").unwrap(), "dddd D MMMM YYYY"), "Thursday 24 December 2026");
-    assert_eq!(format(parse("2026-03-05").unwrap(), "DD.MM.YY ddd MMM – ž"), "05.03.26 Thu Mar – ž");
+    assert_eq!(built_in()[0].date(parse("2026-12-24T10:00").unwrap(), "dddd D MMMM YYYY"), "Thursday 24 December 2026");
+    assert_eq!(built_in()[0].date(parse("2026-03-05").unwrap(), "DD.MM.YY ddd MMM – ž"), "05.03.26 Thu Mar – ž");
     assert_eq!(iso(add_months(parse("2027-10-31").unwrap(), 4)), "2028-02-29");
     for bad in ["", "24-12-2026", "2026-13-01", "2026-02-29", "2026-1", "12/24/2026", "2026-01-01-01", "x"] {
         assert_eq!(parse(bad), if bad == "2026-1" { parse("2026-01-01") } else { None }, "{bad}");

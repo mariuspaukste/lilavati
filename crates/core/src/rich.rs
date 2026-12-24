@@ -56,14 +56,18 @@ pub(crate) fn expand(s: &str, data: &Data, script: &mut dyn Script, html: bool) 
             Err(e) => format!("[{e}]"),
         };
     }
+    if !s.contains("{{") {
+        return s.into();
+    }
+    let lang = data.lang();
     let mut out = String::new();
     let mut rest = s;
     while let Some((a, b)) = rest.split_once("{{") {
         let Some((e, after)) = b.split_once("}}") else { break };
         out.push_str(a);
         match script.eval(e, data) {
-            Ok(v) if html => out.push_str(&crate::html::esc(&v.to_string())),
-            Ok(v) => out.push_str(&v.to_string()),
+            Ok(v) if html => out.push_str(&crate::html::esc(&v.show(&lang))),
+            Ok(v) => out.push_str(&v.show(&lang)),
             Err(e) => {
                 out.push_str("⟨");
                 out.push_str(&e);

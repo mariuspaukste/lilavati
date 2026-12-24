@@ -894,3 +894,74 @@ fn merging_random_edits_loses_nothing() {
         assert_eq!(want, got, "{round}: {base:?} | {a:?} | {b:?} -> {out:?}");
     }
 }
+
+#[test]
+fn languages_are_configuration() {
+    let mut e = editor();
+    let id = |j: Json| j.num().unwrap() as u32;
+    let say = |e: &mut Editor, s: &str| {
+        let i = id(e.exec("add", &Json::obj().with("kind", "text").with("text", s).with("w", 2000u32)).unwrap());
+        words(e, i)
+    };
+    let set = |e: &mut Editor, name: &str, j: &str| e.exec(name, &Json::parse(j).unwrap());
+    assert_eq!(say(&mut e, "{{ datefmt('2026-12-24') }} {{ 1234.5 }} {{ money(1234.5, 'USD') }}"), "24 December 2026 1234.5 $1\u{a0}234.50");
+    set(&mut e, "page", r#"{"lang":"lt"}"#).unwrap();
+    assert_eq!(say(&mut e, "{{ datefmt('2026-12-24') }} {{ 12345.5 }} {{ money(1234.5) }} {{ fmt(2, 1) }}"), "2026 m. gruodžio 24 d. 12\u{a0}345,5 1\u{a0}234,50\u{a0}€ 2,0");
+    let days = |e: &mut Editor| say(e, "{% for _, n in ipairs({1, 2, 10, 11, 21, 1.5, 112}) do %}{{ plural(n, 'diena', 'dienos', 'dienų') }} {% end %}");
+    assert_eq!(days(&mut e).trim(), "diena dienos dienų dienų diena dienos dienų");
+    assert_eq!(say(&mut e, "{% for _, r in ipairs(sortby({{n='Šarūnas'},{n='Sūris 10'},{n='Čia'},{n='Yla'},{n='sūris 9'},{n='Jonas'},{n='Dana'}}, 'n')) do %}{{ r.n }} {% end %}").trim(), "Čia Dana Yla Jonas sūris 9 Sūris 10 Šarūnas");
+
+    // The document changes one rule. Undo brings the usual one back.
+    set(&mut e, "language", r#"{"code":"lt","short":"YYYY.MM.DD","words":{"total":"Suma"}}"#).unwrap();
+    e.commit();
+    assert_eq!(say(&mut e, "{{ datefmt('2026-12-24', 'short') }} {{ datefmt('2026-12-24', 'month') }}"), "2026.12.24 2026 m. gruodis");
+    let j = e.save();
+    assert_eq!(j.get("languages").unwrap().to_string(), r#"[{"code":"lt","short":"YYYY.MM.DD","words":{"total":"Suma"}}]"#);
+    let mut f = editor();
+    f.load(&j).unwrap();
+    assert_eq!(text(&f.save()), text(&j));
+    // Sent back whole, as the page does, only the differences are kept.
+    let mut all = set(&mut f, "language", r#"{"code":"lt"}"#).unwrap();
+    assert_eq!(all.get("words").unwrap().get("all").and_then(Json::str), Some("Visi"));
+    if let Json::Obj(o) = &mut all { o.iter_mut().find(|(k, _)| k == "decimal").unwrap().1 = ".".into() }
+    f.exec("language", &all).unwrap();
+    assert_eq!(f.save().get("languages").unwrap().to_string(), r#"[{"code":"lt","decimal":".","short":"YYYY.MM.DD","words":{"total":"Suma"}}]"#);
+
+    // A language of its own, with its own plural rule in Lua.
+    set(&mut e, "language", r#"{"code":"ga","like":"en","name":"Gaeilge","long":"D MMMM YYYY","months":"Eanáir Feabhra Márta Aibreán Bealtaine Meitheamh Iúil Lúnasa Meán_Fómhair Deireadh_Fómhair Samhain Nollaig","plural":"n == 1 and 1 or n == 2 and 2 or n < 7 and 3 or 4"}"#).unwrap();
+    set(&mut e, "page", r#"{"lang":"ga"}"#).unwrap();
+    assert_eq!(say(&mut e, "{{ datefmt('2026-12-24') }} {{ plural(2, 'a', 'b', 'c', 'd') }}{{ plural(9, 'a', 'b', 'c', 'd') }} {{ lang }}"), "24 Nollaig 2026 bd ga");
+    for bad in [r#"{"code":"x","months":"a b"}"#, r#"{"code":"x","colour":"a"}"#, r#"{"code":"x","like":"nope"}"#, r#"{"short":"a"}"#, r#"{"code":"zz"}"#] {
+        assert!(set(&mut e, "language", bad).is_err(), "{bad}");
+    }
+    assert!(set(&mut e, "page", r#"{"lang":"klingon"}"#).is_err());
+    // A rule that isn't Lua is told where it's used, and harms nothing else.
+    set(&mut e, "language", r#"{"code":"ga","plural":"n =="}"#).unwrap();
+    assert!(say(&mut e, "{{ plural(2, 'a', 'b') }}").contains("plural rule"));
+
+    // One template, many readers.
+    set(&mut e, "data", r#"{"name":"words","cols":["key","en","lt"],"rows":[["hi","Hello","Labas"],["bye","Goodbye",""]]}"#).unwrap();
+    set(&mut e, "payload", r#"{"value":{"customer":{"language":"lt-LT"}}}"#).unwrap();
+    set(&mut e, "page", r#"{"lang":"input.language or payload.customer.language or en"}"#).unwrap();
+    let t = "{{ tr('hi') }}, {{ tr('bye') }}, {{ tr{ en = 'one', lt = 'vienas' } }}";
+    assert_eq!(say(&mut e, t), "Labas, Goodbye, vienas");
+    assert!(e.check().iter().any(|p| p.what == "not translated" && p.text == "lt: bye"));
+    set(&mut e, "input", r#"{"name":"language","value":"English"}"#).unwrap();
+    assert_eq!(say(&mut e, t), "Hello, Goodbye, one");
+    let left: Vec<String> = e.check().into_iter().filter(|p| p.what == "not translated").map(|p| p.text).collect();
+    assert!(left.is_empty(), "{left:?}");
+    assert!(e.html().contains("<html lang=\"en\">"));
+}
+
+#[test]
+fn a_table_without_rows_ends() {
+    let mut e = editor();
+    e.exec("data", &Json::obj().with("name", "none").with("lua", "return {}")).unwrap();
+    for code in ["ipairs(none)", "ipairs(rows(none))", "ipairs(none.anything)", "pairs(none)"] {
+        let i = e.exec("add", &Json::obj().with("kind", "text").with("text", format!("{{% for _ in {code} do %}}x{{% end %}}end"))).unwrap().num().unwrap() as u32;
+        assert_eq!(words(&e, i), "end", "{code}");
+    }
+    assert!(e.check().iter().all(|p| p.what == "overlap"), "{:?}", e.check().iter().map(|p| p.what.to_string() + &p.text).collect::<Vec<_>>());
+    e.exec("add", &Json::obj().with("kind", "text").with("text", "{{ nobody.name }}")).unwrap();
+    assert!(e.check().iter().any(|p| p.what == "error" && p.text.contains("nobody")));
+}

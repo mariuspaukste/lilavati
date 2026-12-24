@@ -15,6 +15,7 @@ pub mod html;
 pub mod image;
 pub mod interact;
 pub mod json;
+pub mod lang;
 mod markup;
 pub mod qr;
 mod rich;

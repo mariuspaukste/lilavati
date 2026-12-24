@@ -6,6 +6,8 @@ A document is one value, a table of named parts. The three file forms write the 
 return {
   lilavati = 2,                      -- the oldest format version that can read this
   title = "Report",
+  lang = "payload.language or en",    -- a language, or where to find it
+  languages = { { code = "lt", short = "YYYY.MM.DD" } },  -- only what differs
   page = { w = 794, h = 1123, count = 2, flow = "pages" },
   payload = { customer = { name = "Rasa" } },
   data = { { name = "sales", cols = {"region", "amount"}, rows = { {"North", 12} } } },
@@ -18,6 +20,12 @@ return {
 ```
 
 `lilavati schema` prints every property as JSON Schema.
+
+## Languages
+
+Everything about a language is configuration: [`languages.json`](../crates/core/languages.json) holds names of months and days, the usual dates, signs in numbers, currencies, plural rules, the alphabet and the few words that Lilavati writes itself. A document changes any part of it, or adds a language, in `languages`. An entry has a `code` and what differs. A new language takes the rest from the one named by `like`, or from English.
+
+`lang` lists codes and places to look, with `or` between them. The first that names a known language is used. Places are `payload.…`, `input.…` and `setting.…`.
 
 ## Rules for writers
 

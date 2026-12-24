@@ -121,6 +121,20 @@ addEventListener('message', e => {
 
 [`motivation.lua`](web/examples/motivation.lua), [`leadership.lua`](web/examples/leadership.lua) and [`workstyle.lua`](web/examples/workstyle.lua) are built this way.
 
+### Languages
+
+```lua
+return {
+  lang = "payload.language or en",
+  languages = { { code = "lt", short = "YYYY.MM.DD" } },
+  -- text: "{{ datefmt(payload.date) }}  {{ money(total, 'EUR') }}  {{ n }} {{ plural(n, 'diena', 'dienos', 'dienų') }}  {{ tr('thanks') }}"
+}
+```
+
+The same template prints `24 December 2026`, `€1 234.50` for one reader and `2026 m. gruodžio 24 d.`, `1 234,50 €` for another. Numbers, dates, axes, totals, sorting by the alphabet, and the language noted in the PDF and web page all follow. `tr` looks words up in a data table named `words`; Check layout names those without a translation.
+
+Twenty languages come along, as configuration and not code: [`languages.json`](crates/core/languages.json). A document can change any rule or add a language. They were compared with the Unicode data that Node carries (`crates/core/examples/langs.mjs`).
+
 ### One document, three file forms
 
 | | For | |

@@ -442,7 +442,7 @@ impl Editor {
         }
         out.obj(tree, &format!("<</Type/Pages/Kids[{kids}]/Count {}>>", pages.len()));
         out.obj(info, &format!("<</Title{}/Producer(Lilavati)>>", text_string(&self.doc.title)));
-        out.obj(cat, &format!("<</Type/Catalog/Pages {tree} 0 R/ViewerPreferences<</DisplayDocTitle true>>>>"));
+        out.obj(cat, &format!("<</Type/Catalog/Pages {tree} 0 R/Lang({})/ViewerPreferences<</DisplayDocTitle true>>>>", self.doc.data.lang().code));
         let xref = out.buf.len();
         let mut t = format!("xref\n0 {}\n0000000000 65535 f \n", out.at.len() + 1);
         for a in &out.at {

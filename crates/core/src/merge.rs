@@ -8,7 +8,7 @@ type Object = [(String, Json)];
 
 /// What tells an item of a list from the others.
 fn key(j: &Json) -> Option<String> {
-    j.get("id").and_then(Json::num).map(|n| n.to_string()).or_else(|| j.get("name").and_then(Json::str).map(String::from))
+    j.get("id").and_then(Json::num).map(|n| n.to_string()).or_else(|| j.get("name").or(j.get("code")).and_then(Json::str).map(String::from))
 }
 /// Keys of a list, if every item has one of its own.
 fn keys(a: &[Json]) -> Option<HashMap<String, usize>> {

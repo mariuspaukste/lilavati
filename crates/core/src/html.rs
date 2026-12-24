@@ -87,7 +87,8 @@ impl Editor {
             css += "section{display:none}section:target,main:not(:has(:target)) section:first-of-type{display:block}";
         }
         format!(
-            "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>{}</title>\n<meta name=\"generator\" content=\"Lilavati\">\n<style>{css}</style>\n</head>\n<body>\n{wide}{phone}</body>\n</html>\n",
+            "<!DOCTYPE html>\n<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>{}</title>\n<meta name=\"generator\" content=\"Lilavati\">\n<style>{css}</style>\n</head>\n<body>\n{wide}{phone}</body>\n</html>\n",
+            self.doc.data.lang().code,
             esc(&self.doc.title)
         )
     }

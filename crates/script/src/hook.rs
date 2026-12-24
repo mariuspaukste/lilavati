@@ -5,29 +5,35 @@
 use lilavati_core::art::{CellStyle, Ink, Mark, Prim, Script, Tip};
 use lilavati_core::column::Column;
 use lilavati_core::date;
-use lilavati_core::data::{number, Cell, Data, Table};
+use lilavati_core::data::{Cell, Data, Table};
 use lilavati_core::json::Json;
+use lilavati_core::lang::{built_in, Lang};
 use lilavati_core::font::{Face, FONTS};
 use lilavati_core::model::{Color, Rect};
 use lilavati_lua::{Lua, Result, TableRef, Value, Vals};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-#[derive(Default)]
 struct Host {
     tables: Rc<[Rc<Table>]>,
     filters: Vec<(String, Cell)>,
     marks: Vec<Mark>,
     today: i64,
+    lang: Rc<Lang>,
     payload: Rc<Json>,
     /// Fields the payload was asked for and didn't have.
     missed: Vec<String>,
+    /// Words without a translation to the current language.
+    untranslated: Vec<String>,
 }
 
 struct State {
     lua: Lua<Host>,
     base: TableRef,
     compiled: HashMap<String, std::result::Result<Value, String>>,
+    /// What went wrong, for checking the document.
+    failed: Vec<String>,
+    pool: u64,
     rev: u64,
 }
 
@@ -36,6 +42,11 @@ struct State {
 pub struct Live(Option<State>);
 
 const BUDGET: u64 = 5_000_000;
+/// Steps that all code of a document has together, each time its data changes.
+/// Beyond that, every piece gets just a few, so that a hundred endless loops
+/// don't take a hundred times as long as one.
+const POOL: u64 = 200_000_000;
+const LITTLE: u64 = 5_000;
 
 fn cell(c: &Cell) -> Value {
     match c {
@@ -51,8 +62,12 @@ impl Live {
             // Compiled code doesn't depend on data, but holds natives by number,
             // which are registered in the same order each time.
             let missed = self.0.as_mut().map(|s| std::mem::take(&mut s.lua.host.missed)).unwrap_or_default();
+            let untranslated = self.0.as_mut().map(|s| std::mem::take(&mut s.lua.host.untranslated)).unwrap_or_default();
+            let failed = self.0.as_mut().map(|s| std::mem::take(&mut s.failed)).unwrap_or_default();
+            // What ran out before is likely to do so again.
+            let pool = if self.0.as_ref().is_some_and(|s| s.pool == 0) { POOL / 10 } else { POOL };
             let compiled = self.0.take().map(|s| s.compiled).filter(|c| c.len() < 2000).unwrap_or_default();
-            let mut lua = Lua::new(Host { tables: data.tables.clone(), filters: data.filters.clone(), marks: vec![], today: 0, payload: data.payload.clone(), missed });
+            let mut lua = Lua::new(Host { tables: data.tables.clone(), filters: data.filters.clone(), marks: vec![], today: data.today, lang: data.lang(), payload: data.payload.clone(), missed, untranslated });
             lua.lenient = *data.payload != Json::Null;
             setup(&mut lua);
             let input = lua.table();
@@ -71,9 +86,9 @@ impl Live {
             }
             lua.globals.borrow_mut().set_str("filter", Value::Table(filter));
             lua.globals.borrow_mut().set_str("paper", Value::Bool(data.paper));
-            lua.host.today = data.today;
+            lua.globals.borrow_mut().set_str("lang", Value::from(&*data.lang().code));
             let base = lua.globals.clone();
-            self.0 = Some(State { lua, base, compiled, rev: data.rev });
+            self.0 = Some(State { lua, base, compiled, rev: data.rev, pool, failed });
         }
         let s = self.0.as_mut().unwrap();
         // Components are drawn with values of their own between ordinary elements.
@@ -98,7 +113,14 @@ impl State {
                 self.compiled.insert(src.into(), f.clone());
                 f
             }
-        }?;
+        };
+        let f = match f {
+            Ok(f) => f,
+            Err(e) => {
+                self.fail(&e);
+                return Err(e);
+            }
+        };
         let (g, meta) = (l.table(), l.table());
         meta.borrow_mut().set_str("__index", Value::Table(self.base.clone()));
         for (k, v) in vars {
@@ -106,11 +128,22 @@ impl State {
         }
         g.borrow_mut().meta = Some(meta);
         l.globals = g;
+        let budget = budget.min(self.pool.max(LITTLE));
         l.set_budget(budget);
         l.output.clear();
         let r = l.call(&f, &[]);
+        self.pool = self.pool.saturating_sub(budget - l.steps_left().min(budget));
         l.globals = self.base.clone();
-        r.map(|v| v.into_iter().next().unwrap_or(Value::Nil)).map_err(|e| e.to_string())
+        r.map(|v| v.into_iter().next().unwrap_or(Value::Nil)).map_err(|e| {
+            let e = e.to_string();
+            self.fail(&e);
+            e
+        })
+    }
+    fn fail(&mut self, e: &str) {
+        if self.failed.len() < 50 && !self.failed.iter().any(|f| f == e) {
+            self.failed.push(e.into());
+        }
     }
 }
 
@@ -147,6 +180,12 @@ impl Script for Live {
             None => Table::from_json(name, None, &j),
         }
         .map_err(|e| format!("{e}. Return a list of rows, such as {{ {{ name = 'a', value = 1 }} }}"))
+    }
+    fn failed(&mut self) -> Vec<String> {
+        self.0.as_mut().map(|s| std::mem::take(&mut s.failed)).unwrap_or_default()
+    }
+    fn untranslated(&mut self) -> Vec<String> {
+        self.0.as_mut().map(|s| std::mem::take(&mut s.lua.host.untranslated)).unwrap_or_default()
     }
     fn missed(&mut self) -> Vec<String> {
         self.0.as_mut().map(|s| std::mem::take(&mut s.lua.host.missed)).unwrap_or_default()
@@ -228,7 +267,8 @@ fn setup(l: &mut Lua<Host>) {
         }
         // A computed table without rows can't say which columns it would have.
         if t.cols.is_empty() && t.error.is_empty() {
-            let any = l.native(|l, _| Ok(Value::Table(l.table()).into()));
+            // Only names are columns. Rows are asked for by number, and there are none.
+            let any = l.native(|l, a| Ok(if matches!(a.get(1), Some(Value::Str(_))) { Value::Table(l.table()) } else { Value::Nil }.into()));
             let m = l.table();
             m.borrow_mut().set_str("__index", any);
             out.borrow_mut().meta = Some(m);
@@ -253,16 +293,16 @@ fn setup(l: &mut Lua<Host>) {
     l.set_native("min", |_, a| Ok(nums(a)?.into_iter().reduce(f64::min).map_or(Value::Nil, Value::from).into()));
     l.set_native("max", |_, a| Ok(nums(a)?.into_iter().reduce(f64::max).map_or(Value::Nil, Value::from).into()));
     l.set_native("count", |_, a| Ok(Value::Int(list(a)?.borrow().arr.iter().filter(|v| v.text().as_deref() != Some("")).count() as i64).into()));
-    l.set_native("_show", |_, a| Ok(match a.first() {
+    l.set_native("_show", |l, a| Ok(match a.first() {
         None | Some(Value::Nil) => Value::from(""),
         Some(Value::Num(n)) if !n.is_finite() => Value::from("–"),
         Some(v @ Value::Table(_)) => Value::from(shown(v)),
-        Some(v) => v.num().filter(|_| !matches!(v, Value::Str(_))).map_or_else(|| Value::from(v.show()), |n| Value::from(lilavati_core::data::number(n))),
+        Some(v) => v.num().filter(|_| !matches!(v, Value::Str(_))).map_or_else(|| Value::from(v.show()), |n| Value::from(l.host.lang.number(n))),
     }.into()));
-    l.set_native("_esc", |_, a| Ok(match a.first() {
+    l.set_native("_esc", |l, a| Ok(match a.first() {
         None | Some(Value::Nil) => Value::from(""),
         Some(v) => {
-            let s = v.num().filter(|_| !matches!(v, Value::Str(_))).map_or_else(|| if matches!(v, Value::Table(_)) { shown(v) } else { v.show() }, number);
+            let s = v.num().filter(|_| !matches!(v, Value::Str(_))).map_or_else(|| if matches!(v, Value::Table(_)) { shown(v) } else { v.show() }, |n| l.host.lang.number(n));
             Value::from(lilavati_core::html::esc(&s))
         }
     }.into()));
@@ -274,40 +314,89 @@ fn setup(l: &mut Lua<Host>) {
     });
     l.set_native("adddays", |_, a| Ok(Value::from(date::iso(day(a, 0)? + whole(a, 1)?)).into()));
     l.set_native("addmonths", |_, a| Ok(Value::from(date::iso(date::add_months(day(a, 0)?, whole(a, 1)?))).into()));
-    l.set_native("datefmt", |_, a| {
+    l.set_native("datefmt", |l, a| {
         if blank(a) {
             return Ok(Value::from("–").into());
         }
-        let f = a.get(1).and_then(Value::text).unwrap_or("D MMMM YYYY".into());
-        Ok(Value::from(date::format(day(a, 0)?, &f)).into())
+        let f = a.get(1).and_then(Value::text).unwrap_or("long".into());
+        Ok(Value::from(l.host.lang.date(day(a, 0)?, &f)).into())
     });
-    l.set_native("fmt", |_, a| {
+    l.set_native("money", |l, a| {
+        if blank(a) {
+            return Ok(Value::from("–").into());
+        }
+        let v = a.first().and_then(Value::num).ok_or("money needs a number")?;
+        let currency = a.get(1).and_then(Value::text).unwrap_or("EUR".into());
+        let places = a.get(2).and_then(Value::int).map(|d| d.clamp(0, 12) as usize);
+        Ok(Value::from(l.host.lang.money(v, &currency, places)).into())
+    });
+    l.set_native("_before", |l, a| {
+        let t = |i: usize| a.get(i).map_or(String::new(), |v: &Value| v.show().to_string());
+        Ok(Value::Bool(l.host.lang.order(&t(0), &t(1)).is_lt()).into())
+    });
+    // tr{ en = "Total", lt = "Iš viso" }, or tr("total") from a table `words`.
+    l.set_native("tr", |l, a| {
+        let lang = l.host.lang.clone();
+        let code = &*lang.code;
+        let base = code.split('-').next().unwrap_or(code);
+        let (found, what) = match a.first() {
+            Some(Value::Table(t)) => {
+                let t = t.borrow();
+                let get = |k: &str| Some(t.get_str(k)).filter(|v| !matches!(v, Value::Nil));
+                let any = || built_in().iter().find_map(|l| Some((get(&l.code)?, l.code.clone())));
+                match get(code).or_else(|| get(base)) {
+                    Some(v) => (Some(v), None),
+                    None => match any() {
+                        Some((v, c)) => (Some(v.clone()), Some(format!("{} ({c})", v.show()))),
+                        None => (None, Some("tr{ } without a language".into())),
+                    },
+                }
+            }
+            Some(key) => {
+                let key = key.show().to_string();
+                let words = l.host.tables.iter().find(|t| &*t.name == "words").ok_or("tr(\"key\") looks in a data table named words, with the keys first and a column for each language")?;
+                let row = (0..words.len).find(|r| words.cell(*r, 0).to_string() == key);
+                let get = |c: &str| Some(words.cell(row?, words.col(c)?).to_string()).filter(|s| !s.is_empty());
+                match get(code).or_else(|| get(base)) {
+                    Some(v) => (Some(Value::from(v)), None),
+                    None => (Some(Value::from(get("en").or_else(|| (1..words.cols.len()).find_map(|c| get(&words.cols[c]))).unwrap_or(key.clone()))), Some(key)),
+                }
+            }
+            None => return Err("tr needs words".into()),
+        };
+        if let Some(w) = what {
+            let w = format!("{code}: {w}");
+            if l.host.untranslated.len() < 50 && !l.host.untranslated.contains(&w) {
+                l.host.untranslated.push(w);
+            }
+        }
+        Ok(found.unwrap_or(Value::Nil).into())
+    });
+    l.set_native("fmt", |l, a| {
         if blank(a) {
             return Ok(Value::from("–").into());
         }
         let v = a.first().and_then(Value::num).ok_or("fmt needs a number")?;
-        let Some(d) = a.get(1).and_then(Value::int) else { return Ok(Value::from(number(v)).into()) };
+        let Some(d) = a.get(1).and_then(Value::int) else { return Ok(Value::from(l.host.lang.number(v)).into()) };
         let d = d.clamp(0, 12) as usize;
-        let v = lilavati_core::data::rounded(v, d);
-        let s = format!("{:.*}", d, v.abs());
-        let (int, frac) = s.split_once('.').map_or((&*s, None), |(i, f)| (i, Some(f)));
-        let mut o = number(int.parse().unwrap_or(0.0));
-        if v < 0.0 {
-            o.insert(0, '-');
-        }
-        if let Some(f) = frac {
-            o.push('.');
-            o.push_str(f);
-        }
+        let o = l.host.lang.fixed(v, d, v.abs() >= 9999.995);
         Ok(Value::from(o).into())
     });
+    // plural(n, "diena", "dienos", "dienų") picks the form that n takes.
+    let rule = l.host.lang.plural.clone();
+    let made = l.run(&format!("local function form(n) return {rule} end
+        function plural(n, ...) n = math.abs(tonumber(n) or error('plural needs a number and its words', 2)) local w = {{...}} return w[math.min(form(n) or #w, #w)] end"));
+    if made.is_err() {
+        let _ = l.run("function plural() error('the plural rule of this language is not valid Lua', 2) end");
+    }
     let _ = l.run(
-        "function unique(t) local seen, out = {}, {} for _, v in ipairs(t) do if not seen[v] then seen[v] = true out[#out+1] = v end end return out end
+        "local before = _before
+         function unique(t) local seen, out = {}, {} for _, v in ipairs(t) do if not seen[v] then seen[v] = true out[#out+1] = v end end return out end
          function groupby(keys, vals) local out = {} for i, k in ipairs(keys) do out[k] = (out[k] or 0) + (vals and tonumber(vals[i]) or (vals and 0 or 1)) end return out end
          function min_date(t) local m for _, d in ipairs(t) do if d ~= '' and (not m or days(d) < days(m)) then m = d end end return m end
          function max_date(t) local m for _, d in ipairs(t) do if d ~= '' and (not m or days(d) > days(m)) then m = d end end return m end
          function sortby(t, key, desc) local out = {} for i, r in ipairs(t or {}) do out[i] = r end
-           table.sort(out, function(a, b) local x, y = a[key], b[key] if type(x) ~= type(y) then x, y = tostring(x), tostring(y) end if desc then return x > y end return x < y end) return out end
+           table.sort(out, function(a, b) local x, y = a[key], b[key] if type(x) ~= type(y) then x, y = tostring(x), tostring(y) end if type(x) == 'string' then if desc then return before(y, x) end return before(x, y) end if desc then return x > y end return x < y end) return out end
          local function ranked(t, n, key, up)
            if type(n) ~= 'number' then error('say how many, such as top(list, 3, \"score\")', 3) end
            local list, out = {}, {}
@@ -416,7 +505,7 @@ fn setup(l: &mut Lua<Host>) {
         let g = Get::new(a)?;
         let t = g.0.borrow();
         let s = t.get_str("text");
-        let s = s.num().filter(|_| s.text().is_none()).map_or_else(|| s.show(), number);
+        let s = s.num().filter(|_| s.text().is_none()).map_or_else(|| s.show(), |n| l.host.lang.number(n));
         let pick = |k: &str, of: &[&str]| -> Result<u8> {
             match t.get_str(k) {
                 Value::Nil => Ok(0),

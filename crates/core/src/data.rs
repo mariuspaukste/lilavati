@@ -1,6 +1,7 @@
 //! Tables, filters and input values that widgets read.
 use crate::column::{Builder, Column};
 use crate::json::Json;
+use crate::lang::{self, Lang, Langs};
 use std::rc::Rc;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -42,12 +43,17 @@ impl Cell {
     pub fn num(&self) -> Option<f64> {
         if let Cell::Num(n) = self { Some(*n) } else { None }
     }
+    /// As people read it. `to_string` is the same in every language, for
+    /// comparing.
+    pub fn show(&self, l: &Lang) -> String {
+        if let Cell::Num(n) = self { l.number(*n) } else { self.to_string() }
+    }
 }
 
 impl std::fmt::Display for Cell {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
-            Cell::Num(n) => f.write_str(&number(*n)),
+            Cell::Num(n) => f.write_str(&lang::built_in()[0].number(*n)),
             Cell::Str(s) => f.write_str(s),
             Cell::Bool(b) => write!(f, "{b}"),
         }
@@ -64,33 +70,6 @@ pub fn rounded(n: f64, places: usize) -> f64 {
     }
     ((x + 0.5 + x.max(1.0) * 1e-12).floor() / p).copysign(n)
 }
-/// Up to two decimals, thousands grouped with thin gaps ("12 345.5").
-pub fn number(n: f64) -> String {
-    // Leave four digits alone, so years read as years.
-    grouped(n, n.abs() >= 9999.995)
-}
-/// Like `number`, but the caller decides on grouping, to match a whole column.
-pub fn grouped(n: f64, group: bool) -> String {
-    let s = format!("{:.2}", rounded(n, 2).abs());
-    let (int, frac) = s.split_once('.').unwrap_or((&s, ""));
-    let mut out = String::new();
-    if n < 0.0 && s != "0.00" {
-        out.push('-');
-    }
-    for (i, c) in int.chars().enumerate() {
-        if i > 0 && group && (int.len() - i) % 3 == 0 {
-            out.push('\u{a0}');
-        }
-        out.push(c);
-    }
-    let frac = frac.trim_end_matches('0');
-    if !frac.is_empty() {
-        out.push('.');
-        out.push_str(frac);
-    }
-    out
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Table {
     pub name: Rc<str>,
@@ -257,6 +236,11 @@ pub struct Data {
     pub payload: Rc<Json>,
     /// Days since 1970, told by the host. 0 when it hasn't said.
     pub today: i64,
+    /// The document's language: codes and places to look, such as
+    /// "payload.language or lt". Empty for English.
+    pub lang: Rc<str>,
+    /// Languages that the document changes or adds.
+    pub languages: Langs,
     /// Drawing for a PDF rather than a screen.
     pub paper: bool,
     /// Pictures of live elements, taken by the page just before printing.
@@ -279,6 +263,19 @@ pub fn tidy(j: &Json, depth: u32) -> Result<Json, String> {
 }
 
 impl Data {
+    /// The language to write in now.
+    pub fn lang(&self) -> Rc<Lang> {
+        let look = |p: &str| -> Option<String> {
+            let (what, name) = p.split_once('.')?;
+            Some(match what {
+                "payload" => name.split('.').try_fold(&*self.payload, |j, k| j.get(k))?.str()?.to_string(),
+                "input" => self.input(name)?.to_string(),
+                "setting" => self.settings.iter().find(|s| &*s.name == name)?.value.to_string(),
+                _ => return None,
+            })
+        };
+        self.lang.split(" or ").map(str::trim).find_map(|p| lang::find(&self.languages, look(p).as_deref().unwrap_or(p))).unwrap_or_else(|| lang::find(&self.languages, "en").expect("English comes along"))
+    }
     pub fn table(&self, name: &str) -> Option<&Rc<Table>> {
         self.tables.iter().find(|t| &*t.name == name)
     }

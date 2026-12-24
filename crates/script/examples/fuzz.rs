@@ -46,6 +46,7 @@ fn main() {
                     let _ = e.exec("set", &Json::obj().with("ids", vec![Json::from(id)]).with(k, v));
                 }
             }
+            if std::env::var("DUMP").is_ok() { std::fs::write("/tmp/w/slow.lua", lilavati_script::save(&e)).unwrap(); eprintln!("loaded {:?}", t.elapsed()); }
             e.check();
             let s = lilavati_script::save(&e);
             let mut f = lilavati_script::editor();

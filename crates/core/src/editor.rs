@@ -16,6 +16,8 @@ pub(crate) enum Op {
     Tables(Rc<[Rc<Table>]>),
     Settings(Rc<[Setting]>),
     Payload(Rc<Json>),
+    Lang(Rc<str>),
+    Languages(crate::lang::Langs),
     Components(Rc<[Rc<Component>]>),
 }
 
@@ -189,6 +191,14 @@ impl Editor {
             Op::Payload(p) => {
                 self.doc.data.rev += 1;
                 Op::Payload(std::mem::replace(&mut self.doc.data.payload, p))
+            }
+            Op::Lang(l) => {
+                self.doc.data.rev += 1;
+                Op::Lang(std::mem::replace(&mut self.doc.data.lang, l))
+            }
+            Op::Languages(l) => {
+                self.doc.data.rev += 1;
+                Op::Languages(std::mem::replace(&mut self.doc.data.languages, l))
             }
             Op::Components(c) => {
                 self.doc.data.rev += 1;

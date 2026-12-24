@@ -1,8 +1,5 @@
 //! Calendar dates as day numbers counted from 1 January 1970.
 
-pub const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-pub const WEEKDAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-
 fn leap(y: i64) -> bool {
     y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
 }
@@ -59,30 +56,4 @@ pub fn add_months(days: i64, n: i64) -> i64 {
     let k = y * 12 + m - 1 + n;
     let (y, m) = (k.div_euclid(12), k.rem_euclid(12) + 1);
     to_days(y, m, d.min(month_len(y, m)))
-}
-/// Fills in YYYY, YY, MMMM, MMM, MM, M, DD, D, dddd and ddd.
-pub fn format(days: i64, f: &str) -> String {
-    let (y, m, d) = from_days(days);
-    let (month, day) = (MONTHS[m as usize - 1], WEEKDAYS[weekday(days)]);
-    let mut out = String::new();
-    let mut rest = f;
-    while let Some(c) = rest.chars().next() {
-        let run = rest.len() - rest.trim_start_matches(c).len();
-        let n = run / c.len_utf8();
-        match (c, n) {
-            ('Y', 4) => out += &format!("{y:04}"),
-            ('Y', 2) => out += &format!("{:02}", y.rem_euclid(100)),
-            ('M', 4) => out += month,
-            ('M', 3) => out += &month[..3],
-            ('M', 2) => out += &format!("{m:02}"),
-            ('M', 1) => out += &m.to_string(),
-            ('D', 2) => out += &format!("{d:02}"),
-            ('D', 1) => out += &d.to_string(),
-            ('d', 4) => out += day,
-            ('d', 3) => out += &day[..3],
-            _ => out += &rest[..run],
-        }
-        rest = &rest[run..];
-    }
-    out
 }

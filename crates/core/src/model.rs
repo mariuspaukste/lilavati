@@ -151,6 +151,8 @@ pub struct Chart {
     pub unit: String,
     /// Colors of the series, in place of the usual ones.
     pub colors: Rc<[Color]>,
+    /// What to call the value columns, in place of their own names.
+    pub names: Rc<[String]>,
     pub title: String,
     pub size: f32,
 }
@@ -466,6 +468,7 @@ impl Node {
                 .with("top", c.top.map_or(Json::Null, Json::from))
                 .with("colors", c.colors.iter().map(|c| Json::from(c.css())).collect::<Vec<_>>())
                 .with("unit", &*c.unit)
+                .with("names", strs(&c.names))
                 .with("title", &*c.title)
                 .with("size", c.size),
             Kind::Table(t) => j

@@ -167,7 +167,7 @@ const FIELDS = {
   path: [['stroke', 'Color', 'paint'], ['stroke_w', 'Thickness', 'number'], ['fill', 'Fill', 'paint'], ['closed', 'Close the shape', 'check']],
   image: [['src', 'Picture', 'image']],
   component: [['each', 'Repeat for each row of', 'each', 1, 'rows(products)'], ['only', 'Charts in a copy show only its own', 'anycol'], ['columns', 'Columns', 'number'], ['gap', 'Gap', 'number']],
-  chart: [['title', 'Title', 'text', 1], ['type', 'Type', ['bar', 'hbar', 'stacked', 'line', 'area', 'pie', 'radar', 'scatter']], ['data', 'Data table', 'table'], ['xcol', 'Group by', 'col'], ['agg', 'Combine by', ['sum', 'avg', 'count', 'min', 'max']], ['by', 'Split by', 'mycol'], ['sort', 'Order', ['none', 'value', 'label']], ['limit', 'Show at most (0 = all)', 'number'], ['goal', 'Goal line', 'maybe'], ['top', 'Axis goes up to', 'maybe', 1], ['colors', 'Series colors, one a line', 'lines'], ['unit', 'Unit after numbers', 'text'], ['size', 'Text size', 'number'], ['ycols', 'Values', 'cols']],
+  chart: [['title', 'Title', 'text', 1], ['type', 'Type', ['bar', 'hbar', 'stacked', 'line', 'area', 'pie', 'radar', 'scatter']], ['data', 'Data table', 'table'], ['xcol', 'Group by', 'col'], ['agg', 'Combine by', ['sum', 'avg', 'count', 'min', 'max']], ['by', 'Split by', 'mycol'], ['sort', 'Order', ['none', 'value', 'label']], ['limit', 'Show at most (0 = all)', 'number'], ['goal', 'Goal line', 'maybe'], ['top', 'Axis goes up to', 'maybe', 1], ['colors', 'Series colors, one a line', 'lines'], ['unit', 'Unit after numbers', 'text'], ['names', 'Names of the values, one a line', 'lines'], ['size', 'Text size', 'number'], ['ycols', 'Values', 'cols']],
   table: [['data', 'Data table', 'table'], ['size', 'Text size', 'number'], ['total', 'Totals row', 'check'], ['clip', 'Only rows that fit, no extra PDF pages', 'check', 1], ['cols', 'Columns (none ticked shows all)', 'cols'], ['heads', 'Headings, one a line', 'lines'], ['style', 'Lua for each cell: value, col, row', 'code']],
   custom: [['code', 'Lua that draws the widget', 'code']],
   html: [['html', 'HTML. {{ }} and {% %} work here', 'code'], ['fill', 'Text color', 'color'], ['live', 'Run as a web page', ['auto', 'always', 'never']], ['paper', 'HTML for the PDF, if it should differ', 'code']],
@@ -320,7 +320,7 @@ function values(area, apply) {
     return out;
   }));
   group('Settings', state.settings.filter(x => ident(x.name)).map(x => [x.label || x.name, `{{ setting.${x.name} }}`]));
-  group('Page', [['Page number', '{page}'], ['Number of pages', '{pages}'], ['Today', "{{ datefmt(today(), 'D MMMM YYYY') }}"]]);
+  group('Page', [['Page number', '{page}'], ['Number of pages', '{pages}'], ['Today', "{{ datefmt(today()) }}"]]);
   s.setAttribute('aria-label', 'Insert a live value');
   return s;
 }
@@ -925,14 +925,30 @@ function luaSheet() {
     el('div', { className: 'row' }, el('button', { onclick: done }, 'Close'), el('button', { className: 'main', onclick: run }, 'Run')));
 }
 const PAPER = { 'A4 portrait': [794, 1123], 'A4 landscape': [1123, 794], 'Screen 16:9': [1280, 720], 'Phone': [390, 844], 'Square': [1080, 1080], 'Letter': [816, 1056] };
+/** Every rule of a language is configuration: names, order, signs, plurals. */
+function languageSheet(code) {
+  const all = E.call('language', { code }), box = el('textarea', { className: 'code', rows: 16, spellcheck: false, autocapitalize: 'off', value: JSON.stringify(all, null, 1) });
+  box.setAttribute('aria-label', 'Language configuration');
+  const out = el('pre', { hidden: true, className: 'bad' });
+  sheet(all.name, 'How this document writes numbers, dates, money and built-in words. Change the code and name to add another language. Only what differs is saved.', box, out,
+    el('div', { className: 'row' }, el('button', { onclick: done }, 'Cancel'), el('button', { className: 'main', onclick: () => {
+      try { const j = JSON.parse(box.value); if (j.code !== code) j.like ??= code; E.call('language', j); done(); if (j.code !== code) cmd('page', { lang: j.code }); } catch (e) { out.hidden = false; out.textContent = e.message; }
+      changed();
+    } }, 'Apply')));
+}
 function pageSheet() {
+  // While viewing, the page may be rearranged for a phone. This is about the design.
+  if (viewing) setMode('edit');
   const p = state.page, w = el('input', { type: 'number', value: p.w }), h = el('input', { type: 'number', value: p.h }), n = el('input', { type: 'number', min: 1, value: p.count });
   const c = el('input', { type: 'color', value: p.color === 'none' ? '#ffffff' : p.color.slice(0, 7) });
   const one = el('input', { type: 'checkbox', checked: p.single }), fixed = el('input', { type: 'checkbox', checked: p.fixed });
+  // A document can also look its language up, such as in payload.language.
+  const own = p.lang && !state.langs.some(l => l[0] === p.lang), lang = el('select', {}, ...state.langs.map(([v, t]) => el('option', { value: v, selected: v === (p.lang || 'en') }, t)), ...(own ? [el('option', { value: p.lang, selected: true }, p.lang)] : []), el('option', { value: 'payload.language or en' }, 'From the payload: payload.language'), el('option', { value: 'input.language or en' }, 'From an input named language'));
   const flow = el('select', {}, ...[['off', 'Everything stays in place'], ['pages', 'Move the rest down, on to new pages'], ['taller', 'Move the rest down, make the page taller']].map(([v, t]) => el('option', { value: v, selected: v === p.flow }, t)));
   const s = el('select', { onchange: () => { if (PAPER[s.value]) [w.value, h.value] = PAPER[s.value]; } }, el('option', {}, 'Custom'), ...Object.entries(PAPER).map(([k, [a, b]]) => el('option', { selected: a === p.w && b === p.h }, k)));
-  sheet('Pages', 'All pages share one size, in pixels. 96 px is one inch.', el('div', { className: 'fields' }, el('label', { className: 'full' }, 'Size', s), el('label', {}, 'Width', w), el('label', {}, 'Height', h), el('label', {}, 'Pages', n), el('label', {}, 'Color', c), el('label', { className: 'full' }, 'When text, tables or repeated blocks grow (seen in View and exports)', flow), el('label', { className: 'check full' }, one, 'Show one page at a time, like a website'), el('label', { className: 'check full' }, fixed, 'On phones keep the layout, don\'t rearrange it')),
-    el('div', { className: 'row' }, el('button', { onclick: done }, 'Cancel'), el('button', { className: 'main', onclick: () => { done(); cmd('page', { w: +w.value, h: +h.value, count: +n.value, color: c.value, single: one.checked, fixed: fixed.checked, flow: flow.value }); fit(); } }, 'Apply')));
+  const edit = el('button', { onclick: () => languageSheet(state.langs.some(l => l[0] === lang.value) ? lang.value : 'en') }, 'Change how it is written');
+  sheet('Pages', 'All pages share one size, in pixels. 96 px is one inch.', el('div', { className: 'fields' }, el('label', { className: 'full' }, 'Size', s), el('label', {}, 'Width', w), el('label', {}, 'Height', h), el('label', {}, 'Pages', n), el('label', {}, 'Color', c), el('label', { className: 'full' }, 'When text, tables or repeated blocks grow (seen in View and exports)', flow), el('label', { className: 'full' }, 'Language of numbers, dates and sorting', lang), el('div', { className: 'full' }, edit), el('label', { className: 'check full' }, one, 'Show one page at a time, like a website'), el('label', { className: 'check full' }, fixed, 'On phones keep the layout, don\'t rearrange it')),
+    el('div', { className: 'row' }, el('button', { onclick: done }, 'Cancel'), el('button', { className: 'main', onclick: () => { done(); cmd('page', { w: +w.value, h: +h.value, count: +n.value, color: c.value, single: one.checked, fixed: fixed.checked, flow: flow.value, lang: lang.value }); fit(); } }, 'Apply')));
 }
 function replaceDoc(what, go) {
   if (!state.total) return go();
@@ -1007,12 +1023,12 @@ $('menu').onclick = () => {
 };
 const example = async () => load(await (await fetch('sample.lua')).text(), 'the example');
 const EXAMPLES = [['sample.lua', 'Sales report', 'Filters, live text, a goal slider'], ['examples/finance.lua', 'Annual results', 'Four pages, pivot table, contents'], ['examples/operations.lua', 'Deliveries dashboard', 'Heat map, targets, worst days'],
-  ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator'], ['examples/template.lua', 'Price sheet template', 'Branding settings, reusable cards'], ['examples/project.lua', 'Project plan', 'Gantt chart, dates, tabs'], ['examples/explorer.lua', 'Café explorer', 'Tap to drill down'], ['examples/loan.lua', 'Loan calculator', 'Sliders and a full schedule'], ['examples/certificate.lua', 'Certificates', 'One page for each person'], ['examples/shop.lua', 'Bookshop website', 'Loops, menu, categories'], ['examples/letters.lua', 'Letters', 'Text with loops and conditions'], ['examples/inspection.lua', 'Inspection report', 'Grows on to new pages'], ['examples/branches.lua', 'Library branches', 'A panel for each branch'], ['examples/slides.lua', 'Talk with slides', 'Live charts, Present mode'], ['examples/lesson.lua', 'Lesson', 'HTML, a live experiment, a video'], ['examples/assessment.lua', 'Assessment report', 'Competencies, tests, interview questions'], ['examples/feedback360.lua', '360° feedback', 'Radar, gaps, comments'], ['examples/motivation.lua', 'Motivation report', 'Top 3 and lowest 5 from a payload'], ['examples/leadership.lua', 'Leadership style', 'Nine-square map from a payload'], ['examples/workstyle.lua', 'Work style summary', 'Statements chosen by score'], ['examples/factsheet.lua', 'Fund factsheet', 'Returns and risk from monthly prices']];
+  ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/languages.lua', 'Invoice in six languages', 'Words, dates and money follow the customer'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator'], ['examples/template.lua', 'Price sheet template', 'Branding settings, reusable cards'], ['examples/project.lua', 'Project plan', 'Gantt chart, dates, tabs'], ['examples/explorer.lua', 'Café explorer', 'Tap to drill down'], ['examples/loan.lua', 'Loan calculator', 'Sliders and a full schedule'], ['examples/certificate.lua', 'Certificates', 'One page for each person'], ['examples/shop.lua', 'Bookshop website', 'Loops, menu, categories'], ['examples/letters.lua', 'Letters', 'Text with loops and conditions'], ['examples/inspection.lua', 'Inspection report', 'Grows on to new pages'], ['examples/branches.lua', 'Library branches', 'A panel for each branch'], ['examples/slides.lua', 'Talk with slides', 'Live charts, Present mode'], ['examples/lesson.lua', 'Lesson', 'HTML, a live experiment, a video'], ['examples/assessment.lua', 'Assessment report', 'Competencies, tests, interview questions'], ['examples/feedback360.lua', '360° feedback', 'Radar, gaps, comments'], ['examples/motivation.lua', 'Motivation report', 'Top 3 and lowest 5 from a payload'], ['examples/leadership.lua', 'Leadership style', 'Nine-square map from a payload'], ['examples/workstyle.lua', 'Work style summary', 'Statements chosen by score'], ['examples/factsheet.lua', 'Fund factsheet', 'Returns and risk from monthly prices']];
 function examplesSheet() {
   sheet('Examples', 'Open one to see how it is made. All data in them is made up.', el('div', { className: 'cards' }, ...EXAMPLES.map(([f, n, d]) => el('button', { onclick: () => { done(); replaceDoc('Open ' + n, async () => load(await (await fetch(f)).text(), n)); } }, el('b', {}, n), el('small', {}, d)))),
     el('div', { className: 'row' }, el('button', { onclick: done }, 'Close')));
 }
-const PROBLEMS = { overlap: 'Words overlap', covered: 'Hidden behind something', 'cut off': 'Runs off the page', tiny: 'Too small to read', faint: 'Hard to tell from its background', 'missing letter': 'The PDF font lacks a letter', 'not understood': 'Kept in the file, but not used', 'not in the payload': 'The payload has no such field', error: 'Error' };
+const PROBLEMS = { overlap: 'Words overlap', covered: 'Hidden behind something', 'cut off': 'Runs off the page', tiny: 'Too small to read', faint: 'Hard to tell from its background', 'missing letter': 'The PDF font lacks a letter', 'not understood': 'Kept in the file, but not used', 'not in the payload': 'The payload has no such field', 'not translated': 'No translation for this language', error: 'Error' };
 /** What a reader would stumble over, on the page, on a phone and on paper. */
 function checkSheet() {
   const found = cmd('check') ?? [];

@@ -97,6 +97,7 @@ impl<H> Lua<H> {
         l
     }
     /// Allow this many steps from now on.
+    pub fn steps_left(&self) -> u64 { self.steps }
     pub fn set_budget(&mut self, steps: u64) { self.steps = steps; self.mem = 0; }
 
     pub fn native(&mut self, f: Native<H>) -> Value {
