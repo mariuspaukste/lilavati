@@ -506,6 +506,17 @@ fn setup(l: &mut Lua<Host>) {
            return ''
          end
          function where(t, f) local out = {} for _, r in ipairs(t or {}) do if f(r) then out[#out+1] = r end end return out end
+         local function get(r, k) if type(k) == 'function' then return k(r) end return r[k] end
+         function map(t, f) local out = {} for _, r in ipairs(t or {}) do out[#out+1] = get(r, f) end return out end
+         function grouped(t, f)
+           local out, at = {}, {}
+           for _, r in ipairs(t or {}) do
+             local k = get(r, f) if k == nil then k = '' end
+             if not at[k] then at[k] = { name = k, items = {} } out[#out+1] = at[k] end
+             local i = at[k].items i[#i+1] = r
+           end
+           return out
+         end
          function pivot(t, row, col, val)
            local out, at, heads = {}, {}, unique(t[col] or error('no column ' .. tostring(col)))
            for i, k in ipairs(t[row] or error('no column ' .. tostring(row))) do

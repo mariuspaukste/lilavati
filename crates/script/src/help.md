@@ -80,6 +80,6 @@ sample{ customer = { name = "…" } } is an example of what a program will send.
 Live text: {{ sum(sales.amount) }} inside a text is worked out again when someone filters by tapping a chart. Plain Lua (..) is worked out when the script runs.
 
 ## Helpers
-sum avg min max count(list), unique(list), groupby(keys, values) → map, sortby(rows, "key" or function(r), true for descending), top(rows, 3, "key"), bottom(rows, 5, "key"), without(list, other), where(rows, function), pivot(table, "row", "col", "value")
+sum avg min max count(list), unique(list), groupby(keys, values) → map, sortby(rows, "key" or function(r), true for descending), top(rows, 3, "key"), bottom(rows, 5, "key"), without(list, other), where(rows, function), map(rows, "key" or function) → list, grouped(rows, "key" or function) → { { name = value, items = rows }, … } in order, pivot(table, "row", "col", "value")
 fmt(n, 2), money(n, "EUR", 0), datefmt("2026-12-24", "long" | "short" | "month" | "D MMM"), today(), days(a, b), adddays(d, n), addmonths(d, n), plural(n, "diena", "dienos", "dienų"), tr{ en = "Total", lt = "Iš viso" }
 page{ lang = "lt" } sets numbers, dates, tr{ } and sorting for what comes after it, so put page{ } near the top. lang = "payload.language or en" follows the reader.

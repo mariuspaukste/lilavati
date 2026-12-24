@@ -1539,3 +1539,10 @@ fn contents_know_their_pages() {
     let want = [("One", "#1"), ("1", "#1"), ("Two", "#2"), ("2", "#2"), ("Three", "#3"), ("3", "#3")];
     assert_eq!(words, want.map(|(a, b)| (a.to_string(), b.to_string())));
 }
+
+#[test]
+fn map_and_grouped() {
+    let d = laid("local r = { { a = \"x\", n = 1 }, { a = \"y\", n = 2 }, { a = \"x\", n = 3 } }\ntext(table.concat(map(r, \"n\"), \"-\"))\nfor _, g in ipairs(grouped(r, \"a\")) do text(g.name .. sum(map(g.items, function(i) return i.n * 2 end))) end");
+    let t: Vec<String> = d.ed.doc.nodes().iter().filter_map(|n| if let lilavati_core::model::Kind::Text(t) = &n.kind { Some(t.text.to_string()) } else { None }).collect();
+    assert_eq!(t, ["1-2-3", "x8", "y4"]);
+}

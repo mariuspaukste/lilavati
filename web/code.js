@@ -2,7 +2,7 @@
 import { t as say } from './i18n.js';
 import { OPTIONS, SHAPES } from './words.js';
 const WORDS = new Set('and break do else elseif end false for function goto if in local nil not or repeat return then true until while'.split(' '));
-const OURS = new Set('waterfall treemap facts scales gauge bell heatmap grid funnel spread mix page title theme setting customized data sample text heading note words language component library use html web raw json image video draw line box chart table input row column card kpi space newpage footer header sum avg min max count unique groupby sortby top bottom without where pivot rows fmt money datefmt today days adddays addmonths plural tr payload filter'.split(' '));
+const OURS = new Set('contents map grouped waterfall treemap facts scales gauge bell heatmap grid funnel spread mix page title theme setting customized data sample text heading note words language component library use html web raw json image video draw line box chart table input row column card kpi space newpage footer header sum avg min max count unique groupby sortby top bottom without where pivot rows fmt money datefmt today days adddays addmonths plural tr payload filter'.split(' '));
 const TOKEN = /(--\[(=*)\[[\s\S]*?(?:\]\2\]|$)|--[^\n]*)|("(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?|\[(=*)\[[\s\S]*?(?:\]\4\]|$))|(\b0x[\da-fA-F]+|\b\d+\.?\d*(?:[eE][-+]?\d+)?)|([A-Za-z_]\w*)|([^\w"'[-]+|[[-])/g;
 const safe = s => s.replace(/[&<]/g, c => c === '&' ? '&amp;' : '&lt;');
 /** The words with their places, and for each the call it stands in. */
