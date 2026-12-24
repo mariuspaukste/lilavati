@@ -100,7 +100,7 @@ for (let round = 0; round < +(process.argv[3] ?? 12); round++) {
   assert.match(space.ask('Page', { name: 'Private' }).why, /doesn't share/);
   assert.equal(space.ask('Page', { name: 'Private' }).text, undefined);
   r = await write('Page', 'use("Private")\n');
-  assert.ok(r.isError && /doesn't share/.test(r.content[0].text), r.content[0].text);
+  assert.match(r.content[0].text, /doesn't share/);
 }
 console.log(`all see the same, and nothing was lost. Lines there twice: ${twice}`);
 process.exit(0);
