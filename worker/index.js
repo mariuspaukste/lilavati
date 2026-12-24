@@ -1,0 +1,102 @@
+// Lilavati for Claude, on Cloudflare: an MCP server and documents that open live
+// in the page. Everything is behind a secret in the address.
+import { DurableObject } from 'cloudflare:workers';
+import module from './lilavati.wasm';
+import { fromWasm } from './engine.js';
+import { Space, addresses, keys } from './space.js';
+
+const say = (body, status = 200) => new Response(body, { status, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (!env.KEY || env.KEY.length < 20 || !/^[\w-]+$/.test(env.KEY)) return say('Lilavati runs, but has no key yet. In the settings of this Worker add a secret named KEY: 20 or more letters and digits that nobody can guess.', 503);
+    if (url.pathname === '/') return say('Lilavati runs. In Claude, add a custom connector with this address, followed by /your key/mcp');
+    const [, key, ...rest] = url.pathname.split('/');
+    const role = (await keys(env.KEY))[key];
+    if (!role) return say('Not found', 404);
+    const inner = new Request(`https://space/${role}/${rest.join('/')}`, request);
+    inner.headers.set('x-origin', url.origin);
+    return env.SPACE.get(env.SPACE.idFromName('main')).fetch(inner);
+  },
+};
+
+const PART = 1_500_000;
+/** Strings and bytes by name. A row holds at most 2 MB, so larger ones take several. */
+function shelf(sql) {
+  sql.exec('CREATE TABLE IF NOT EXISTS kept (k TEXT, part INTEGER, text INTEGER, v BLOB, PRIMARY KEY (k, part))');
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  return {
+    get(k) {
+      const rows = sql.exec('SELECT text, v FROM kept WHERE k = ? ORDER BY part', k).toArray();
+      if (!rows.length) return null;
+      const all = new Uint8Array(rows.reduce((n, r) => n + r.v.byteLength, 0));
+      let at = 0;
+      for (const r of rows) { all.set(new Uint8Array(r.v), at); at += r.v.byteLength; }
+      return rows[0].text ? dec.decode(all) : all;
+    },
+    put(k, v) {
+      const b = typeof v === 'string' ? enc.encode(v) : v;
+      sql.exec('DELETE FROM kept WHERE k = ?', k);
+      for (let i = 0; i === 0 || i * PART < b.length; i++) sql.exec('INSERT INTO kept VALUES (?, ?, ?, ?)', k, i, typeof v === 'string' ? 1 : 0, b.slice(i * PART, (i + 1) * PART));
+    },
+    delete(k) { sql.exec('DELETE FROM kept WHERE k = ?', k); },
+    list(prefix) { return sql.exec('SELECT DISTINCT k FROM kept WHERE substr(k, 1, ?) = ?', prefix.length, prefix).toArray().map(r => r.k); },
+  };
+}
+
+export class SpaceObject extends DurableObject {
+  async space(origin) {
+    if (!this.ready) {
+      const all = await keys(this.env.KEY), store = shelf(this.ctx.storage.sql);
+      // Asleep and awake again, a socket still needs to know where this is.
+      if (origin) store.put('origin', origin);
+      const send = (n, m) => {
+        const s = JSON.stringify(m);
+        for (const ws of this.ctx.getWebSockets()) if (ws.deserializeAttachment()?.name === n) try { ws.send(s); } catch { /* it left */ }
+      };
+      this.ready = new Space(await fromWasm(module), store, send, addresses(origin ?? store.get('origin'), this.env.PAGE, all));
+    }
+    const d = new Date().toLocaleDateString('sv', { timeZone: this.env.TIMEZONE || 'UTC' });
+    if (d !== this.day) this.ready.E.text('@today', this.day = d);
+    return this.ready;
+  }
+  async fetch(request) {
+    const url = new URL(request.url), [, role, what, ...more] = url.pathname.split('/');
+    const space = await this.space(request.headers.get('x-origin'));
+    if (role === 'claude' && what === 'mcp') {
+      if (request.method !== 'POST') return say('This address is for Claude. Add it as a custom connector.', request.method === 'DELETE' ? 200 : 405);
+      let m;
+      try { m = await request.json(); } catch { return say('not JSON', 400); }
+      const session = request.headers.get('mcp-session-id') ?? (m.method === 'initialize' ? crypto.randomUUID() : null);
+      const r = space.mcp(m, session);
+      return r ? Response.json(r, { headers: session ? { 'mcp-session-id': session } : {} }) : new Response(null, { status: 202 });
+    }
+    if (role === 'claude') return say('Not found', 404);
+    try {
+      if (what === 'live') {
+        if (request.headers.get('upgrade') !== 'websocket') return say('Open this address in the Lilavati page.', 426);
+        const name = decodeURIComponent(more.join('/')), hello = space.hello(name, role);
+        const { 0: client, 1: server } = new WebSocketPair();
+        this.ctx.acceptWebSocket(server);
+        server.serializeAttachment({ name, role });
+        server.send(JSON.stringify(hello));
+        return new Response(null, { status: 101, webSocket: client });
+      }
+      const [, n, ext] = decodeURIComponent(what).match(/^(.*)\.(\w+)$/) ?? [];
+      const f = n && space.files(n, ext);
+      if (f) return new Response(f[0], { headers: { 'content-type': f[1], 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': 'sandbox allow-scripts allow-popups' } });
+    } catch (e) { return say(e.message, 404); }
+    return say('Not found', 404);
+  }
+  async webSocketMessage(ws, data) {
+    const { name, role } = ws.deserializeAttachment();
+    if (role !== 'edit') return;
+    let m;
+    try { m = JSON.parse(data); } catch { return; }
+    if (m.type !== 'edit') return;
+    const r = (await this.space()).edit(name, m);
+    if (r) ws.send(JSON.stringify(r));
+  }
+  webSocketClose(ws) { try { ws.close(); } catch { /* it has closed */ } }
+}

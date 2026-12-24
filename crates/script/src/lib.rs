@@ -9,7 +9,7 @@ use lilavati_core::editor::Editor;
 use lilavati_core::json::Json;
 use lilavati_lua::{Lua, Result, TableRef, Value, Vals};
 
-pub use format::{json_text, load, save, text};
+pub use format::{adopt, join, json_text, load, read, save, text};
 pub use hook::Live;
 
 /// Today in UTC, for programs with a system clock.

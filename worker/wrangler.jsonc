@@ -1,0 +1,8 @@
+{
+  "name": "lilavati",
+  "main": "index.js",
+  "compatibility_date": "2026-04-07",
+  "durable_objects": { "bindings": [{ "name": "SPACE", "class_name": "SpaceObject" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SpaceObject"] }],
+  "vars": { "PAGE": "https://mariuspaukste.github.io/lilavati/", "TIMEZONE": "Europe/Vilnius" }
+}

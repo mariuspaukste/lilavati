@@ -965,3 +965,53 @@ fn a_table_without_rows_ends() {
     e.exec("add", &Json::obj().with("kind", "text").with("text", "{{ nobody.name }}")).unwrap();
     assert!(e.check().iter().any(|p| p.what == "error" && p.text.contains("nobody")));
 }
+
+#[test]
+fn two_people_edit_at_once() {
+    use lilavati_script::{adopt, join};
+    let mut dice = Dice(11);
+    for round in 0..60 {
+        let mut a = editor();
+        load(&mut a, include_str!("../../../web/sample.lua")).unwrap();
+        let base = save(&a);
+        load(&mut a, &base).unwrap();
+        let mut b = editor();
+        load(&mut b, &base).unwrap();
+        // Random edits on both sides.
+        for e in [&mut a, &mut b] {
+            for _ in 0..1 + dice.roll(6) {
+                let ids: Vec<u32> = e.doc.nodes().iter().map(|n| n.id).collect();
+                let id = ids[dice.roll(ids.len())];
+                let list = || vec![Json::from(id)];
+                let v = dice.roll(500) as f64;
+                let _ = match dice.roll(9) {
+                    0 => e.exec("delete", &Json::obj().with("ids", list())),
+                    1 => e.exec("add", &Json::obj().with("kind", "text").with("x", v).with("text", "new {{ 1 + 1 }}")),
+                    2 => e.exec("add", &Json::obj().with("kind", "image").with("src", format!("data:image/png;base64,{}", "A".repeat(200 + dice.roll(3) * 4)))),
+                    3 => e.exec("order", &Json::obj().with("ids", list()).with("to", "front")),
+                    4 => e.exec("page", &Json::obj().with("count", 1 + dice.roll(3))),
+                    5 => e.exec("setting", &Json::obj().with("name", format!("s{}", dice.roll(3))).with("value", v)),
+                    6 => e.exec("data", &Json::obj().with("name", "more").with("csv", format!("a,b\n1,{v}"))),
+                    _ => e.exec("set", &Json::obj().with("ids", list()).with("x", v)),
+                };
+                e.commit();
+            }
+        }
+        // Taking over gives the same document, and undo gives the old one back.
+        let (was, want) = (save(&a), b.save());
+        let title = a.doc.title.clone();
+        adopt(&mut a, &want).unwrap();
+        assert_eq!(save(&a), text(&want), "round {round}");
+        if was != text(&want) {
+            assert!(a.undo());
+            assert_eq!(a.doc.title, title);
+            assert_eq!(save(&a), was, "round {round}, undone");
+        }
+        // Joined from either side, both see the same elements.
+        let theirs = save(&b);
+        join(&mut a, &base, &theirs).unwrap();
+        let joined = save(&a);
+        adopt(&mut b, &a.save()).unwrap();
+        assert_eq!(save(&b), joined, "round {round}, joined");
+    }
+}

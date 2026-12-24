@@ -22,6 +22,31 @@ pub fn load(ed: &mut Editor, src: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Any document file as plain values, also a handwritten one.
+pub fn read(src: &str) -> Result<Json, String> {
+    if let Some(j) = plain(src)? {
+        return Ok(j);
+    }
+    let mut ed = crate::editor();
+    load(&mut ed, src)?;
+    Ok(ed.save())
+}
+/// Take over another state of the document as one undo step.
+pub fn adopt(ed: &mut Editor, j: &Json) -> Result<(), String> {
+    let mut other = crate::editor();
+    other.set_today(ed.doc.data.today);
+    other.load(j)?;
+    ed.adopt(other);
+    Ok(())
+}
+/// Bring in what someone else made of `base`, while this document went on as
+/// well. Returns what both changed, where this document's version stays.
+pub fn join(ed: &mut Editor, base: &str, theirs: &str) -> Result<Vec<String>, String> {
+    let (j, clashes) = lilavati_core::merge::merge(&read(base)?, &ed.save(), &read(theirs)?);
+    adopt(ed, &j)?;
+    Ok(clashes)
+}
+
 /// The document as values, if the file is plain data in Lua or JSON.
 fn plain(src: &str) -> Result<Option<Json>, String> {
     let s = src.trim_start_matches('\u{feff}').trim_start();

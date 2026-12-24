@@ -39,5 +39,6 @@ name = "lilavati-web"
 version = "0.1.0"
 dependencies = [
  "lilavati-core",
+ "lilavati-mcp",
  "lilavati-script",
 ]

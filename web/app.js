@@ -3,6 +3,7 @@ import { $, el, icon, ICONS } from './dom.js';
 import { fromWasm } from './engine.js';
 import { chat } from './claude.js';
 import { live } from './live.js';
+import { together } from './together.js';
 
 // ---- start the engine
 
@@ -116,6 +117,7 @@ function changed() {
   document.body.classList.toggle('talk', talk);
   document.body.classList.toggle('viewing', viewing);
   document.body.classList.toggle('fill', mode === 'fill');
+  shared?.touch();
   if (state.rev !== savedRev) { clearTimeout(changed.t); changed.t = setTimeout(keep, 700); }
 }
 
@@ -129,7 +131,11 @@ function reveal() {
 }
 
 // Set while showing someone's link, so it never replaces your own document.
-let guest = false, limited = false;
+/** Fingers and buttons that are down, so nothing moves under them. */
+let pressed = 0;
+addEventListener('pointerdown', () => pressed++, true);
+for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => { pressed = Math.max(0, pressed - 1); }, true);
+let guest = false, limited = false, shared = null;
 let warned = false;
 /** The last document, kept in IndexedDB: far roomier than localStorage. */
 function shelf(mode, use) {
@@ -825,6 +831,8 @@ async function takeFile(f, p = [scene.width / 2, scene.height / 2]) {
 }
 const sendPayload = value => { const ok = attempt(() => { E.call('payload', { value }); return true; }); changed(); return ok; };
 function load(src, name) {
+  // Another document has nothing to do with the one that was shared.
+  if (shared && !load.together) { shared.leave(); shared = null; }
   try { E.text(typeof src === 'string' ? '@load' : '@unpack', src); } catch (e) { toast(`Can't open ${name}: ${e.message}`); return false; }
   forgetPictures();
   guest = false;
@@ -978,7 +986,7 @@ function setMode(m) {
   picked = null;
   propsKey = '';
   propsOpen = false;
-  if (!v && guest) toast('This is a copy. Use Save in the menu to keep your changes.');
+  if (!v && guest && !shared) toast('This is a copy. Use Save in the menu to keep your changes.');
   viewing = v;
   $('mode').textContent = { edit: 'Edit', fill: 'Customize', view: 'View' }[m] + ' ▾';
   $('tip').hidden = true;
@@ -1182,11 +1190,33 @@ if (opens) {
     }
   } catch (e) { toast(`Can't open the link: ${e.message}`); }
 }
+// The address of a shared document stands after the #, where servers don't see it.
+const meet = new URLSearchParams(location.hash.slice(1)).get('live');
+if (meet && !shown) {
+  try {
+    const u = new URL(meet);
+    const near = ['localhost', '127.0.0.1'].includes(u.hostname);
+    if (u.protocol !== 'https:' && !(near && u.protocol === 'http:')) throw new Error('the address must start with https://');
+    u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
+    const badge = $('live-badge'), WORDS = { connecting: 'Connecting…', offline: 'Offline. Your changes wait', edit: 'Together', view: 'Live' };
+    let mark = 0;
+    shown = await new Promise(ok => {
+      const late = setTimeout(() => { toast("The shared document doesn't answer yet. It will show here when it does."); ok(false); }, 8000);
+      shared = together({
+        E, address: u, say: toast,
+        busy: () => !!editing || pressed > 0,
+        status: s => { badge.hidden = !s; badge.textContent = WORDS[s] ?? ''; badge.dataset.on = s ?? ''; },
+        start: m => { load.together = true; load(m.text, m.name); load.together = false; guest = true; clearTimeout(late); setMode(m.may === 'edit' ? mode : 'view'); ok(true); },
+        update: by => { forgetPictures(); changed(); watchData(); if (by === 'Claude' && Date.now() - mark > 20000) { mark = Date.now(); toast('Claude is changing the document.'); } },
+      });
+    });
+  } catch (e) { toast(`Can't open the shared document: ${e.message}`); }
+}
 let kept = null;
 if (!shown) try { kept = await shelf('readonly', s => s.get('last')) ?? localStorage.getItem('lilavati.doc'); } catch { /* storage is off */ }
 if (!shown && (!kept || !load(kept, 'your last document'))) await example();
 changed();
-if (shown) { limited = new URLSearchParams(location.search).has('customize'); setMode(limited ? 'fill' : 'view'); }
+if (shown && !shared) { limited = new URLSearchParams(location.search).has('customize'); setMode(limited ? 'fill' : 'view'); }
 document.documentElement.dataset.ready = '1';
 /** A site that shows a document in a frame or window of its own may fill it in. Only a copy opened by a link takes part. */
 const around = parent !== window ? parent : opener;

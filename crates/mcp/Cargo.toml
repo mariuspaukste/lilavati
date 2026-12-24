@@ -7,3 +7,10 @@ edition.workspace = true
 [dependencies]
 lilavati-core.workspace = true
 lilavati-script.workspace = true
+
+[lib]
+name = "lilavati_mcp"
+
+[[bin]]
+name = "lilavati-mcp"
+path = "src/main.rs"

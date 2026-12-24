@@ -5,21 +5,19 @@
 //! Files are only read and written inside the folder (default: where it starts).
 use lilavati_core::editor::Editor;
 use lilavati_core::json::Json;
+use lilavati_mcp::{call, handle, tool, tools};
 use std::io::{BufRead, Write};
 use std::path::{Component, Path, PathBuf};
+
+const HELP: &str = "Builds reports and dashboards. Start with list. Add data first, then charts, tables and text that use it. Use run_lua for layouts with many elements. Finish with save (.lua) and export_pdf.";
 
 struct Server {
     ed: Editor,
     root: PathBuf,
 }
 
-fn tool(name: &str, help: &str, props: &str, need: &str) -> Json {
-    let schema = format!(r#"{{"type":"object","properties":{{{props}}},"required":[{need}]}}"#);
-    Json::obj().with("name", name).with("description", help).with("inputSchema", Json::parse(&schema).unwrap())
-}
-
 impl Server {
-    fn tools(&self) -> Json {
+    fn tools() -> Vec<Json> {
         let file = r#""file":{"type":"string","description":"path inside the working folder"}"#;
         let mut t = vec![
             tool("open", "Open a Lilavati document (.lua or packed .lila), replacing the current one.", file, r#""file""#),
@@ -28,16 +26,8 @@ impl Server {
             tool("export_html", "Write the document as a plain web page (.html) with a wide and a phone layout. It needs no scripts, but filters and inputs are fixed at their current values.", file, r#""file""#),
             tool("load_csv", "Load a CSV file from the working folder as a data table.", &format!(r#"{file},"name":{{"type":"string"}}"#), r#""file","name""#),
         ];
-        for mut c in lilavati_script::tools() {
-            // MCP spells this key differently from the Claude API.
-            if let Json::Obj(o) = &mut c {
-                for (k, _) in o.iter_mut().filter(|(k, _)| k == "input_schema") {
-                    *k = "inputSchema".into();
-                }
-            }
-            t.push(c);
-        }
-        Json::obj().with("tools", t)
+        t.extend(tools());
+        t
     }
 
     /// A path inside the folder, following links to make sure it stays there.
@@ -93,50 +83,8 @@ impl Server {
                 let n = a.get("name").and_then(Json::str).ok_or("name is missing")?;
                 Ok(self.ed.exec("data", &Json::obj().with("name", n).with("csv", s))?.to_string())
             }
-            _ => match lilavati_script::call_tool(&mut self.ed, name, a)? {
-                Json::Null => Ok("done".into()),
-                Json::Str(s) => Ok(if s.is_empty() { "done".into() } else { s }),
-                j => Ok(j.to_string()),
-            },
+            _ => call(&mut self.ed, name, a),
         }
-    }
-
-    /// Answer one message. Notifications get no answer.
-    fn handle(&mut self, line: &str) -> Option<Json> {
-        let reply = |id: Json| Json::obj().with("jsonrpc", "2.0").with("id", id);
-        let error = |id, code: f64, m: String| reply(id).with("error", Json::obj().with("code", code).with("message", m));
-        let m = match Json::parse(line) {
-            Ok(m) => m,
-            Err(e) => return Some(error(Json::Null, -32700.0, e)),
-        };
-        let method = m.get("method").and_then(Json::str)?;
-        let id = m.get("id")?.clone();
-        let none = Json::obj();
-        let p = m.get("params").unwrap_or(&none);
-        let result = match method {
-            "initialize" => {
-                const KNOWN: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-                let v = p.get("protocolVersion").and_then(Json::str).filter(|v| KNOWN.contains(v)).unwrap_or(KNOWN[0]);
-                Json::obj()
-                    .with("protocolVersion", v)
-                    .with("capabilities", Json::obj().with("tools", Json::obj()))
-                    .with("serverInfo", Json::obj().with("name", "lilavati").with("version", env!("CARGO_PKG_VERSION")))
-                    .with("instructions", "Builds reports and dashboards. Start with list. Add data first, then charts, tables and text that use it. Use run_lua for layouts with many elements. Finish with save (.lua) and export_pdf.")
-            }
-            "ping" => Json::obj(),
-            "tools/list" => self.tools(),
-            "tools/call" => {
-                let r = match p.get("name").and_then(Json::str) {
-                    Some(n) => self.call(n, p.get("arguments").unwrap_or(&none)),
-                    None => return Some(error(id, -32602.0, "name is missing".into())),
-                };
-                let bad = r.is_err();
-                let text = Json::obj().with("type", "text").with("text", r.unwrap_or_else(|e| e));
-                Json::obj().with("content", vec![text]).with("isError", bad)
-            }
-            _ => return Some(error(id, -32601.0, format!("unknown method {method}"))),
-        };
-        Some(reply(id).with("result", result))
     }
 }
 
@@ -157,7 +105,7 @@ fn main() {
         if line.trim().is_empty() {
             continue;
         }
-        if let Some(r) = s.handle(&line) {
+        if let Some(r) = handle(&line, HELP, Server::tools, |n, a| s.call(n, a)) {
             if writeln!(out, "{r}").and_then(|_| out.flush()).is_err() {
                 break;
             }

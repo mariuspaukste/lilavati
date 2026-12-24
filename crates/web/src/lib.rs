@@ -82,6 +82,18 @@ impl App {
         let text = |s: String| Ok(s.into_bytes());
         match name {
             "@load" => lilavati_script::load(&mut self.ed, arg).map(|_| vec![]),
+            // Another state of this document, from someone else who has it open.
+            "@adopt" => lilavati_script::adopt(&mut self.ed, &lilavati_script::read(arg)?).map(|_| vec![]),
+            "@join" => {
+                let j = Json::parse(arg)?;
+                let of = |k: &str| j.get(k).and_then(Json::str).ok_or_else(|| format!("{k} is missing"));
+                let c = lilavati_script::join(&mut self.ed, of("base")?, of("theirs")?)?;
+                text(Json::from(c.into_iter().map(Json::from).collect::<Vec<_>>()).to_string())
+            }
+            "@mcp" => {
+                let ed = &mut self.ed;
+                text(lilavati_mcp::handle(arg, "", lilavati_mcp::tools, |n, a| lilavati_mcp::call(ed, n, a)).map_or(String::new(), |j| j.to_string()))
+            }
             "@save" => text(lilavati_script::save(&self.ed)),
             "@today" => {
                 self.ed.set_today(lilavati_core::date::parse(arg).unwrap_or(0));

@@ -21,7 +21,8 @@ export function wrap(raw) {
 }
 
 export async function fromWasm(source) {
-  const { instance } = source instanceof Response
+  // A module that is compiled already, as Cloudflare hands it over, gives the instance itself.
+  const { instance } = source instanceof WebAssembly.Module ? { instance: await WebAssembly.instantiate(source, {}) } : source instanceof Response
     ? await WebAssembly.instantiateStreaming(source, {}).catch(async () => WebAssembly.instantiate(await (await fetch(source.url)).arrayBuffer(), {}))
     : await WebAssembly.instantiate(source, {});
   const x = instance.exports;

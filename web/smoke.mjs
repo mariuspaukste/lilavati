@@ -65,3 +65,12 @@ for (const f of ['invoice', 'finance', 'operations', 'website', 'template', 'pro
   assert.ok(E.bytes('@pdf').length > 10000, f);
   assert.match(E.text('@html'), /^<!DOCTYPE html>[^]*<text [^]*<\/html>\n$/, f);
 }
+
+// Two states of one document come together, and the protocol for Claude answers.
+E.text('@load', saved);
+E.text('@adopt', saved.replace('Sales report', 'Taken over'));
+assert.equal(E.call('@state').title, 'Taken over');
+assert.deepEqual(E.call('@join', { base: saved, theirs: saved }), []);
+const mcp = m => JSON.parse(E.text('@mcp', JSON.stringify({ jsonrpc: '2.0', id: 1, ...m })) || 'null');
+assert.ok(mcp({ method: 'tools/list' }).result.tools.length > 20);
+assert.equal(mcp({ method: 'tools/call', params: { name: 'add', arguments: { kind: 'nothing' } } }).result.isError, true);

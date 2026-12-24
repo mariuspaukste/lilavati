@@ -82,7 +82,7 @@ impl Editor {
     }
     /// An element as the file has it. Heights that follow from the content are
     /// left out: they would change with every new row or payload.
-    fn written(&self, n: &Node) -> Json {
+    pub(crate) fn written(&self, n: &Node) -> Json {
         let mut j = self.slim(n, self.describe(n));
         let grown = match &n.kind {
             Kind::Text(_) => true,
@@ -97,7 +97,7 @@ impl Editor {
         kept(n, j)
     }
     /// The document without the rows of its tables.
-    fn outline(&self) -> Json {
+    pub(crate) fn outline(&self) -> Json {
         let mut j = self.lines();
         let mut pictures = vec![];
         apart(&mut j, &mut pictures);

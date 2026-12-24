@@ -7,6 +7,7 @@ edition.workspace = true
 [dependencies]
 lilavati-core.workspace = true
 lilavati-script.workspace = true
+lilavati-mcp = { path = "../mcp" }
 
 [lib]
 crate-type = ["cdylib", "rlib"]
