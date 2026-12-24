@@ -36,6 +36,9 @@ fn mistake(e: String, at: u32) -> Mistake {
     if let Some((_, m)) = e.split_once('\u{1}') {
         return Mistake { line: at, what: m.into() };
     }
+    if e.contains("stack overflow") {
+        return Mistake { line: at, what: "this never ends: a function or a component makes itself again and again".into() };
+    }
     let n = e.strip_prefix("line ").and_then(|r| r.split_once(": ")).and_then(|(n, m)| Some((n.parse().ok()?, m.to_string())));
     n.map_or(Mistake { line: 0, what: e.clone() }, |(line, what)| Mistake { line, what })
 }
@@ -189,6 +192,7 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     let mut starts = vec![];
     let mut pull = |k: &str| if let Json::Obj(o) = &mut j { o.iter().position(|(n, _)| n == k).map(|i| o.remove(i).1) } else { None };
     let parts = pull("parts").unwrap_or(Json::Arr(vec![]));
+    let heads: Option<Rc<[(u32, u8)]>> = pull("heads").as_ref().and_then(Json::arr).map(|a| a.iter().filter_map(|h| Some((h.arr()?.first()?.num()? as u32, h.arr()?.get(1)?.num()? as u8))).collect());
     let gaps: Vec<String> = pull("gaps").as_ref().and_then(Json::arr).unwrap_or(&[]).iter().filter_map(Json::str).map(String::from).collect();
     if let Json::Obj(o) = &mut j {
         if let Some(i) = o.iter().position(|(k, _)| k == "starts") {
@@ -269,6 +273,7 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
             ed.doc.groups = Some(Rc::new(lilavati_core::reflow::Groups::read(&t)));
         }
     }
+    ed.doc.heads = heads;
     Ok(Built { ed, lines, asked, starts, parts })
 }
 

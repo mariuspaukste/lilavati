@@ -12,7 +12,7 @@ pub fn desk_tools() -> Vec<Json> {
     vec![
         tool("help", "How document scripts are written: every element, group, helper, and settings. Read it once before writing.", "", ""),
         tool("read_script", "The Lua script that makes the open document, with its number of lines.", r#""from":{"type":"integer","description":"first line"},"to":{"type":"integer"}"#, ""),
-        tool("edit_script", "Change parts of the script. Each old text must be there exactly once. Everyone who has the document open sees the result at once. Answers with the mistake and its line, or with what the layout check found.", r#""edits":{"type":"array","items":{"type":"object","properties":{"old":{"type":"string"},"new":{"type":"string"}},"required":["old","new"]}}"#, r#""edits""#),
+        tool("edit_script", "Change parts of the script. Each old text must be there exactly once, or give all = true to change it everywhere. Everyone who has the document open sees the result at once. Answers with the mistake and its line, or with what the layout check found.", r#""edits":{"type":"array","items":{"type":"object","properties":{"old":{"type":"string"},"new":{"type":"string"},"all":{"type":"boolean"}},"required":["old","new"]}}"#, r#""edits""#),
         tool("write_script", "Replace the whole script. For a new document, or when most of it changes.", r#""script":{"type":"string"}"#, r#""script""#),
         tool("look", "What the script made: pages, tables with their columns, settings, and each element with the line it comes from, its text, place and size.", "", ""),
         tool("check", "What a reader would stumble over on the page, on a phone and on paper: words that overlap, are cut off, tiny or hard to see, and errors.", "", ""),
@@ -21,10 +21,24 @@ pub fn desk_tools() -> Vec<Json> {
     ]
 }
 
+/// The line that comes closest to what was looked for.
+fn near(text: &str, old: &str) -> String {
+    let want = old.lines().map(str::trim).find(|l| l.len() > 3).unwrap_or(old.trim());
+    let parts = |s: &str| -> Vec<String> { s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect() };
+    let words = parts(want);
+    let best = text.lines().enumerate().map(|(i, l)| { let have = parts(l); (words.iter().filter(|w| have.contains(w)).count(), i, l) }).max_by_key(|b| (b.0, std::cmp::Reverse(b.1)));
+    match best {
+        Some((n, i, l)) if n > 0 && n * 2 >= words.len() => format!("Closest is line {}: {}", i + 1, l.chars().take(200).collect::<String>()),
+        _ => "Read the script again.".into(),
+    }
+}
+
 impl Desk {
     fn result(&mut self) -> String {
         if let Some(m) = &self.mistake {
-            return format!("The script is saved, but it stopped, so the document still shows the last version that worked. {}", said(m));
+            let (line, text) = (m.line as usize, self.text());
+            let near: String = text.lines().enumerate().skip(line.saturating_sub(3)).take(if line > 0 { 5 } else { 0 }).map(|(i, l)| format!("\n{}{:>4} | {}", if i + 1 == line { '>' } else { ' ' }, i + 1, l.chars().take(160).collect::<String>())).collect();
+            return format!("The script is saved, but it stopped, so the document still shows the last version that worked. {}{near}", said(m));
         }
         let found = self.ed.check();
         let pages = self.ed.doc.page.count;
@@ -68,14 +82,23 @@ impl Desk {
             }
             "edit_script" => {
                 let mut t = self.text();
-                for (i, e) in a.get("edits").and_then(Json::arr).ok_or("edits is missing")?.iter().enumerate() {
+                // Some send the list as text.
+                let sent = a.get("edits").and_then(Json::str).map(Json::parse).transpose()?;
+                let edits = sent.as_ref().or(a.get("edits")).ok_or("edits is missing")?;
+                let one = [edits.clone()];
+                let edits = if edits.get("old").is_some() { &one[..] } else { edits.arr().ok_or("edits is a list of { old, new }")? };
+                for (i, e) in edits.iter().enumerate() {
                     let of = |k: &str| e.get(k).and_then(Json::str).ok_or_else(|| format!("edit {}: {k} is missing", i + 1));
                     let (old, new) = (of("old")?, of("new")?);
                     let n = if old.is_empty() { 0 } else { t.matches(old).count() };
-                    if n != 1 {
-                        return Err(format!("edit {}: the old text is there {n} times, not once. Nothing was changed. {}", i + 1, if n == 0 { "Read the script again." } else { "Take more of the text around it." }));
+                    if n == 0 {
+                        return Err(format!("edit {}: the old text isn't there. Nothing was changed. {}", i + 1, near(&t, old)));
                     }
-                    t = t.replacen(old, new, 1);
+                    if n > 1 && e.get("all").and_then(Json::bool) != Some(true) {
+                        let at: Vec<String> = t.match_indices(old).take(8).map(|(p, _)| (t[..p].matches('\n').count() + 1).to_string()).collect();
+                        return Err(format!("edit {}: the old text is there {n} times, on lines {}. Nothing was changed. Take more of the text around it, or give all = true.", i + 1, at.join(", ")));
+                    }
+                    t = t.replace(old, new);
                 }
                 self.write(&t);
                 Ok(self.result())

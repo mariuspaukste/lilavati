@@ -574,6 +574,8 @@ pub struct Doc {
     pub data: Data,
     pub components: Rc<[Rc<Component>]>,
     pub title: String,
+    /// Which texts a script made as headings, and their levels. Not saved either.
+    pub heads: Option<Rc<[(Id, u8)]>>,
     /// What a script put into rows, cards and columns. Not saved, since the script says it.
     pub groups: Option<Rc<crate::reflow::Groups>>,
     /// Parts of the file that this version doesn't know, kept for saving.
@@ -595,6 +597,7 @@ impl Default for Doc {
             title: "Untitled".into(),
             extra: vec![],
             groups: None,
+            heads: None,
         }
     }
 }

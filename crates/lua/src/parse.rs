@@ -391,7 +391,10 @@ impl P {
     /// A text, or the code that a template turns it into. That is compiled in
     /// place, so it sees the same local variables as the code around it.
     fn text(&mut self, s: Vec<u8>, line: u32) -> R<Expr> {
+        // A piece of a longer text, put together with .., may hold half of a {{ }}.
+        let piece = self.is("..") || self.i > 1 && self.t[self.i - 2].0 == T::Sym("..");
         let code = match (self.fill, &self.to, std::str::from_utf8(&s)) {
+            (Some(f), Some(to), Ok(t)) if piece => f(to, t).unwrap_or(None),
             (Some(f), Some(to), Ok(t)) => f(to, t).map_err(|e| format!("line {line}: {e}"))?,
             _ => None,
         };

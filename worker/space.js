@@ -1,7 +1,7 @@
 // Documents that Claude and people work on together. This part knows nothing
 // of Cloudflare: it gets the engine, a place to keep things and a way to send.
 const KEEP = 20;
-const HELP = 'Reports, dashboards and small websites, kept online. Each is one Lua script. Open one by name (this also starts a new one), read help once, then write_script or edit_script. Everyone who has the link sees each change at once and can edit too. Things that repeat go into component(…); a document that says library() shares its components, and others use("its name"). Expose what others may change, such as brand color, logo and names, as settings: the customize link shows only those. Fix what the check finds, and give the person the edit link.';
+const HELP = 'Reports, dashboards and small websites, kept online. Each is one Lua script. Open one by name (this also starts a new one), read help once, then write_script or edit_script. Everyone who has the link sees each change at once and can edit too. Things that repeat go into component(…); a document that says library() shares its components, and others use("its name"). Expose what others may change, such as brand color, logo and names, as settings: the customize link shows only those. Look at the picture after a change, fix what the check finds, and give the person the edit link.';
 const tool = (name, description, properties = {}, required = [], hints = {}) => ({ name, description, inputSchema: { type: 'object', properties, required }, annotations: hints });
 const name = { type: 'string', description: 'name of the document' };
 const OWN = [

@@ -5,7 +5,7 @@ use lilavati_core::pack::is_packed;
 const HELP: &str = "\
 lilavati TEMPLATE -o OUT [options]
 
-OUT ends in .pdf, .html, .lua, .lila or .json. Give -o more than once for several.
+OUT ends in .pdf, .html, .png, .lua, .lila or .json. Give -o more than once for several.
 
   --data NAME=FILE     fill the table NAME from a .csv or .json file (- is stdin)
   --payload FILE       fill it with one JSON file of any shape, read as
@@ -342,6 +342,16 @@ fn write(desk: &mut lilavati_script::Desk, outs: Vec<String>, each: &Option<Stri
                 pdf.bytes
             }
             Some("html") => ed.html().into_bytes(),
+            // Every page is a picture of its own: page.png, page-2.png and so on.
+            Some("png") => {
+                let w = ed.doc.page.w;
+                let first = ed.shot(lilavati_core::picture::View::Paper, 0, w, 0.0, 12_000.0);
+                for i in 1..first.pages {
+                    let f = format!("{}-{}.png", to.trim_end_matches(".png"), i + 1);
+                    std::fs::write(&f, ed.shot(lilavati_core::picture::View::Paper, i, w, 0.0, 12_000.0).png).map_err(|e| format!("{f}: {e}"))?;
+                }
+                first.png
+            }
             Some("json") => lilavati_script::json_text(&ed.save()).into_bytes(),
             Some("lua") if split => apart(ed, &to)?.into_bytes(),
             Some("lua") => lilavati_script::save(ed).into_bytes(),

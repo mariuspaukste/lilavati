@@ -1364,3 +1364,28 @@ fn script_components() {
     d.gather(src, |_| Ok(ring.into()));
     d.open(src).unwrap();
 }
+
+/// PDFs say what is what: headings to jump to, a page of its own for each
+/// part, tables by row, and words that stay apart. Pictures show the page.
+#[test]
+fn pdf_structure_and_pictures() {
+    let mut d = lilavati_script::Desk::default();
+    d.open("page{ size = \"A4\", title = \"T\" }\nheading(\"First\")\ntext(\"Some **bold** words\")\nheading(\"Inner\")\ndata(\"t\", { { a = \"x\", n = 1 }, { a = \"y\", n = 2 } })\ntable{ \"t\" }\nchart{ \"t\", x = \"a\", y = \"n\" }\nbox{ h = 4 }\nnewpage()\nheading(\"Second\")\nfooter(\"{page}\")").unwrap();
+    let pdf = d.ed.pdf();
+    // Streams are compressed; the rest can be read.
+    let s = String::from_utf8_lossy(&pdf.bytes).into_owned();
+    let count = |w: &str| s.matches(w).count();
+    assert_eq!((pdf.pages, count("/S/H1/"), count("/S/H2/"), count("/S/Table/"), count("/S/TR/"), count("/S/TH/"), count("/S/TD/"), count("/S/Figure/")), (2, 1, 2, 1, 3, 2, 4, 1));
+    assert!(s.contains("/MediaBox[0 0 595.28 841.89]") && s.contains("/Outlines ") && s.contains("/Marked true"));
+    assert_eq!(count("/Dest["), 3);
+    use lilavati_core::picture::View;
+    for (v, w) in [(View::Page, 794.0), (View::Paper, 400.0), (View::Phone, 390.0)] {
+        let p = d.ed.shot(v, 0, w, 0.0, 1500.0);
+        let Some(lilavati_core::image::Picture::Raw { w: pw, rgb, .. }) = lilavati_core::image::decode(&p.png) else { panic!("a PNG") };
+        assert_eq!(pw, w as u32);
+        let dark = rgb.chunks(3).filter(|c| c[0] < 100).count();
+        assert!(dark > 200, "{dark} dark pixels");
+    }
+    // Looking changes nothing.
+    assert_eq!(d.ed.pdf().bytes, pdf.bytes);
+}

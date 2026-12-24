@@ -33,6 +33,8 @@ local function take(t, what)
     if type(e) == "string" or type(e) == "number" then e = text(tostring(e)) end
     if type(e) == "table" and e._id then
       for k = #flow, 1, -1 do if flow[k] == e then table.remove(flow, k) break end end
+      if e._in then fail("the same element can't stand in two places. Make it again, or write a function or a component that makes it") end
+      e._in = true
       out[#out + 1] = e
     elseif e then fail(what .. " holds elements, such as " .. what .. "{ text(\"a\"), text(\"b\") }") end
   end
@@ -105,6 +107,7 @@ function heading(a, b)
   local t = args("heading", "text", a, b)
   -- The first one is the title of it all.
   local n = t.level or (titled and 2 or 1) t.level, titled = nil, true
+  t._level = n
   t.text, t.size, t.bold, t.before = tostring(t.text), t.size or LEVEL[n] or 15, true, t.before or (#flow > 0 and 12 or nil)
   t.fill, t.color, t.font, t._stay = t.fill or t.color or look.color, nil, t.font or look.font, true
   return put(t, "text")
@@ -275,6 +278,7 @@ function component(name, props, make)
     if type(a) == "table" and a._id then t = merge({ a }, b or {}) end
     local p, own, start = {}, {}, #flow
     local inside = take(t, name)
+    for _, e in ipairs(inside) do e._in = nil end
     for k, s in pairs(spec) do
       local v = t[k]
       if v == nil then v = s.value end
@@ -336,10 +340,12 @@ function _finish(result)
     return result
   end
   local nodes = {}
+  doc.heads = {}
   local function emit(e)
     local o = {}
     for k, v in pairs(e) do if not OWN[k] and not (type(k) == "string" and k:sub(1, 1) == "_") then o[k] = v end end
     o.id, o.at = e._id, e._line
+    if e._level then doc.heads[#doc.heads + 1] = { e._id, e._level } end
     nodes[#nodes + 1] = o
     return o
   end

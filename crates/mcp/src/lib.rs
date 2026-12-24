@@ -1,15 +1,67 @@
 //! The Model Context Protocol, without saying how messages travel or where
 //! files are kept: the command line server and the one in the cloud add that.
 use lilavati_core::json::Json;
+use lilavati_core::picture::View;
+use lilavati_script::Desk;
 
 pub fn tool(name: &str, help: &str, props: &str, need: &str) -> Json {
     let schema = format!(r#"{{"type":"object","properties":{{{props}}},"required":[{need}]}}"#);
     Json::obj().with("name", name).with("description", help).with("inputSchema", Json::parse(&schema).unwrap())
 }
 
+/// What a tool gives back: words, and sometimes a picture.
+pub struct Answer {
+    pub text: String,
+    pub png: Option<Vec<u8>>,
+}
+impl From<String> for Answer {
+    fn from(text: String) -> Answer {
+        Answer { text, png: None }
+    }
+}
+
+/// Hints for programs that ask before a tool changes something.
+pub fn hint(t: Json, reads: bool, destroys: bool) -> Json {
+    t.with("annotations", Json::obj().with("readOnlyHint", reads).with("destructiveHint", destroys).with("openWorldHint", false))
+}
+
+/// Do what a tool does to the document that is open.
+pub fn call(desk: &mut Desk, name: &str, a: &Json) -> Result<Answer, String> {
+    if name != "picture" {
+        return desk.tool(name, a).map(Into::into);
+    }
+    if let Some(m) = desk.mistake.as_ref().map(lilavati_script::said) {
+        return Err(format!("The script stops, so there is nothing new to see. {m}"));
+    }
+    let view = match a.get("view").and_then(Json::str).unwrap_or("page") {
+        "page" => View::Page,
+        "phone" => View::Phone,
+        "pdf" => View::Paper,
+        v => return Err(format!("view is page, phone or pdf, not {v}")),
+    };
+    let num = |k: &str| a.get(k).and_then(|v| v.num().or_else(|| v.str()?.parse().ok()));
+    let wide = desk.ed.doc.page.w;
+    // Large enough to read, small enough to look at in one go.
+    let width = if view == View::Phone { 560.0 } else { wide.clamp(700.0, 1100.0) };
+    let s = desk.ed.shot(view, (num("page").unwrap_or(1.0).max(1.0) - 1.0) as u32, width, num("top").unwrap_or(0.0) as f32, 1500.0);
+    let mut text = if s.pages > 1 { format!("Page {} of {}. ", (num("page").unwrap_or(1.0).max(1.0) as u32).min(s.pages), s.pages) } else { String::new() };
+    if s.to < s.tall - 1.0 || s.from > 0.0 {
+        text += &format!("From {:.0} to {:.0} of {:.0} px. ", s.from, s.to, s.tall);
+        if s.to < s.tall - 1.0 {
+            text += &format!("Go on with top = {:.0}. ", s.to);
+        }
+    }
+    if s.web {
+        text += "Web content is drawn simply here. A browser shows its styles and scripts in full.";
+    }
+    Ok(Answer { text: if text.is_empty() { "All of it.".into() } else { text.trim_end().into() }, png: Some(s.png) })
+}
+
 /// The tools for the document that is open.
 pub fn tools() -> Vec<Json> {
     let mut t = lilavati_script::desk_tools();
+    let see = r#""view":{"enum":["page","phone","pdf"],"description":"page is the default"},"page":{"type":"integer","description":"from 1"},"top":{"type":"integer","description":"where to begin on a tall page, in pixels"}"#;
+    t.push(tool("picture", "See the page as a picture, the way a reader does. Look at it after you made or changed something, also with view = phone: it shows what the check can't tell, such as balance, empty space and colors.", see, ""));
     for c in &mut t {
         // MCP spells this key differently from the Claude API.
         if let Json::Obj(o) = c {
@@ -18,16 +70,27 @@ pub fn tools() -> Vec<Json> {
             }
         }
     }
-    t
+    t.into_iter().map(|t| {
+        let name = t.get("name").and_then(Json::str).unwrap_or("").to_string();
+        hint(t, matches!(&*name, "help" | "read_script" | "look" | "check" | "picture"), name == "write_script")
+    }).collect()
 }
-/// Answer one message. Notifications get no answer.
-pub fn handle(line: &str, instructions: &str, tools: impl FnOnce() -> Vec<Json>, call: impl FnOnce(&str, &Json) -> Result<String, String>) -> Option<Json> {
+/// Answer one message, or a list of them. Notifications get no answer.
+pub fn handle(line: &str, instructions: &str, tools: impl Fn() -> Vec<Json>, mut call: impl FnMut(&str, &Json) -> Result<Answer, String>) -> Option<Json> {
+    answer(line, instructions, &tools, &mut call)
+}
+type Call<'a> = &'a mut dyn FnMut(&str, &Json) -> Result<Answer, String>;
+fn answer(line: &str, instructions: &str, tools: &dyn Fn() -> Vec<Json>, call: Call) -> Option<Json> {
     let reply = |id: Json| Json::obj().with("jsonrpc", "2.0").with("id", id);
     let error = |id, code: f64, m: String| reply(id).with("error", Json::obj().with("code", code).with("message", m));
     let m = match Json::parse(line) {
         Ok(m) => m,
         Err(e) => return Some(error(Json::Null, -32700.0, e)),
     };
+    if let Json::Arr(all) = &m {
+        let out: Vec<Json> = all.iter().filter_map(|m| answer(&m.to_string(), instructions, tools, call)).collect();
+        return if out.is_empty() { None } else { Some(Json::Arr(out)) };
+    }
     let method = m.get("method").and_then(Json::str)?;
     let id = m.get("id")?.clone();
     let none = Json::obj();
@@ -50,8 +113,13 @@ pub fn handle(line: &str, instructions: &str, tools: impl FnOnce() -> Vec<Json>,
                 None => return Some(error(id, -32602.0, "name is missing".into())),
             };
             let bad = r.is_err();
-            let text = Json::obj().with("type", "text").with("text", r.unwrap_or_else(|e| e));
-            Json::obj().with("content", vec![text]).with("isError", bad)
+            let a = r.unwrap_or_else(Into::into);
+            let mut content = vec![];
+            if let Some(p) = a.png {
+                content.push(Json::obj().with("type", "image").with("data", lilavati_core::image::to_base64(&p)).with("mimeType", "image/png"));
+            }
+            content.push(Json::obj().with("type", "text").with("text", a.text));
+            Json::obj().with("content", content).with("isError", bad)
         }
         _ => return Some(error(id, -32601.0, format!("unknown method {method}"))),
     };

@@ -174,3 +174,32 @@ fn dates() {
         assert_eq!(parse(bad), if bad == "2026-1" { parse("2026-01-01") } else { None }, "{bad}");
     }
 }
+
+/// What is compressed comes out the same, whatever it is.
+#[test]
+fn compression() {
+    use lilavati_core::deflate::zlib;
+    let mut seed = 7u64;
+    let mut dice = |n: u64| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed % n };
+    let mut all: Vec<Vec<u8>> = vec![vec![], vec![1], b"abc".to_vec(), b"aaaaaaaaaaaaaaaaaaaaaaaa".to_vec(), vec![0; 100_000], (0..=255).collect()];
+    for n in [10, 400, 5000, 70_000, 200_000] {
+        all.push((0..n).map(|_| dice(256) as u8).collect());
+        all.push((0..n).map(|_| b"the cat sat "[dice(12) as usize]).collect());
+        // Pieces from before, near and far.
+        let mut v: Vec<u8> = (0..50).map(|_| dice(256) as u8).collect();
+        while v.len() < n {
+            let from = dice(v.len() as u64) as usize;
+            let k = (1 + dice(400) as usize).min(v.len() - from);
+            v.extend_from_within(from..from + k);
+            v.push(dice(256) as u8);
+        }
+        all.push(v);
+    }
+    // Counts like these ask for very long codes.
+    all.push((0..24).flat_map(|i| vec![i as u8; 1 << (i * 2 / 3)]).collect());
+    for v in all {
+        let z = zlib(&v);
+        assert!(lilavati_core::image::inflate(&z, v.len() + 10).as_deref() == Some(&v[..]), "{} bytes", v.len());
+        assert!(z.len() < v.len() + v.len() / 50 + 80);
+    }
+}

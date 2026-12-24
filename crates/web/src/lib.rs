@@ -126,7 +126,7 @@ impl App {
             }
             "@mcp" => {
                 let desk = &mut self.desk;
-                text(lilavati_mcp::handle(arg, "", lilavati_mcp::tools, |n, a| desk.tool(n, a)).map_or(String::new(), |j| j.to_string()))
+                text(lilavati_mcp::handle(arg, "", lilavati_mcp::tools, |n, a| lilavati_mcp::call(desk, n, a)).map_or(String::new(), |j| j.to_string()))
             }
             "@save" => text(self.desk.text()),
             // The script as it is being typed. Says what is wrong with it, if anything.

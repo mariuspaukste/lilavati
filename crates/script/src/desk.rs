@@ -51,6 +51,7 @@ impl Desk {
             let b = begin(src, &mut data, &mut begun).map_err(|m| said(&m))?;
             self.ed.load(&b.ed.save())?;
             self.ed.doc.groups = b.ed.doc.groups.clone();
+            self.ed.doc.heads = b.ed.doc.heads.clone();
             self.begun = begun;
             self.start(&b.starts);
             self.ed.notes = b.ed.notes.clone();

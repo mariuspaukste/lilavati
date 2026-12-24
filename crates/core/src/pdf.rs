@@ -4,6 +4,7 @@ use crate::editor::Editor;
 use crate::props::{input_link, page_link};
 use crate::data::Cell;
 use crate::font::{u16be, u32be, Face, Font, SLANT};
+use crate::deflate::zlib;
 use crate::image::{base64, decode, Picture};
 use crate::model::*;
 use std::collections::BTreeMap;
@@ -35,7 +36,9 @@ impl Out {
     }
     fn stream(&mut self, id: usize, dict: &str, body: &[u8]) {
         self.at[id - 1] = self.buf.len();
-        self.buf.extend(format!("{id} 0 obj\n<<{dict}/Length {}>>\nstream\n", body.len()).bytes());
+        let small = if dict.contains("/Filter") || body.len() < 60 { vec![] } else { zlib(body) };
+        let (body, how) = if small.is_empty() || small.len() >= body.len() { (body, "") } else { (&small[..], "/Filter/FlateDecode") };
+        self.buf.extend(format!("{id} 0 obj\n<<{dict}{how}/Length {}>>\nstream\n", body.len()).bytes());
         self.buf.extend_from_slice(body);
         self.buf.extend_from_slice(b"\nendstream\nendobj\n");
     }
@@ -44,13 +47,37 @@ impl Out {
 /// Content of a finished page, its links with their areas, and its height.
 type Sheet = (String, Vec<([f32; 4], String)>, f32);
 
+/// A part of the document for those who have it read to them, and where on
+/// which page it is drawn.
+struct Tag {
+    role: &'static str,
+    alt: String,
+    page: usize,
+    marks: Vec<u32>,
+    kids: Vec<Tag>,
+}
+/// A heading, for the list of contents beside the pages.
+struct Head {
+    level: u8,
+    text: String,
+    page: usize,
+    y: f32,
+}
+
 #[derive(Default)]
 struct Ctx {
+    tags: Vec<Tag>,
+    heads: Vec<Head>,
+    /// Marked parts on the page that is being drawn.
+    marked: u32,
     /// Glyphs used per font file, with the character each stands for.
     used: [BTreeMap<u16, char>; 6],
     missing: Vec<char>,
     alphas: Vec<u8>,
     images: Vec<u32>,
+    /// The next text gets a space at its end, which nobody sees, so that words
+    /// don't run together when they are read or copied.
+    space: bool,
 }
 
 fn text_string(s: &str) -> String {
@@ -116,7 +143,7 @@ impl Ctx {
                 if r < 0.01 {
                     let _ = writeln!(d, "{x:.3} {y:.3} {w:.3} {h:.3} re");
                 } else {
-                    let (x1, y1, k) = (x + w, y + h, r * 0.4477);
+                    let (x1, y1, k) = (x + w, y + h, r * 0.4477153);
                     let _ = writeln!(
                         d,
                         "{:.3} {y:.3} m {:.3} {y:.3} l {:.3} {y:.3} {x1:.3} {:.3} {x1:.3} {:.3} c {x1:.3} {:.3} l {x1:.3} {:.3} {:.3} {y1:.3} {:.3} {y1:.3} c {:.3} {y1:.3} l {:.3} {y1:.3} {x:.3} {:.3} {x:.3} {:.3} c {x:.3} {:.3} l {x:.3} {:.3} {:.3} {y:.3} {:.3} {y:.3} c h",
@@ -166,6 +193,11 @@ impl Ctx {
                         let _ = write!(o, "> {gap:.0} <");
                     }
                 }
+                if std::mem::take(&mut self.space) {
+                    let g = f.glyph(' ');
+                    self.used[face.file()].entry(g).or_insert(' ');
+                    let _ = write!(o, "{g:04X}");
+                }
                 o.push_str(">] TJ ET\n");
             }
             Prim::Image { x, y, w, h, asset } => {
@@ -179,7 +211,113 @@ impl Ctx {
     }
 }
 
+/// The words of something drawn, in the order they are drawn.
+fn words(art: &[Prim]) -> String {
+    let all: Vec<&str> = art.iter().filter_map(|p| if let Prim::Text { s, .. } = p { Some(s.trim()).filter(|s| !s.is_empty()) } else { None }).collect();
+    all.join(" ")
+}
+
+impl Ctx {
+    fn tag(&mut self, o: &mut String, role: &str) -> u32 {
+        let id = self.marked;
+        self.marked += 1;
+        let _ = writeln!(o, "/{role} <</MCID {id}>> BDC");
+        id
+    }
+    /// Draw an element and say what it is.
+    fn node(&mut self, o: &mut String, n: &Node, art: &[Prim], head: Option<u8>, page: usize) {
+        let text = words(art);
+        let plain = |s: &mut Ctx, o: &mut String| {
+            o.push_str("/Artifact BMC\n");
+            art.iter().for_each(|p| s.prim(o, p, n.opacity));
+            o.push_str("EMC\n");
+        };
+        // Lines, boxes, and what stands on every page say nothing of their own.
+        if art.is_empty() || n.every || n.repeat || text.is_empty() && !matches!(n.kind, Kind::Image { .. } | Kind::Html(_) | Kind::Video { .. }) {
+            return plain(self, o);
+        }
+        const H: [&str; 6] = ["H1", "H2", "H3", "H4", "H5", "H6"];
+        if let Kind::Table(_) = n.kind {
+            // Bars and lines first, then the cells row by row.
+            o.push_str("/Artifact BMC\n");
+            art.iter().filter(|p| !matches!(p, Prim::Text { .. })).for_each(|p| self.prim(o, p, n.opacity));
+            o.push_str("EMC\n");
+            let mut cells: Vec<(f32, f32, &Prim)> = art.iter().filter_map(|p| if let Prim::Text { x, y, .. } = p { Some((*y, *x, p)) } else { None }).collect();
+            cells.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            let mut rows: Vec<Tag> = vec![];
+            let mut last = f32::MIN;
+            for (y, _, p) in cells {
+                if y - last > 2.0 {
+                    rows.push(Tag { role: "TR", alt: String::new(), page, marks: vec![], kids: vec![] });
+                    last = y;
+                }
+                let role = if rows.len() == 1 { "TH" } else { "TD" };
+                let id = self.tag(o, role);
+                self.prim(o, p, n.opacity);
+                o.push_str("EMC\n");
+                rows.last_mut().unwrap().kids.push(Tag { role, alt: String::new(), page, marks: vec![id], kids: vec![] });
+            }
+            self.tags.push(Tag { role: "Table", alt: String::new(), page, marks: vec![], kids: rows });
+            return;
+        }
+        let (role, alt) = match &n.kind {
+            Kind::Text(_) | Kind::Input(_) | Kind::Component(_) => (head.map_or("P", |l| H[(l.clamp(1, 6) - 1) as usize]), String::new()),
+            Kind::Chart(c) => ("Figure", format!("{} chart. {text}", CHARTS[c.ty as usize])),
+            Kind::Html(_) if !text.is_empty() => ("P", String::new()),
+            _ if !n.name.is_empty() => ("Figure", format!("{} {text}", n.name)),
+            _ => ("Figure", text),
+        };
+        let id = self.tag(o, role);
+        let ends = |p: &Prim| if let Prim::Text { x, y, s, size, face, align, .. } = p { let w = face.width(s, *size); let a = x - [0.0, w / 2.0, w][*align as usize]; Some((a, a + w, *y, *size)) } else { None };
+        let next: Vec<_> = art.iter().map(ends).collect();
+        for (i, p) in art.iter().enumerate() {
+            if let Some((_, end, y, size)) = next[i] {
+                self.space = next[i + 1..].iter().flatten().next().is_some_and(|n| (n.2 - y).abs() > size * 0.4 || n.0 - end > size * 0.1);
+            }
+            self.prim(o, p, n.opacity);
+        }
+        o.push_str("EMC\n");
+        self.tags.push(Tag { role, alt: alt.trim().chars().take(1500).collect(), page, marks: vec![id], kids: vec![] });
+    }
+}
+
+/// Write a tag and what is in it. Gives its object.
+fn write_tag(out: &mut Out, t: &Tag, parent: usize, pages: &[usize], owner: &mut [Vec<usize>]) -> usize {
+    let id = out.id();
+    let mut kids = String::new();
+    for m in &t.marks {
+        let _ = write!(kids, "{m} ");
+        // Marks count up on each page, so they come in order.
+        owner[t.page].push(id);
+    }
+    for k in &t.kids {
+        let k = write_tag(out, k, id, pages, owner);
+        let _ = write!(kids, "{k} 0 R ");
+    }
+    let alt = if t.alt.is_empty() { String::new() } else { format!("/Alt{}", text_string(&t.alt)) };
+    out.obj(id, &format!("<</S/{}/P {parent} 0 R/Pg {} 0 R/K[{kids}]{alt}>>", t.role, pages[t.page]));
+    id
+}
+
 impl Editor {
+    /// Which texts are headings, and how deep. A script says so. In others,
+    /// short bold lines that are larger than most text are taken for headings.
+    pub fn headings(&self) -> Vec<(Id, u8)> {
+        let own = self.wide.as_ref().unwrap_or(&self.doc);
+        if let Some(h) = &own.heads {
+            return h.to_vec();
+        }
+        let texts = || self.doc.nodes.iter().filter_map(|n| if let Kind::Text(t) = &n.kind { Some((n, t)) } else { None }).filter(|(n, _)| n.shown && !n.every);
+        // The size that most letters have.
+        let mut sizes: BTreeMap<u32, usize> = BTreeMap::new();
+        texts().for_each(|(_, t)| *sizes.entry((t.size * 10.0) as u32).or_default() += t.text.len());
+        let body = sizes.iter().max_by_key(|s| s.1).map_or(0.0, |s| *s.0 as f32 / 10.0);
+        let is = |n: &Node, t: &Text| t.face.bold && t.size > body * 1.12 && n.h < t.size * t.leading * 2.5 && { let (l, d) = t.text.chars().fold((0, 0), |(l, d), c| (l + c.is_alphabetic() as u32, d + c.is_ascii_digit() as u32)); l > 2 && l > d };
+        let mut steps: Vec<u32> = texts().filter(|(n, t)| is(n, t)).map(|(_, t)| (t.size * 10.0) as u32).collect();
+        steps.sort_by(|a, b| b.cmp(a));
+        steps.dedup();
+        texts().filter(|(n, t)| is(n, t)).map(|(n, t)| (n.id, steps.iter().position(|s| *s == (t.size * 10.0) as u32).unwrap_or(0).min(5) as u8 + 1)).collect()
+    }
     /// Draw everything as it should be on paper. Returns what to go back to.
     pub(crate) fn to_paper(&mut self) -> (Vec<Node>, Rect) {
         let was = (self.doc.nodes.clone(), self.dirty);
@@ -260,6 +398,7 @@ impl Editor {
     }
 
     fn print_as(&mut self, cx: &mut Ctx, pages: &mut Vec<Sheet>, total: u32) {
+        let heads = self.headings();
         let mut page = self.doc.page;
         let tall = page.h;
         let start = pages.len();
@@ -291,11 +430,12 @@ impl Editor {
             loop {
                 let mut o = String::new();
                 let mut links = vec![];
+                cx.marked = 0;
                 if page.color.visible() {
                     let ink = Ink { fill: page.color, ..Ink::default() };
-                    let _ = writeln!(o, "q {PT} 0 0 {PT} 0 0 cm");
+                    let _ = writeln!(o, "/Artifact BMC\nq {PT} 0 0 {PT} 0 0 cm");
                     cx.prim(&mut o, &Prim::Rect { x: 0.0, y: 0.0, w: page.w, h: page.h, r: 0.0, ink }, 1.0);
-                    o.push_str("Q\n");
+                    o.push_str("Q\nEMC\n");
                 }
                 let mut more = vec![];
                 for n in &nodes {
@@ -346,12 +486,16 @@ impl Editor {
                         o, "q {:.4} {:.4} {:.4} {:.4} {:.3} {:.3} cm",
                         c * PT, -s * PT, -s * PT, -c * PT, p[0] * PT, (page.h - (p[1] - area.y0)) * PT
                     );
-                    for m in part.as_deref().unwrap_or(&n.art[..]) {
-                        match number_pages(&m.prim, (pages.len() - start) as u32 + 1, total) {
-                            Some(p) => cx.prim(&mut o, &p, n.opacity),
-                            None => cx.prim(&mut o, &m.prim, n.opacity),
+                    let now = pages.len();
+                    let art: Vec<Prim> = part.as_deref().unwrap_or(&n.art[..]).iter().map(|m| number_pages(&m.prim, (now - start) as u32 + 1, total).unwrap_or_else(|| m.prim.clone())).collect();
+                    let head = heads.iter().find(|h| h.0 == n.id).map(|h| h.1);
+                    if let (Some(level), true) = (head, first) {
+                        let text = words(&art);
+                        if !text.is_empty() {
+                            cx.heads.push(Head { level, text, page: now, y: (page.h - (n.y - area.y0) + 8.0) * PT });
                         }
                     }
+                    cx.node(&mut o, &n, &art, head, now);
                     o.push_str("Q\n");
                     let mut link = |f: Rect, to: &str| {
                         if !to.is_empty() && input_link(to).is_none() {
@@ -436,14 +580,31 @@ impl Editor {
                     format!("<</Type/Annot/Subtype/Link/Border[0 0 0]/Rect[{:.2} {:.2} {:.2} {:.2}]{to}>>", r[0], r[1], r[2], r[3])
                 })
                 .collect();
-            out.obj(id, &format!(
-                "<</Type/Page/Parent {tree} 0 R/MediaBox[0 0 {:.2} {:.2}]/Resources {res} 0 R/Contents {content} 0 R/Annots[{notes}]>>",
-                page.w * PT, h * PT
-            ));
+            let notes = if notes.is_empty() { notes } else { format!("/Annots[{notes}]") };
+            // A4 isn't a whole number of pixels.
+            let (w, h) = match (page.w, *h) { (794.0, 1123.0) => (595.28, 841.89), (1123.0, 794.0) => (841.89, 595.28), (w, h) => (w * PT, h * PT) };
+            let k = ids.iter().position(|i| *i == id).unwrap_or(0);
+            out.obj(id, &format!("<</Type/Page/Parent {tree} 0 R/MediaBox[0 0 {w:.2} {h:.2}]/Resources {res} 0 R/Contents {content} 0 R/StructParents {k}/Tabs/S{notes}>>"));
         }
         out.obj(tree, &format!("<</Type/Pages/Kids[{kids}]/Count {}>>", pages.len()));
-        out.obj(info, &format!("<</Title{}/Producer(Lilavati)>>", text_string(&self.doc.title)));
-        out.obj(cat, &format!("<</Type/Catalog/Pages {tree} 0 R/Lang({})/ViewerPreferences<</DisplayDocTitle true>>>>", self.doc.data.lang().code));
+        let day = if self.doc.data.today > 0 { format!("/CreationDate(D:{})", crate::date::iso(self.doc.data.today).replace('-', "")) } else { String::new() };
+        out.obj(info, &format!("<</Title{}/Producer(Lilavati){day}>>", text_string(&self.doc.title)));
+
+        // What is what, for screen readers and for copying text in order.
+        let (root, doc) = (out.id(), out.id());
+        let mut owner = vec![vec![]; ids.len()];
+        let mut kids = String::new();
+        for t in &cx.tags {
+            let k = write_tag(&mut out, t, doc, &ids, &mut owner);
+            let _ = write!(kids, "{k} 0 R ");
+        }
+        out.obj(doc, &format!("<</S/Document/P {root} 0 R/K[{kids}]>>"));
+        let nums: String = owner.iter().enumerate().map(|(i, o)| format!("{i} [{}] ", o.iter().map(|k| format!("{k} 0 R ")).collect::<String>())).collect();
+        out.obj(root, &format!("<</Type/StructTreeRoot/K {doc} 0 R/ParentTree<</Nums[{nums}]>>/ParentTreeNextKey {}>>", ids.len()));
+
+        let marks = if cx.heads.len() > 1 { bookmarks(&mut out, &cx.heads, &ids) } else { None };
+        let marks = marks.map_or(String::new(), |b| format!("/Outlines {b} 0 R{}", if pages.len() > 2 { "/PageMode/UseOutlines" } else { "" }));
+        out.obj(cat, &format!("<</Type/Catalog/Pages {tree} 0 R/Lang({})/ViewerPreferences<</DisplayDocTitle true>>/MarkInfo<</Marked true>>/StructTreeRoot {root} 0 R{marks}>>", self.doc.data.lang().code));
         let xref = out.buf.len();
         let mut t = format!("xref\n0 {}\n0000000000 65535 f \n", out.at.len() + 1);
         for a in &out.at {
@@ -453,6 +614,32 @@ impl Editor {
         out.buf.extend(t.bytes());
         Pdf { bytes: out.buf, pages: pages.len(), missing: cx.missing }
     }
+}
+
+/// Headings as a tree beside the pages. Gives its object.
+fn bookmarks(out: &mut Out, heads: &[Head], pages: &[usize]) -> Option<usize> {
+    let root = out.id();
+    let ids: Vec<usize> = heads.iter().map(|_| out.id()).collect();
+    // The nearest one before it that is higher up.
+    let above: Vec<Option<usize>> = (0..heads.len()).map(|i| (0..i).rev().find(|j| heads[*j].level < heads[i].level)).collect();
+    let kids = |p: Option<usize>| -> Vec<usize> { (0..heads.len()).filter(|i| above[*i] == p).collect() };
+    let family = |k: &[usize]| if k.is_empty() { String::new() } else { format!("/First {} 0 R/Last {} 0 R", ids[k[0]], ids[k[k.len() - 1]]) };
+    let top = kids(None);
+    for (i, h) in heads.iter().enumerate() {
+        let (row, own) = (kids(above[i]), kids(Some(i)));
+        let at = row.iter().position(|k| *k == i)?;
+        let mut s = format!("<</Title{}/Parent {} 0 R/Dest[{} 0 R/XYZ 0 {:.1} 0]", text_string(&h.text), above[i].map_or(root, |a| ids[a]), pages.get(h.page)?, h.y);
+        if at > 0 {
+            let _ = write!(s, "/Prev {} 0 R", ids[row[at - 1]]);
+        }
+        if at + 1 < row.len() {
+            let _ = write!(s, "/Next {} 0 R", ids[row[at + 1]]);
+        }
+        let _ = write!(s, "{}/Count {}>>", family(&own), own.len());
+        out.obj(ids[i], &s);
+    }
+    out.obj(root, &format!("<</Type/Outlines{}/Count {}>>", family(&top), heads.len()));
+    Some(root)
 }
 
 fn write_font(out: &mut Out, file: usize, used: &BTreeMap<u16, char>) -> usize {
