@@ -16,6 +16,7 @@ pub mod json;
 mod markup;
 pub mod qr;
 mod rich;
+mod svg;
 pub mod model;
 pub mod pack;
 pub mod pdf;

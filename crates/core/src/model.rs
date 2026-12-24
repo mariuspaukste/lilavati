@@ -149,10 +149,12 @@ pub struct Chart {
     pub top: Option<f32>,
     /// Text after numbers, such as " €".
     pub unit: String,
+    /// Colors of the series, in place of the usual ones.
+    pub colors: Rc<[Color]>,
     pub title: String,
     pub size: f32,
 }
-pub const CHARTS: [&str; 7] = ["bar", "hbar", "line", "area", "pie", "stacked", "scatter"];
+pub const CHARTS: [&str; 8] = ["bar", "hbar", "line", "area", "pie", "stacked", "scatter", "radar"];
 pub const SORTS: [&str; 3] = ["none", "value", "label"];
 pub const AGGS: [&str; 5] = ["sum", "avg", "count", "min", "max"];
 
@@ -459,6 +461,7 @@ impl Node {
                 .with("limit", c.limit)
                 .with("goal", c.goal.map_or(Json::Null, Json::from))
                 .with("top", c.top.map_or(Json::Null, Json::from))
+                .with("colors", c.colors.iter().map(|c| Json::from(c.css())).collect::<Vec<_>>())
                 .with("unit", &*c.unit)
                 .with("title", &*c.title)
                 .with("size", c.size),

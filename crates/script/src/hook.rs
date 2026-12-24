@@ -270,6 +270,13 @@ fn setup(l: &mut Lua<Host>) {
         let p = Prim::Rect { x: g.num("x", 0.0)?, y: g.num("y", 0.0)?, w: g.num("w", 0.0)?.max(0.0), h: g.num("h", 0.0)?.max(0.0), r: g.num("r", 0.0)?, ink: g.ink(true)? };
         push(l, &g, p)
     });
+    // mix("#ffffff", setting.color, 0.3) is 30 % of the way from one to the other.
+    l.set_native("mix", |_, a| {
+        let c = |i: usize| lilavati_core::model::Color::parse(&a.get(i).and_then(Value::text).ok_or("mix needs two colors and a number")?);
+        let (x, y, t) = (c(0)?.0, c(1)?.0, a.get(2).and_then(Value::num).unwrap_or(0.5).clamp(0.0, 1.0));
+        let part = |s: u32| ((x >> s & 255) as f64 * (1.0 - t) + (y >> s & 255) as f64 * t).round() as u32;
+        Ok(Value::from(lilavati_core::model::Color([24, 16, 8, 0].iter().fold(0, |v, s| v << 8 | part(*s))).css()).into())
+    });
     l.set_native("qr", |l, a| {
         let g = Get::new(a)?;
         let s = g.0.borrow().get_str("text").text().ok_or("qr needs text")?;

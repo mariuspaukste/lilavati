@@ -58,7 +58,7 @@ In Lua and templates `paper` is true while a PDF is made: `{% if paper then %}`,
 
 Scripts inside `html` can use `lila.set(name, value)` to change an input, `lila.on(f)` to follow inputs, and `lila.still(canvas)` to choose the picture for the PDF. They run in a frame with an origin of its own, so they can't reach the editor, its storage or your API key. Values put in with `{{ }}` are escaped.
 
-Drawn HTML covers headings, paragraphs, lists, tables with `colspan`, links, `data:` pictures, `display:flex` rows, and `<style>` with plain selectors for colors, fonts, borders, padding and margins. Anything beyond that makes the element live by itself; `live = "never"` or `"always"` overrules it. See [`lesson.lua`](web/examples/lesson.lua).
+Drawn HTML covers headings, paragraphs, lists, tables with `colspan`, inline `<svg>` icons, links, `data:` pictures, `display:flex` rows, and `<style>` with plain selectors for colors, fonts, borders, padding and margins. Anything beyond that makes the element live by itself; `live = "never"` or `"always"` overrules it. See [`lesson.lua`](web/examples/lesson.lua).
 
 ## Templates
 
@@ -78,6 +78,8 @@ Everything below reacts to the data, on the page and in the PDF.
   No Lua is needed for this: select the parts of a card, press **Repeat for each row of data**, and pick which column each text shows. **Insert a live value** under any text adds totals, settings, dates or a line for every row.
 - **Shared parts.** `every = true` shows an element on all pages, for menus and footers.
 - **Links that act.** `link = "input.tab=costs"` sets an input, which makes tabs, buttons and breadcrumbs. Links may contain `{{ }}`.
+- **Contents.** `{page:4}` becomes the number of the page where page 4 of the design starts after everything has grown.
+- **Assessments and scorecards.** [`assessment.lua`](web/examples/assessment.lua) turns one row of scores per person into an 11-page report: bars, sentences, a style map, bell curves, interview questions and advice. [`feedback360.lua`](web/examples/feedback360.lua) sorts single ratings into strengths and blind spots, and [`factsheet.lua`](web/examples/factsheet.lua) works out returns, swings and the worst fall from monthly prices.
 - **Drill-down.** `filter.country` is the current filter, so `show = "filter.country"` reveals the next level after a chart is tapped. See [`explorer.lua`](web/examples/explorer.lua).
 - **Dates.** Written as `2026-12-24`. Helpers: `today days adddays addmonths datefmt min_date max_date`.
 
@@ -117,7 +119,7 @@ The full editor is for whoever builds a document. Others get **Customize**, whic
 
 ## Websites
 
-Set `single = true` on the page and link elements to `#1`, `#2` and so on. On phones, wide pages are rearranged into one column by themselves: boxes keep their contents, rows wrap, and charts are redrawn at the new width. See [`web/examples/website.lua`](web/examples/website.lua).
+Set `single = true` on the page and link elements to `#1`, `#2` and so on. On phones, wide pages are rearranged into one column by themselves: boxes keep their contents, rows wrap, sections that stood side by side follow each other whole, wide components stack their parts, locked drawings stay as backdrops, and charts are redrawn at the new width. See [`web/examples/website.lua`](web/examples/website.lua).
 
 ## Claude
 

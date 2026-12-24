@@ -173,7 +173,7 @@ fn random_edits_undo_and_redo_exactly() {
 
 #[test]
 fn examples_have_no_errors() {
-    for f in ["invoice", "finance", "operations", "website", "template", "project", "explorer", "loan", "certificate", "shop", "letters", "inspection", "slides", "branches", "lesson"] {
+    for f in ["invoice", "finance", "operations", "website", "template", "project", "explorer", "loan", "certificate", "shop", "letters", "inspection", "slides", "branches", "lesson", "assessment", "feedback360", "factsheet"] {
         let src = std::fs::read_to_string(format!("{}/../../web/examples/{f}.lua", env!("CARGO_MANIFEST_DIR"))).unwrap();
         let mut e = editor();
         load(&mut e, &src).unwrap_or_else(|x| panic!("{f}: {x}"));
@@ -516,4 +516,66 @@ fn any_html_is_survived() {
     for t in ["<div>", "<table><tr><td>", "<b>", "<ul><li>"] {
         e.exec("set", &Json::obj().with("id", id).with("html", t.repeat(5000))).unwrap();
     }
+}
+
+#[test]
+fn svg_and_radar_draw_shapes() {
+    use lilavati_core::art::Prim;
+    let mut e = editor();
+    let id = ex(&mut e, "add", r##"{"kind":"html","x":0,"y":0,"w":200,"fill":"#ff0000","html":"<svg width='100' viewBox='0 0 50 50'><g transform='translate(5 5) scale(2)' stroke='currentColor' fill='none'><path d='M0 0h10v10H0zm2,2l1.5.5-1 1'/><circle cx='5' cy='5' r='5'/></g><path d='M0 25a25 25 0 0050 0'/></svg>"}"##).num().unwrap() as u32;
+    let n = e.doc.node(id).unwrap();
+    assert_eq!(e.live().get("list").unwrap().arr().unwrap().len(), 0, "icons need no browser");
+    let paths: Vec<_> = n.art.iter().filter_map(|m| if let Prim::Path { pts, closed, ink } = &m.prim { Some((pts.to_vec(), *closed, *ink)) } else { None }).collect();
+    assert_eq!(paths.len(), 4);
+    // The view is doubled, then moved by 5 and doubled again.
+    assert_eq!(paths[0].0, [[10.0, 10.0], [50.0, 10.0], [50.0, 50.0], [10.0, 50.0]]);
+    assert!(paths[0].1 && !paths[1].1 && paths[0].2.stroke.0 == 0xff0000ff && paths[0].2.width == 4.0);
+    assert_eq!(paths[1].0, [[18.0, 18.0], [24.0, 20.0], [20.0, 24.0]]);
+    let low = paths[3].0.iter().map(|p| p[1]).fold(0.0, f32::max);
+    assert!((low - 100.0).abs() < 0.5, "the arc swings down to {low}");
+    e.exec("data", &Json::obj().with("name", "t").with("csv", "k,v\na,1\nb,5\nc,3")).unwrap();
+    let id = ex(&mut e, "add", r##"{"kind":"chart","type":"radar","data":"t","xcol":"k","ycols":["v"],"w":300,"h":300,"top":10,"colors":["#123456"]}"##).num().unwrap() as u32;
+    let n = e.doc.node(id).unwrap();
+    assert_eq!(n.art.iter().filter(|m| m.tip.is_some()).count(), 3);
+    assert!(n.art.iter().any(|m| matches!(&m.prim, Prim::Path { ink, .. } if ink.stroke.0 == 0x123456ff)));
+}
+#[test]
+fn contents_follow_growing_pages() {
+    let mut e = editor();
+    e.resize_view(1000.0, 1200.0, 1.0);
+    ex(&mut e, "page", r#"{"flow":"pages","count":3}"#);
+    let id = ex(&mut e, "add", r#"{"kind":"text","x":40,"y":40,"w":300,"text":"second {page:2} third {page:3}"}"#).num().unwrap() as u32;
+    let csv: Vec<String> = (0..200).map(|i| format!("r{i}")).collect();
+    e.exec("data", &Json::obj().with("name", "t").with("csv", format!("k\n{}", csv.join("\n")))).unwrap();
+    ex(&mut e, "add", r#"{"kind":"table","x":40,"y":1300,"w":300,"h":100,"data":"t","size":12}"#);
+    ex(&mut e, "add", r#"{"kind":"text","x":40,"y":2400,"w":300,"text":"the end"}"#);
+    e.set_viewing(true);
+    let pages = e.doc.page.count;
+    assert!(pages > 5);
+    assert_eq!(words(&e, id).replace('|', " "), format!("second 2 third {pages}"));
+}
+
+#[test]
+fn phones_keep_sections_whole_and_stack_components() {
+    let mut e = editor();
+    e.exec("data", &Json::obj().with("name", "t").with("csv", "k,v\na,1\nb,5")).unwrap();
+    // Two headings side by side, each with a chart below.
+    let ids: Vec<u32> = [(40, 40, "text"), (420, 40, "text"), (40, 80, "chart"), (420, 80, "chart")]
+        .iter()
+        .map(|(x, y, kind)| ex(&mut e, "add", &format!(r#"{{"kind":"{kind}","x":{x},"y":{y},"w":330,"h":200,{}}}"#, if *kind == "text" { r#""text":"Heading""# } else { r#""data":"t""# })).num().unwrap() as u32)
+        .collect();
+    let strip = r##"{"kind":"rect","x":0,"y":0,"w":6,"h":80,"fill":"#ff0000"}"##;
+    let body = format!(r##"{{"name":"Row","w":700,"h":80,"nodes":[{{"kind":"rect","x":0,"y":0,"w":700,"h":80,"fill":"#ffffff"}},{strip},{{"kind":"text","x":20,"y":20,"w":300,"text":"left words here"}},{{"kind":"text","x":380,"y":20,"w":300,"text":"right words, too many of them for a phone"}}]}}"##);
+    ex(&mut e, "component", &body);
+    let row = ex(&mut e, "add", r#"{"kind":"component","use":"Row","x":40,"y":400,"w":700,"h":80}"#).num().unwrap() as u32;
+    e.resize_view(390.0, 800.0, 1.0);
+    e.set_viewing(true);
+    let y: Vec<f32> = ids.iter().map(|i| e.doc.node(*i).unwrap().y).collect();
+    assert!(y[0] < y[2] && y[2] < y[1] && y[1] < y[3], "{y:?}");
+    use lilavati_core::art::Prim;
+    let n = e.doc.node(row).unwrap();
+    assert!(n.h > 80.0 && n.w < 390.0);
+    let tops: Vec<f32> = n.art.iter().filter_map(|m| if let Prim::Text { x, y, .. } = &m.prim { assert!(*x < n.w); Some(*y) } else { None }).collect();
+    assert!(tops.last().unwrap() > tops.first().unwrap());
+    assert!(n.art.iter().any(|m| matches!(&m.prim, Prim::Rect { w, h, .. } if *w == 6.0 && (*h - n.h).abs() < 1.0)), "the strip reaches the bottom");
 }

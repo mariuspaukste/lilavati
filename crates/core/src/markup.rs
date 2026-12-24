@@ -17,21 +17,21 @@ const BLOCKS: [&str; 27] = [
 ];
 
 #[derive(Debug, Default)]
-struct El {
-    tag: String,
+pub(crate) struct El {
+    pub tag: String,
     attrs: Vec<(String, String)>,
     kids: Vec<Item>,
 }
 #[derive(Debug)]
-enum Item {
+pub(crate) enum Item {
     El(El),
     Text(String),
 }
 impl El {
-    fn get(&self, k: &str) -> Option<&str> {
+    pub fn get(&self, k: &str) -> Option<&str> {
         self.attrs.iter().find(|a| a.0 == k).map(|a| &*a.1)
     }
-    fn els(&self) -> impl Iterator<Item = &El> {
+    pub fn els(&self) -> impl Iterator<Item = &El> {
         self.kids.iter().filter_map(|k| if let Item::El(e) = k { Some(e) } else { None })
     }
     fn text(&self) -> String {
@@ -211,7 +211,7 @@ impl Step {
             && self.classes.iter().all(|c| e.get("class").is_some_and(|k| k.split_whitespace().any(|x| x == c)))
     }
 }
-fn declarations(s: &str) -> Vec<(String, String)> {
+pub(crate) fn declarations(s: &str) -> Vec<(String, String)> {
     s.split(';').filter_map(|d| d.split_once(':')).map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().trim_end_matches("!important").trim().to_string())).collect()
 }
 /// Plain selectors only. Returns whether anything had to be left out.
@@ -265,7 +265,7 @@ fn rules(css: &str, to: &mut Vec<Rule>) -> bool {
     left
 }
 
-fn color(s: &str) -> Option<Color> {
+pub(crate) fn color(s: &str) -> Option<Color> {
     let s = s.trim().to_ascii_lowercase();
     if let Ok(c) = Color::parse(&s) {
         return Some(c);
@@ -437,6 +437,8 @@ impl<'a> Page<'a> {
             "script" | "style" | "head" | "title" | "template" | "noscript" | "datalist" => b.show = Show::None,
             "span" | "br" | "img" | "td" | "tr" | "thead" | "tbody" | "tfoot" | "caption" | "body" | "html" | "abbr" | "time" | "wbr" | "dt" | "label" | "font" | "col" | "colgroup" | "sub" | "sup" | "s" | "q" => {}
             t if BLOCKS.contains(&t) => {}
+            // Decided by what is in it.
+            "svg" => {}
             _ => self.foreign = true,
         }
         if t == "script" || e.attrs.iter().any(|a| a.0.starts_with("on")) {
@@ -553,6 +555,13 @@ impl<'a> Page<'a> {
                         b.middle |= v == "auto";
                     } else if let Some(i) = side("padding-") {
                         b.pad[i] = length(v, size, room).unwrap_or(0.0);
+                    } else if let Some((i, part)) = k.strip_prefix("border-").and_then(|r| r.split_once('-')).and_then(|(s, p)| Some((SIDES.iter().position(|x| *x == s)?, p))) {
+                        match part {
+                            "color" => b.border[i].1 = color(v).unwrap_or(b.border[i].1),
+                            "width" => b.border[i].0 = length(v, size, 0.0).unwrap_or(0.0),
+                            "style" => {}
+                            _ => foreign = true,
+                        }
                     } else if let Some(i) = side("border-") {
                         b.border[i] = edge(v, size, st.look.color);
                     } else {
@@ -807,6 +816,8 @@ impl<'a> Page<'a> {
         }
         // The least and the most each column could use.
         let (mut least, mut most) = (vec![0.0f32; n], vec![0.0f32; n]);
+        // Columns with a width of their own keep it while the others share the rest.
+        let mut set = vec![0.0f32; n];
         for r in &rows {
             let mut i = 0;
             for (c, s, b, span) in r {
@@ -818,13 +829,25 @@ impl<'a> Page<'a> {
                     let need = b.width.filter(|_| room > 1.0).unwrap_or(reach(&m).min(5e4) + side + 0.5) / *span as f32;
                     to[i..(i + span).min(n)].iter_mut().for_each(|v| *v = v.max(need));
                 }
+                if let (Some(w), 1, true) = (b.width, *span, i < n) {
+                    set[i] = set[i].max(w);
+                }
                 i += span;
             }
         }
+        for i in 0..n {
+            if set[i] > 0.0 {
+                most[i] = set[i].max(least[i]);
+            }
+        }
+        let set: Vec<bool> = set.iter().map(|s| *s > 0.0).collect();
         let (lo, hi) = (least.iter().sum::<f32>(), most.iter().sum::<f32>());
         let target = if own { w } else { hi.min(w) };
         let cols: Vec<f32> = if hi <= target {
-            most.iter().map(|m| m * target / hi.max(1.0)).collect()
+            let own: f32 = most.iter().zip(&set).filter(|s| *s.1).map(|m| m.0).sum();
+            let k = if own < hi - 1.0 { (target - own) / (hi - own) } else { target / hi.max(1.0) };
+            let all = own >= hi - 1.0;
+            most.iter().zip(&set).map(|(m, s)| if *s && !all { *m } else { m * k }).collect()
         } else if lo < target {
             least.iter().zip(&most).map(|(a, b)| a + (b - a).max(0.0) * (target - lo) / (hi - lo).max(0.01)).collect()
         } else {
@@ -916,6 +939,14 @@ impl<'a> Page<'a> {
                     out.push(label(tx, y + h / 2.0 + fs * 0.35, s, fs, st.look.face, st.look.color.0, al));
                 }
                 h + 6.0
+            }
+            "svg" => {
+                let b: Vec<f32> = e.get("viewbox").unwrap_or("").split([' ', ',']).filter_map(|v| v.parse().ok()).collect();
+                let k = if b.len() == 4 && b[2] > 0.0 && b[3] > 0.0 { b[3] / b[2] } else { 0.5 };
+                let w = aw.or(ah.map(|h| h / k)).unwrap_or(300.0).min(room);
+                let h = if aw.is_some_and(|a| a > room) { w * k } else { ah.unwrap_or(w * k) };
+                self.foreign |= !crate::svg::draw(e, at(w), y, w, h, st.look.color, out);
+                h
             }
             // A drawing we can't run. What it says about itself, if anything.
             _ => {

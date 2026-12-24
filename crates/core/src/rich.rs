@@ -114,7 +114,6 @@ pub(crate) fn set_lines(runs: &[Run], base: &Look, at: &Column, y: f32, bullet: 
             }
         }
     }
-    let space = base.face.width(" ", base.size);
     let mut line: Vec<(String, Look, f32)> = vec![];
     let mut used = 0.0;
     let mut flush = |line: &mut Vec<(String, Look, f32)>, used: f32, y: &mut f32| {
@@ -122,19 +121,23 @@ pub(crate) fn set_lines(runs: &[Run], base: &Look, at: &Column, y: f32, bullet: 
         let slack = (at.width - used).max(0.0);
         let left = at.x + [0.0, slack / 2.0, slack][at.align as usize];
         let (yb, lh) = (*y + base.face.baseline_in(size, at.leading), size * at.leading);
-        for (s, look, x) in line.drain(..) {
+        let last = line.len().saturating_sub(1);
+        for (i, (s, look, x)) in line.drain(..).enumerate() {
             let x = left + x;
             let wide = look.face.width(&s, look.size);
             if look.back.visible() {
                 let (up, h) = (look.size * 0.95, look.size * 1.25);
                 out.push(Prim::Rect { x: x - look.size * 0.15, y: yb - up, w: wide + look.size * 0.3, h, r: look.size * 0.15, ink: Ink::fill(look.back.0) }.into());
             }
-            let mut m: Mark = Prim::Text { x, y: yb, s: s.into(), size: look.size, face: look.face, color: look.color, align: 0 }.into();
+            // Page numbers are filled in later, so pin the end that must not move.
+            let number = s.contains("{page");
+            let (tx, align) = if number && at.align == 2 && i == last { (x + wide, 2) } else { (x, 0) };
+            let mut m: Mark = Prim::Text { x: tx, y: yb, s: s.into(), size: look.size, face: look.face, color: look.color, align }.into();
             if !look.link.is_empty() {
                 m.tip = Some(Rc::new(Tip { text: "".into(), pick: None, link: look.link.clone(), area: Rect { x0: x, y0: *y, x1: x + wide, y1: *y + lh } }));
             }
             out.push(m);
-            if look.under || !look.link.is_empty() {
+            if !number && (look.under || !look.link.is_empty()) {
                 let u = yb + look.size * 0.14;
                 out.push(Prim::Path { pts: [[x, u], [x + wide, u]].into(), closed: false, ink: Ink::line(look.color.0, (look.size * 0.06).max(0.6)) }.into());
             }
@@ -152,7 +155,8 @@ pub(crate) fn set_lines(runs: &[Run], base: &Look, at: &Column, y: f32, bullet: 
             continue;
         };
         let w: f32 = word.iter().map(|(s, f)| f.face.width(s, f.size)).sum();
-        let gap = if used > 0.0 { space } else { 0.0 };
+        // A space is as wide as the letters before it make it.
+        let gap = line.last().filter(|_| used > 0.0).map_or(0.0, |l| l.1.face.width(" ", l.1.size));
         if used > 0.0 && used + gap + w > at.width {
             flush(&mut line, used, &mut y);
             used = 0.0;
@@ -163,7 +167,7 @@ pub(crate) fn set_lines(runs: &[Run], base: &Look, at: &Column, y: f32, bullet: 
             let w = f.face.width(&s, f.size);
             // Join pieces of the same look, so PDF text selects as whole lines.
             match line.last_mut() {
-                Some((prev, pf, x)) if *pf == f && *x >= 0.0 && (*x + f.face.width(prev, f.size) + space - used).abs() < 0.01 => {
+                Some((prev, pf, x)) if *pf == f && *x >= 0.0 && (*x + f.face.width(prev, f.size) + f.face.width(" ", f.size) - used).abs() < 0.01 => {
                     prev.push(' ');
                     prev.push_str(&s);
                 }

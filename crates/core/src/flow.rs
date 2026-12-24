@@ -254,7 +254,7 @@ pub(crate) fn grow(nodes: Vec<Node>, h: f32, env: &mut Env) -> (Vec<Node>, f32) 
         return (nodes, h);
     }
     let page = Page { w: f32::MAX, h: f32::MAX / 4.0, ..Doc::default().page };
-    let (kids, roots) = nest(&nodes, &page, |_| false);
+    let (kids, roots) = nest(&nodes, &page, holds, |_| false);
     let mut s = Strip { out: nodes.clone(), from: &nodes, kids: &kids, grown: vec![false; nodes.len()], keep: true };
     // Nothing closes up here: a block without a part keeps its shape.
     let low = s.settle(&roots[0], 0.0, &mut |n| build(n, env));
@@ -277,7 +277,7 @@ impl Editor {
         // Backgrounds, menus and running lines belong to the page.
         let backdrop = |n: &Node| holds(n) && n.h >= page.h * 0.9;
         let fixed = |n: &Node| n.every || n.repeat || backdrop(n);
-        let (kids, roots) = nest(&from, &page, |n| fixed(n));
+        let (kids, roots) = nest(&from, &page, holds, |n| fixed(n));
         let grown = vec![false; from.len()];
         let mut s = Strip { out: from.clone(), from: &from, kids: &kids, grown, keep: false };
         let mut tall = vec![];
@@ -423,6 +423,18 @@ impl Editor {
             }
             if let (false, Some(p)) = (same, page_link(&n.href)) {
                 n.href = format!("#{}", begins.get(p as usize).unwrap_or(&0) + 1).into();
+            }
+            if n.art.iter().any(|m| matches!(&m.prim, Prim::Text { s, .. } if s.contains("{page:"))) {
+                n.art = n.art.iter().map(|m| match &m.prim {
+                    Prim::Text { x, y, s, size, face, color, align } if s.contains("{page:") => {
+                        let mut s = s.to_string();
+                        for (i, b) in begins.iter().enumerate() {
+                            s = s.replace(&format!("{{page:{}}}", i + 1), &(b + 1).to_string());
+                        }
+                        Mark { prim: Prim::Text { x: *x, y: *y, s: s.into(), size: *size, face: *face, color: *color, align: *align }, tip: m.tip.clone() }
+                    }
+                    _ => m.clone(),
+                }).collect::<Vec<_>>().into();
             }
             wide.push(n);
         }

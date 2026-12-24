@@ -40,7 +40,12 @@ pub enum Prim {
 pub fn number_pages(p: &Prim, page: u32, pages: u32) -> Option<Prim> {
     match p {
         Prim::Text { x, y, s, size, face, color, align } if s.contains("{page") => {
-            let s = s.replace("{pages}", &pages.to_string()).replace("{page}", &page.to_string());
+            let mut s = s.replace("{pages}", &pages.to_string()).replace("{page}", &page.to_string());
+            // {page:3} is where the third page of the design begins. Growing
+            // layouts fill in their own numbers before this.
+            while let Some((a, b)) = s.split_once("{page:").and_then(|(a, r)| r.split_once('}').map(|(n, b)| (a.to_string(), format!("{n}{b}")))) {
+                s = a + &b;
+            }
             Some(Prim::Text { x: *x, y: *y, s: s.into(), size: *size, face: *face, color: *color, align: *align })
         }
         _ => None,
@@ -259,7 +264,14 @@ pub fn build(n: &mut Node, env: &mut Env) {
         Kind::Component(c) => match find_component(c, env) {
             Ok(comp) => {
                 let own = narrowed(&c.only, &c.props, env.data);
-                instance(&comp, &c.props, w, h, &mut Env { data: own.as_ref().unwrap_or(env.data), script: &mut *env.script, assets: &mut *env.assets, components: env.components, depth: env.depth })
+                if narrow(&comp, w) {
+                    n.h = 0.0;
+                }
+                let (m, tall) = instance(&comp, &c.props, w, h, &mut Env { data: own.as_ref().unwrap_or(env.data), script: &mut *env.script, assets: &mut *env.assets, components: env.components, depth: env.depth });
+                if n.h == 0.0 {
+                    n.h = tall;
+                }
+                m
             }
             Err(e) => notice(&e, w, h),
         },
@@ -344,10 +356,17 @@ fn narrowed(only: &str, props: &[(Rc<str>, Cell)], data: &Data) -> Option<Data> 
     Some(d)
 }
 
-fn instance(comp: &Component, props: &[(Rc<str>, Cell)], w: f32, h: f32, env: &mut Env) -> Vec<Mark> {
+fn instance(comp: &Component, props: &[(Rc<str>, Cell)], w: f32, h: f32, env: &mut Env) -> (Vec<Mark>, f32) {
     let mut out = vec![];
-    emit(&lay(comp, props, w, h, env).0, [0.0, 0.0], &mut out);
-    out
+    let (nodes, tall) = lay(comp, props, w, h, env);
+    emit(&nodes, [0.0, 0.0], &mut out);
+    (out, tall)
+}
+
+/// Whether a component made for a page is shown on a phone, where its parts go
+/// below each other.
+fn narrow(comp: &Component, w: f32) -> bool {
+    comp.w > 420.0 && w < 420.0 && w < comp.w * 0.62
 }
 
 /// The parts of one copy, built with its values, and the height they need.
@@ -362,6 +381,11 @@ fn lay(comp: &Component, props: &[(Rc<str>, Cell)], w: f32, h: f32, env: &mut En
     }
     let data = Data { props: all, ..env.data.clone() };
     let mut env = Env { data: &data, script: &mut *env.script, assets: &mut *env.assets, components: env.components, depth: env.depth + 1 };
+    if narrow(comp, w) {
+        let mut nodes = comp.nodes.clone();
+        nodes.iter_mut().for_each(|n| build(n, &mut env));
+        return crate::reflow::stack(&nodes, [comp.w, comp.h], w, &mut |n| build(n, &mut env));
+    }
     let (sx, sy) = (w / comp.w.max(1.0), h / comp.h.max(1.0));
     let nodes: Vec<Node> = comp
         .nodes
@@ -598,11 +622,16 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
                 x = 0.0;
                 top += lh;
             }
-            m.push(bar(x, top + lh / 2.0 - fs * 0.4, fs * 0.8, fs * 0.8, 2.0, SERIES[s]));
+            m.push(bar(x, top + lh / 2.0 - fs * 0.4, fs * 0.8, fs * 0.8, 2.0, c.color(s)));
             m.push(label(x + fs * 1.2, top + SANS.baseline(fs), &**name, fs, SANS, INK2, 0));
             x += nw + fs * 2.4;
         }
         top += lh + fs * 0.5;
+    }
+
+    if CHARTS[c.ty as usize] == "radar" {
+        radar(&mut m, c, top, w, h, &keys, &vals, &on, &tip);
+        return Ok(m);
     }
 
     let stacked = CHARTS[c.ty as usize] == "stacked";
@@ -649,7 +678,7 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
                 let (a, b) = (px(vals[k][s].min(0.0)), px(vals[k][s].max(0.0)));
                 let y = mid - bh * ns / 2.0 + s as f32 * bh;
                 let g = if ns > 1.0 { 1.0 } else { 0.0 };
-                let mut b1 = bar(a, y + g, b - a, (bh - 2.0 * g).max(1.0), 0.0, dim(SERIES[s], on(k)));
+                let mut b1 = bar(a, y + g, b - a, (bh - 2.0 * g).max(1.0), 0.0, dim(c.color(s), on(k)));
                 b1.tip = tip(k, s, Rect { x0: left, y0: y, x1: w, y1: y + bh });
                 m.push(b1);
             }
@@ -696,7 +725,7 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
                 *from += v;
                 let x = left + band * (k as f32 + 0.5) - bw / 2.0;
                 let g = if b - a > 4.0 { 1.0 } else { 0.0 };
-                let mut b1 = bar(x, a + g, bw, b - a - g, 0.0, dim(SERIES[s], on(k)));
+                let mut b1 = bar(x, a + g, bw, b - a - g, 0.0, dim(c.color(s), on(k)));
                 b1.tip = tip(k, s, Rect { x0: x - 4.0, y0: a, x1: x + bw + 4.0, y1: b });
                 m.push(b1);
             }
@@ -712,7 +741,7 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
                 let (a, b) = (py(vals[k][s].max(0.0)), py(vals[k][s].min(0.0)));
                 let x = mid - bw * ns / 2.0 + s as f32 * bw;
                 let g = if ns > 1.0 && bw > 4.0 { 1.0 } else { 0.0 };
-                let mut b1 = bar(x + g, a, bw - 2.0 * g, b - a, 0.0, dim(SERIES[s], on(k)));
+                let mut b1 = bar(x + g, a, bw - 2.0 * g, b - a, 0.0, dim(c.color(s), on(k)));
                 b1.tip = tip(k, s, Rect { x0: x, y0: top, x1: x + bw, y1: top + ph });
                 m.push(b1);
             }
@@ -728,9 +757,9 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
             let mut a = line.clone();
             a.push([line[line.len() - 1][0], py(0.0)]);
             a.push([line[0][0], py(0.0)]);
-            m.push(Prim::Path { pts: a.into(), closed: true, ink: Ink::fill(SERIES[s] & 0xFFFF_FF00 | 0x1A) }.into());
+            m.push(Prim::Path { pts: a.into(), closed: true, ink: Ink::fill(c.color(s) & 0xFFFF_FF00 | 0x1A) }.into());
         }
-        m.push(Prim::Path { pts: line.into(), closed: false, ink: Ink::line(SERIES[s], 2.0) }.into());
+        m.push(Prim::Path { pts: line.into(), closed: false, ink: Ink::line(c.color(s), 2.0) }.into());
     }
     let slice = band / 2.0;
     for s in 0..series.len() {
@@ -738,7 +767,7 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
             let [x, y] = at(k, s);
             // Points double as hover targets; hide them when they would crowd.
             let r = if picked.is_some() && on(k) { 5.0 } else if band > 14.0 { 4.0 } else { 0.0 };
-            let ink = Ink { fill: Color(dim(SERIES[s], on(k))), stroke: Color(0xFFFF_FFFF), width: if r > 0.0 { 1.5 } else { 0.0 }, dash: 0.0 };
+            let ink = Ink { fill: Color(dim(c.color(s), on(k))), stroke: Color(0xFFFF_FFFF), width: if r > 0.0 { 1.5 } else { 0.0 }, dash: 0.0 };
             let mut p: Mark = Prim::Ellipse { x: x - r, y: y - r, w: 2.0 * r, h: 2.0 * r, ink }.into();
             let (y0, y1) = if ns > 1.0 { (y - 12.0, y + 12.0) } else { (top, top + ph) };
             p.tip = tip(k, s, Rect { x0: x - slice, y0, x1: x + slice, y1 });
@@ -798,7 +827,7 @@ fn scatter(c: &Chart, t: &Table2, w: f32, h: f32, data: &Data) -> Result<Vec<Mar
     }
     let mut x = 0.0;
     for (s, n) in names.iter().enumerate() {
-        m.push(bar(x, top + lh / 2.0 - fs * 0.4, fs * 0.8, fs * 0.8, fs * 0.4, SERIES[s]));
+        m.push(bar(x, top + lh / 2.0 - fs * 0.4, fs * 0.8, fs * 0.8, fs * 0.4, c.color(s)));
         m.push(label(x + fs * 1.2, top + SANS.baseline(fs), &**n, fs, SANS, INK2, 0));
         x += SANS.width(n, fs) + fs * 2.4;
     }
@@ -872,7 +901,7 @@ fn pie(
     let (cx, cy) = (if wide { r } else { w / 2.0 }, top + r);
     let mut a = -std::f64::consts::FRAC_PI_2;
     for (i, (name, v, k)) in slices.iter().enumerate() {
-        let color = if k.is_some() { SERIES[i] } else { OTHER };
+        let color = if k.is_some() { c.color(i) } else { OTHER };
         let color = dim(color, k.is_none_or(on));
         let sweep = v / total * std::f64::consts::TAU;
         let steps = ((sweep * r as f64 / 3.0).ceil() as usize).clamp(2, 200);
@@ -901,6 +930,72 @@ fn pie(
         let pw = SANS.width("100% ", fs);
         m.push(label(lx + fs * 1.2, ly + SANS.baseline(fs), pct, fs, SANS, INK, 0));
         m.push(label(lx + fs * 1.2 + pw, ly + SANS.baseline(fs), fit(name, SANS, fs, w - lx - pw - fs * 1.2), fs, SANS, INK2, 0));
+    }
+}
+
+impl Chart {
+    fn color(&self, i: usize) -> u32 {
+        self.colors.get(i).map_or(SERIES[i % SERIES.len()], |c| c.0)
+    }
+}
+
+/// One spoke for each key, and an outline for each series.
+#[allow(clippy::too_many_arguments)]
+fn radar(
+    m: &mut Vec<Mark>, c: &Chart, top: f32, w: f32, h: f32, keys: &[Cell], vals: &[Vec<f64>],
+    on: &dyn Fn(usize) -> bool, tip: &dyn Fn(usize, usize, Rect) -> Option<Rc<Tip>>,
+) {
+    let (fs, lh) = (c.size, c.size * LINE_HEIGHT);
+    let n = keys.len();
+    if n < 3 {
+        m.push(label(0.0, top + fs, "A radar chart needs at least three groups", fs, SANS, INK2, 0));
+        return;
+    }
+    let most = vals.iter().flatten().copied().fold(c.top.unwrap_or(0.0) as f64, f64::max).max(1e-9);
+    let st = step(most, 5.0);
+    let most = (most / st - 1e-6).ceil() * st;
+    // Room for names beside the circle, two lines at most.
+    let side = (w * 0.24).min(fs * 11.0);
+    let names: Vec<Vec<String>> = keys.iter().map(|k| crate::font::wrap(&k.to_string(), SANS, fs, side).into_iter().take(2).map(String::from).collect()).collect();
+    let side = names.iter().flatten().map(|s| SANS.width(s, fs)).fold(0.0, f32::max);
+    let r = (w / 2.0 - side - fs).min((h - top) / 2.0 - lh * if names.iter().any(|n| n.len() > 1) { 2.2 } else { 1.3 }).max(20.0);
+    let (cx, cy) = (w / 2.0, top + (h - top) / 2.0);
+    let at = |k: usize, v: f64| {
+        let (s, co) = (k as f32 / n as f32 * std::f32::consts::TAU).sin_cos();
+        let d = (v / most) as f32 * r;
+        [cx + d * s, cy - d * co]
+    };
+    let ring = |v: f64| (0..n).map(|k| at(k, v)).collect::<Vec<_>>();
+    let steps = (most / st).round() as usize;
+    for i in 1..=steps {
+        m.push(Prim::Path { pts: ring(i as f64 * st).into(), closed: true, ink: Ink::line(if i == steps { AXIS } else { GRID }, 1.0) }.into());
+    }
+    for (k, name) in names.iter().enumerate() {
+        let e = at(k, most);
+        m.push(Prim::Path { pts: [[cx, cy], e].into(), closed: false, ink: Ink::line(GRID, 1.0) }.into());
+        let (dx, dy) = ((e[0] - cx) / r, (e[1] - cy) / r);
+        let al = if dx > 0.12 { 0 } else if dx < -0.12 { 2 } else { 1 };
+        let tall = name.len() as f32 * lh;
+        let y = e[1] + dy * fs * 0.9 - tall * (1.0 - dy) / 2.0;
+        for (i, l) in name.iter().enumerate() {
+            m.push(label(e[0] + dx * fs * 0.8, y + i as f32 * lh + SANS.baseline(fs), &**l, fs, SANS, INK2, al));
+        }
+    }
+    for i in 1..=steps {
+        m.push(label(cx + fs * 0.3, at(0, i as f64 * st)[1] + fs * 0.35, tick(i as f64 * st, st), fs * 0.8, SANS, INK2, 0));
+    }
+    let series = vals.first().map_or(0, Vec::len);
+    for s in 0..series {
+        let pts: Vec<[f32; 2]> = (0..n).map(|k| at(k, vals[k][s].max(0.0))).collect();
+        let col = c.color(s);
+        let ink = Ink { fill: Color(col & 0xFFFF_FF00 | if s == 0 { 0x30 } else { 0x14 }), stroke: Color(col), width: 2.0, dash: 0.0 };
+        m.push(Prim::Path { pts: pts.clone().into(), closed: true, ink }.into());
+        for (k, p) in pts.iter().enumerate() {
+            let d = 3.0;
+            let mut dot: Mark = Prim::Ellipse { x: p[0] - d, y: p[1] - d, w: 2.0 * d, h: 2.0 * d, ink: Ink::fill(dim(col, on(k))) }.into();
+            dot.tip = tip(k, s, Rect { x0: p[0] - 9.0, y0: p[1] - 9.0, x1: p[0] + 9.0, y1: p[1] + 9.0 });
+            m.push(dot);
+        }
     }
 }
 

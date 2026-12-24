@@ -167,7 +167,7 @@ const FIELDS = {
   path: [['stroke', 'Color', 'paint'], ['stroke_w', 'Thickness', 'number'], ['fill', 'Fill', 'paint'], ['closed', 'Close the shape', 'check']],
   image: [['src', 'Picture', 'image']],
   component: [['each', 'Repeat for each row of', 'each', 1, 'rows(products)'], ['only', 'Charts in a copy show only its own', 'anycol'], ['columns', 'Columns', 'number'], ['gap', 'Gap', 'number']],
-  chart: [['title', 'Title', 'text', 1], ['type', 'Type', ['bar', 'hbar', 'stacked', 'line', 'area', 'pie', 'scatter']], ['data', 'Data table', 'table'], ['xcol', 'Group by', 'col'], ['agg', 'Combine by', ['sum', 'avg', 'count', 'min', 'max']], ['by', 'Split by', 'mycol'], ['sort', 'Order', ['none', 'value', 'label']], ['limit', 'Show at most (0 = all)', 'number'], ['goal', 'Goal line', 'maybe'], ['top', 'Axis goes up to', 'maybe', 1], ['unit', 'Unit after numbers', 'text'], ['size', 'Text size', 'number'], ['ycols', 'Values', 'cols']],
+  chart: [['title', 'Title', 'text', 1], ['type', 'Type', ['bar', 'hbar', 'stacked', 'line', 'area', 'pie', 'radar', 'scatter']], ['data', 'Data table', 'table'], ['xcol', 'Group by', 'col'], ['agg', 'Combine by', ['sum', 'avg', 'count', 'min', 'max']], ['by', 'Split by', 'mycol'], ['sort', 'Order', ['none', 'value', 'label']], ['limit', 'Show at most (0 = all)', 'number'], ['goal', 'Goal line', 'maybe'], ['top', 'Axis goes up to', 'maybe', 1], ['colors', 'Series colors, one a line', 'lines'], ['unit', 'Unit after numbers', 'text'], ['size', 'Text size', 'number'], ['ycols', 'Values', 'cols']],
   table: [['data', 'Data table', 'table'], ['size', 'Text size', 'number'], ['total', 'Totals row', 'check'], ['clip', 'Only rows that fit, no extra PDF pages', 'check', 1], ['cols', 'Columns (none ticked shows all)', 'cols'], ['heads', 'Headings, one a line', 'lines'], ['style', 'Lua for each cell: value, col, row', 'code']],
   custom: [['code', 'Lua that draws the widget', 'code']],
   html: [['html', 'HTML. {{ }} and {% %} work here', 'code'], ['fill', 'Text color', 'color'], ['live', 'Run as a web page', ['auto', 'always', 'never']], ['paper', 'HTML for the PDF, if it should differ', 'code']],
@@ -296,7 +296,7 @@ function linkMenu(b, n, k, type, value) {
     ...(now ? [['Unlink', () => to('')]] : []),
   ], true);
 }
-const CHOICES = { font: ['sans', 'serif', 'mono'], align: ['left', 'center', 'right'], type: ['bar', 'hbar', 'stacked', 'line', 'area', 'pie', 'scatter'], agg: ['sum', 'avg', 'count', 'min', 'max'], sort: ['none', 'value', 'label'] };
+const CHOICES = { font: ['sans', 'serif', 'mono'], align: ['left', 'center', 'right'], type: ['bar', 'hbar', 'stacked', 'line', 'area', 'pie', 'radar', 'scatter'], agg: ['sum', 'avg', 'count', 'min', 'max'], sort: ['none', 'value', 'label'] };
 const ident = s => /^[A-Za-z_]\w*$/.test(s);
 const dot = (a, b) => ident(b) ? `${a}.${b}` : `${a}[${JSON.stringify(b)}]`;
 /** A menu that puts live values into a text, for people who don't know Lua. */
@@ -784,6 +784,7 @@ async function addPicture(file, p) {
 const slug = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^\d/, 'n$&').toLowerCase();
 const tableName = s => slug(s.replace(/\.(csv|tsv|json|txt)$/i, '')) || 'data';
 async function takeFile(f, p = [scene.width / 2, scene.height / 2]) {
+  if (/\.svg$/i.test(f.name)) return dropHtml((await f.text()).replace(/<\?xml[^>]*>|<!DOCTYPE[^>]*>/gi, ''), p);
   if (f.type.startsWith('image/')) return addPicture(f, p);
   if (/\.lila$/i.test(f.name)) return load(new Uint8Array(await f.arrayBuffer()), f.name);
   const s = await f.text();
@@ -978,7 +979,7 @@ $('menu').onclick = () => {
 };
 const example = async () => load(await (await fetch('sample.lua')).text(), 'the example');
 const EXAMPLES = [['sample.lua', 'Sales report', 'Filters, live text, a goal slider'], ['examples/finance.lua', 'Annual results', 'Four pages, pivot table, contents'], ['examples/operations.lua', 'Deliveries dashboard', 'Heat map, targets, worst days'],
-  ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator'], ['examples/template.lua', 'Price sheet template', 'Branding settings, reusable cards'], ['examples/project.lua', 'Project plan', 'Gantt chart, dates, tabs'], ['examples/explorer.lua', 'Café explorer', 'Tap to drill down'], ['examples/loan.lua', 'Loan calculator', 'Sliders and a full schedule'], ['examples/certificate.lua', 'Certificates', 'One page for each person'], ['examples/shop.lua', 'Bookshop website', 'Loops, menu, categories'], ['examples/letters.lua', 'Letters', 'Text with loops and conditions'], ['examples/inspection.lua', 'Inspection report', 'Grows on to new pages'], ['examples/branches.lua', 'Library branches', 'A panel for each branch'], ['examples/slides.lua', 'Talk with slides', 'Live charts, Present mode'], ['examples/lesson.lua', 'Lesson', 'HTML, a live experiment, a video']];
+  ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator'], ['examples/template.lua', 'Price sheet template', 'Branding settings, reusable cards'], ['examples/project.lua', 'Project plan', 'Gantt chart, dates, tabs'], ['examples/explorer.lua', 'Café explorer', 'Tap to drill down'], ['examples/loan.lua', 'Loan calculator', 'Sliders and a full schedule'], ['examples/certificate.lua', 'Certificates', 'One page for each person'], ['examples/shop.lua', 'Bookshop website', 'Loops, menu, categories'], ['examples/letters.lua', 'Letters', 'Text with loops and conditions'], ['examples/inspection.lua', 'Inspection report', 'Grows on to new pages'], ['examples/branches.lua', 'Library branches', 'A panel for each branch'], ['examples/slides.lua', 'Talk with slides', 'Live charts, Present mode'], ['examples/lesson.lua', 'Lesson', 'HTML, a live experiment, a video'], ['examples/assessment.lua', 'Assessment report', 'Competencies, tests, interview questions'], ['examples/feedback360.lua', '360° feedback', 'Radar, gaps, comments'], ['examples/factsheet.lua', 'Fund factsheet', 'Returns and risk from monthly prices']];
 function examplesSheet() {
   sheet('Examples', 'Open one to see how it is made. All data in them is made up.', el('div', { className: 'cards' }, ...EXAMPLES.map(([f, n, d]) => el('button', { onclick: () => { done(); replaceDoc('Open ' + n, async () => load(await (await fetch(f)).text(), n)); } }, el('b', {}, n), el('small', {}, d)))),
     el('div', { className: 'row' }, el('button', { onclick: done }, 'Close')));

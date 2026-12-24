@@ -1,5 +1,5 @@
 //! Phone layout: while viewing on a narrow screen, a wide page is rearranged
-//! into one column. Boxes keep what lies on them, rows wrap, charts and text
+//! into one column. Wide components do the same inside. Boxes keep what lies on them, rows wrap, charts and text
 //! are laid out again at their new width instead of being shrunk.
 use crate::art::{build, table_height, Env};
 use crate::editor::{Editor, FULL};
@@ -29,8 +29,34 @@ pub(crate) fn holds(n: &Node) -> bool {
     n.rot == 0.0 && (matches!(n.kind, Kind::Rect { .. } | Kind::Ellipse | Kind::Image { .. }))
 }
 
+/// On a phone a locked drawing is a backdrop too, and is drawn again to fit.
+fn backs(n: &Node) -> bool {
+    holds(n) || (n.locked && n.rot == 0.0 && matches!(n.kind, Kind::Custom { .. }))
+}
+
+/// Lay out the parts of a component made for a wide page in one column. They
+/// must have been drawn at the size they were made. Returns the height too.
+pub(crate) fn stack(from: &[Node], made: [f32; 2], w: f32, build: &mut dyn FnMut(&mut Node)) -> (Vec<Node>, f32) {
+    let page = Page { w: made[0], h: made[1], count: 1, ..Doc::default().page };
+    // A colored strip along the side isn't content. It stays and grows along.
+    let strip = |n: &Node| matches!(n.kind, Kind::Rect { .. }) && n.rot == 0.0 && n.w <= 12.0 && n.h >= made[1] * 0.6;
+    let skip = |n: &Node| !n.shown || strip(n);
+    let (kids, roots) = nest(from, &page, backs, skip);
+    let mut f = Flow { from, kids, page_w: page.w, out: from.to_vec(), tall: vec![] };
+    let h = f.place(&roots[0], 0.0, w, 0.0, false, build);
+    for n in f.out.iter_mut().filter(|n| strip(n)) {
+        if n.x > made[0] / 2.0 {
+            n.x += w - made[0];
+        }
+        n.h = (h - (made[1] - n.h)).max(1.0);
+        build(n);
+    }
+    f.out.retain(|n| n.shown);
+    (f.out, h)
+}
+
 /// What lies on what: the things on each box, and the rest page by page.
-pub(crate) fn nest(from: &[Node], page: &Page, skip: impl Fn(&Node) -> bool) -> (Vec<Vec<usize>>, Vec<Vec<usize>>) {
+pub(crate) fn nest(from: &[Node], page: &Page, holds: fn(&Node) -> bool, skip: impl Fn(&Node) -> bool) -> (Vec<Vec<usize>>, Vec<Vec<usize>>) {
     let mut kids = vec![vec![]; from.len()];
     let mut roots = vec![vec![]; page.count as usize];
     let boxes: Vec<usize> = (0..from.len()).filter(|j| from[*j].shown && holds(&from[*j]) && !skip(&from[*j])).collect();
@@ -85,7 +111,7 @@ impl Editor {
         let mut f = Flow { from: &from, kids: vec![], page_w: page.w, out: from.clone(), tall: vec![] };
         // Running headers and page numbers make no sense once pages are joined.
         let skip = |n: &Node| !n.shown || (n.repeat && !page.single && page.count > 1);
-        let (kids, roots) = nest(f.from, &page, skip);
+        let (kids, roots) = nest(f.from, &page, backs, skip);
         f.kids = kids;
         if page.flow != Flowing::Off {
             for n in f.out.iter_mut() {
@@ -151,6 +177,37 @@ impl Editor {
 }
 
 impl Flow<'_> {
+    /// Side by side sections, each a heading with something larger below it.
+    /// Finds the first group of them in `rows`: which rows, and where each
+    /// column begins.
+    fn sections(&self, rows: &[(Vec<usize>, f32, f32)]) -> Option<(usize, usize, Vec<f32>)> {
+        for (a, (row, y0, _)) in rows.iter().enumerate() {
+            let mut heads: Vec<usize> = row.iter().copied().filter(|i| self.heading(*i) && (self.from[*i].y - y0).abs() < 8.0).collect();
+            heads.sort_by(|a, b| self.from[*a].x.total_cmp(&self.from[*b].x));
+            if heads.len() < 2 {
+                continue;
+            }
+            let mut at: Vec<f32> = heads.iter().map(|i| self.from[*i].x - 2.0).collect();
+            at[0] = f32::MIN;
+            let crosses = |i: &usize| {
+                let r = self.from[*i].frame();
+                at[1..].iter().any(|g| r.x0 < *g && r.x1 > *g + 4.0)
+            };
+            let b = a + rows[a..].iter().take_while(|(row, ..)| !row.iter().any(crosses)).count();
+            let column = |i: usize| at.iter().rposition(|g| self.from[i].x >= *g).unwrap_or(0);
+            let full = |c: usize| rows[a..b].iter().flat_map(|r| &r.0).any(|i| column(*i) == c && !self.heading(*i) && self.from[*i].h >= 60.0);
+            if b > a && (0..at.len()).all(full) {
+                return Some((a, b, at));
+            }
+        }
+        None
+    }
+    /// One line of words.
+    fn heading(&self, i: usize) -> bool {
+        let n = &self.from[i];
+        matches!(n.kind, Kind::Text(_)) && n.h < n.line() * 1.6
+    }
+
     /// Lay out `items` between `x` and `x + w` from `y` down. Returns the bottom.
     fn place(&mut self, items: &[usize], x: f32, w: f32, y: f32, top: bool, build: &mut dyn FnMut(&mut Node)) -> f32 {
         let mut items = items.to_vec();
@@ -166,6 +223,23 @@ impl Flow<'_> {
                 }
                 _ => rows.push((vec![i], r.y0, r.y1)),
             }
+        }
+        // Sections that stood side by side follow each other whole, so that no
+        // heading loses what it is about.
+        if let Some((a, b, at)) = self.sections(&rows) {
+            let of = |r: &[(Vec<usize>, f32, f32)]| -> Vec<usize> { r.iter().flat_map(|r| r.0.clone()).collect() };
+            let mut parts = vec![of(&rows[..a])];
+            let mid = of(&rows[a..b]);
+            for (k, g) in at.iter().enumerate() {
+                let end = at.get(k + 1).copied().unwrap_or(f32::MAX);
+                parts.push(mid.iter().copied().filter(|i| (*g..end).contains(&self.from[*i].x)).collect());
+            }
+            parts.push(of(&rows[b..]));
+            let mut y = y;
+            for (k, p) in parts.iter().filter(|p| !p.is_empty()).enumerate() {
+                y = self.place(p, x, w, if k > 0 && !top { y + GAP } else { y }, top, build);
+            }
+            return y;
         }
         // A grid of equal cards flows as one row, so lines stay full.
         let mut k = 1;
@@ -184,7 +258,7 @@ impl Flow<'_> {
         let mut y = y;
         let mut last: Option<f32> = None;
         for (mut row, y0, y1) in rows {
-            let full = |n: &Node| top && holds(n) && n.w >= self.page_w * 0.95;
+            let full = |n: &Node| top && backs(n) && n.w >= self.page_w * 0.95;
             let bleed = row.iter().any(|i| full(&self.from[*i]));
             let gap = match last {
                 Some(l) => (y0 - l).clamp(if bleed { 0.0 } else { 6.0 }, 26.0),
@@ -235,8 +309,8 @@ impl Flow<'_> {
     fn level(&mut self, line: &[usize], y: f32, h: f32) {
         for i in line {
             let n = &mut self.out[*i];
-            if holds(n) && !self.kids[*i].is_empty() {
-                n.h = h;
+            if backs(n) && !self.kids[*i].is_empty() {
+                n.h = n.h.max(h);
             } else if line.len() > 1 && n.y == y {
                 n.y += (h - n.h) / 2.0;
             }
@@ -254,11 +328,12 @@ impl Flow<'_> {
         match &n.kind {
             Kind::Text(t) if many => {
                 // The box may be far wider than its words.
-                let words = n.art.iter().filter_map(|m| if let crate::art::Prim::Text { s, size, face, .. } = &m.prim { Some(face.width(s, *size)) } else { None });
-                let fits = words.fold(0.0, f32::max) + 2.0;
+                let fits = longest(n) + 2.0;
                 if n.h > t.size * 2.0 { room } else { (fits * shrink(t.size) / t.size).min(n.w) }
             }
             Kind::Chart(_) | Kind::Table(_) | Kind::Text(_) => room,
+            // A line under a heading stays as wide as the column.
+            Kind::Path { .. } if !many && n.h < 1.0 && n.w > self.page_w * 0.25 => room,
             Kind::Custom { .. } | Kind::Input(_) | Kind::Component(_) | Kind::Html(_) | Kind::Video { .. } if n.w > half => room,
             _ if holds(n) && !self.kids[i].is_empty() && many => {
                 if n.w <= self.page_w * 0.36 && half >= 140.0 && self.kids[i].iter().all(|k| self.small(*k)) { half } else { room }
@@ -326,6 +401,22 @@ impl Flow<'_> {
         self.out[i] = n;
         h
     }
+}
+
+/// Width of the longest line, whose words may be drawn apart.
+fn longest(n: &Node) -> f32 {
+    let mut lines: Vec<[f32; 3]> = vec![];
+    for m in n.art.iter() {
+        if let crate::art::Prim::Text { x, y, s, size, face, align, .. } = &m.prim {
+            let w = face.width(s, *size);
+            let x0 = x - w * *align as f32 / 2.0;
+            match lines.iter_mut().find(|l| (l[0] - y).abs() < 1.0) {
+                Some(l) => (l[1], l[2]) = (l[1].min(x0), l[2].max(x0 + w)),
+                None => lines.push([*y, x0, x0 + w]),
+            }
+        }
+    }
+    lines.iter().map(|l| l[2] - l[1]).fold(0.0, f32::max)
 }
 
 /// Headlines made for a wide page are tamed; body text keeps its size.

@@ -158,6 +158,7 @@ pub(crate) fn patch(n: &mut Node, a: &Json, assets: &mut Vec<Rc<str>>) -> Result
                 (Kind::Chart(c), "limit") => c.limit = num(v, k)?.max(0.0) as u32,
                 (Kind::Chart(c), "top") => c.top = if matches!(v, Json::Null) || v.str() == Some("") { None } else { Some(num(v, k)?) },
                 (Kind::Chart(c), "goal") => c.goal = if matches!(v, Json::Null) || v.str() == Some("") { None } else { Some(num(v, k)?) },
+                (Kind::Chart(c), "colors") => c.colors = v.str().map_or_else(|| strings(v, k), |s| Ok(s.split([' ', ',']).map(String::from).collect()))?.iter().filter(|s| !s.is_empty()).map(|s| Color::parse(s)).collect::<Result<_, _>>()?,
                 (Kind::Chart(c), "unit") => c.unit = string(v, k)?.into(),
                 (Kind::Html(t), "html") => t.html = string(v, k)?.into(),
                 (Kind::Html(t), "paper") => t.paper = string(v, k)?.into(),
@@ -210,7 +211,7 @@ pub(crate) fn blank(kind: &str) -> Option<Node> {
         }
         "image" => (Kind::Image { asset: u32::MAX }, 200.0, 200.0, none, none, 0.0),
         "chart" => {
-            let c = Chart { ty: 0, data: "".into(), x: String::new(), y: Rc::new([]), agg: 0, by: String::new(), sort: 0, limit: 0, goal: None, top: None, unit: String::new(), title: String::new(), size: 12.0 };
+            let c = Chart { ty: 0, data: "".into(), x: String::new(), y: Rc::new([]), agg: 0, by: String::new(), sort: 0, limit: 0, goal: None, top: None, unit: String::new(), colors: Rc::new([]), title: String::new(), size: 12.0 };
             (Kind::Chart(c), 360.0, 240.0, none, none, 0.0)
         }
         "table" => {
