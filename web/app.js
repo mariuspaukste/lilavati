@@ -673,7 +673,8 @@ function press(p) {
   }
   const act = /^input\.\w+=/.test(h.link ?? '') && h.link.slice(6).split(/&(?=\w+=)/).map(s => [s.slice(0, s.indexOf('=')), s.slice(s.indexOf('=') + 1)]);
   if (act) { for (const [name, v] of act) cmd('input', { name, value: v === 'true' ? true : v === 'false' ? false : v !== '' && !isNaN(v) ? +v : v }); return; }
-  if (/^#\d+$/.test(h.link)) return turn(+h.link.slice(1) - 1);
+  const at = /^#(\d+)(?::(\d+))?$/.exec(h.link ?? '');
+  if (at) { turn(at[1] - 1); if (at[2] && viewing) { send(14, +at[2], 0, 0); changed(); } return; }
   if (h.link) return void el('a', { href: h.link, target: '_blank', rel: 'noopener noreferrer' }).click();
   if (h.column) cmd('filter', h.on ? { column: h.column } : { column: h.column, value: h.value });
   changed();

@@ -1,7 +1,7 @@
 //! PDF export with embedded, subset fonts, selectable text and links.
 use crate::art::{number_pages, repeat, table, Env, Ink, Mark, Prim};
 use crate::editor::Editor;
-use crate::props::{input_link, page_link};
+use crate::props::{element_link, input_link, page_link};
 use crate::data::Cell;
 use crate::font::{u16be, u32be, Face, Font, SLANT};
 use crate::deflate::zlib;
@@ -427,6 +427,8 @@ impl Editor {
 
     fn print_as(&mut self, cx: &mut Ctx, pages: &mut Vec<Sheet>, total: u32) {
         let heads = self.headings();
+        // Where they are, for links to them.
+        let mut spots: Vec<(Id, usize, f32)> = vec![];
         let mut page = self.doc.page;
         let tall = page.h;
         let start = pages.len();
@@ -520,6 +522,7 @@ impl Editor {
                     if let (Some(level), true) = (head, first) {
                         let text = words(&art);
                         if !text.is_empty() {
+                            spots.push((n.id, now, (page.h - (n.y - area.y0) + 8.0) * PT));
                             cx.heads.push(Head { level, text, page: now, y: (page.h - (n.y - area.y0) + 8.0) * PT });
                         }
                     }
@@ -551,6 +554,10 @@ impl Editor {
         }
         for l in pages[start..].iter_mut().flat_map(|p| &mut p.1) {
             if let Some(n) = page_link(&l.1) {
+                if let Some(s) = element_link(&l.1).and_then(|id| spots.iter().find(|s| s.0 == id)) {
+                    l.1 = format!("#{}@{:.1}", s.1, s.2);
+                    continue;
+                }
                 l.1 = format!("#{}", begins.get(n as usize).unwrap_or(&start));
             }
         }
@@ -605,7 +612,9 @@ impl Editor {
             let notes: String = links
                 .iter()
                 .map(|(r, u)| {
-                    let to = match u.strip_prefix('#').and_then(|n| n.parse::<usize>().ok()).and_then(|n| ids.get(n)) {
+                    let (n, y) = u.strip_prefix('#').map_or(("", None), |u| u.split_once('@').map_or((u, None), |(n, y)| (n, Some(y))));
+                    let to = match n.parse::<usize>().ok().and_then(|n| ids.get(n)) {
+                        Some(p) if y.is_some() => format!("/Dest[{p} 0 R/XYZ 0 {} null]", y.unwrap_or("0")),
                         Some(p) => format!("/Dest[{p} 0 R/Fit]"),
                         None => format!("/A<</S/URI/URI{}>>", uri_string(u)),
                     };

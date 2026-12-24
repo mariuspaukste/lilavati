@@ -5,7 +5,7 @@ use crate::art::{number_pages, Ink, Prim};
 use crate::editor::Editor;
 
 use crate::model::*;
-use crate::props::{input_link, page_link};
+use crate::props::{element_link, input_link, page_link};
 use std::fmt::Write;
 
 /// Text made safe to put inside HTML.
@@ -160,7 +160,9 @@ impl Editor {
             if to.is_empty() || input_link(to).is_some() {
                 return None;
             }
+            let kind = if class == "phone" { "m" } else { "p" };
             Some(match page_link(to) {
+                Some(_) if element_link(to).is_some_and(|id| self.doc.node(id).is_some()) => format!("#{kind}e{}", element_link(to).unwrap_or(0)),
                 Some(p) => format!("#{}{}", if class == "phone" { "m" } else { "p" }, p + 1),
                 None => to.into(),
             })
@@ -172,6 +174,9 @@ impl Editor {
         let whole = at(&node.href);
         if let Some(to) = &whole {
             open(o, to);
+        }
+        if self.wide.as_ref().unwrap_or(&self.doc).heads.as_ref().is_some_and(|h| h.iter().any(|h| h.0 == node.id)) {
+            let _ = write!(o, "<g id=\"{}e{}\"></g>", if class == "phone" { "m" } else { "p" }, node.id);
         }
         let _ = write!(o, "<g transform=\"translate({} {})", n(node.x), n(node.y - top));
         if node.rot != 0.0 {

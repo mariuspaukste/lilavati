@@ -319,6 +319,8 @@ struct Style {
     leading: f32,
     pre: bool,
     upper: bool,
+    /// Least lines before and after the end of a page.
+    lines: [u8; 2],
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Show {
@@ -344,6 +346,10 @@ struct Shape {
     /// Center a box narrower than its room.
     middle: bool,
     between: bool,
+    /// Whether a page ends before, after and inside it: yes, no, or as it comes.
+    before: Option<bool>,
+    after: Option<bool>,
+    whole: bool,
 }
 
 struct Page<'a> {
@@ -351,6 +357,9 @@ struct Page<'a> {
     paper: Option<Rc<Lang>>,
     rules: Vec<Rule>,
     foreign: bool,
+    paging: Paging,
+    /// Above zero while measuring, and inside of what is side by side.
+    quiet: u32,
 }
 
 /// What HTML looks like without a browser.
@@ -359,18 +368,28 @@ pub(crate) struct Still {
     pub height: f32,
     /// Whether a browser would show more than this.
     pub foreign: bool,
+    pub paging: Paging,
+}
+
+/// What a rule about the end of a page asks for.
+fn breaks(v: &str) -> Option<bool> {
+    match v {
+        "page" | "always" | "left" | "right" | "recto" | "verso" => Some(true),
+        "avoid" | "avoid-page" => Some(false),
+        _ => None,
+    }
 }
 
 pub(crate) fn still(html: &str, w: f32, ink: Color, paper: Option<Rc<Lang>>, assets: &mut Vec<Rc<str>>) -> Still {
     let root = parse(html);
-    let mut p = Page { assets, paper, rules: vec![], foreign: false };
+    let mut p = Page { assets, paper, rules: vec![], foreign: false, paging: Paging::default(), quiet: 0 };
     p.collect(&root);
     p.rules.sort_by_key(|r| r.weight);
     let look = Look { face: Face::default(), size: 16.0, color: ink, link: "".into(), back: Color(0), under: false };
-    let base = Style { look, align: 0, leading: 1.4, pre: false, upper: false };
+    let base = Style { look, align: 0, leading: 1.4, pre: false, upper: false, lines: [2, 2] };
     let mut art = vec![];
     let height = p.fill(&root, &base, 0.0, 0.0, w, &mut art, &mut vec![]);
-    Still { art, height, foreign: p.foreign }
+    Still { art, height, foreign: p.foreign, paging: p.paging }
 }
 
 pub(crate) fn shift(m: &mut [Mark], dx: f32, dy: f32) {
@@ -407,12 +426,13 @@ impl<'a> Page<'a> {
         let mut b = Shape {
             fall: None,
             show: if BLOCKS.contains(&t) { Show::Block } else { Show::Inline },
-            margin: [0.0; 4], pad: [0.0; 4], border: [(0.0, st.look.color); 4], back: Color(0), radius: 0.0, width: None, height: 0.0, grow: 0.0, gap: 0.0, middle: false, between: false,
+            margin: [0.0; 4], pad: [0.0; 4], border: [(0.0, st.look.color); 4], back: Color(0), radius: 0.0, width: None, height: 0.0, grow: 0.0, gap: 0.0, middle: false, between: false, before: None, after: None, whole: false,
         };
         let mut size = st.look.size;
         let mut outer = 0.0;
         match t {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                b.after = Some(false);
                 let i = (t.as_bytes()[1] - b'1') as usize;
                 size *= [2.0, 1.5, 1.17, 1.0, 0.83, 0.67][i];
                 outer = [0.67, 0.83, 1.0, 1.33, 1.67, 2.33][i];
@@ -552,7 +572,12 @@ impl<'a> Page<'a> {
                     }
                 }
                 // Tables here always share their borders, and boxes include theirs.
-                "border-collapse" | "border-spacing" | "box-sizing" | "list-style" | "list-style-type" | "align-items" | "break-inside" | "page-break-inside" | "font-variant-numeric" => {}
+                "border-collapse" | "border-spacing" | "box-sizing" | "list-style" | "list-style-type" | "align-items" | "font-variant-numeric" => {}
+                "break-inside" | "page-break-inside" => b.whole = v.starts_with("avoid"),
+                "break-before" | "page-break-before" => b.before = breaks(v),
+                "break-after" | "page-break-after" => b.after = breaks(v),
+                "orphans" => st.lines[0] = v.parse().unwrap_or(2).clamp(1, 99),
+                "widows" => st.lines[1] = v.parse().unwrap_or(2).clamp(1, 99),
                 k => {
                     let side = |p: &str| k.strip_prefix(p).and_then(|s| SIDES.iter().position(|x| *x == s));
                     if let Some(i) = side("margin-") {
@@ -631,6 +656,8 @@ impl<'a> Page<'a> {
         let mut runs: Vec<Run> = vec![];
         let edge = path.is_empty();
         let mut first = edge;
+        // Top of what has to stay with the next one.
+        let mut stays: Option<f32> = None;
         let mut nr = e.get("start").and_then(|s| s.parse::<i32>().ok()).unwrap_or(1);
         let col = Column { x, width: w, align: st.align, leading: st.leading };
         for k in &e.kids {
@@ -646,7 +673,7 @@ impl<'a> Page<'a> {
                         self.inline(k, &s, w, &mut runs, path);
                         continue;
                     }
-                    if flush(&mut runs, st, &col, &mut y, &mut gap, first, out) {
+                    if self.flush(&mut runs, st, &col, &mut y, &mut gap, first, out, &mut stays) {
                         first = false;
                     }
                     gap = if first { 0.0 } else { gap.max(b.margin[0]) };
@@ -654,6 +681,8 @@ impl<'a> Page<'a> {
                     let room = (w - b.margin[1] - b.margin[3]).max(1.0);
                     let bw = if solid { room } else { b.width.unwrap_or(room).min(room) };
                     let bx = x + if b.middle && bw < room { (w - bw) / 2.0 } else { b.margin[3] };
+                    let start = y;
+                    self.begins(y, &mut stays, &b);
                     if solid {
                         y += self.solid(k, &s, &b, bx, y, room, out);
                     } else {
@@ -661,22 +690,76 @@ impl<'a> Page<'a> {
                             let mark = if e.tag == "ol" { format!("{nr}.") } else { "•".into() };
                             nr = nr.saturating_add(1);
                             let c = Column { x: bx, width: bw, align: 0, leading: s.leading };
-                            let start = out.len();
+                            let count = out.len();
                             set_lines(&[], &s.look, &c, y + b.pad[0], Some(&mark), out);
-                            debug_assert!(out.len() > start);
+                            debug_assert!(out.len() > count);
                         }
                         y += self.boxed(k, &s, &b, bx, y, bw, out, path);
                     }
+                    self.ends(start, y, &b, solid, &mut stays);
                     gap = b.margin[2];
                     first = false;
                 }
             }
         }
-        flush(&mut runs, st, &col, &mut y, &mut gap, first, out);
+        self.flush(&mut runs, st, &col, &mut y, &mut gap, first, out, &mut stays);
         if !edge {
             y += gap;
         }
         y - top
+    }
+    /// A block begins at `y`.
+    fn begins(&mut self, y: f32, stays: &mut Option<f32>, b: &Shape) {
+        if self.quiet > 0 {
+            return;
+        }
+        if b.before == Some(true) {
+            *stays = None;
+            self.paging.must.push(y);
+        }
+        self.paging.can.push(y);
+        if b.before == Some(false) {
+            self.paging.no.push([y - 1.0, y + 1.0]);
+        }
+        if let Some(top) = stays.take() {
+            self.paging.no.push([top, y + 1.0]);
+        }
+        // Not between the edge of a box and what is in it.
+        let edge = b.pad[0] + b.border[0].0;
+        if edge > 0.0 {
+            self.paging.no.push([y, y + edge + 1.0]);
+        }
+    }
+    fn ends(&mut self, start: f32, y: f32, b: &Shape, solid: bool, stays: &mut Option<f32>) {
+        if self.quiet > 0 {
+            return;
+        }
+        if solid || b.whole {
+            self.paging.no.push([start, y]);
+        }
+        match b.after {
+            Some(true) => self.paging.must.push(y),
+            Some(false) => *stays = Some(start),
+            None => {}
+        }
+    }
+    /// Set the words so far as lines, and say where they may be divided.
+    #[allow(clippy::too_many_arguments)]
+    fn flush(&mut self, runs: &mut Vec<Run>, st: &Style, at: &Column, y: &mut f32, gap: &mut f32, first: bool, out: &mut Vec<Mark>, stays: &mut Option<f32>) -> bool {
+        let top = *y + if first { 0.0 } else { *gap };
+        if !flush(runs, st, at, y, gap, first, out) {
+            return false;
+        }
+        if self.quiet == 0 {
+            let line = st.look.size * st.leading;
+            self.paging.can.push(top);
+            self.paging.no.push([top, (top + line * (st.lines[0] as f32 - 0.5)).min(*y)]);
+            self.paging.no.push([(*y - line * (st.lines[1] as f32 - 0.5)).max(top), *y]);
+            if let Some(from) = stays.take() {
+                self.paging.no.push([from, top + 1.0]);
+            }
+        }
+        true
     }
     /// Inline elements with blocks inside act as blocks.
     fn holds_blocks(&self, e: &El) -> bool {
@@ -728,6 +811,7 @@ impl<'a> Page<'a> {
     fn row(&mut self, e: &'a El, st: &Style, b: &Shape, x: f32, y: f32, w: f32, out: &mut Vec<Mark>, path: &mut Vec<&'a El>) -> f32 {
         let kids: Vec<(&'a El, Style, Shape)> = e.els().map(|k| (k, self.style(k, st, w, path))).map(|(k, (s, b))| (k, s, b)).filter(|k| k.2.show != Show::None).collect();
         let n = kids.len().max(1) as f32;
+        self.quiet += 1;
         let mut wide: Vec<f32> = kids.iter().map(|(k, s, b)| {
             let side = b.margin[1] + b.margin[3];
             side + if let Some(w) = b.width { w } else if b.grow > 0.0 { 0.0 } else {
@@ -763,6 +847,10 @@ impl<'a> Page<'a> {
             out.extend(m);
             self.frame(kb, bx, y + kb.margin[0], bw, tall - kb.margin[0] - kb.margin[2], at, out);
         }
+        self.quiet -= 1;
+        if self.quiet == 0 {
+            self.paging.no.push([y, y + tall]);
+        }
         tall
     }
 
@@ -794,7 +882,9 @@ impl<'a> Page<'a> {
                 }
             }
         }
+        let lead = e.els().filter(|k| k.tag == "thead").flat_map(|k| k.els()).filter(|r| r.tag == "tr").count();
         lines_of.extend(feet);
+        let asked: Vec<(Option<bool>, Option<bool>)> = lines_of.iter().map(|l| (l.2.before, l.2.after)).collect();
         for (r, mut s, b, mut p) in lines_of {
             // A row's color shows behind its cells, and a group's behind its rows.
             let behind = if b.back.visible() { b.back } else { s.look.back };
@@ -838,6 +928,7 @@ impl<'a> Page<'a> {
         if n == 0 || path.iter().filter(|p| p.tag == "table").count() > 4 {
             return 0.0;
         }
+        self.quiet += 1;
         // The least and the most each column could use.
         let (mut least, mut most) = (vec![0.0f32; n], vec![0.0f32; n]);
         // Columns with a width of their own keep it while the others share the rest.
@@ -910,7 +1001,31 @@ impl<'a> Page<'a> {
             let more = if b.back.0 & 255 == 255 && b.border[1].0 == 0.0 && bx + bw < x + cols.iter().sum::<f32>() - 1.0 { 0.6 } else { 0.0 };
             self.frame(b, bx - half[3], yy - half[0], bw + half[1] + half[3] + more, tall + half[0] + half[2], at, out);
         }
-        tall.iter().sum()
+        self.quiet -= 1;
+        let all: f32 = tall.iter().sum();
+        if self.quiet == 0 {
+            // Rows stay whole, those with a cell in common stay together, and
+            // two of them stay with the headings.
+            let mut at = vec![y];
+            for t in &tall {
+                at.push(at.last().unwrap() + t);
+            }
+            for (i, (row, ask)) in rows.iter().zip(&asked).enumerate() {
+                let end = row.iter().map(|c| i + c.4).max().unwrap_or(i + 1);
+                self.paging.no.push([at[i], at[end]]);
+                self.paging.can.push(at[i]);
+                if ask.0 == Some(true) || i > 0 && asked[i - 1].1 == Some(true) {
+                    self.paging.must.push(at[i]);
+                }
+            }
+            let some = (lead + 2).min(count);
+            self.paging.no.push([y, at[some]]);
+            self.paging.no.push([at[count.saturating_sub(2).max(lead.min(count))], at[count]]);
+            if lead > 0 && lead < count && at[lead] - y < 200.0 {
+                self.paging.heads.push([y, y + all, at[lead] - y]);
+            }
+        }
+        all
     }
 
     /// Pictures, controls, and stand-ins for what only a browser can show.

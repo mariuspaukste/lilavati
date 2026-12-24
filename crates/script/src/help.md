@@ -21,6 +21,7 @@ table{ "sales" }
 ## Page
 page{ size = "A4" | "A4 landscape" | "Letter" | "screen" | "web" | "square", or w, h; margin = 56, gap = 14, title, color, lang, flow = "pages" (go on to new pages) | "taller" (one tall page, for websites) | "off"; single = true shows one page at a time }
 theme{ size, color, soft, accent, colors = { series colors }, font = "sans" | "serif" | "mono" }
+contents("What is inside", { levels = 2 }): a list of the headings after it, with links and page numbers.
 newpage(), space(20), footer("Page {page} of {pages}"), header("…") on every page.
 
 ## Elements. The first value may stand without its name
@@ -52,7 +53,7 @@ Merged cells in table{ }: merge = "region" or { "region", "city" } makes one cel
 
 ## Where pages end
 Pages fill by themselves by the usual rules: a heading stays with what follows, at least two lines of a text and two rows of a table stand on each side, headings of a table come again, rows with a merged cell stay together if they can, a sum is never alone, space is dropped at the end of a page. Any element, card, row, column or component also takes:
-stick = true (stays with the next one; false lets a heading go), keep = true (not divided; false lets a column or a small table be divided), newpage = true | "left" | "right" (begins a page, or one on that side of a book), after = true | "left" | "right" (the next one begins a page). Texts: orphans = 3, widows = 3 (least lines before and after). Tables: repeat_head = false. newpage("right") works too. A non-breaking space (\u{a0}) keeps two words on one line.
+stick = true (stays with the next one; false lets a heading go), keep = true (not divided; false lets a column or a small table be divided), newpage = true | "left" | "right" (begins a page, or one on that side of a book), after = true | "left" | "right" (the next one begins a page). Texts: orphans = 3, widows = 3 (least lines before and after). Tables: repeat_head = false. newpage("right") works too. In html the same rules are written in CSS: break-before, break-after, break-inside, orphans, widows; the rows of a <thead> come again on each page. A non-breaking space (\u{a0}) keeps two words on one line.
 
 ## Groups
 row{ a, b, c, widths = { 2, 1 }, gap, align = "center" | "bottom" } side by side.

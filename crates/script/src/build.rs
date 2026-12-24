@@ -5,7 +5,7 @@ use lilavati_core::data::{Cell, Data, Table};
 use lilavati_core::editor::Editor;
 use lilavati_core::json::Json;
 use lilavati_core::flow::line_tops;
-use lilavati_core::model::{Flowing, Kind, Node, TableView};
+use lilavati_core::model::{Flowing, Kind, Node, Paging, TableView};
 use lilavati_lua::Value;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -258,6 +258,23 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
                         }
                         }
                         divided(a, &parts, &mut lines);
+                        // Lists of contents say on which page each heading is.
+                        let on = |id: u32| at.get(&id).map(|p| ((p.0 + 1.0) / ed.doc.page.stride()) as u32 + 1);
+                        for n in a.iter_mut() {
+                            let Json::Obj(o) = n else { continue };
+                            for (k, v) in o.iter_mut() {
+                                let Json::Str(s) = v else { continue };
+                                if k == "link" {
+                                    if let Some(p) = s.strip_prefix('#').and_then(|s| s.parse().ok()).and_then(|n: u32| n.checked_sub(1_000_000)).and_then(|id| Some((on(id)?, id))) {
+                                        *v = Json::from(format!("#{}:{}", p.0, p.1));
+                                    }
+                                } else if k == "text" {
+                                    if let Some(p) = s.strip_prefix('\u{e000}').and_then(|n| n.parse().ok()).and_then(on) {
+                                        *v = Json::from(p.to_string());
+                                    }
+                                }
+                            }
+                        }
                     }
                     ("page", Json::Obj(p)) => {
                         p.retain(|(k, _)| k != "count" && (k != "h" || tall.is_none()));
@@ -399,11 +416,21 @@ impl Place<'_> {
             if is(c, "column") && !items(c).is_empty() && (keep == Some(false) || h > room) {
                 self.steps(c, above, room, to);
             } else {
-                // A small table looks better in one piece.
-                let small = h < room / 3.0 && self.node(c).is_some_and(|n| matches!(n.kind, Kind::Table(_)));
-                to.push(Step { t: c, gap: above, h, new: Side::No, stick: None, after: Side::No, keep: keep.unwrap_or(small) });
+                // A small table or piece of HTML looks better whole.
+                let (mut small, mut new, mut after) = (false, Side::No, Side::No);
+                match self.node(c).map(|n| &n.kind) {
+                    Some(Kind::Table(_)) => small = h < room / 3.0,
+                    Some(Kind::Html(w)) => {
+                        let must = &w.paging.must;
+                        small = h < room / 3.0 && !must.iter().any(|y| *y > 1.0 && *y < h - 1.0);
+                        new = if must.iter().any(|y| *y <= 1.0) { Side::Any } else { new };
+                        after = if must.iter().any(|y| *y >= h - 1.0) { Side::Any } else { after };
+                    }
+                    _ => {}
+                }
+                to.push(Step { t: c, gap: above, h, new, stick: None, after, keep: keep.unwrap_or(small) });
             }
-            if let (Some(first), Some(new)) = (to.get_mut(from), c.get("newpage")) {
+            if let (Some(first), Some(new)) = (to.get_mut(from), asks(c)) {
                 first.new = Side::of(new);
             }
             if let Some(last) = to.last_mut() {
@@ -414,14 +441,31 @@ impl Place<'_> {
             }
         }
     }
-    /// Heights at which a text may end on one page and go on, on the next.
-    fn breaks(&self, s: &Step) -> Vec<f32> {
-        let Some(n) = self.node(s.t).filter(|n| matches!(n.kind, Kind::Text(_)) && !s.keep && n.rot == 0.0) else { return vec![] };
-        let least = |k: &str| num(s.t, k).unwrap_or(2.0).max(1.0) as usize;
-        let all = line_tops(&n.art, true);
-        let lines = all.len() + 1;
-        let good = line_tops(&n.art, false);
-        all.iter().enumerate().filter(|(i, y)| i + 1 >= least("orphans") && lines - i > least("widows") && good.contains(y)).map(|(_, y)| *y).collect()
+    /// Where a text or HTML may end on one page and go on, on the next.
+    fn breaks(&self, s: &Step) -> Breaks {
+        let mut out = Breaks::default();
+        let Some(n) = self.node(s.t).filter(|n| !s.keep && n.rot == 0.0) else { return out };
+        match &n.kind {
+            Kind::Text(_) => {
+                let least = |k: &str| num(s.t, k).unwrap_or(2.0).max(1.0) as usize;
+                let all = line_tops(&n.art, true);
+                let lines = all.len() + 1;
+                let good = line_tops(&n.art, false);
+                out.good = all.iter().enumerate().filter(|(i, y)| i + 1 >= least("orphans") && lines - i > least("widows") && good.contains(y)).map(|(_, y)| *y).collect();
+            }
+            Kind::Html(h) if n.is_drawn() && h.paper.is_empty() => {
+                let p = &h.paging;
+                let mut all: Vec<f32> = line_tops(&n.art, true).into_iter().chain(p.can.iter().copied()).filter(|y| *y > 1.0 && *y < s.h - 1.0).collect();
+                all.sort_by(f32::total_cmp);
+                out.good = all.iter().copied().filter(|y| p.good(*y)).collect();
+                out.any = all;
+                out.must = p.must.iter().copied().filter(|y| *y > 1.0 && *y < s.h - 1.0).collect();
+                out.must.sort_by(f32::total_cmp);
+                out.paging = h.paging.clone();
+            }
+            _ => {}
+        }
+        out
     }
     fn table(&self, s: &Step) -> Option<TableView> {
         match self.node(s.t).map(|n| &n.kind) {
@@ -435,7 +479,8 @@ impl Place<'_> {
             let w = self.node(s.t).map_or(0.0, |n| n.w);
             return s.h.min(self.ed.table_begins(&t, w));
         }
-        self.breaks(s).first().map_or(s.h, |y| y.min(s.h))
+        let b = self.breaks(s);
+        b.good.iter().chain(b.must.first()).copied().fold(s.h, f32::min)
     }
     /// Fill pages from top to bottom. Gives their number, and the height of a
     /// page that is as tall as its content.
@@ -501,14 +546,14 @@ impl Place<'_> {
             if y > margin && y + self.together(&steps, i, room) > end + 0.5 {
                 (n, y, full) = (n + 1, margin, true);
             }
-            if y + s.h <= end + 0.5 {
+            let breaks = self.breaks(&s);
+            if y + s.h <= end + 0.5 && breaks.must.is_empty() {
                 self.set(s.t, page.rect(n).y0 + y);
                 y += s.h;
                 continue;
             }
             // It goes on, on the next page.
             let table = self.table(&s);
-            let breaks = self.breaks(&s);
             let id = num(s.t, "n").unwrap_or(0.0) as u32;
             let (w, mut from) = (self.ed.doc.node(id).map_or(0.0, |n| n.w), 0.0f32);
             let mut parts: Vec<Part> = vec![];
@@ -520,10 +565,10 @@ impl Place<'_> {
                         (Some(to), h) => (to as f32, h),
                         (None, h) => (0.0, h),
                     }
-                } else if s.h - from <= left + 0.5 {
-                    (0.0, s.h - from)
                 } else {
-                    breaks.iter().rev().find(|b| **b > from + 1.0 && **b - from <= left + 0.5).map_or((0.0, s.h - from), |b| (*b, b - from))
+                    let extra = breaks.paging.head(from).map_or(0.0, |h| h[2]);
+                    let to = breaks.next(from, left - extra, s.h);
+                    (to, if to > 0.0 { to } else { s.h } - from + extra)
                 };
                 parts.push(Part { of: id, cut: [from, to], y: page.rect(n).y0 + y, h });
                 y += h;
@@ -565,6 +610,10 @@ impl Place<'_> {
         sum
     }
 }
+/// Whether it begins a page, or what comes first in it does.
+fn asks(c: &Json) -> Option<&Json> {
+    c.get("newpage").or_else(|| items(c).first().filter(|_| is(c, "column")).and_then(asks))
+}
 fn is(c: &Json, k: &str) -> bool {
     c.get("k").and_then(Json::str) == Some(k)
 }
@@ -603,6 +652,26 @@ struct Step<'t> {
     /// Whether it goes along with the next.
     stick: Option<bool>,
     keep: bool,
+}
+/// Places in one element where a page can end.
+#[derive(Default)]
+struct Breaks {
+    good: Vec<f32>,
+    /// Those that are left when none of the good ones will do.
+    any: Vec<f32>,
+    must: Vec<f32>,
+    paging: Rc<Paging>,
+}
+impl Breaks {
+    /// Where a part that begins at `from` ends, if not at the end of it all.
+    fn next(&self, from: f32, room: f32, h: f32) -> f32 {
+        let must = self.must.iter().copied().find(|y| *y > from + 1.0).unwrap_or(h);
+        if must - from <= room + 0.5 {
+            return if must < h { must } else { 0.0 };
+        }
+        let last = |of: &[f32]| of.iter().rev().copied().find(|y| *y > from + 1.0 && y - from <= room + 0.5);
+        last(&self.good).or_else(|| last(&self.any)).unwrap_or(0.0)
+    }
 }
 /// Part of a text or table that goes over several pages.
 struct Part {

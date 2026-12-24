@@ -108,13 +108,13 @@ impl Editor {
         let mut feet = vec![];
         for n in doc.nodes() {
             // Without pages, what was divided between them is whole again.
-            if let Kind::Text(Text { cut, .. }) | Kind::Table(TableView { cut, .. }) = &n.kind {
+            if let Kind::Text(Text { cut, .. }) | Kind::Table(TableView { cut, .. }) | Kind::Html(Web { cut, .. }) = &n.kind {
                 if cut[0] > 0.0 {
                     continue;
                 }
                 if cut[1] > 0.0 {
                     let mut n = n.clone();
-                    if let Kind::Text(Text { cut, .. }) | Kind::Table(TableView { cut, .. }) = &mut n.kind {
+                    if let Kind::Text(Text { cut, .. }) | Kind::Table(TableView { cut, .. }) | Kind::Html(Web { cut, .. }) = &mut n.kind {
                         *cut = [0.0; 2];
                     }
                     from.push(n);

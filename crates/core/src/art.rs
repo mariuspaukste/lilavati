@@ -257,6 +257,7 @@ pub fn build(n: &mut Node, env: &mut Env) {
             let fit = t.live == 3;
             let live = t.live == 1 || fit || t.live == 0 && s.foreign;
             if let Kind::Html(t) = &mut n.kind {
+                t.paging = Rc::new(s.paging);
                 t.run = if live && !data.paper { (*html).into() } else { "".into() };
             }
             // Until a browser has told, the still version is a fair guess.
@@ -279,7 +280,26 @@ pub fn build(n: &mut Node, env: &mut Env) {
                     if !live || data.paper {
                         n.h = s.height;
                     }
-                    s.art
+                    match &n.kind {
+                        Kind::Html(t) if t.cut != [0.0; 2] => {
+                            let end = if t.cut[1] > 0.0 { t.cut[1].min(n.h) } else { n.h };
+                            let top = t.cut[0];
+                            let some = |a: f32, b: f32| crate::flow::split(&crate::flow::split(&s.art, b).0, a).1;
+                            let mut m = some(top, end);
+                            let head = t.paging.head(top);
+                            let extra = head.map_or(0.0, |h| h[2]);
+                            crate::markup::shift(&mut m, 0.0, extra - top);
+                            if let Some(h) = head {
+                                let mut again = some(h[0], h[0] + h[2]);
+                                crate::markup::shift(&mut again, 0.0, -h[0]);
+                                again.extend(m);
+                                m = again;
+                            }
+                            n.h = (end - top).max(0.0) + extra;
+                            m
+                        }
+                        _ => s.art,
+                    }
                 }
             }
         }

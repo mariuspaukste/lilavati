@@ -1511,3 +1511,31 @@ fn long_words_in_cells() {
     let p = d.ed.doc.page;
     assert!(d.ed.doc.nodes().iter().all(|n| n.y + n.h <= p.rect(p.at(n.y)).y0 + p.h - 55.0));
 }
+
+#[test]
+fn html_over_pages() {
+    use lilavati_core::model::Kind;
+    let cuts = |d: &lilavati_script::Desk| -> Vec<[f32; 2]> { d.ed.doc.nodes().iter().filter_map(|n| if let Kind::Html(h) = &n.kind { Some(h.cut) } else { None }).collect() };
+    // Where CSS asks for a new page, there is one.
+    let d = laid("html[[<p>a</p><p style=\"break-before:page\">b</p><p style=\"break-after:page\">c</p><p>d</p>]]\ntext(\"after\")");
+    assert_eq!(on(&d), [0, 1, 2, 2]);
+    // A box that must stay whole goes to the next page, in long HTML that is divided.
+    let boxes = "html[[{% for i = 1, 9 do %}<div style=\"break-inside:avoid;height:300px;background:#eee\">{{ i }}</div>{% end %}]]";
+    let d = laid(boxes);
+    assert!(cuts(&d).iter().all(|c| c[0] % 300.0 == 0.0 && c[1] % 300.0 == 0.0), "{:?}", cuts(&d));
+    assert_eq!(cuts(&d).len(), 3);
+    // Every row once, and the headings on each page.
+    let d = laid("html[[<table><thead><tr><th>Head</th></tr></thead>{% for i = 1, 90 do %}<tr><td>row{{ i }}</td></tr>{% end %}</table>]]");
+    let words: Vec<String> = d.ed.doc.nodes().iter().flat_map(|n| n.art.iter()).filter_map(|m| if let lilavati_core::art::Prim::Text { s, .. } = &m.prim { Some(s.to_string()) } else { None }).collect();
+    assert_eq!(words.iter().filter(|w| *w == "Head").count(), cuts(&d).len());
+    assert_eq!(words.iter().filter(|w| w.starts_with("row")).cloned().collect::<Vec<_>>(), (1..=90).map(|i| format!("row{i}")).collect::<Vec<_>>());
+}
+
+#[test]
+fn contents_know_their_pages() {
+    let d = laid("heading(\"Title\")\ncontents()\nheading(\"One\", { level = 2 })\ntext(\"a\")\nheading(\"Two\", { level = 2, newpage = true })\nheading(\"Not this\", { level = 3 })\ncolumn{ heading(\"Three\", { level = 2, newpage = true }) }");
+    let n = d.ed.doc.nodes();
+    let words: Vec<(String, String)> = n.iter().filter_map(|n| if let lilavati_core::model::Kind::Text(t) = &n.kind { Some((t.text.to_string(), n.href.split(':').next().unwrap().to_string())) } else { None }).filter(|w| !w.1.is_empty()).collect();
+    let want = [("One", "#1"), ("1", "#1"), ("Two", "#2"), ("2", "#2"), ("Three", "#3"), ("3", "#3")];
+    assert_eq!(words, want.map(|(a, b)| (a.to_string(), b.to_string())));
+}

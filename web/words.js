@@ -16,6 +16,7 @@ export const OPTIONS = {
   image: { h: 'number', ...ANY }, video: { title: 'text', ...ANY }, html: { h: 'number', paper: 'text', ...ANY }, web: { h: 'number', paper: 'text', ...ANY }, line: { color: 'color' }, box: { h: 'number', color: 'color', radius: 'number', ...ANY },
   input: { name: 'text', label: 'text', options: 'list', column: 'column', type: ['select', 'toggle', 'slider', 'text'], min: 'number', max: 'number', value: 'text', ...ANY },
   language: { w: 'number', label: 'text' }, use: {}, component: {},
+  contents: { title: 'text', levels: 'number', numbers: 'flag', size: 'number', gap: 'number' },
   data: { name: 'text', url: 'text', every: 'number' },
   scales: { rows: 'list', data: 'table', min: 'number', max: 'number', norm: 'list', ends: 'list', other: 'text', color: 'color', unit: 'text' },
   gauge: { min: 'number', max: 'number', unit: 'text', label: 'text', bands: 'list', color: 'color', r: 'number', ...ANY },
@@ -33,5 +34,5 @@ export const SHAPES = {
   heatmap: 'heatmap{ "|", x = "", y = "", value = "" }', grid: 'grid{ "|", x = "", y = "", label = "name" }', funnel: 'funnel{ { "|", 100 }, { "", 40 } }', spread: 'spread{ "|", x = "", bins = 10 }', waterfall: 'waterfall{ { "|", 100 }, { "More", 40 }, { "Less", -15 }, { "Now", total = true } }', treemap: 'treemap{ "|", name = "", value = "" }', facts: 'facts("|", { by = "", value = "" })',
   money: 'money(|)', fmt: 'fmt(|, 1)', sum: 'sum(|)', avg: 'avg(|)', rows: 'rows(|)', top: 'top(rows(|), 3, "")', bottom: 'bottom(rows(|), 3, "")', sortby: 'sortby(rows(|), "", true)', where: 'where(rows(|), function(r) return r. end)', datefmt: 'datefmt(|)', unique: 'unique(|)', tr: 'tr{ en = "|" }',
   words: 'words{ en = { | }, lt = {  } }', language: 'language{ w = 180 }|', component: 'component("|", { title = "" }, function(p)\n  return card{ text(p.title), p.inside }\nend)', use: 'use("|")', library: 'library()|',
-  newpage: 'newpage()|', space: 'space(|20)', line: 'line()|', theme_colors: 'colors = {  }', for: 'for i, r in ipairs(rows(|)) do\n  \nend', if: 'if | then\n  \nend', function: 'local function |()\n  \nend',
+  newpage: 'newpage()|', contents: 'contents("|")', space: 'space(|20)', line: 'line()|', theme_colors: 'colors = {  }', for: 'for i, r in ipairs(rows(|)) do\n  \nend', if: 'if | then\n  \nend', function: 'local function |()\n  \nend',
 };

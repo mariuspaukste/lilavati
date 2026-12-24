@@ -427,7 +427,8 @@ impl Editor {
                 n.id = spare;
             }
             if let (false, Some(p)) = (same, page_link(&n.href)) {
-                n.href = format!("#{}", begins.get(p as usize).unwrap_or(&0) + 1).into();
+                let of = n.href.split_once(':').map_or(String::new(), |h| format!(":{}", h.1));
+                n.href = format!("#{}{of}", begins.get(p as usize).unwrap_or(&0) + 1).into();
             }
             if n.art.iter().any(|m| matches!(&m.prim, Prim::Text { s, .. } if s.contains("{page:"))) {
                 n.art = n.art.iter().map(|m| match &m.prim {

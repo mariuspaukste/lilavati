@@ -255,6 +255,13 @@ function kpi(label, value, more)
 end
 function space(n) return put({ h = n or 20 }, "space") end
 function newpage(side) return put({ side = side or true }, "break") end
+-- A list of the headings that come after it, with their pages. Filled in at the end.
+function contents(a, b)
+  local t = args("contents", "title", a, b)
+  t.items, t._contents = {}, { levels = t.levels or 2, size = t.size or look.size, title = t.title, numbers = t.numbers ~= false }
+  t.levels, t.size, t.title, t.numbers, t.gap = nil, nil, nil, nil, t.gap or 7
+  return put(t, "column")
+end
 local function always(what, a, b, y)
   local t = args(what, "text", a, b)
   t = merge({ size = 11, color = look.soft, x = margin, y = y, w = doc.page.w - 2 * margin }, t) t.every = true
@@ -350,6 +357,28 @@ function _finish(result)
     end
     return result
   end
+  -- Which headings follow each list of contents.
+  local lists = {}
+  local function walk(items)
+    for _, e in ipairs(items) do
+      if e._level then for _, l in ipairs(lists) do if e._level <= l._contents.levels then l.found[#l.found + 1] = e end end end
+      if e._contents then lists[#lists + 1] = e e.found = {} elseif e.items then walk(e.items) end
+    end
+  end
+  walk(flow)
+  for _, l in ipairs(lists) do
+    local o, own, top = l._contents, flow, 9
+    flow = {}
+    for _, h in ipairs(l.found) do top = math.min(top, h._level) end
+    if o.title then text(o.title, { size = 20, bold = true }) end
+    for _, h in ipairs(l.found) do
+      -- The page is known once everything has its place.
+      local link = "#" .. 1000000 + h._id
+      local name = text(("\u{a0}"):rep(5 * (h._level - top)) .. h.text, { size = o.size, bold = h._level == top, link = link })
+      if o.numbers then row{ name, text("\u{e000}" .. h._id, { size = o.size, align = "right", link = link }), widths = { 12, 1 } } end
+    end
+    l.items, l.found, flow = flow, nil, own
+  end
   local nodes = {}
   doc.heads = {}
   local function emit(e)
@@ -413,5 +442,5 @@ end
 
 -- Words that data can't take for its name.
 taken = {}
-for _, w in ipairs{ "page", "title", "theme", "customized", "setting", "data", "sample", "text", "heading", "note", "words", "language", "component", "library", "use", "html", "web", "raw", "json", "image", "video", "draw", "line", "box", "chart", "table", "control", "input", "filter", "row", "column", "card", "kpi", "space", "newpage", "footer", "header", "mix", "scales", "gauge", "bell", "heatmap", "grid", "funnel", "spread", "waterfall", "treemap", "facts",
+for _, w in ipairs{ "page", "title", "theme", "customized", "setting", "data", "sample", "text", "heading", "note", "words", "language", "component", "library", "use", "html", "web", "raw", "json", "image", "video", "draw", "line", "box", "chart", "table", "control", "input", "filter", "row", "column", "card", "kpi", "space", "newpage", "footer", "header", "contents", "mix", "scales", "gauge", "bell", "heatmap", "grid", "funnel", "spread", "waterfall", "treemap", "facts",
   "sum", "avg", "min", "max", "count", "unique", "groupby", "sortby", "top", "bottom", "without", "where", "pivot", "rows", "fmt", "money", "datefmt", "today", "days", "adddays", "addmonths", "plural", "tr", "lang", "paper", "payload", "string", "math" } do taken[w] = true end

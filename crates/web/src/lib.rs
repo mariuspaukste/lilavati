@@ -43,6 +43,7 @@ impl App {
             10 => e.set_editing(a as u32),
             12 => e.go_to(a as u32, b, c != 0.0),
             13 => e.set_whole(a != 0.0),
+            14 => e.show_element(a as u32),
             11 => e.set_view(View { x: a, y: b, zoom: c, ..e.view() }),
             _ => {}
         }

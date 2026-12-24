@@ -34,6 +34,7 @@ note(county, { stick = true })
 heading("Culture programme 2027")
 text("What happens where, how much of it, and when. The tables come first, then every event by month.")
 
+contents("What is inside")
 heading("How many events, by season", { level = 2 })
 table{ "plan", heads = { "Area", "Place", "What", "Spring", "Summer", "Autumn" }, merge = { "area", "place" },
   groups = { { "Where", 2 }, "", { "Events in 2027", 3 } }, borders = true, total = true,

@@ -129,6 +129,13 @@ impl Editor {
         self.mark(crate::editor::FULL);
         self.fit(self.current, pad, !whole);
     }
+    /// Bring an element to the top of the window.
+    pub fn show_element(&mut self, id: Id) {
+        let Some(y) = self.doc.node(id).map(|n| n.y - 12.0) else { return };
+        if !self.doc.page.single {
+            self.set_view(View { y: -y * self.view.zoom, ..self.view });
+        }
+    }
     pub fn current(&self) -> u32 {
         self.current
     }

@@ -89,6 +89,32 @@ pub struct Web {
     pub live: u8,
     /// `html` with its values filled in, if it needs a browser. Derived.
     pub run: Rc<str>,
+    /// The part of it that this shows, like that of a text.
+    pub cut: [f32; 2],
+    /// Where a page may end in it. Derived.
+    pub paging: Rc<Paging>,
+}
+/// Places in drawn HTML, counted from its top.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Paging {
+    /// A page has to end here.
+    pub must: Vec<f32>,
+    /// Blocks and table rows begin here.
+    pub can: Vec<f32>,
+    /// No page should end between these.
+    pub no: Vec<[f32; 2]>,
+    /// Tables whose headings come again: top, bottom, height of the headings.
+    pub heads: Vec<[f32; 3]>,
+}
+impl Paging {
+    /// Whether nothing speaks against ending a page at `y`.
+    pub fn good(&self, y: f32) -> bool {
+        !self.no.iter().any(|n| y > n[0] + 0.5 && y < n[1] - 0.5)
+    }
+    /// The headings that come again above a part that begins at `y`.
+    pub fn head(&self, y: f32) -> Option<[f32; 3]> {
+        self.heads.iter().copied().filter(|h| y > h[0] + h[2] - 0.5 && y < h[1] - 0.5).next_back()
+    }
 }
 pub const LIVES: [&str; 4] = ["auto", "always", "never", "fit"];
 /// Where an element appears.
@@ -503,7 +529,7 @@ impl Node {
                 .with("borders", t.borders)
                 .with("repeat_head", t.again)
                 .with("cut", t.cut.map(Json::from).to_vec()),
-            Kind::Html(h) => j.with("html", &*h.html).with("paper", &*h.paper).with("live", LIVES[h.live as usize]),
+            Kind::Html(h) => j.with("html", &*h.html).with("paper", &*h.paper).with("live", LIVES[h.live as usize]).with("cut", h.cut.map(Json::from).to_vec()),
             Kind::Video { src, poster, title } => {
                 let j = j.with("video", &**src).with("title", &**title);
                 match assets.get(*poster as usize) {

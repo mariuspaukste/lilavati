@@ -62,6 +62,8 @@ Rules for paper, which any element takes, with what they are called elsewhere:
 | `orphans = 2`, `widows = 2` | Widow/Orphan control | the same | least lines of a text before and after |
 | `repeat_head = false` | Repeat as header row | | headings of a table only once |
 
+Inside `html[[…]]` the CSS names work, and the rows of a `<thead>` come again on each page. `contents("What is inside")` lists the headings after it with links and page numbers.
+
 When they can't all be kept, `stick` gives way first, then `keep`. Rows with a merged cell stay together if they can, and otherwise the cell says its words again on the next page.
 
 ### Components and libraries

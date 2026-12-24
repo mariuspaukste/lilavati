@@ -38,7 +38,15 @@ pub fn input_link(s: &str) -> Option<(&str, &str)> {
 }
 /// "#2" leads to page 2. Returns it counted from 0.
 pub fn page_link(s: &str) -> Option<u32> {
-    s.strip_prefix('#')?.parse::<u32>().ok()?.checked_sub(1)
+    let s = s.strip_prefix('#')?;
+    let (page, of) = s.split_once(':').unwrap_or((s, "0"));
+    of.parse::<Id>().ok()?;
+    page.parse::<u32>().ok()?.checked_sub(1)
+}
+/// The element on that page that a link such as #2:17 means.
+pub fn element_link(s: &str) -> Option<Id> {
+    page_link(s)?;
+    s.split_once(':')?.1.parse().ok()
 }
 /// Links are opened by browsers and PDF readers, so only allow harmless kinds.
 pub fn safe_link(s: &str) -> bool {
@@ -158,7 +166,7 @@ pub(crate) fn patch(n: &mut Node, a: &Json, assets: &mut Vec<Rc<str>>) -> Result
                 (Kind::Table(t), "wrap") => t.wrap = flag(v, k)?,
                 (Kind::Table(t), "borders") => t.borders = flag(v, k)?,
                 (Kind::Table(t), "repeat_head") => t.again = flag(v, k)?,
-                (Kind::Table(TableView { cut, .. }) | Kind::Text(Text { cut, .. }), "cut") => {
+                (Kind::Table(TableView { cut, .. }) | Kind::Text(Text { cut, .. }) | Kind::Html(Web { cut, .. }), "cut") => {
                     let at = |i: usize| v.arr().and_then(|a| a.get(i)).and_then(Json::num).unwrap_or(0.0).max(0.0) as f32;
                     *cut = [at(0), at(1)];
                 }
@@ -240,7 +248,7 @@ pub(crate) fn blank(kind: &str) -> Option<Node> {
         }
         "html" => {
             let html = "<h3>Web content</h3>\n<p>Everyday HTML looks the <b>same on paper</b>. Scripts and videos run here and get a stand-in in the PDF.</p>";
-            (Kind::Html(Web { html: html.into(), paper: "".into(), live: 0, run: "".into() }), 360.0, 200.0, ink, none, 0.0)
+            (Kind::Html(Web { html: html.into(), paper: "".into(), live: 0, run: "".into(), cut: [0.0; 2], paging: Default::default() }), 360.0, 200.0, ink, none, 0.0)
         }
         "video" => (Kind::Video { src: "".into(), poster: u32::MAX, title: "".into() }, 480.0, 270.0, none, none, 0.0),
         "input" => {
