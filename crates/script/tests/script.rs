@@ -58,7 +58,7 @@ fn odd_strings_round_trip() {
 fn bad_files_change_nothing() {
     let mut e = sample();
     let before = save(&e);
-    for bad in ["return 5", "return {}", "x = ", "return {nodes={{kind='nope'}}}", "while true do end", "return doc.list()", "local t={} t.nodes=t return t", "return {nodes={{kind='rect',link='javascript:alert(1)'}}}"] {
+    for bad in ["return 5", "return {}", "x = ", "while true do end", "return doc.list()", "local t={} t.nodes=t return t"] {
         assert!(load(&mut e, bad).is_err(), "{bad}");
         assert_eq!(before, save(&e), "{bad}");
     }
@@ -718,4 +718,179 @@ fn statements_fit_the_score() {
     e.exec("data", &Json::obj().with("name", "lines").with("csv", "trait,from,to,text\ncalm,7,,{name.short} stays calm at {score}\ncalm,,4,easily upset {gone}\ncalm,4,7,like most\n")).unwrap();
     let id = e.exec("add", &Json::obj().with("kind", "text").with("w", 700.0).with("text", "{% for _, r in ipairs(payload.r) do r.name = payload.who %}<{{ statement(rows(lines), r) }}>{% end %}")).unwrap().num().unwrap() as u32;
     assert_eq!(words(&e, id), "<Rasa stays calm at 9><easily upset ><like most><><>");
+}
+
+/// A random number source that gives the same numbers every time.
+struct Dice(u64);
+impl Dice {
+    fn roll(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 33) as usize % n
+    }
+}
+#[test]
+fn saved_files_need_no_interpreter() {
+    let mut e = editor();
+    for f in ["assessment", "motivation", "shop", "lesson", "certificate", "invoice"] {
+        load(&mut e, &std::fs::read_to_string(format!("{}/../../web/examples/{f}.lua", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
+        assert!(e.by_hand, "{f}");
+        let s = save(&e);
+        load(&mut e, &s).unwrap();
+        assert!(!e.by_hand && e.notes.is_empty(), "{f} was saved as plain data");
+        assert_eq!(s, save(&e));
+        // The interpreter reads the same from it.
+        load(&mut e, &format!("local x = 1 {}", s.replacen("-- Lilavati document", "", 1))).unwrap();
+        assert!(e.by_hand);
+        assert_eq!(s, save(&e), "{f}");
+        // So does JSON.
+        let j = json_text(&e.save());
+        load(&mut e, &j).unwrap();
+        assert_eq!(s, save(&e), "{f}");
+    }
+    // Odd but legal, and not quite legal.
+    for s in ["return {nodes={{kind='text',text='a\\065\\n\\\\ \\'',x=-1.5e1,},}} -- end", "return{nodes={{kind='text',text=[==[\n]]x]==]}},data={}};", "--[[ a\n ]] return { nodes = { { [\"kind\"] = \"text\", text = [[a\n\nb]] } } }"] {
+        load(&mut e, s).unwrap();
+        assert!(!e.by_hand, "{s}");
+        let a = save(&e);
+        load(&mut e, &format!("local x {s}")).unwrap();
+        assert_eq!(a, save(&e), "{s}");
+    }
+    for s in ["return {nodes={} ", "return {nodes={{kind='text',x=1y}}}", "return {nodes={{kind=\"text}}}", "{\"nodes\": [}"] {
+        assert!(load(&mut e, s).is_err(), "{s}");
+    }
+}
+#[test]
+fn what_is_unknown_survives() {
+    let mut e = editor();
+    let src = r##"return { lilavati = 2, plugins = { a = { 1, 2 } }, nodes = {
+        { id = 7, kind = "text", x = 5, y = 5, text = "hi", glow = 3, fill = "chartreuse-ish" },
+        { id = 8, kind = "globe", x = 50, y = 60, w = 70, h = 80, spin = { rate = 2 } },
+        { id = 9, kind = "chart", type = "sankey", data = "t", x = 1, y = 2 } } }"##;
+    load(&mut e, src).unwrap();
+    assert_eq!(e.notes.len(), 5, "{:?}", e.notes);
+    let s = save(&e);
+    for part in ["plugins = { a = {1, 2} }", "glow = 3", "chartreuse-ish", "kind = \"globe\"", "spin = { rate = 2 }", "type = \"sankey\""] {
+        assert!(s.contains(part), "{part} is missing from {s}");
+    }
+    // Moving works, and what gets a value we know is ours again.
+    ex(&mut e, "set", r##"{"ids":[8],"x":300}"##);
+    ex(&mut e, "set", r##"{"ids":[7],"fill":"#ff0000"}"##);
+    let s = save(&e);
+    assert!(s.contains("kind = \"globe\", x = 300, y = 60, w = 70, h = 80, spin") || s.contains("x = 300"), "{s}");
+    assert!(!s.contains("chartreuse") && s.contains("glow = 3") && s.contains("#ff0000"), "{s}");
+    let mut f = editor();
+    load(&mut f, &s).unwrap();
+    assert_eq!(s, save(&f));
+    f.unpack(&e.pack()).unwrap();
+    assert_eq!(s, save(&f));
+    // Setting something aside must never put it to use.
+    let mut g = editor();
+    load(&mut g, "return { nodes = { { kind = 'rect', link = 'javascript:alert(1)' }, { kind = 'globe', link = 'javascript:alert(2)', html = '<script>' } } }").unwrap();
+    assert!(g.doc.nodes().iter().all(|n| n.link.is_empty() && n.href.is_empty()) && !g.html().contains("javascript:") && !g.html().contains("<script>"));
+    assert!(g.exec("list", &Json::obj()).is_ok() && !g.pdf().bytes.windows(11).any(|w| w == b"javascript:"));
+    // Commands stay strict, so that a slip is told at once.
+    assert!(e.exec("add", &Json::parse(r#"{"kind":"text","glow":3}"#).unwrap()).is_err());
+    assert!(load(&mut e, "return { lilavati = 99, nodes = {} }").is_err());
+}
+#[test]
+fn a_picture_is_stored_once() {
+    let mut e = editor();
+    let p = format!("data:image/png;base64,{}", lilavati_core::image::to_base64(&[137; 900]));
+    ex(&mut e, "setting", &format!(r#"{{"name":"logo","type":"image","value":"{p}"}}"#));
+    for y in 0..5 {
+        ex(&mut e, "add", &format!(r#"{{"kind":"image","x":0,"y":{y},"src":"{p}"}}"#));
+    }
+    let s = save(&e);
+    assert!(s.matches("iYmJ").count() > 0 && s.matches("data:image").count() == 1 && s.contains("lilavati = 3"), "{s}");
+    let mut f = editor();
+    load(&mut f, &s).unwrap();
+    assert_eq!(e.doc.nodes(), f.doc.nodes());
+    assert_eq!(s, save(&f));
+    assert!(e.pack().len() < 1500);
+}
+#[test]
+fn heights_that_follow_are_left_out() {
+    let mut e = editor();
+    ex(&mut e, "add", r#"{"kind":"text","x":0,"y":0,"w":200,"text":"{{ payload.t }}"}"#);
+    ex(&mut e, "payload", r#"{"value":{"t":"short"}}"#);
+    let a = save(&e);
+    ex(&mut e, "payload", r#"{"value":{"t":"much longer words that take several lines in a narrow box"}}"#);
+    assert_eq!(a.lines().last(), save(&e).lines().last());
+    assert_eq!(a.replace("short", "much longer words that take several lines in a narrow box"), save(&e));
+}
+#[test]
+fn merging_keeps_both_sides() {
+    use lilavati_core::merge::{diff, merge};
+    let mut e = editor();
+    load(&mut e, &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/examples/finance.lua")).unwrap()).unwrap();
+    let base = e.save();
+    let text = |j: &Json| lilavati_script::text(j);
+    let mut change = |cmds: &[(&str, &str)]| {
+        e.load(&base).unwrap();
+        for (c, a) in cmds {
+            ex(&mut e, c, a);
+        }
+        e.save()
+    };
+    let a = change(&[("set", r##"{"ids":[2],"x":77}"##), ("add", r#"{"kind":"text","text":"from a","x":1,"y":1}"#), ("setting", r#"{"name":"mine","type":"text","value":"a"}"#), ("delete", r#"{"ids":[5]}"#)]);
+    let b = change(&[("set", r##"{"ids":[2],"y":88}"##), ("set", r##"{"ids":[4],"opacity":0.5}"##), ("add", r#"{"kind":"rect","x":9,"y":9}"#), ("page", r#"{"title":"New title"}"#)]);
+    let (j, clash) = merge(&base, &a, &b);
+    assert!(clash.is_empty(), "{clash:?}");
+    let s = text(&j);
+    let node = |id: f64| j.get("nodes").unwrap().arr().unwrap().iter().find(|n| n.get("id").and_then(Json::num) == Some(id));
+    assert_eq!((node(2.0).unwrap().get("x"), node(2.0).unwrap().get("y")), (Some(&Json::Num(77.0)), Some(&Json::Num(88.0))));
+    assert!(node(5.0).is_none() && node(4.0).unwrap().get("opacity").is_some());
+    assert!(s.contains("from a") && s.contains("New title") && s.contains("name = \"mine\""));
+    assert_eq!(j.get("nodes").unwrap().arr().unwrap().len(), base.get("nodes").unwrap().arr().unwrap().len() + 1);
+    let mut f = editor();
+    f.load(&j).unwrap();
+    assert_eq!(text(&f.save()), s, "the result is a proper document");
+    // Nothing changed on one side, or the same on both.
+    for (x, y, want) in [(&base, &b, &b), (&a, &base, &a), (&a, &a, &a)] {
+        let (j, c) = merge(&base, x, y);
+        assert!(c.is_empty() && text(&j) == text(want));
+    }
+    // A real clash keeps ours and says where.
+    let c = change(&[("set", r##"{"ids":[2],"x":11}"##)]);
+    let (j, clash) = merge(&base, &a, &c);
+    assert!(clash.len() == 1 && clash[0].contains("kept 77, not 11"), "{clash:?}");
+    assert_eq!(text(&j), text(&a));
+    let d = diff(&base, &a);
+    assert!(d.len() == 4 && d.iter().any(|l| l.contains("x: ") && l.ends_with("→ 77")) && d.iter().any(|l| l.starts_with("- nodes")), "{d:?}");
+    assert!(diff(&a, &a).is_empty());
+}
+#[test]
+fn merging_random_edits_loses_nothing() {
+    use lilavati_core::merge::merge;
+    let mut dice = Dice(7);
+    let list = |v: &[(i64, i64)]| Json::obj().with("nodes", v.iter().map(|(id, x)| Json::obj().with("id", *id as f64).with("x", *x as f64)).collect::<Vec<_>>());
+    for round in 0..3000 {
+        let base: Vec<(i64, i64)> = (1..=dice.roll(8) as i64).map(|i| (i, 0)).collect();
+        // Each side may change, remove and add, but not the same elements.
+        let mut side = |mine: i64| {
+            let mut v = base.clone();
+            v.retain(|(id, _)| id % 2 != mine || dice.roll(4) > 0);
+            v.iter_mut().filter(|(id, _)| id % 2 == mine).for_each(|n| if dice.roll(2) == 0 { n.1 = 100 + mine });
+            for k in 0..dice.roll(3) as i64 {
+                let at = dice.roll(v.len() + 1);
+                v.insert(at, (base.len() as i64 + 1 + k, 1000 + mine * 10 + k));
+            }
+            v
+        };
+        let (a, b) = (side(0), side(1));
+        let (j, clash) = merge(&list(&base), &list(&a), &list(&b));
+        let out: Vec<(i64, i64)> = j.get("nodes").and_then(Json::arr).unwrap_or(&[]).iter().map(|n| (n.get("id").unwrap().num().unwrap() as i64, n.get("x").unwrap().num().unwrap() as i64)).collect();
+        assert!(clash.is_empty(), "{round}: {base:?} {a:?} {b:?}: {clash:?}");
+        let mut ids: Vec<i64> = out.iter().map(|n| n.0).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), out.len(), "{round}: ids are unique: {out:?}");
+        // Every edit of either side is there, and nothing else.
+        let mut want: Vec<i64> = a.iter().chain(&b).filter(|n| n.0 > base.len() as i64).map(|n| n.1).collect();
+        want.extend(base.iter().filter_map(|(id, _)| { let s = if id % 2 == 0 { &a } else { &b }; s.iter().find(|n| n.0 == *id).map(|n| n.1) }));
+        let mut got: Vec<i64> = out.iter().map(|n| n.1).collect();
+        want.sort();
+        got.sort();
+        assert_eq!(want, got, "{round}: {base:?} | {a:?} | {b:?} -> {out:?}");
+    }
 }

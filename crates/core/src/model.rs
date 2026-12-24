@@ -232,6 +232,9 @@ pub struct Node {
     pub repeat: bool,
     pub kind: Kind,
     /// What the node paints, in box coordinates. Derived.
+    /// What the file says about it that this version doesn't know. Written back
+    /// as it was. If even the kind is unknown, all of it is here.
+    pub extra: Option<Rc<Json>>,
     pub art: Rc<[Mark]>,
     /// Result of `show`. Derived.
     pub shown: bool,
@@ -565,6 +568,8 @@ pub struct Doc {
     pub data: Data,
     pub components: Rc<[Rc<Component>]>,
     pub title: String,
+    /// Parts of the file that this version doesn't know, kept for saving.
+    pub extra: Vec<(String, Json)>,
 }
 
 impl Default for Doc {
@@ -579,6 +584,7 @@ impl Default for Doc {
             data: Data::default(),
             components: Rc::new([]),
             title: "Untitled".into(),
+            extra: vec![],
         }
     }
 }

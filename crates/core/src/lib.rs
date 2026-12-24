@@ -19,6 +19,7 @@ mod markup;
 pub mod qr;
 mod rich;
 mod svg;
+pub mod merge;
 pub mod model;
 pub mod pack;
 pub mod pdf;

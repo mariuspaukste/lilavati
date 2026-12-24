@@ -224,6 +224,7 @@ pub fn build(n: &mut Node, env: &mut Env) {
             Ok((m, _)) => m,
             Err(e) => notice(&e, w, h),
         },
+        Kind::Custom { code } if code.is_empty() && n.extra.is_some() => notice("This version of Lilavati can't show this. It stays in the file.", w, h),
         Kind::Custom { code } => match script.draw(code, w, h, data) {
             Ok((m, tall)) => {
                 if let (Some(t), true) = (tall, sizes_itself(code)) {

@@ -199,6 +199,8 @@ impl App {
             .with("total", e.doc.nodes().len())
             .with("nodes", nodes)
             .with("view", Json::obj().with("x", v.x).with("y", v.y).with("zoom", v.zoom))
+            .with("byHand", e.by_hand)
+            .with("notes", e.notes.iter().map(|n| Json::from(&**n)).collect::<Vec<_>>())
             .with("payload", outline(&e.doc.data.payload))
             .with("settings", e.doc.data.settings.iter().map(|s| s.to_json()).collect::<Vec<_>>())
             .with("components", e.doc.components.iter().map(|c| Json::obj().with("name", &*c.name).with("w", c.w).with("h", c.h).with("settings", c.settings.iter().map(|s| s.to_json()).collect::<Vec<_>>())).collect::<Vec<_>>())

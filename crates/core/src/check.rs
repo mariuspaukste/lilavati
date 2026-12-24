@@ -84,6 +84,9 @@ impl Editor {
                 out.push(Problem { id: 0, layout: "page", page: 1, what: "not in the payload", text: k });
             }
         }
+        for n in &self.notes {
+            out.push(Problem { id: 0, layout: "page", page: 1, what: "not understood", text: n.clone() });
+        }
         let was = (self.view, self.scale, self.viewing, self.current);
         let flowed = self.unflow();
         let spread = self.spread(300);

@@ -9,8 +9,52 @@ use std::rc::Rc;
 
 /// Version of the document format. Raise it when old files need changing on
 /// opening, and never change what `blank` gives without that: files leave out
-/// values that match it.
-const FORMAT: u32 = 2;
+/// values that match it. Files name the oldest version that reads them, so new
+/// abilities don't shut out programs that never meet them:
+/// 2 is the first public one, 3 keeps pictures apart.
+const FORMAT: u32 = 3;
+
+/// Put back what this version didn't know.
+fn kept(n: &Node, j: Json) -> Json {
+    let Some(e) = &n.extra else { return j };
+    let (Json::Obj(e), Json::Obj(mut o)) = (&**e, j) else { return Json::Null };
+    if e.iter().any(|(k, _)| k == "kind") {
+        // All of it is as it was in the file, except where it stands.
+        let place = ["id", "x", "y", "w", "h"];
+        let mut all: Vec<_> = o.into_iter().filter(|(k, _)| place.contains(&&**k)).collect();
+        all.splice(1..1, e.iter().filter(|(k, _)| !place.contains(&&**k)).cloned());
+        return Json::Obj(all);
+    }
+    o.retain(|(k, _)| e.iter().all(|(x, _)| x != k));
+    o.extend(e.iter().cloned());
+    Json::Obj(o)
+}
+/// Short names for pictures, made from what they show.
+fn apart(j: &mut Json, to: &mut Vec<(String, Json)>) {
+    match j {
+        Json::Str(s) if s.len() > 200 && s.starts_with("data:image/") => {
+            let h = s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
+            let name = format!("p{h:016x}");
+            if !to.iter().any(|(k, _)| *k == name) {
+                to.push((name.clone(), Json::Str(std::mem::take(s))));
+            }
+            *s = format!("pic:{name}");
+        }
+        Json::Arr(a) => a.iter_mut().for_each(|v| apart(v, to)),
+        Json::Obj(o) => o.iter_mut().for_each(|(_, v)| apart(v, to)),
+        _ => {}
+    }
+}
+fn together(j: &mut Json, from: &Json) {
+    match j {
+        Json::Str(s) => if let Some(p) = s.strip_prefix("pic:").and_then(|k| from.get(k)) {
+            *j = p.clone();
+        },
+        Json::Arr(a) => a.iter_mut().for_each(|v| together(v, from)),
+        Json::Obj(o) => o.iter_mut().filter(|(k, _)| k != "pictures").for_each(|(_, v)| together(v, from)),
+        _ => {}
+    }
+}
 
 impl Editor {
     /// The document as one small binary file.
@@ -36,11 +80,42 @@ impl Editor {
         const ALWAYS: [&str; 11] = ["id", "kind", "x", "y", "w", "h", "text", "data", "xcol", "ycols", "input"];
         Json::Obj(o.into_iter().filter(|kv| ALWAYS.contains(&&*kv.0) || !d.contains(kv)).collect())
     }
+    /// An element as the file has it. Heights that follow from the content are
+    /// left out: they would change with every new row or payload.
+    fn written(&self, n: &Node) -> Json {
+        let mut j = self.slim(n, self.describe(n));
+        let grown = match &n.kind {
+            Kind::Text(_) => true,
+            Kind::Html(_) => n.is_drawn(),
+            Kind::Component(c) => !c.each.is_empty(),
+            Kind::Custom { code } => crate::art::sizes_itself(code),
+            _ => false,
+        };
+        if let (true, Json::Obj(o)) = (grown, &mut j) {
+            o.retain(|(k, _)| k != "h");
+        }
+        kept(n, j)
+    }
     /// The document without the rows of its tables.
     fn outline(&self) -> Json {
+        let mut j = self.lines();
+        let mut pictures = vec![];
+        apart(&mut j, &mut pictures);
+        if let (false, Json::Obj(o)) = (pictures.is_empty(), &mut j) {
+            o[0].1 = Json::from(3u32);
+            // By name, so that two people adding pictures rarely meet.
+            pictures.sort_by(|a: &(String, Json), b| a.0.cmp(&b.0));
+            o.push(("pictures".into(), Json::Obj(pictures)));
+        }
+        if let Json::Obj(o) = &mut j {
+            o.extend(self.doc.extra.iter().cloned());
+        }
+        j
+    }
+    fn lines(&self) -> Json {
         let p = &self.doc.page;
         let j = Json::obj()
-            .with("lilavati", FORMAT)
+            .with("lilavati", 2u32)
             .with("title", &*self.doc.title)
             .with("page", Json::obj().with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single).with("fixed", p.fixed).with("flow", FLOWS[p.flow as usize]));
         let j = if *self.doc.data.payload == Json::Null { j } else { j.with("payload", (*self.doc.data.payload).clone()) };
@@ -49,9 +124,9 @@ impl Editor {
             .with("components", self.doc.components.iter().map(|c| {
                 Json::obj().with("name", &*c.name).with("w", c.w).with("h", c.h)
                     .with("settings", c.settings.iter().map(Setting::to_json).collect::<Vec<_>>())
-                    .with("nodes", c.nodes.iter().map(|n| self.slim(n, n.to_json(&self.doc.assets))).collect::<Vec<_>>())
+                    .with("nodes", c.nodes.iter().map(|n| kept(n, self.slim(n, n.to_json(&self.doc.assets)))).collect::<Vec<_>>())
             }).collect::<Vec<_>>())
-            .with("nodes", self.doc.nodes.iter().map(|n| self.slim(n, self.describe(n))).collect::<Vec<_>>())
+            .with("nodes", self.doc.nodes.iter().map(|n| self.written(n)).collect::<Vec<_>>())
     }
 
     /// Replace the document. On error the current one is kept.
@@ -65,11 +140,23 @@ impl Editor {
         if !matches!(j, Json::Obj(_)) || j.get("nodes").or(j.get("page")).or(j.get("data")).is_none() {
             return Err("this isn't a Lilavati document".into());
         }
+        let whole;
+        let j = if let Some(p) = j.get("pictures") {
+            let mut k = j.clone();
+            together(&mut k, p);
+            whole = k;
+            &whole
+        } else {
+            j
+        };
+        self.notes.clear();
         let old = std::mem::take(&mut self.doc);
         let rev = old.data.rev;
         self.doc.data.rev = rev + 1;
         self.doc.data.today = old.data.today;
+        self.lenient = true;
         let r = self.fill(j, tables);
+        self.lenient = false;
         self.open = None;
         if r.is_err() {
             self.doc = old;
@@ -89,6 +176,12 @@ impl Editor {
     }
 
     fn fill(&mut self, j: &Json, tables: Vec<Table>) -> Result<(), String> {
+        const KNOWN: [&str; 10] = ["lilavati", "title", "page", "settings", "components", "data", "nodes", "filters", "payload", "pictures"];
+        if let Json::Obj(o) = j {
+            self.doc.extra = o.iter().filter(|(k, _)| !KNOWN.contains(&&**k)).cloned().collect();
+            let names: Vec<String> = self.doc.extra.iter().map(|(k, _)| format!("the document has \"{k}\", which this version doesn't know")).collect();
+            self.notes.extend(names);
+        }
         if let Some(t) = j.get("title").and_then(Json::str) {
             self.doc.title = t.into();
         }

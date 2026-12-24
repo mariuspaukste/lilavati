@@ -49,6 +49,43 @@ pub const COMMANDS: &[Command] = &[
     Command { name: "redo", help: "Redo.", props: "" },
 ];
 
+/// JSON Schema of a document in its JSON form, from the same descriptions.
+pub fn schema() -> Json {
+    let help = |name: &str| COMMANDS.iter().find(|c| c.name == name).unwrap();
+    let of = |name: &str| Json::parse(&format!("{{{}}}", help(name).props.replace("$PROPS", PROPS).replace("$IDS", IDS))).expect("command schemas are valid JSON");
+    let object = |props: Json, need: &[&str]| Json::obj().with("type", "object").with("required", need.iter().map(|n| Json::from(*n)).collect::<Vec<_>>()).with("properties", props);
+    let list = |of: Json| Json::obj().with("type", "array").with("items", of);
+    let refer = |to: &str| Json::obj().with("$ref", format!("#/$defs/{to}"));
+    let mut element = of("add");
+    if let Json::Obj(o) = &mut element {
+        o.push(("id".into(), Json::obj().with("type", "integer")));
+        o.push(("props".into(), Json::obj().with("type", "object")));
+    }
+    Json::obj()
+        .with("$schema", "https://json-schema.org/draft/2020-12/schema")
+        .with("title", "Lilavati document")
+        .with("type", "object")
+        .with("properties", Json::obj()
+            .with("lilavati", Json::obj().with("type", "integer").with("description", "the oldest format version that can read this file"))
+            .with("title", Json::obj().with("type", "string"))
+            .with("page", object(of("page"), &[]))
+            .with("payload", Json::obj().with("description", help("payload").help))
+            .with("data", list(object(of("data"), &["name"])))
+            .with("filters", Json::obj().with("type", "object"))
+            .with("settings", list(object(of("setting"), &["name"])))
+            .with("components", list(refer("component")))
+            .with("nodes", list(refer("element")))
+            .with("pictures", Json::obj().with("type", "object").with("description", "data URLs by name; elsewhere pic:<name> stands for them")))
+        .with("$defs", Json::obj()
+            .with("element", object(element, &["kind"]).with("description", help("add").help))
+            .with("component", object(Json::obj()
+                .with("name", Json::obj().with("type", "string"))
+                .with("w", Json::obj().with("type", "number"))
+                .with("h", Json::obj().with("type", "number"))
+                .with("settings", list(object(of("setting"), &["name"])))
+                .with("nodes", list(refer("element"))), &["name"])))
+}
+
 /// The commands as tool definitions for Claude and other MCP clients.
 pub fn tools() -> Vec<Json> {
     COMMANDS

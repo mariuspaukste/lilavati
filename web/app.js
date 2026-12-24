@@ -813,6 +813,7 @@ async function takeFile(f, p = [scene.width / 2, scene.height / 2]) {
   }
   if (/\.json$/i.test(f.name)) {
     const name = tableName(f.name), rows = attempt(() => JSON.parse(s));
+    if (rows?.lilavati) return load(s, f.name);
     // One object is a payload, a list of rows is a table.
     if (rows && !Array.isArray(rows)) return sendPayload(rows) && toast('Filled in from ' + f.name + '. Undo brings the old payload back.');
     const r = rows && cmd('data', { name, rows });
@@ -830,6 +831,7 @@ function load(src, name) {
   fit();
   changed();
   watchData();
+  if (state.notes.length) toast(`Opened, but not everything is understood: ${state.notes[0]}${state.notes.length > 1 ? `, and ${state.notes.length - 1} more` : ''}. Saving keeps it.`);
   return true;
 }
 addEventListener('dragover', e => e.preventDefault());
@@ -937,7 +939,11 @@ function replaceDoc(what, go) {
   sheet(what, 'This replaces the document you have open. Save it first if you want to keep it.',
     el('div', { className: 'row' }, el('button', { onclick: done }, 'Cancel'), el('button', { onclick: save }, 'Save a copy'), el('button', { className: 'main', onclick: () => { done(); go(); } }, 'Replace')));
 }
-const save = () => download(E.text('@save'), fileName('.lua'), 'text/x-lua');
+const save = () => {
+  // Loops and notes of a handwritten file can't be told from what they made.
+  if (state.byHand && !guest) toast('Saved as plain elements. The original had Lua of its own, so keep it if you want to edit that.');
+  download(E.text('@save'), fileName('.lua'), 'text/x-lua');
+};
 
 // ---- top bar and keys
 
@@ -1006,7 +1012,7 @@ function examplesSheet() {
   sheet('Examples', 'Open one to see how it is made. All data in them is made up.', el('div', { className: 'cards' }, ...EXAMPLES.map(([f, n, d]) => el('button', { onclick: () => { done(); replaceDoc('Open ' + n, async () => load(await (await fetch(f)).text(), n)); } }, el('b', {}, n), el('small', {}, d)))),
     el('div', { className: 'row' }, el('button', { onclick: done }, 'Close')));
 }
-const PROBLEMS = { overlap: 'Words overlap', covered: 'Hidden behind something', 'cut off': 'Runs off the page', tiny: 'Too small to read', faint: 'Hard to tell from its background', 'missing letter': 'The PDF font lacks a letter', error: 'Error' };
+const PROBLEMS = { overlap: 'Words overlap', covered: 'Hidden behind something', 'cut off': 'Runs off the page', tiny: 'Too small to read', faint: 'Hard to tell from its background', 'missing letter': 'The PDF font lacks a letter', 'not understood': 'Kept in the file, but not used', 'not in the payload': 'The payload has no such field', error: 'Error' };
 /** What a reader would stumble over, on the page, on a phone and on paper. */
 function checkSheet() {
   const found = cmd('check') ?? [];

@@ -121,12 +121,29 @@ addEventListener('message', e => {
 
 [`motivation.lua`](web/examples/motivation.lua), [`leadership.lua`](web/examples/leadership.lua) and [`workstyle.lua`](web/examples/workstyle.lua) are built this way.
 
-### Two file forms, one document
+### One document, three file forms
 
-- **`.lua`** is for people and git: stable ids, one element or row a line, and only what differs from the defaults.
-- **`.lila`** is for size and speed. It is one checked binary file: text is stored once, tables are columns (number differences, word dictionaries with run lengths or bit packing), and pictures are raw bytes. Fields a reader doesn't know are skipped. The layout is described in [`pack.rs`](crates/core/src/pack.rs).
+| | For | |
+|---|---|---|
+| `.lua` | people and git | An element or row a line, stable ids, only what differs from the defaults |
+| `.lila` | size and speed | One checked binary file: text and pictures stored once, tables as columns |
+| `.json` | other programs | The same as the Lua form, described by `lilavati schema` for editors and validation |
 
-A table of 100,000 rows that takes 1005 kB as CSV takes 188 kB packed and opens in about 2 ms (`cargo run --release -p lilavati-core --example bench`). For large data in git, keep the CSV beside the document and load it with `url = "sales.csv"`.
+All three hold the same document and turn into each other without loss: `lilavati a.lila -o a.lua -o a.json`. You can also write a `.lua` by hand, with loops and functions. Saving that writes out what the loops made, so keep the original.
+
+- **Opening a saved file runs no code.** It is read as plain data. Only handwritten files go through the interpreter, which has no access to files or the network and stops after a few seconds.
+- **Nothing is lost between versions.** Properties and elements that a version doesn't know are kept in the file, named when opening, and written back. A file asks for the oldest version that can read it.
+- **Merging understands documents.** `lilavati diff` and `lilavati merge` go by element, not by line. Two people can add elements in the same place, or change different properties of one element. In git:
+
+  ```sh
+  git config merge.lilavati.driver "lilavati merge %O %A %B"
+  git config diff.lilavati.textconv "lilavati show"
+  echo '*.lua merge=lilavati
+  *.lila merge=lilavati diff=lilavati' >> .gitattributes
+  ```
+- **Large data stays outside.** `lilavati big.lila -o report/doc.lua --split` puts tables into CSV files beside the document, and they load with it.
+
+A table of 200,000 rows opens in about a quarter of a second as Lua and a tenth as `.lila`, which is about a quarter of the size of the CSV. The details are in [`docs/FORMAT.md`](docs/FORMAT.md).
 
 ### Computed tables, styled tables, rich text
 
@@ -152,9 +169,13 @@ Set `single = true` on the page and link elements to `#1`, `#2` and so on. On ph
 
 ## Claude
 
-**On the page:** press the speech bubble and enter your own [Claude API key](https://platform.claude.com). The key and your messages go only to `api.anthropic.com`. If you tick "Remember on this device", the key is kept in this browser's storage, which other pages on the same `github.io` address can also read.
+**On the page, without a key:** press the speech bubble, write what you want, and press **Copy for Claude**. Paste it into any Claude chat, copy the answer, and press **Apply**. It runs as one undo step, and the layout is checked right after. This works with any plan, and on a phone.
 
-**Through MCP:** the server reads and writes only inside the folder you give it.
+**On the page, with a key:** enter your own [Claude API key](https://platform.claude.com) to have Claude work on the document directly. The key and your messages go only to `api.anthropic.com`. If you tick "Remember on this device", the key is kept in this browser's storage, which other pages on the same `github.io` address can also read.
+
+There is no "Sign in with Claude" button because [Anthropic doesn't let other sites offer that login](https://code.claude.com/docs/en/legal-and-compliance).
+
+**Through MCP, also without a key:** Claude Code and the Claude desktop app use your own subscription. The server reads and writes only inside the folder you give it.
 
 ```sh
 cargo build --release -p lilavati-mcp

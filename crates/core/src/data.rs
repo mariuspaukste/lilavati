@@ -162,6 +162,10 @@ impl Table {
         Ok(Table::from_columns(name, names, build.into_iter().map(Builder::finish).collect()))
     }
 
+    /// Whether the rows come from a file next to the document.
+    pub fn beside(&self) -> bool {
+        !self.url.is_empty() && !self.url.contains(':') && !self.url.starts_with('/')
+    }
     pub fn to_json(&self) -> Json {
         if !self.code.is_empty() {
             return Json::obj().with("name", &*self.name).with("lua", &*self.code);
@@ -169,6 +173,10 @@ impl Table {
         let mut j = Json::obj().with("name", &*self.name);
         if !self.url.is_empty() {
             j = j.with("url", &*self.url).with("every", self.every);
+            // A file beside the document has the rows. A copy would only grow old.
+            if self.beside() {
+                return j;
+            }
         }
         j.with("cols", self.cols.iter().map(|c| Json::from(&**c)).collect::<Vec<_>>())
             .with("rows", (0..self.len).map(|r| Json::Arr(self.columns.iter().map(|c| c.get(r).to_json()).collect())).collect::<Vec<_>>())

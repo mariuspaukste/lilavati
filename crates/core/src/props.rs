@@ -189,6 +189,12 @@ pub(crate) fn patch(n: &mut Node, a: &Json, assets: &mut Vec<Rc<str>>) -> Result
                 (kind, _) => return Err(format!("{} has no property \"{k}\"", kind.name())),
             },
         }
+        // It has a value we know now.
+        if let Some(e) = n.extra.as_ref().filter(|e| e.get(k).is_some() && e.get("kind").is_none()) {
+            let Json::Obj(e) = &**e else { continue };
+            let left: Vec<_> = e.iter().filter(|(x, _)| x != k).cloned().collect();
+            n.extra = (!left.is_empty()).then(|| Rc::new(Json::Obj(left)));
+        }
     }
     Ok(())
 }
@@ -236,7 +242,7 @@ pub(crate) fn blank(kind: &str) -> Option<Node> {
     };
     Some(Node {
         id: 0, x: 0.0, y: 0.0, w, h, rot: 0.0, fill, stroke, stroke_w, opacity: 1.0, link: "".into(), show: "".into(), bind: Rc::new([]),
-        href: "".into(), every: false, on: 0, name: "".into(), locked: false, group: 0, dash: 0.0, shadow: 0.0, repeat: false, kind, art: Rc::new([]), shown: true,
+        href: "".into(), every: false, on: 0, name: "".into(), locked: false, group: 0, dash: 0.0, shadow: 0.0, repeat: false, kind, extra: None, art: Rc::new([]), shown: true,
     })
 }
 
@@ -252,6 +258,9 @@ impl Editor {
         }
         if self.doc.nodes.len() >= MAX_NODES {
             return Err("the document is full".into());
+        }
+        if self.lenient {
+            return Ok(self.make_what_we_can(a));
         }
         let kind = string(a.get("kind").ok_or("add needs a kind")?, "kind")?;
         let mut n = blank(kind).ok_or_else(|| format!("unknown kind \"{kind}\""))?;
@@ -283,6 +292,56 @@ impl Editor {
             return Err("an image needs src".into());
         }
         Ok(n)
+    }
+    /// From a file, one odd property shouldn't cost the whole document. What
+    /// can't be read is kept aside, noted, and written back when saving.
+    fn make_what_we_can(&mut self, a: &Json) -> Node {
+        self.lenient = false;
+        let n = self.make(a).unwrap_or_else(|why| {
+            let what = format!("{} {}", a.get("kind").and_then(Json::str).unwrap_or("element"), a.get("id").and_then(Json::num).unwrap_or(self.doc.next as f64));
+            // Without the parts that fail one by one.
+            let mut odd = vec![];
+            if let (Json::Obj(o), Some(mut try_on)) = (a, a.get("kind").and_then(Json::str).and_then(blank)) {
+                let mut good = vec![];
+                for kv in o {
+                    let one = Json::Obj(vec![kv.clone()]);
+                    match patch(&mut try_on, &one, &mut vec![]) {
+                        Ok(()) => good.push(kv.clone()),
+                        Err(e) => {
+                            self.notes.push(format!("{what}: {e}"));
+                            odd.push(kv.clone());
+                        }
+                    }
+                }
+                if !odd.is_empty() {
+                    if let Ok(mut n) = self.make(&Json::Obj(good)) {
+                        n.extra = Some(Rc::new(Json::Obj(odd)));
+                        return n;
+                    }
+                }
+            }
+            if odd.is_empty() {
+                self.notes.push(format!("{what}: {why}"));
+            }
+            let mut n = blank("custom").unwrap();
+            n.id = self.doc.next;
+            n.kind = Kind::Custom { code: "".into() };
+            n.name = format!("Not shown: {what}").into();
+            for (k, to) in [("x", 0), ("y", 1), ("w", 2), ("h", 3)] {
+                if let Some(v) = a.get(k).and_then(Json::num).filter(|v| v.abs() < 1e6) {
+                    *[&mut n.x, &mut n.y, &mut n.w, &mut n.h][to] = v as f32;
+                }
+            }
+            let Json::Obj(o) = a else { return n };
+            let mut o = o.clone();
+            if a.get("kind").is_none() {
+                o.push(("kind".into(), "".into()));
+            }
+            n.extra = Some(Rc::new(Json::Obj(o)));
+            n
+        });
+        self.lenient = true;
+        n
     }
     pub(crate) fn add(&mut self, a: &Json) -> Result<Id, String> {
         let mut n = self.make(a)?;

@@ -6,16 +6,56 @@ use lilavati_core::json::Json;
 use lilavati_lua::Lua;
 
 pub fn load(ed: &mut Editor, src: &str) -> Result<(), String> {
+    if let Some(j) = plain(src)? {
+        ed.load(&j)?;
+        ed.by_hand = false;
+        return Ok(());
+    }
     let mut l = Lua::new(());
-    l.set_budget(300_000_000);
+    // Enough for a hundred thousand elements, and over in a few seconds if
+    // someone sends a program that never ends.
+    l.set_budget(40_000_000);
     let v = l.run(src).map_err(|e| e.to_string())?;
     let j = crate::to_json(v.first().ok_or("the file must return a table")?, 0)?;
-    ed.load(&j)
+    ed.load(&j)?;
+    ed.by_hand = true;
+    Ok(())
+}
+
+/// The document as values, if the file is plain data in Lua or JSON.
+fn plain(src: &str) -> Result<Option<Json>, String> {
+    let s = src.trim_start_matches('\u{feff}').trim_start();
+    if s.starts_with('{') {
+        return Json::parse(s).map(Some);
+    }
+    Ok(crate::literal::read(s))
 }
 
 pub fn save(ed: &Editor) -> String {
+    text(&ed.save())
+}
+/// The same document as JSON, for programs that don't read Lua. An element a line.
+pub fn json_text(j: &Json) -> String {
+    let Json::Obj(o) = j else { return j.to_string() };
+    let mut s = String::from("{");
+    for (i, (k, v)) in o.iter().enumerate() {
+        s += if i > 0 { ",\n" } else { "\n" };
+        s += &format!("{}: ", Json::from(&**k));
+        match v {
+            Json::Arr(a) if !a.is_empty() => {
+                s += "[\n  ";
+                s += &a.iter().map(Json::to_string).collect::<Vec<_>>().join(",\n  ");
+                s += "\n]";
+            }
+            v => s += &v.to_string(),
+        }
+    }
+    s + "\n}\n"
+}
+/// Any document value as a Lua file.
+pub fn text(j: &Json) -> String {
     let mut o = String::from("-- Lilavati document\nreturn ");
-    write(&ed.save(), 0, &mut o);
+    write(j, 0, &mut o);
     o.push('\n');
     o
 }

@@ -46,6 +46,12 @@ impl View {
 }
 
 pub struct Editor {
+    /// The document came from a program with loops or functions of its own.
+    pub by_hand: bool,
+    /// What a file holds that couldn't be read, from opening it.
+    pub notes: Vec<String>,
+    /// Take from an element what can be read, instead of refusing it.
+    pub(crate) lenient: bool,
     pub doc: Doc,
     pub(crate) sel: Vec<Id>,
     pub(crate) view: View,
@@ -90,6 +96,9 @@ impl Default for Editor {
 impl Editor {
     pub fn new(script: Box<dyn Script>) -> Editor {
         Editor {
+            by_hand: false,
+            notes: vec![],
+            lenient: false,
             doc: Doc::default(),
             sel: vec![],
             view: View { x: 0.0, y: 0.0, zoom: 1.0, w: 800.0, h: 600.0 },
