@@ -191,11 +191,11 @@ impl Shape {
         let num = |r: &u32, i: usize| t.columns[i].num(*r as usize);
         let styled = !v.style.is_empty();
         let every = v.merge.iter().any(|m| m == "*");
-        let merged = idx.iter().map(|&i| v.merge.iter().any(|m| *m == t.cols[i]) || every && all.iter().take(50).any(|r| num(r, i).is_none())).collect();
+        let merged: Vec<bool> = idx.iter().map(|&i| v.merge.iter().any(|m| *m == t.cols[i]) || every && all.iter().take(50).any(|r| num(r, i).is_none())).collect();
         let heads: Vec<String> = (0..idx.len()).map(|c| v.heads.get(c).map(|h| expand(h, data, script, false)).filter(|h| !h.is_empty()).unwrap_or_else(|| t.cols[idx[c]].clone())).collect();
         let mut groups: Vec<String> = v.groups.iter().map(|h| expand(h, data, script, false)).collect();
         groups.resize(idx.len(), String::new());
-        let right: Vec<bool> = idx.iter().map(|&i| all.iter().take(50).all(|r| num(r, i).is_some() || at(r, i) == Cell::Str("".into())) && !all.is_empty()).collect();
+        let right: Vec<bool> = idx.iter().map(|&i| all.iter().take(50).all(|r| num(r, i).is_some() || at(r, i) == Cell::Str("".into())) && all.iter().take(50).any(|r| num(r, i).is_some())).collect();
         let big: Vec<bool> = idx.iter().map(|&i| all.iter().take(5000).any(|r| num(r, i).is_some_and(|v| v.abs() >= 9999.995))).collect();
 
         // What each column would like to have, and the least that keeps its
@@ -203,13 +203,17 @@ impl Shape {
         let mut spans: Vec<(usize, usize, f32)> = vec![];
         let mut full: Vec<f32> = vec![];
         let mut least: Vec<f32> = vec![];
+        // Width of each cell in the sample, by column.
+        let mut cells: Vec<Vec<f32>> = vec![];
         for (c, &i) in idx.iter().enumerate() {
             let raw = |r: &u32| num(r, i).map_or_else(|| at(r, i).to_string(), |v| l.grouped(v, big[c]));
             let (mut a, mut b) = (word(&heads[c], BOLD, v.size), BOLD.width(&heads[c], v.size));
+            let mut own = vec![];
             for r in all.iter().take(if styled { 40 } else { 200 }) {
                 let st = if styled { script.cell(&v.style, &t.cols[i], t, *r as usize, data).unwrap_or_default() } else { CellStyle::default() };
                 let s = st.text.clone().unwrap_or_else(|| raw(r));
                 let need = s.split('\n').map(|s| face(&st).width(s, v.size)).fold(0.0, f32::max);
+                own.push(if st.cols > 1 || st.rows > 1 || merged[c] { 0.0 } else { need });
                 if st.cols > 1 {
                     spans.push((c, st.cols as usize, need / st.rows.max(1) as f32));
                 } else {
@@ -223,6 +227,7 @@ impl Shape {
                 (a, b) = (a.max(sum), b.max(sum));
             }
             // A word that long is divided anyway, such as an address.
+            cells.push(own);
             least.push(if a > v.size * 14.0 { v.size * 9.0 } else { a });
             full.push(b);
         }
@@ -255,13 +260,34 @@ impl Shape {
             pad = v.size * if sum(&least) > room(v.size * 0.5) { 0.3 } else { 0.5 };
             small = (room(pad) / sum(&least).max(1.0)).clamp(0.6, 1.0);
             let room = room(pad) / small;
-            let with = |top: f32| full.iter().zip(&least).map(|(f, l)| f.min(top.max(*l)).max(*l)).collect::<Vec<f32>>();
-            let (mut a, mut b) = (0.0, w / small);
-            for _ in 0..24 {
-                let m = (a + b) / 2.0;
-                if sum(&with(m)) > room { b = m } else { a = m }
+            // The most of something that still has room.
+            let most = |of: &dyn Fn(f32) -> Vec<f32>, end: f32| {
+                let (mut a, mut b) = (0.0, end);
+                for _ in 0..24 {
+                    let m = (a + b) / 2.0;
+                    if sum(&of(m)) > room { b = m } else { a = m }
+                }
+                of(a)
+            };
+            let each = |f: &dyn Fn(f32, f32) -> f32| full.iter().zip(&least).map(|(a, b)| f(*a, *b)).collect::<Vec<f32>>();
+            let whole = most(&|top| each(&|f, l| f.min(top.max(l)).max(l)), w / small);
+            // Or as many lines in one column as in another.
+            let even = most(&|part| each(&|f, l| (f * part).max(l)), 1.0);
+            // Of these and what is between them, the one with the fewest lines in all.
+            let lines = |want: &[f32]| -> f32 {
+                let n = cells.first().map_or(0, |c| c.len());
+                (0..n).map(|r| cells.iter().zip(want).map(|(c, w)| (c[r] / w * 1.04).ceil().max(1.0)).fold(1.0, f32::max)).sum()
+            };
+            let mut best = f32::MAX;
+            for i in 0..=4 {
+                let k = i as f32 / 4.0;
+                let some: Vec<f32> = whole.iter().zip(&even).map(|(a, b)| a + (b - a) * k).collect();
+                let n = lines(&some);
+                // Short columns stay whole unless it is worth it.
+                if n < best * 0.85 {
+                    (best, want) = (n, some);
+                }
             }
-            want = with(a);
         }
         want.iter_mut().for_each(|v| *v = *v * small + 2.0 * pad);
         let k = w / sum(&want).max(1.0);
@@ -351,6 +377,12 @@ impl<'a> Frame<'a> {
         let most = self.heads.iter().enumerate().map(|(c, h)| if folds { self.fold(h, BOLD, c, 1, 6).len() } else { 1 }).max().unwrap_or(1);
         let mut out = vec![self.v.row(); n];
         out[n - 1] = self.tall(most);
+        if n > 1 && folds {
+            let wide = |c: usize| self.groups[c..].iter().take_while(|g| **g == self.groups[c]).count();
+            let first = |c: &usize| !self.groups[*c].is_empty() && (*c == 0 || self.groups[c - 1] != self.groups[*c]);
+            let most = (0..self.groups.len()).filter(first).map(|c| self.fold(&self.groups[c], BOLD, c, wide(c), 6).len()).max().unwrap_or(1);
+            out[0] = self.tall(most);
+        }
         out
     }
     /// How far the merged cell in `col` that begins at `r` reaches. It never

@@ -1546,3 +1546,14 @@ fn map_and_grouped() {
     let t: Vec<String> = d.ed.doc.nodes().iter().filter_map(|n| if let lilavati_core::model::Kind::Text(t) = &n.kind { Some(t.text.to_string()) } else { None }).collect();
     assert_eq!(t, ["1-2-3", "x8", "y4"]);
 }
+
+#[test]
+fn long_columns_get_the_room() {
+    // A long text beside short ones must not end up in a narrow column.
+    let d = laid("data(\"t\", { { a = \"two words\", b = (\"many words here \"):rep(12), c = \"in half a year\" }, { a = \"three small words\", b = (\"many words here \"):rep(10), c = \"this month\" } })\nrow{ table{ \"t\", cols = { \"a\", \"b\", \"c\" }, groups = { \"\", { \"A long name above two of them that needs lines\", 2 } } }, box{ h = 9 }, widths = { 1, 1 } }");
+    let n = d.ed.doc.nodes();
+    let x = |w: &str| n[0].art.iter().filter_map(|m| if let lilavati_core::art::Prim::Text { s, x, .. } = &m.prim { s.starts_with(w).then_some(*x) } else { None }).next().unwrap();
+    assert!(x("c") - x("b") > (x("b") - x("a")) * 1.8);
+    assert!(n[0].h < 260.0, "{}", n[0].h);
+    assert!(n[0].art.iter().all(|m| !matches!(&m.prim, lilavati_core::art::Prim::Text { s, .. } if s.contains('…'))));
+}
