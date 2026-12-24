@@ -1251,7 +1251,9 @@ if (opens) {
   } catch (e) { toast(`Can't open the link: ${e.message}`); }
 }
 // The address of a shared document stands after the #, where servers don't see it.
-const meet = new URLSearchParams(location.hash.slice(1)).get('live');
+const met = () => new URLSearchParams(location.hash.slice(1)).get('live'), meet = met();
+// Another live link in the same tab changes only the part after #. That's another document.
+addEventListener('hashchange', () => { if (met() && met() !== meet) location.reload(); });
 if (meet && !shown) {
   try {
     const u = new URL(meet);
