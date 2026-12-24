@@ -617,6 +617,7 @@ fn nothing_to_show_reads_as_a_dash() {
         words(&e, id)
     };
     assert_eq!(show("{{ fmt(t.v[2], 1) }} {{ datefmt(t.d[2]) }} {{ fmt(t.v[9]) }}"), "– – –");
+    assert_eq!(show("{{ fmt(4.5, 0) }} {{ fmt(2.5, 0) }} {{ fmt(-2.5, 0) }} {{ fmt(2.675, 2) }} {{ 1.005 }} {{ fmt(4.49, 0) }} {{ fmt(0.4, 0) }} {{ fmt(999.995, 2) }} {{ fmt(-0.2, 0) }}"), "5 3 -3 2.68 1.01 4 0 1000.00 0");
     assert_eq!(show("{{ fmt(avg(none.v), 1) }} {{ avg(none.v) }} {{ #none.v }} {{ sum(none.v) }}"), "– – 0 0");
     e.exec("data", &Json::obj().with("name", "t").with("csv", "k,v,d\na,1,\nb,2,\nc,3,")).unwrap();
     let id = ex(&mut e, "add", r#"{"kind":"text","w":700,"text":"{{ #broken.v }}"}"#).num().unwrap() as u32;

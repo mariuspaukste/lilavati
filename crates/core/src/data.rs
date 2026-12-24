@@ -54,6 +54,16 @@ impl std::fmt::Display for Cell {
     }
 }
 
+/// Rounded the way people do it: halves go up, so 4.5 is 5 and 2.675 is 2.68,
+/// although computers store that one a hair too low.
+pub fn rounded(n: f64, places: usize) -> f64 {
+    let p = 10f64.powi(places.min(12) as i32);
+    let x = n.abs() * p;
+    if !(x < 1e14) {
+        return n;
+    }
+    ((x + 0.5 + x.max(1.0) * 1e-12).floor() / p).copysign(n)
+}
 /// Up to two decimals, thousands grouped with thin gaps ("12 345.5").
 pub fn number(n: f64) -> String {
     // Leave four digits alone, so years read as years.
@@ -61,7 +71,7 @@ pub fn number(n: f64) -> String {
 }
 /// Like `number`, but the caller decides on grouping, to match a whole column.
 pub fn grouped(n: f64, group: bool) -> String {
-    let s = format!("{:.2}", n.abs());
+    let s = format!("{:.2}", rounded(n, 2).abs());
     let (int, frac) = s.split_once('.').unwrap_or((&s, ""));
     let mut out = String::new();
     if n < 0.0 && s != "0.00" {

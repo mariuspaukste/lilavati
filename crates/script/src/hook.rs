@@ -287,7 +287,9 @@ fn setup(l: &mut Lua<Host>) {
         }
         let v = a.first().and_then(Value::num).ok_or("fmt needs a number")?;
         let Some(d) = a.get(1).and_then(Value::int) else { return Ok(Value::from(number(v)).into()) };
-        let s = format!("{:.*}", d.clamp(0, 12) as usize, v.abs());
+        let d = d.clamp(0, 12) as usize;
+        let v = lilavati_core::data::rounded(v, d);
+        let s = format!("{:.*}", d, v.abs());
         let (int, frac) = s.split_once('.').map_or((&*s, None), |(i, f)| (i, Some(f)));
         let mut o = number(int.parse().unwrap_or(0.0));
         if v < 0.0 {
