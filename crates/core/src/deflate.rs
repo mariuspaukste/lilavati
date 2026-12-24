@@ -81,8 +81,13 @@ fn block(b: &mut Bits, tokens: &[(u16, u16)], last: bool) {
     for (l, d) in tokens {
         if *d == 0 { lit[*l as usize] += 1 } else { lit[257 + of(*l, &LEN)] += 1; dis[of(*d, &DIST)] += 1; }
     }
-    if dis.iter().all(|c| *c == 0) {
-        dis[0] = 1;
+    // Readers want at least two codes in each set.
+    for set in [&mut lit, &mut dis] {
+        for i in 0..2 {
+            if set.iter().filter(|c| **c > 0).count() < 2 {
+                set[i] = set[i].max(1);
+            }
+        }
     }
     let (ll, dl) = (lengths(&lit, 15), lengths(&dis, 15));
     let (lc, dc) = (codes(&ll), codes(&dl));

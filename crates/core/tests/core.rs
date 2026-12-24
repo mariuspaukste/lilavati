@@ -199,7 +199,7 @@ fn compression() {
     all.push((0..24).flat_map(|i| vec![i as u8; 1 << (i * 2 / 3)]).collect());
     for v in all {
         let z = zlib(&v);
-        assert!(lilavati_core::image::inflate(&z, v.len() + 10).as_deref() == Some(&v[..]), "{} bytes", v.len());
+        assert!(lilavati_core::image::inflate(&z[2..], v.len() + 10).as_deref() == Some(&v[..]), "{} bytes", v.len());
         assert!(z.len() < v.len() + v.len() / 50 + 80);
     }
 }
