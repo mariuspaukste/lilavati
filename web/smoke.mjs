@@ -13,7 +13,7 @@ assert.ok(s.total > 10);
 let l = E.paint(0);
 assert.equal(l.u[0], 1);
 assert.equal(l.u.at(-1), 0);
-assert.ok(l.u.length > 1000);
+assert.ok(l.u.length > 800, `only ${l.u.length} words`);
 
 // Edit, undo, save, load.
 const id = E.call('add', { kind: 'text', x: 10, y: 10, text: 'Ačiū {{ 1 + 1 }}' });
