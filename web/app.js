@@ -61,6 +61,8 @@ function resize() {
   for (const c of [scene, overlay]) { c.width = w; c.height = h; }
   full();
   if (first || viewing) fit();
+  // A new width may mean the phone layout, or the end of it.
+  if (!first) changed();
   if (editing) placeEditor();
 }
 const show = i => send(12, i, presenting || innerWidth < 700 ? 0 : 12 * dpr, presenting && state?.page.single ? 1 : 0);
@@ -1088,6 +1090,8 @@ theme();
 dark.addEventListener('change', () => { theme(); full(); });
 wide.addEventListener('change', () => changed());
 new ResizeObserver(resize).observe(stage);
+// Browsers scroll to whatever gets the focus. Move the document there instead.
+stage.addEventListener('scroll', () => { const x = stage.scrollLeft, y = stage.scrollTop; if (x || y) { stage.scrollTo(0, 0); send(4, -x * dpr, -y * dpr); } });
 resize();
 const opens = new URLSearchParams(location.search).get('open');
 let shown = false;
