@@ -286,6 +286,8 @@ impl Editor {
         self.unflow();
         self.refresh();
         self.reflow();
+        // The page itself may be shorter now.
+        self.mark(crate::editor::FULL);
         true
     }
     /// Pictures of running elements, used in the next PDFs.

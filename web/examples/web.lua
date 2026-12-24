@@ -5,6 +5,7 @@ page{ size = "web", margin = 0, title = "Harbour rowing club" }
 local club = setting("club", "Harbour Rowing", { label = "Club name" })
 local accent = setting("accent", "#0b6e75", { label = "Accent color", kind = "color" })
 local dark = setting("dark", false, { label = "Dark page" })
+page{ color = dark and "#10201f" or "#f4f8f7" }
 
 data("crews", {
   { crew = "Kestrel", seats = 8, km = 412, wins = 5 },

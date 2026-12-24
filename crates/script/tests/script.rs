@@ -1207,6 +1207,20 @@ fn web_heights() {
     }
 }
 
+/// A page shrinks back when its web content turns out shorter than guessed.
+#[test]
+fn page_shrinks() {
+    let mut d = lilavati_script::Desk::default();
+    d.open(include_str!("../../../web/examples/web.lua")).unwrap();
+    let id = d.ed.doc.nodes()[0].id;
+    d.ed.resize_view(1200.0, 900.0, 1.0);
+    for (v, h) in [(true, 2500.0), (true, 600.0), (true, 580.0), (false, 2500.0), (false, 700.0), (false, 590.0)] {
+    d.ed.set_viewing(v);
+        d.measured(id, h);
+        assert_eq!((d.ed.doc.nodes()[0].h, d.ed.doc.page.h), (h, h));
+    }
+}
+
 /// Lua in HTML and texts sees local variables, loops over tables, and can't
 /// be tricked into tags by what the data says.
 #[test]

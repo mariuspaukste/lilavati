@@ -325,7 +325,8 @@ impl Editor {
 
             if taller {
                 let was = items.iter().map(|i| from[*i].y + drawn(&from[*i]) - top).fold(0.0, f32::max);
-                let spare = (tail - was).clamp(GAP, MARGIN);
+                // A page filled to its edge stays so.
+                let spare = if (tail - was).abs() < 1.0 { 0.0 } else { (tail - was).clamp(GAP, MARGIN) };
                 let extra = (body_low + spare - tail).max(0.0);
                 let mut sheet = vec![];
                 for (i, n) in running.iter().copied().chain(all.iter().filter(|(_, n)| n.every && n.shown).copied()) {
