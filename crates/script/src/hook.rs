@@ -2,7 +2,7 @@
 //!
 //! Scripts see each data table as columns (`sales.amount` is a list), the
 //! inputs as `input.<name>`, and a few helpers for summing up lists.
-use lilavati_core::art::{Ink, Mark, Prim, Script, Tip};
+use lilavati_core::art::{CellStyle, Ink, Mark, Prim, Script, Tip};
 use lilavati_core::data::{number, Cell, Data, Table};
 use lilavati_core::font::{Face, FONTS};
 use lilavati_core::model::{Color, Rect};
@@ -60,7 +60,7 @@ impl Live {
 
 impl State {
     /// Run code with globals of its own, so widgets can't disturb each other.
-    fn run(&mut self, src: &str, expr: bool, vars: &[(&str, f32)]) -> std::result::Result<Value, String> {
+    fn run(&mut self, src: &str, expr: bool, vars: &[(&str, Value)], budget: u64) -> std::result::Result<Value, String> {
         let l = &mut self.lua;
         let f = match self.compiled.get(src) {
             Some(f) => f.clone(),
@@ -74,11 +74,11 @@ impl State {
         let (g, meta) = (l.table(), l.table());
         meta.borrow_mut().set_str("__index", Value::Table(self.base.clone()));
         for (k, v) in vars {
-            g.borrow_mut().set_str(k, *v as f64);
+            g.borrow_mut().set_str(k, v.clone());
         }
         g.borrow_mut().meta = Some(meta);
         l.globals = g;
-        l.set_budget(BUDGET);
+        l.set_budget(budget);
         l.output.clear();
         let r = l.call(&f, &[]);
         l.globals = self.base.clone();
@@ -88,7 +88,7 @@ impl State {
 
 impl Script for Live {
     fn eval(&mut self, expr: &str, data: &Data) -> std::result::Result<Cell, String> {
-        Ok(match self.state(data).run(expr, true, &[])? {
+        Ok(match self.state(data).run(expr, true, &[], BUDGET)? {
             Value::Nil => Cell::Bool(false),
             Value::Bool(b) => Cell::Bool(b),
             v @ (Value::Int(_) | Value::Num(_)) => Cell::Num(v.num().unwrap()),
@@ -98,8 +98,47 @@ impl Script for Live {
     fn draw(&mut self, code: &str, w: f32, h: f32, data: &Data) -> std::result::Result<Vec<Mark>, String> {
         let s = self.state(data);
         s.lua.host.marks.clear();
-        s.run(code, false, &[("w", w), ("h", h)])?;
+        s.run(code, false, &[("w", Value::from(w as f64)), ("h", Value::from(h as f64))], BUDGET)?;
         Ok(std::mem::take(&mut s.lua.host.marks))
+    }
+    fn table(&mut self, name: &str, code: &str, data: &Data) -> std::result::Result<Table, String> {
+        let v = self.state(data).run(code, false, &[], 50_000_000)?;
+        let j = crate::to_json(&v, 0)?;
+        match j.get("rows") {
+            Some(r) => Table::from_json(name, j.get("cols"), r),
+            None => Table::from_json(name, None, &j),
+        }
+        .map_err(|e| format!("{e}. Return a list of rows, such as {{ {{ name = 'a', value = 1 }} }}"))
+    }
+    fn cell(&mut self, code: &str, col: &str, cols: &[String], row: &[Cell], data: &Data) -> std::result::Result<CellStyle, String> {
+        let s = self.state(data);
+        let r = s.lua.table();
+        let mut value = Value::Nil;
+        for (c, v) in cols.iter().zip(row) {
+            let v = cell(v);
+            if c == col {
+                value = v.clone();
+            }
+            r.borrow_mut().set_str(c, v);
+        }
+        Ok(match s.run(code, false, &[("value", value), ("col", col.into()), ("row", Value::Table(r))], BUDGET)? {
+            Value::Nil | Value::Bool(false) => CellStyle::default(),
+            Value::Table(t) => {
+                let t = t.borrow();
+                let color = |k: &str| match t.get_str(k) {
+                    Value::Nil => Ok(None),
+                    v => Color::parse(&v.show()).map(Some),
+                };
+                CellStyle {
+                    text: Some(t.get_str("text")).filter(|v| !v.is_nil()).map(|v| v.show()),
+                    color: color("color")?,
+                    fill: color("fill")?,
+                    bold: t.get_str("bold").truthy(),
+                    bar: t.get_str("bar").num().map(|n| n as f32),
+                }
+            }
+            v => CellStyle { text: Some(v.show()), ..CellStyle::default() },
+        })
     }
 }
 
@@ -161,6 +200,18 @@ fn setup(l: &mut Lua<Host>) {
     let _ = l.run(
         "function unique(t) local seen, out = {}, {} for _, v in ipairs(t) do if not seen[v] then seen[v] = true out[#out+1] = v end end return out end
          function groupby(keys, vals) local out = {} for i, k in ipairs(keys) do out[k] = (out[k] or 0) + (vals and tonumber(vals[i]) or (vals and 0 or 1)) end return out end
+         function sortby(t, key, desc) local out = {table.unpack(t)}
+           table.sort(out, function(a, b) local x, y = a[key], b[key] if type(x) ~= type(y) then x, y = tostring(x), tostring(y) end if desc then return x > y end return x < y end) return out end
+         function top(t, n) local out = {} for i = 1, math.min(n, #t) do out[i] = t[i] end return out end
+         function where(t, f) local out = {} for _, r in ipairs(t) do if f(r) then out[#out+1] = r end end return out end
+         function pivot(t, row, col, val)
+           local out, at, heads = {}, {}, unique(t[col] or error('no column ' .. tostring(col)))
+           for i, k in ipairs(t[row] or error('no column ' .. tostring(row))) do
+             local r = at[k]
+             if not r then r = {[row] = k} for _, h in ipairs(heads) do r[tostring(h)] = 0 end r.total = 0 at[k] = r out[#out+1] = r end
+             local h, v = tostring(t[col][i]), tonumber(t[val][i]) or 0
+             r[h] = r[h] + v r.total = r.total + v
+           end return out end
          function rows(t) local out = {} for c, vals in pairs(t) do for i, v in ipairs(vals) do local r = out[i] if not r then r = {} out[i] = r end r[c] = v end end return out end",
     )
     .map_err(|e| debug_assert!(false, "{e}"));

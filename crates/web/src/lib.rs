@@ -1,5 +1,6 @@
 //! The editor behind a small C-style interface, so the page needs no
 //! generated glue: numbers in, bytes out through one shared buffer.
+use lilavati_core::data::Table;
 use lilavati_core::editor::{Editor, View};
 use lilavati_core::font::FILES;
 use lilavati_core::interact::Tool;
@@ -39,6 +40,7 @@ impl App {
             8 => e.set_viewing(a != 0.0),
             9 => e.fit(a as u32, b, c != 0.0),
             10 => e.set_editing(a as u32),
+            12 => e.go_to(a as u32, b),
             11 => e.set_view(View { x: a, y: b, zoom: c, ..e.view() }),
             _ => {}
         }
@@ -60,7 +62,13 @@ impl App {
     /// Text in, text out. The first byte of the reply is 1 for success.
     /// Commands starting with @ are for the page; the rest are editor commands.
     pub fn exec(&mut self, name: &str, arg: &str) {
+        // The phone layout is only for looking at. Everything else works on the
+        // document itself, and the layout is made again from the result.
+        let flowed = !matches!(name, "@tip" | "@state" | "@asset" | "@font" | "@tools") && self.ed.unflow();
         let r = self.answer(name, arg);
+        if flowed {
+            self.ed.reflow();
+        }
         self.out.clear();
         self.out.push(r.is_ok() as u8);
         self.out.extend(match r {
@@ -79,8 +87,18 @@ impl App {
             "@state" => text(self.state().to_string()),
             "@asset" => text(arg.parse().ok().and_then(|i: usize| self.ed.doc.assets.get(i)).map(|s| s.to_string()).unwrap_or_default()),
             "@font" => Ok(arg.parse().ok().and_then(|i: usize| FILES.get(i)).ok_or("no such font")?.to_vec()),
+            "@data" => {
+                let j = Json::parse(arg)?;
+                let name = j.get("name").and_then(Json::str).ok_or("no name")?;
+                let t = match (j.get("csv").and_then(Json::str), j.get("rows")) {
+                    (Some(c), _) => Table::from_csv(name, c)?,
+                    (_, Some(r)) => Table::from_json(name, None, r)?,
+                    _ => return Err("no rows".into()),
+                };
+                self.ed.reload(name, t).map(|_| vec![])
+            }
             "@pdf" => {
-                let p = self.ed.pdf();
+                let p = if arg.is_empty() { self.ed.pdf() } else { self.ed.pdf_each(arg)? };
                 let missing: String = p.missing.iter().take(20).collect();
                 let head = Json::obj().with("pages", p.pages).with("missing", missing).to_string();
                 let mut out = (head.len() as u32).to_le_bytes().to_vec();
@@ -138,7 +156,7 @@ impl App {
             .data
             .tables
             .iter()
-            .map(|t| Json::obj().with("name", &*t.name).with("rows", t.rows.len()).with("cols", t.cols.iter().map(|c| Json::from(&**c)).collect::<Vec<_>>()))
+            .map(|t| Json::obj().with("name", &*t.name).with("rows", t.rows.len()).with("lua", &*t.code).with("error", &*t.error).with("url", &*t.url).with("every", t.every).with("cols", t.cols.iter().map(|c| Json::from(&**c)).collect::<Vec<_>>()))
             .collect();
         let filters: Vec<Json> = e.doc.data.filters.iter().map(|(c, v)| Json::obj().with("column", &**c).with("value", v.to_json())).collect();
         Json::obj()
@@ -152,7 +170,7 @@ impl App {
             .with("nodes", nodes)
             .with("view", Json::obj().with("x", v.x).with("y", v.y).with("zoom", v.zoom))
             .with("title", &*e.doc.title)
-            .with("page", Json::obj().with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count))
+            .with("page", Json::obj().with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single).with("current", e.current()))
             .with("tables", tables)
             .with("filters", filters)
     }

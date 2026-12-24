@@ -55,6 +55,14 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 }
 #chips { position: absolute; bottom: 8px; left: 8px; right: 8px; display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; }
 #chips button { pointer-events: auto; min-height: 32px; border-radius: 16px; font-size: 13px; box-shadow: 0 1px 4px rgb(20 26 54 / .15); }
+#pager { position: absolute; bottom: calc(10px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; border-radius: 22px; background: var(--bar); color: var(--on-bar); box-shadow: var(--shadow); font-size: 14px; font-variant-numeric: tabular-nums; }
+#pager button { border: 0; background: none; border-radius: 22px; color: inherit; }
+#pager button:hover:enabled { background: var(--bar-hover); }
+#pager svg { width: 18px; }
+.cards { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); margin-top: 12px; }
+.cards button { display: block; text-align: left; padding: 12px 14px; }
+.cards b { display: block; }
+.cards small { color: var(--soft); }
 #tip {
   position: absolute; pointer-events: none; max-width: 240px; padding: 6px 10px; border-radius: 6px; background: var(--bar); color: var(--on-bar);
   font-size: 13px; font-variant-numeric: tabular-nums; box-shadow: var(--shadow);

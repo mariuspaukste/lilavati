@@ -1,6 +1,7 @@
 //! PDF export with embedded, subset fonts, selectable text and links.
-use crate::art::{table, Ink, Mark, Prim};
-use crate::editor::Editor;
+use crate::art::{number_pages, table, Ink, Mark, Prim};
+use crate::editor::{page_link, Editor};
+use crate::data::Cell;
 use crate::font::{u16be, u32be, Face, Font, SLANT};
 use crate::image::{base64, decode, Picture};
 use crate::model::*;
@@ -39,6 +40,10 @@ impl Out {
     }
 }
 
+/// Content of a finished page, and its links with their areas.
+type Sheet = (String, Vec<([f32; 4], String)>);
+
+#[derive(Default)]
 struct Ctx {
     /// Glyphs used per font file, with the character each stands for.
     used: [BTreeMap<u16, char>; 6],
@@ -173,12 +178,62 @@ impl Ctx {
 }
 
 impl Editor {
-    pub fn pdf(&self) -> Pdf {
+    pub fn pdf(&mut self) -> Pdf {
+        let mut cx = Ctx::default();
+        let mut pages = vec![];
+        self.print(&mut cx, &mut pages);
+        self.write_pdf(cx, pages)
+    }
+
+    /// The document once for each value of a column, filtered to it: one
+    /// statement per customer, one report per region.
+    pub fn pdf_each(&mut self, column: &str) -> Result<Pdf, String> {
+        let mut values: Vec<Cell> = vec![];
+        for t in self.doc.data.tables.iter() {
+            if let Some(c) = t.col(column) {
+                for r in &t.rows {
+                    if !values.contains(&r[c]) && r[c] != Cell::Str("".into()) {
+                        values.push(r[c].clone());
+                    }
+                }
+            }
+        }
+        if values.is_empty() || values.len() > 1000 {
+            return Err(format!("\"{column}\" has {} values to make copies for", values.len()));
+        }
+        let before = self.doc.data.filter(column).cloned();
+        let mut cx = Ctx::default();
+        let mut pages = vec![];
+        for v in values {
+            self.set_filter(column, Some(v));
+            self.refresh();
+            self.print(&mut cx, &mut pages);
+        }
+        self.set_filter(column, before);
+        self.refresh();
+        Ok(self.write_pdf(cx, pages))
+    }
+
+    fn print(&mut self, cx: &mut Ctx, pages: &mut Vec<Sheet>) {
+        let counted = self.doc.nodes.iter().any(|n| n.art.iter().any(|m| matches!(&m.prim, Prim::Text { s, .. } if s.contains("{pages}"))));
+        // Long tables add pages, so the total is only known after a first run.
+        let total = if counted && self.doc.nodes.iter().any(|n| matches!(n.kind, Kind::Table(_))) {
+            let mut trial = vec![];
+            self.print_as(&mut Ctx::default(), &mut trial, 1);
+            trial.len() as u32
+        } else {
+            self.doc.page.count
+        };
+        self.print_as(cx, pages, total);
+    }
+
+    fn print_as(&mut self, cx: &mut Ctx, pages: &mut Vec<Sheet>, total: u32) {
         let page = self.doc.page;
-        let mut cx = Ctx { used: Default::default(), missing: vec![], alphas: vec![], images: vec![] };
-        // Content and links of each finished page.
-        let mut pages: Vec<(String, Vec<([f32; 4], String)>)> = vec![];
+        let start = pages.len();
+        // Finished page that each document page begins at, for links between them.
+        let mut begins = vec![];
         for i in 0..page.count {
+            begins.push(pages.len());
             let area = page.rect(i);
             let nodes: Vec<&Node> = (0..self.doc.nodes.len())
                 .filter(|k| self.doc.nodes[*k].shown && self.doc.bounds[*k].hits(&area))
@@ -216,11 +271,11 @@ impl Editor {
                         c.h += c.y - top;
                         c.y = top;
                     }
-                    if let (Kind::Table { data, cols, size, total }, true) = (&n.kind, page.at(n.center()[1]) == i) {
+                    if let (Kind::Table(t), true) = (&n.kind, page.at(n.center()[1]) == i) {
                         if first || from.is_some() {
-                            if let Ok((m, rest)) = table(data, cols, *size, *total, n.w, n.h, &self.doc.data, from.unwrap_or(0)) {
+                            if let Ok((m, rest)) = table(t, n.w, n.h, &self.doc.data, &mut *self.script, from.unwrap_or(0)) {
                                 part = Some(m);
-                                more.extend(rest.filter(|_| pages.len() < 5000).map(|r| (n.id, r)));
+                                more.extend(rest.filter(|_| pages.len() < 5000 && !t.clip).map(|r| (n.id, r)));
                             }
                         }
                     }
@@ -232,7 +287,10 @@ impl Editor {
                         c * PT, -s * PT, -s * PT, -c * PT, p[0] * PT, (page.h - (p[1] - area.y0)) * PT
                     );
                     for m in part.as_deref().unwrap_or(&n.art[..]) {
-                        cx.prim(&mut o, &m.prim, n.opacity);
+                        match number_pages(&m.prim, (pages.len() - start) as u32 + 1, total) {
+                            Some(p) => cx.prim(&mut o, &p, n.opacity),
+                            None => cx.prim(&mut o, &m.prim, n.opacity),
+                        }
                     }
                     o.push_str("Q\n");
                     if !n.link.is_empty() {
@@ -249,10 +307,14 @@ impl Editor {
                 }
             }
         }
-        self.write_pdf(cx, pages)
+        for l in pages[start..].iter_mut().flat_map(|p| &mut p.1) {
+            if let Some(n) = page_link(&l.1) {
+                l.1 = format!("#{}", begins.get(n as usize).unwrap_or(&start));
+            }
+        }
     }
 
-    fn write_pdf(&self, cx: Ctx, pages: Vec<(String, Vec<([f32; 4], String)>)>) -> Pdf {
+    fn write_pdf(&self, cx: Ctx, pages: Vec<Sheet>) -> Pdf {
         let page = self.doc.page;
         let mut out = Out::default();
         out.buf.extend_from_slice(b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
@@ -293,13 +355,20 @@ impl Editor {
         let gs: String = cx.alphas.iter().map(|a| format!("/A{a}<</ca {0:.3}/CA {0:.3}>>", *a as f32 / 255.0)).collect();
         out.obj(res, &format!("<</Font<<{fonts}>>/XObject<<{images}>>/ExtGState<<{gs}>>>>"));
         let mut kids = String::new();
-        for (body, links) in &pages {
-            let (id, content) = (out.id(), out.id());
+        let ids: Vec<usize> = pages.iter().map(|_| out.id()).collect();
+        for ((body, links), &id) in pages.iter().zip(&ids) {
+            let content = out.id();
             let _ = write!(kids, "{id} 0 R ");
             out.stream(content, "", format!("1 j 1 J\n{body}").as_bytes());
             let notes: String = links
                 .iter()
-                .map(|(r, u)| format!("<</Type/Annot/Subtype/Link/Border[0 0 0]/Rect[{:.2} {:.2} {:.2} {:.2}]/A<</S/URI/URI{}>>>>", r[0], r[1], r[2], r[3], uri_string(u)))
+                .map(|(r, u)| {
+                    let to = match u.strip_prefix('#').and_then(|n| n.parse::<usize>().ok()).and_then(|n| ids.get(n)) {
+                        Some(p) => format!("/Dest[{p} 0 R/Fit]"),
+                        None => format!("/A<</S/URI/URI{}>>", uri_string(u)),
+                    };
+                    format!("<</Type/Annot/Subtype/Link/Border[0 0 0]/Rect[{:.2} {:.2} {:.2} {:.2}]{to}>>", r[0], r[1], r[2], r[3])
+                })
                 .collect();
             out.obj(id, &format!(
                 "<</Type/Page/Parent {tree} 0 R/MediaBox[0 0 {:.2} {:.2}]/Resources {res} 0 R/Contents {content} 0 R/Annots[{notes}]>>",

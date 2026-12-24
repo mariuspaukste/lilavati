@@ -49,6 +49,8 @@ pub struct Text {
     pub face: Face,
     /// 0 left, 1 center, 2 right
     pub align: u8,
+    /// Read **bold**, *italic*, `code`, # headings and - bullets.
+    pub md: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -61,10 +63,25 @@ pub enum Kind {
     Image { asset: u32 },
     Chart(Chart),
     /// Rows of a data table. `cols` empty means all of them.
-    Table { data: Rc<str>, cols: Rc<[String]>, size: f32, total: bool },
+    Table(TableView),
     /// Lua code that draws the node.
     Custom { code: Rc<str> },
     Input(Input),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct TableView {
+    pub data: Rc<str>,
+    pub cols: Rc<[String]>,
+    /// Headings to show instead of the column names.
+    pub heads: Rc<[String]>,
+    pub size: f32,
+    pub total: bool,
+    /// Show only the rows that fit, instead of continuing on more PDF pages.
+    pub clip: bool,
+    /// Lua run for each cell with `value`, `col` and `row`. Returns nil, text,
+    /// or a table with text, color, fill, bold, bar.
+    pub style: Rc<str>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -76,10 +93,21 @@ pub struct Chart {
     pub y: Rc<[String]>,
     /// Index into `AGGS`.
     pub agg: u8,
+    /// Split the first value column into one series per value of this column.
+    pub by: String,
+    /// 0 as in the data, 1 largest first, 2 by label
+    pub sort: u8,
+    /// Keep this many groups. 0 keeps all.
+    pub limit: u32,
+    /// Draw a line at this value.
+    pub goal: Option<f32>,
+    /// Text after numbers, such as " €".
+    pub unit: String,
     pub title: String,
     pub size: f32,
 }
-pub const CHARTS: [&str; 5] = ["bar", "hbar", "line", "area", "pie"];
+pub const CHARTS: [&str; 7] = ["bar", "hbar", "line", "area", "pie", "stacked", "scatter"];
+pub const SORTS: [&str; 3] = ["none", "value", "label"];
 pub const AGGS: [&str; 5] = ["sum", "avg", "count", "min", "max"];
 
 /// A control whose value expressions can read as `input.<name>`.
@@ -108,7 +136,7 @@ impl Kind {
             Kind::Text(_) => "text",
             Kind::Image { .. } => "image",
             Kind::Chart(_) => "chart",
-            Kind::Table { .. } => "table",
+            Kind::Table(_) => "table",
             Kind::Custom { .. } => "custom",
             Kind::Input(_) => "input",
         }
@@ -259,7 +287,7 @@ impl Node {
         !self.show.is_empty()
             || match &self.kind {
                 Kind::Text(t) => t.text.contains("{{"),
-                Kind::Chart(_) | Kind::Table { .. } | Kind::Custom { .. } | Kind::Input(_) => true,
+                Kind::Chart(_) | Kind::Table(_) | Kind::Custom { .. } | Kind::Input(_) => true,
                 _ => false,
             }
     }
@@ -311,7 +339,8 @@ impl Node {
                 .with("font", FONTS[t.face.font as usize])
                 .with("bold", t.face.bold)
                 .with("italic", t.face.italic)
-                .with("align", ["left", "center", "right"][t.align as usize]),
+                .with("align", ["left", "center", "right"][t.align as usize])
+                .with("md", t.md),
             Kind::Image { asset } => match assets.get(*asset as usize) {
                 Some(src) => j.with("src", &**src),
                 None => j,
@@ -322,11 +351,21 @@ impl Node {
                 .with("xcol", &*c.x)
                 .with("ycols", strs(&c.y))
                 .with("agg", AGGS[c.agg as usize])
+                .with("by", &*c.by)
+                .with("sort", SORTS[c.sort as usize])
+                .with("limit", c.limit)
+                .with("goal", c.goal.map_or(Json::Null, Json::from))
+                .with("unit", &*c.unit)
                 .with("title", &*c.title)
                 .with("size", c.size),
-            Kind::Table { data, cols, size, total } => {
-                j.with("data", &**data).with("cols", strs(cols)).with("size", *size).with("total", *total)
-            }
+            Kind::Table(t) => j
+                .with("data", &*t.data)
+                .with("cols", strs(&t.cols))
+                .with("heads", strs(&t.heads))
+                .with("size", t.size)
+                .with("total", t.total)
+                .with("clip", t.clip)
+                .with("style", &*t.style),
             Kind::Custom { code } => j.with("code", &**code),
             Kind::Input(i) => j
                 .with("control", CONTROLS[i.ty as usize])
@@ -355,6 +394,8 @@ pub struct Page {
     pub h: f32,
     pub color: Color,
     pub count: u32,
+    /// Viewing shows one page at a time, like the pages of a website.
+    pub single: bool,
 }
 
 /// Pages are stacked downwards with this much space between them.
@@ -387,7 +428,7 @@ pub struct Doc {
 impl Default for Doc {
     fn default() -> Self {
         Doc {
-            page: Page { w: 794.0, h: 1123.0, color: Color(0xFFFF_FFFF), count: 1 },
+            page: Page { w: 794.0, h: 1123.0, color: Color(0xFFFF_FFFF), count: 1, single: false },
             nodes: vec![],
             bounds: vec![],
             index: HashMap::new(),
@@ -415,6 +456,9 @@ impl Doc {
         self.bounds.insert(at, n.bounds());
         self.nodes.insert(at, n);
         self.reindex(at, self.nodes.len());
+    }
+    pub(crate) fn push(&mut self, n: Node) {
+        self.insert(self.nodes.len(), n);
     }
     pub(crate) fn remove(&mut self, at: usize) -> Node {
         self.bounds.remove(at);

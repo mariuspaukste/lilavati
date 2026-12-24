@@ -43,7 +43,7 @@ pub(crate) fn open<H>(l: &mut Lua<H>) -> TableRef {
             let (s, p) = (bytes(l, a, 0)?, bytes(l, a, 1)?);
             let (t, m) = (l.table(), l.table());
             for (i, v) in [Value::Str(s), Value::Str(p), Value::Int(0)].into_iter().enumerate() { t.borrow_mut().set(&Value::Int(i as i64 + 1), v); }
-            let f = l.native_once("\0gmatch", |l, a| {
+            let f = l.native_once("gmatch", |l, a| {
                 let t = tab(a, 0)?;
                 let (s, p, mut at) = { let t = t.borrow(); (t.arr[0].clone(), t.arr[1].clone(), t.arr[2].int().unwrap_or(0) as usize) };
                 let (Value::Str(s), Value::Str(p)) = (s, p) else { return Ok(Value::Nil.into()) };
@@ -116,10 +116,10 @@ pub(crate) fn open<H>(l: &mut Lua<H>) -> TableRef {
 
 impl<H> Lua<H> {
     fn native_once(&mut self, key: &str, f: Native<H>) -> Value {
-        let v = self.globals.borrow().get_str(key);
+        let v = self.hidden.borrow().get_str(key);
         if !v.is_nil() { return v; }
         let v = self.native(f);
-        self.globals.borrow_mut().set_str(key, v.clone());
+        self.hidden.borrow_mut().set_str(key, v.clone());
         v
     }
 }

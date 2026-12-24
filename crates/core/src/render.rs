@@ -1,6 +1,6 @@
 //! Display lists: flat arrays of 32-bit words that a page can draw without
 //! calling back. Numbers are f32 bits; counts, colors and codes are u32.
-use crate::art::{Ink, Prim};
+use crate::art::{number_pages, Ink, Prim};
 use crate::editor::{Editor, FULL};
 use crate::interact::{line_ends, Drag, HANDLES};
 use crate::model::*;
@@ -76,12 +76,15 @@ impl List {
             }
         }
     }
-    fn node(&mut self, n: &Node, zoom: f32, ox: f32, oy: f32, opacity: f32) {
+    fn node(&mut self, n: &Node, zoom: f32, ox: f32, oy: f32, opacity: f32, pages: (u32, u32)) {
         let (s, c) = n.rot.to_radians().sin_cos();
         let o = n.to_world([0.0, 0.0]);
         self.op(NODE, &[c * zoom, s * zoom, -s * zoom, c * zoom, o[0] * zoom + ox, o[1] * zoom + oy, opacity]);
         for m in n.art.iter() {
-            self.prim(&m.prim);
+            match number_pages(&m.prim, pages.0, pages.1) {
+                Some(p) => self.prim(&p),
+                None => self.prim(&m.prim),
+            }
         }
     }
 }
@@ -118,15 +121,21 @@ impl Editor {
         let area = Rect::new(v.to_doc(a), v.to_doc(b));
         let page = self.doc.page;
         for i in 0..page.count {
-            let r = page.rect(i);
+            let mut r = page.rect(i);
+            if self.viewing && page.single && i != self.current {
+                continue;
+            }
+            if let Some(h) = self.heights.get(i as usize) {
+                r.y1 = r.y0 + (h + 16.0).max(v.h / v.zoom);
+            }
             if r.grow(12.0 / v.zoom).hits(&area) {
                 let p = v.to_px([r.x0, r.y0]);
-                out.op(PAGE, &[p[0], p[1], page.w * v.zoom, page.h * v.zoom]);
+                out.op(PAGE, &[p[0], p[1], page.w * v.zoom, (r.y1 - r.y0) * v.zoom]);
                 out.words.push(page.color.0);
             }
         }
         for (n, b) in self.doc.nodes.iter().zip(&self.doc.bounds) {
-            if !b.hits(&area) || n.id == self.editing {
+            if !b.hits(&area) || n.id == self.editing || !self.on_show(n) {
                 continue;
             }
             // Hidden elements stay faintly visible while editing, or they'd be lost.
@@ -140,7 +149,7 @@ impl Editor {
             if (b.x1 - b.x0).max(b.y1 - b.y0) * v.zoom < 0.4 {
                 continue;
             }
-            out.node(n, v.zoom, v.x, v.y, opacity);
+            out.node(n, v.zoom, v.x, v.y, opacity, (page.at(n.center()[1]) + 1, page.count));
         }
         out.words.push(END);
     }
@@ -197,7 +206,7 @@ impl Editor {
         out.words.push(self.doc.page.color.0);
         for (n, b) in self.doc.nodes.iter().zip(&self.doc.bounds) {
             if n.shown && b.hits(&r) {
-                out.node(n, scale, 0.0, -r.y0 * scale, n.opacity);
+                out.node(n, scale, 0.0, -r.y0 * scale, n.opacity, (page + 1, self.doc.page.count));
             }
         }
         out.words.push(END);

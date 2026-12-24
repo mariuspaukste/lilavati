@@ -31,6 +31,17 @@ pub enum Prim {
     Image { x: f32, y: f32, w: f32, h: f32, asset: u32 },
 }
 
+/// Page numbers are only known when a page is drawn: "{page} of {pages}".
+pub fn number_pages(p: &Prim, page: u32, pages: u32) -> Option<Prim> {
+    match p {
+        Prim::Text { x, y, s, size, face, color, align } if s.contains("{page") => {
+            let s = s.replace("{pages}", &pages.to_string()).replace("{page}", &page.to_string());
+            Some(Prim::Text { x: *x, y: *y, s: s.into(), size: *size, face: *face, color: *color, align: *align })
+        }
+        _ => None,
+    }
+}
+
 /// Hover text, and what tapping filters by. Web only.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Tip {
@@ -57,6 +68,20 @@ impl From<Prim> for Mark {
 pub trait Script {
     fn eval(&mut self, expr: &str, data: &Data) -> Result<Cell, String>;
     fn draw(&mut self, code: &str, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String>;
+    /// Compute the rows of a table.
+    fn table(&mut self, name: &str, code: &str, data: &Data) -> Result<crate::data::Table, String>;
+    /// Style one cell of a table.
+    fn cell(&mut self, code: &str, col: &str, cols: &[String], row: &[Cell], data: &Data) -> Result<CellStyle, String>;
+}
+
+#[derive(Default)]
+pub struct CellStyle {
+    pub text: Option<String>,
+    pub color: Option<Color>,
+    pub fill: Option<Color>,
+    pub bold: bool,
+    /// Fraction of the cell to fill with a bar.
+    pub bar: Option<f32>,
 }
 
 pub struct NoScript;
@@ -65,6 +90,12 @@ impl Script for NoScript {
         Err("no script engine".into())
     }
     fn draw(&mut self, _: &str, _: f32, _: f32, _: &Data) -> Result<Vec<Mark>, String> {
+        Err("no script engine".into())
+    }
+    fn table(&mut self, _: &str, _: &str, _: &Data) -> Result<Table2, String> {
+        Err("no script engine".into())
+    }
+    fn cell(&mut self, _: &str, _: &str, _: &[String], _: &[Cell], _: &Data) -> Result<CellStyle, String> {
         Err("no script engine".into())
     }
 }
@@ -111,6 +142,11 @@ pub fn build(n: &mut Node, data: &Data, script: &mut dyn Script) {
             vec![Prim::Path { pts, closed: *closed, ink }.into()]
         }
         Kind::Image { asset } => vec![Prim::Image { x: 0.0, y: 0.0, w, h, asset: *asset }.into()],
+        Kind::Text(t) if t.md => {
+            let (m, height) = rich(&expand(&t.text, data, script), t, n.fill, w);
+            n.h = height;
+            m
+        }
         Kind::Text(t) => {
             let s = expand(&t.text, data, script);
             let lines = wrap(&s, t.face, t.size, w);
@@ -132,7 +168,7 @@ pub fn build(n: &mut Node, data: &Data, script: &mut dyn Script) {
             Ok(m) => m,
             Err(e) => notice(&e, w, h),
         },
-        Kind::Table { data: name, cols, size, total } => match table(name, cols, *size, *total, w, h, data, 0) {
+        Kind::Table(t) => match table(t, w, h, data, script, 0) {
             Ok((m, _)) => m,
             Err(e) => notice(&e, w, h),
         },
@@ -175,6 +211,112 @@ fn notice(msg: &str, w: f32, h: f32) -> Vec<Mark> {
     m
 }
 
+/// Text with light markup: **bold**, *italic*, `code`, "# " headings, "- " bullets.
+fn rich(s: &str, t: &Text, color: Color, width: f32) -> (Vec<Mark>, f32) {
+    let mut out = vec![];
+    let mut y = 0.0;
+    for (i, para) in s.split('\n').enumerate() {
+        let (scale, body, bullet) = match para {
+            p if p.starts_with("# ") => (1.7, &p[2..], false),
+            p if p.starts_with("## ") => (1.35, &p[3..], false),
+            p if p.starts_with("### ") => (1.1, &p[4..], false),
+            p if p.starts_with("- ") => (1.0, &p[2..], true),
+            p => (1.0, p, false),
+        };
+        let size = t.size * scale;
+        let base = Face { bold: t.face.bold || scale > 1.0, ..t.face };
+        let lh = size * LINE_HEIGHT;
+        if scale > 1.0 && i > 0 {
+            y += size * 0.35;
+        }
+        let indent = if bullet { size * 1.1 } else { 0.0 };
+        // Pieces of one style, then words made of pieces.
+        let mut words: Vec<Vec<(String, Face)>> = vec![vec![]];
+        for (text, face) in spans(body, base) {
+            for (k, part) in text.split(' ').enumerate() {
+                if k > 0 {
+                    words.push(vec![]);
+                }
+                if !part.is_empty() {
+                    words.last_mut().unwrap().push((part.into(), face));
+                }
+            }
+        }
+        let space = base.width(" ", size);
+        let mut line: Vec<(String, Face, f32)> = vec![];
+        let mut used = 0.0;
+        let mut flush = |line: &mut Vec<(String, Face, f32)>, used: f32, y: f32| {
+            let slack = (width - indent - used).max(0.0);
+            let left = indent + [0.0, slack / 2.0, slack][t.align as usize];
+            for (s, face, x) in line.drain(..) {
+                out.push(Prim::Text { x: left + x, y: y + base.baseline(size), s: s.into(), size, face, color, align: 0 }.into());
+            }
+        };
+        if bullet {
+            line.push(("•".into(), base, -size * 0.85));
+        }
+        for word in words {
+            let w: f32 = word.iter().map(|(s, f)| f.width(s, size)).sum();
+            let gap = if used > 0.0 { space } else { 0.0 };
+            if used > 0.0 && used + gap + w > width - indent {
+                flush(&mut line, used, y);
+                y += lh;
+                used = 0.0;
+            } else {
+                used += gap;
+            }
+            for (s, f) in word {
+                let w = f.width(&s, size);
+                // Join pieces of the same style, so PDF text selects as whole lines.
+                match line.last_mut() {
+                    Some((prev, pf, x)) if *pf == f && *x >= 0.0 && (*x + f.width(prev, size) + space - used).abs() < 0.01 => {
+                        prev.push(' ');
+                        prev.push_str(&s);
+                    }
+                    _ => line.push((s, f, used)),
+                }
+                used += w;
+            }
+        }
+        flush(&mut line, used, y);
+        y += lh;
+        if scale > 1.0 {
+            y += size * 0.15;
+        }
+    }
+    (out, y)
+}
+
+fn spans(s: &str, base: Face) -> Vec<(String, Face)> {
+    let mut out: Vec<(String, Face)> = vec![];
+    let mut cur = String::new();
+    let (mut bold, mut italic) = (false, false);
+    let mut rest = s;
+    while let Some(c) = rest.chars().next() {
+        let face = Face { bold: base.bold || bold, italic: base.italic || italic, ..base };
+        // A marker opens before a letter and needs a partner further on.
+        let opens = |m: &str| rest[m.len()..].starts_with(|c: char| !c.is_whitespace()) && rest[m.len()..].contains(m);
+        if rest.starts_with("**") && (bold || opens("**")) {
+            out.push((std::mem::take(&mut cur), face));
+            bold = !bold;
+            rest = &rest[2..];
+        } else if c == '*' && !rest.starts_with("**") && (italic || opens("*")) {
+            out.push((std::mem::take(&mut cur), face));
+            italic = !italic;
+            rest = &rest[1..];
+        } else if let Some(e) = rest.strip_prefix('`').and_then(|r| r.find('`')) {
+            out.push((std::mem::take(&mut cur), face));
+            out.push((rest[1..1 + e].into(), Face { font: 2, ..face }));
+            rest = &rest[e + 2..];
+        } else {
+            cur.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out.push((cur, Face { bold: base.bold || bold, italic: base.italic || italic, ..base }));
+    out
+}
+
 struct Agg {
     n: f64,
     sum: f64,
@@ -194,33 +336,72 @@ impl Agg {
     }
 }
 
-fn group(c: &Chart, t: &Table2, data: &Data) -> Result<(Vec<Cell>, Vec<Vec<f64>>), String> {
-    let missing = |n: &str| format!("\"{}\" has no column \"{n}\". Columns: {}", t.name, t.cols.join(", "));
-    let xi = t.col(&c.x).ok_or_else(|| missing(&c.x))?;
-    let yi: Vec<usize> = c.y.iter().map(|y| t.col(y).ok_or_else(|| missing(y))).collect::<Result<_, _>>()?;
+type Groups = (Vec<Cell>, Vec<Vec<f64>>, Vec<String>);
+
+fn group(c: &Chart, t: &Table2, data: &Data) -> Result<Groups, String> {
+    let find = |n: &str| t.col(n).ok_or_else(|| format!("\"{}\" has no column \"{n}\". Columns: {}", t.name, t.cols.join(", ")));
+    let xi = find(&c.x)?;
+    let yi: Vec<usize> = c.y.iter().map(|y| find(y)).collect::<Result<_, _>>()?;
+    let split = if c.by.is_empty() { None } else { Some(find(&c.by)?) };
+    let mut names: Vec<String> = c.y.to_vec();
+    if let Some(s) = split {
+        // Take series from all rows, so filtering never changes their colors.
+        names.clear();
+        for r in &t.rows {
+            let n = r[s].to_string();
+            if !names.contains(&n) {
+                names.push(n);
+                if names.len() > SERIES.len() {
+                    return Err(format!("\"{}\" has more than {} values, too many to tell apart.", c.by, SERIES.len()));
+                }
+            }
+        }
+    }
     let mut keys: Vec<Cell> = vec![];
     let mut index = std::collections::HashMap::<String, usize>::new();
     let mut acc: Vec<Vec<Agg>> = vec![];
     for r in data.rows(t, &c.x) {
         let k = *index.entry(format!("{:?}", r[xi])).or_insert_with(|| {
             keys.push(r[xi].clone());
-            acc.push(yi.iter().map(|_| Agg { n: 0.0, sum: 0.0, min: f64::MAX, max: f64::MIN }).collect());
+            acc.push(names.iter().map(|_| Agg { n: 0.0, sum: 0.0, min: f64::MAX, max: f64::MIN }).collect());
             keys.len() - 1
         });
-        for (a, i) in acc[k].iter_mut().zip(&yi) {
-            let v = match &r[*i] {
+        let mut add = |s: usize, cell: &Cell| {
+            let v = match cell {
                 Cell::Num(v) => *v,
-                Cell::Str(s) if s.is_empty() => continue,
+                Cell::Str(s) if s.is_empty() => return,
                 _ if c.agg == 2 => 0.0,
-                _ => continue,
+                _ => return,
             };
+            let a = &mut acc[k][s];
             a.n += 1.0;
             a.sum += v;
             a.min = a.min.min(v);
             a.max = a.max.max(v);
+        };
+        match split {
+            Some(col) => {
+                let n = r[col].to_string();
+                add(names.iter().position(|x| *x == n).unwrap(), &r[yi[0]]);
+            }
+            None => yi.iter().enumerate().for_each(|(s, i)| add(s, &r[*i])),
         }
     }
-    Ok((keys, acc.iter().map(|r| r.iter().map(|a| a.get(c.agg)).collect()).collect()))
+    let mut rows: Vec<(Cell, Vec<f64>)> = keys.into_iter().zip(acc.iter().map(|r| r.iter().map(|a| a.get(c.agg)).collect())).collect();
+    let order = |a: &Cell, b: &Cell| match (a, b) {
+        (Cell::Num(a), Cell::Num(b)) => a.total_cmp(b),
+        (a, b) => a.to_string().cmp(&b.to_string()),
+    };
+    match c.sort {
+        1 => rows.sort_by(|a, b| b.1.iter().sum::<f64>().total_cmp(&a.1.iter().sum())),
+        2 => rows.sort_by(|a, b| order(&a.0, &b.0)),
+        _ => {}
+    }
+    if c.limit > 0 {
+        rows.truncate(c.limit as usize);
+    }
+    let (keys, vals) = rows.into_iter().unzip();
+    Ok((keys, vals, names))
 }
 use crate::data::Table as Table2;
 
@@ -255,10 +436,16 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
     if c.y.is_empty() {
         return Err("Pick at least one value column.".into());
     }
+    if !t.error.is_empty() {
+        return Err(format!("{}: {}", t.name, t.error));
+    }
+    if CHARTS[c.ty as usize] == "scatter" {
+        return scatter(c, t, w, h, data);
+    }
     if c.y.len() > SERIES.len() {
         return Err(format!("A chart shows at most {} value columns.", SERIES.len()));
     }
-    let (keys, vals) = group(c, t, data)?;
+    let (keys, vals, series) = group(c, t, data)?;
     let (fs, lh) = (c.size, c.size * LINE_HEIGHT);
     let mut m: Vec<Mark> = vec![];
     let mut top = 0.0;
@@ -273,9 +460,9 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
     let picked = data.filter(&c.x);
     let on = |k: usize| picked.is_none_or(|p| *p == keys[k]);
     let tip = |k: usize, s: usize, area: Rect| {
-        let head = if c.y.len() > 1 { format!("{} · {}", keys[k], c.y[s]) } else { keys[k].to_string() };
+        let head = if series.len() > 1 { format!("{} · {}", keys[k], series[s]) } else { keys[k].to_string() };
         Some(Rc::new(Tip {
-            text: format!("{head}: {}", number(vals[k][s])).into(),
+            text: format!("{head}: {}{}", number(vals[k][s]), c.unit).into(),
             pick: Some((c.x.as_str().into(), keys[k].clone())),
             area,
         }))
@@ -286,9 +473,9 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
         return Ok(m);
     }
 
-    if c.y.len() > 1 {
+    if series.len() > 1 {
         let mut x = 0.0;
-        for (s, name) in c.y.iter().enumerate() {
+        for (s, name) in series.iter().enumerate() {
             let nw = SANS.width(name, fs);
             if x > 0.0 && x + nw + fs * 1.4 > w {
                 x = 0.0;
@@ -301,15 +488,27 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
         top += lh + fs * 0.5;
     }
 
-    let all = || vals.iter().flatten().copied();
-    let (lo, hi) = (all().fold(0.0, f64::min), all().fold(0.0, f64::max));
+    let stacked = CHARTS[c.ty as usize] == "stacked";
+    let goal = c.goal.map(|g| g as f64);
+    let (mut lo, mut hi) = (goal.unwrap_or(0.0).min(0.0), goal.unwrap_or(0.0).max(0.0));
+    for row in &vals {
+        if stacked {
+            lo = lo.min(row.iter().filter(|v| **v < 0.0).sum());
+            hi = hi.max(row.iter().filter(|v| **v > 0.0).sum());
+        } else {
+            lo = row.iter().copied().fold(lo, f64::min);
+            hi = row.iter().copied().fold(hi, f64::max);
+        }
+    }
+    // Only short units fit beside every tick; the hover text has them all.
+    let unit = if c.unit.chars().count() <= 2 { &*c.unit } else { "" };
     let horizontal = CHARTS[c.ty as usize] == "hbar";
     let span = if horizontal { w } else { h - top } as f64;
     let st = step((hi - lo).max(1e-9), (span / (fs as f64 * if horizontal { 6.0 } else { 4.0 })).clamp(2.0, 8.0));
     let (lo, hi) = ((lo / st).floor() * st, ((hi / st).ceil() * st).max(st));
     let ticks: Vec<f64> = (0..=((hi - lo) / st).round() as usize).map(|i| lo + i as f64 * st).collect();
     let n = keys.len() as f32;
-    let ns = c.y.len() as f32;
+    let ns = series.len() as f32;
 
     if horizontal {
         let names: Vec<String> = keys.iter().map(|k| fit(&k.to_string(), SANS, fs, w * 0.35)).collect();
@@ -319,7 +518,7 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
         for v in &ticks {
             let x = px(*v);
             m.push(Prim::Path { pts: [[x, top], [x, top + ph]].into(), closed: false, ink: Ink::line(if *v == 0.0 { AXIS } else { GRID }, 1.0) }.into());
-            m.push(label(x, top + ph + SANS.baseline(fs), short(*v), fs, SANS, INK2, 1));
+            m.push(label(x, top + ph + SANS.baseline(fs), tick(*v, st) + unit, fs, SANS, INK2, 1));
         }
         let band = ph / n;
         let bh = ((band * 0.72) / ns).min(24.0);
@@ -329,7 +528,7 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
             if k % every == 0 {
                 m.push(label(left - fs * 0.6, mid + fs * 0.35, &*names[k], fs, SANS, INK2, 2));
             }
-            for s in 0..c.y.len() {
+            for s in 0..series.len() {
                 let (a, b) = (px(vals[k][s].min(0.0)), px(vals[k][s].max(0.0)));
                 let y = mid - bh * ns / 2.0 + s as f32 * bh;
                 let g = if ns > 1.0 { 1.0 } else { 0.0 };
@@ -338,16 +537,19 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
                 m.push(b1);
             }
         }
+        if let Some(g) = goal {
+            goal_line(&mut m, c, g, [px(g), top], [px(g), top + ph], w);
+        }
         return Ok(m);
     }
 
-    let left = ticks.iter().map(|v| SANS.width(&short(*v), fs)).fold(0.0, f32::max) + fs * 0.7;
+    let left = ticks.iter().map(|v| SANS.width(&(tick(*v, st) + unit), fs)).fold(0.0, f32::max) + fs * 0.7;
     let (pw, ph) = ((w - left).max(1.0), (h - top - lh - fs * 0.4).max(1.0));
     let py = |v: f64| top + ph - ((v - lo) / (hi - lo)) as f32 * ph;
     for v in &ticks {
         let y = py(*v);
         m.push(Prim::Path { pts: [[left, y], [w, y]].into(), closed: false, ink: Ink::line(if *v == 0.0 { AXIS } else { GRID }, 1.0) }.into());
-        m.push(label(left - fs * 0.6, y + fs * 0.35, short(*v), fs, SANS, INK2, 2));
+        m.push(label(left - fs * 0.6, y + fs * 0.35, tick(*v, st) + unit, fs, SANS, INK2, 2));
     }
     let band = pw / n;
     let names: Vec<String> = keys.iter().map(|k| k.to_string()).collect();
@@ -358,11 +560,38 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
     for (k, s) in names.iter().enumerate().step_by(every) {
         m.push(label(left + band * (k as f32 + 0.5), top + ph + fs * 0.4 + SANS.baseline(fs), fit(s, SANS, fs, room), fs, SANS, INK2, 1));
     }
+    let line = |m: &mut Vec<Mark>| {
+        if let Some(g) = goal {
+            goal_line(m, c, g, [left, py(g)], [w, py(g)], w);
+        }
+    };
+    if stacked {
+        let bw = (band * 0.72).min(24.0);
+        for k in 0..keys.len() {
+            let (mut up, mut down) = (0.0, 0.0);
+            for s in 0..series.len() {
+                let v = vals[k][s];
+                if v == 0.0 {
+                    continue;
+                }
+                let from = if v > 0.0 { &mut up } else { &mut down };
+                let (a, b) = (py((*from + v).max(*from)), py((*from + v).min(*from)));
+                *from += v;
+                let x = left + band * (k as f32 + 0.5) - bw / 2.0;
+                let g = if b - a > 4.0 { 1.0 } else { 0.0 };
+                let mut b1 = bar(x, a + g, bw, b - a - g, 0.0, dim(SERIES[s], on(k)));
+                b1.tip = tip(k, s, Rect { x0: x - 4.0, y0: a, x1: x + bw + 4.0, y1: b });
+                m.push(b1);
+            }
+        }
+        line(&mut m);
+        return Ok(m);
+    }
     if CHARTS[c.ty as usize] == "bar" {
         let bw = (band * 0.72 / ns).min(24.0);
         for k in 0..keys.len() {
             let mid = left + band * (k as f32 + 0.5);
-            for s in 0..c.y.len() {
+            for s in 0..series.len() {
                 let (a, b) = (py(vals[k][s].max(0.0)), py(vals[k][s].min(0.0)));
                 let x = mid - bw * ns / 2.0 + s as f32 * bw;
                 let g = if ns > 1.0 && bw > 4.0 { 1.0 } else { 0.0 };
@@ -371,10 +600,12 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
                 m.push(b1);
             }
         }
+        line(&mut m);
         return Ok(m);
     }
+    line(&mut m);
     let at = |k: usize, s: usize| [left + band * (k as f32 + 0.5), py(vals[k][s])];
-    for s in 0..c.y.len() {
+    for s in 0..series.len() {
         let line: Vec<[f32; 2]> = (0..keys.len()).map(|k| at(k, s)).collect();
         if CHARTS[c.ty as usize] == "area" {
             let mut a = line.clone();
@@ -385,7 +616,7 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
         m.push(Prim::Path { pts: line.into(), closed: false, ink: Ink::line(SERIES[s], 2.0) }.into());
     }
     let slice = band / 2.0;
-    for s in 0..c.y.len() {
+    for s in 0..series.len() {
         for k in 0..keys.len() {
             let [x, y] = at(k, s);
             // Points double as hover targets; hide them when they would crowd.
@@ -396,6 +627,105 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
             p.tip = tip(k, s, Rect { x0: x - slice, y0, x1: x + slice, y1 });
             m.push(p);
         }
+    }
+    Ok(m)
+}
+
+/// Ticks need enough decimals to differ from each other.
+fn tick(v: f64, st: f64) -> String {
+    if st < 0.01 { format!("{:.*}", (-st.log10()).ceil().clamp(0.0, 9.0) as usize, v) } else { short(v) }
+}
+
+fn goal_line(m: &mut Vec<Mark>, c: &Chart, g: f64, a: [f32; 2], b: [f32; 2], w: f32) {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let n = (dx.hypot(dy) / 10.0).clamp(1.0, 400.0) as usize;
+    for i in 0..n {
+        let at = |f: f32| [a[0] + dx * (i as f32 + f) / n as f32, a[1] + dy * (i as f32 + f) / n as f32];
+        m.push(Prim::Path { pts: [at(0.0), at(0.6)].into(), closed: false, ink: Ink::line(INK2, 1.5) }.into());
+    }
+    let s = format!("Goal {}{}", number(g), c.unit);
+    let (x, y) = if dy == 0.0 { (w, a[1] - c.size * 0.4) } else { (w, a[1] + c.size) };
+    // A pale plate keeps the label readable over bars.
+    let sw = SANS.width(&s, c.size);
+    m.push(bar(x - sw - 4.0, y - c.size, sw + 4.0, c.size * 1.3, 2.0, 0xFFFF_FFE0));
+    m.push(label(x, y, s, c.size, SANS, INK2, 2));
+}
+
+fn scatter(c: &Chart, t: &Table2, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
+    let find = |n: &str| t.col(n).ok_or_else(|| format!("\"{}\" has no column \"{n}\".", t.name));
+    let (xi, yi) = (find(&c.x)?, find(&c.y[0])?);
+    let by = if c.by.is_empty() { None } else { Some(find(&c.by)?) };
+    let mut names: Vec<String> = vec![];
+    if let Some(b) = by {
+        for r in &t.rows {
+            let n = r[b].to_string();
+            if !names.contains(&n) {
+                names.push(n);
+            }
+        }
+        if names.len() > SERIES.len() {
+            return Err(format!("\"{}\" has more than {} values, too many to tell apart.", c.by, SERIES.len()));
+        }
+    }
+    let pts: Vec<(f64, f64, usize, String)> = data
+        .rows(t, "")
+        .filter_map(|r| {
+            let s = by.map_or(0, |b| names.iter().position(|n| *n == r[b].to_string()).unwrap());
+            // Name the point by its first text column.
+            let name = r.iter().find(|c| c.num().is_none()).map_or(String::new(), |c| format!("{c}: "));
+            Some((r[xi].num()?, r[yi].num()?, s, name))
+        })
+        .take(5000)
+        .collect();
+    let (fs, lh) = (c.size, c.size * LINE_HEIGHT);
+    let mut m = vec![];
+    let mut top = 0.0;
+    if !c.title.is_empty() {
+        m.push(label(0.0, BOLD.baseline(fs * 1.2), fit(&c.title, BOLD, fs * 1.2, w), fs * 1.2, BOLD, INK, 0));
+        top = lh * 1.2 + fs * 0.6;
+    }
+    let mut x = 0.0;
+    for (s, n) in names.iter().enumerate() {
+        m.push(bar(x, top + lh / 2.0 - fs * 0.4, fs * 0.8, fs * 0.8, fs * 0.4, SERIES[s]));
+        m.push(label(x + fs * 1.2, top + SANS.baseline(fs), &**n, fs, SANS, INK2, 0));
+        x += SANS.width(n, fs) + fs * 2.4;
+    }
+    if !names.is_empty() {
+        top += lh + fs * 0.5;
+    }
+    if pts.is_empty() {
+        m.push(label(0.0, top + fs, "No numbers to plot", fs, SANS, INK2, 0));
+        return Ok(m);
+    }
+    // Unlike bars, points may start their axis away from zero.
+    let axis = |v: &dyn Fn(&(f64, f64, usize, String)) -> f64, n: f64| {
+        let (lo, hi) = pts.iter().map(v).fold((f64::MAX, f64::MIN), |a, v| (a.0.min(v), a.1.max(v)));
+        let st = step(if hi > lo { hi - lo } else { hi.abs().max(1.0) }, n);
+        ((lo / st).floor() * st, ((hi / st).ceil() * st).max((lo / st).floor() * st + st), st)
+    };
+    let (y0, y1, ys) = axis(&|p| p.1, ((h - top) as f64 / (fs as f64 * 4.0)).clamp(2.0, 8.0));
+    let (x0, x1, xs) = axis(&|p| p.0, (w as f64 / (fs as f64 * 7.0)).clamp(2.0, 8.0));
+    let yt: Vec<f64> = (0..=((y1 - y0) / ys).round() as usize).map(|i| y0 + i as f64 * ys).collect();
+    let left = yt.iter().map(|v| SANS.width(&tick(*v, ys), fs)).fold(0.0, f32::max) + fs * 0.7;
+    let (pw, ph) = ((w - left - fs * 1.2).max(1.0), (h - top - lh * 2.2).max(1.0));
+    let px = |v: f64| left + ((v - x0) / (x1 - x0)) as f32 * pw;
+    let py = |v: f64| top + ph - ((v - y0) / (y1 - y0)) as f32 * ph;
+    for v in &yt {
+        let y = py(*v);
+        m.push(Prim::Path { pts: [[left, y], [left + pw, y]].into(), closed: false, ink: Ink::line(if *v == y0 { AXIS } else { GRID }, 1.0) }.into());
+        m.push(label(left - fs * 0.6, y + fs * 0.35, tick(*v, ys), fs, SANS, INK2, 2));
+    }
+    for i in 0..=((x1 - x0) / xs).round() as usize {
+        let v = x0 + i as f64 * xs;
+        m.push(label(px(v), top + ph + fs * 0.4 + SANS.baseline(fs), tick(v, xs), fs, SANS, INK2, 1));
+    }
+    m.push(label(left + pw, h - fs * 0.25, format!("{} across, {} up", c.x, c.y[0]), fs, SANS, INK2, 2));
+    for (a, b, s, n) in &pts {
+        let (x, y) = (px(*a), py(*b));
+        let ink = Ink { fill: Color(SERIES[*s] & 0xFFFF_FF00 | 0xCC), stroke: Color(0xFFFF_FFFF), width: 1.0 };
+        let mut p: Mark = Prim::Ellipse { x: x - 4.5, y: y - 4.5, w: 9.0, h: 9.0, ink }.into();
+        p.tip = Some(Rc::new(Tip { text: format!("{n}{}, {}{}", number(*a), number(*b), c.unit).into(), pick: None, area: Rect { x0: x - 9.0, y0: y - 9.0, x1: x + 9.0, y1: y + 9.0 } }));
+        m.push(p);
     }
     Ok(m)
 }
@@ -463,12 +793,15 @@ fn pie(
 }
 
 /// Draws rows from `from` on. Returns the row to continue at, if any are left.
-#[allow(clippy::too_many_arguments)]
-pub fn table(name: &str, cols: &[String], fs: f32, total: bool, w: f32, h: f32, data: &Data, from: usize) -> Result<(Vec<Mark>, Option<usize>), String> {
+pub fn table(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script, from: usize) -> Result<(Vec<Mark>, Option<usize>), String> {
+    let (name, cols, fs, total) = (&*v.data, &v.cols, v.size, v.total);
     if data.tables.is_empty() {
         return Err("No data yet. Add a table to fill this.".into());
     }
     let t = data.table(name).ok_or_else(|| format!("No table \"{name}\"."))?;
+    if !t.error.is_empty() {
+        return Err(format!("{name}: {}", t.error));
+    }
     let idx: Vec<usize> = if cols.is_empty() {
         (0..t.cols.len()).collect()
     } else {
@@ -485,11 +818,13 @@ pub fn table(name: &str, cols: &[String], fs: f32, total: bool, w: f32, h: f32, 
     }
     let last = shown == left;
     // Share the width by content, sampled so huge tables stay quick.
+    let head = |c: usize| v.heads.get(c).filter(|h| !h.is_empty()).unwrap_or(&t.cols[idx[c]]);
     let want: Vec<f32> = idx
         .iter()
-        .map(|&i| {
+        .enumerate()
+        .map(|(c, &i)| {
             let body = rows.iter().take(200).map(|r| SANS.width(&r[i].to_string(), fs)).fold(0.0, f32::max);
-            body.max(BOLD.width(&t.cols[i], fs)).min(fs * 24.0) + fs * 1.4
+            body.max(BOLD.width(head(c), fs)).min(fs * 24.0) + fs * 1.4
         })
         .collect();
     let k = w / want.iter().sum::<f32>().max(1.0);
@@ -502,11 +837,24 @@ pub fn table(name: &str, cols: &[String], fs: f32, total: bool, w: f32, h: f32, 
         let right = rows.iter().take(50).all(|r| matches!(&r[i], Cell::Num(_)) || r[i] == Cell::Str("".into())) && !rows.is_empty();
         let (tx, al) = if right { (x + cw - pad, 2) } else { (x + pad, 0) };
         let big = rows.iter().take(5000).any(|r| r[i].num().is_some_and(|v| v.abs() >= 9999.995));
-        m.push(label(tx, base, fit(&t.cols[i], BOLD, fs, cw - pad * 1.5), fs, BOLD, INK, al));
+        m.push(label(tx, base, fit(head(c), BOLD, fs, cw - pad * 1.5), fs, BOLD, INK, al));
         for (r, row) in rows[from.min(rows.len())..].iter().take(shown).enumerate() {
             let s = row[i].num().map_or_else(|| row[i].to_string(), |v| grouped(v, big));
+            let y = rh * (r + 1) as f32;
+            let mut st = CellStyle::default();
+            if !v.style.is_empty() {
+                st = script.cell(&v.style, &t.cols[i], &t.cols, row, data).map_err(|e| format!("style: {e}"))?;
+            }
+            if let Some(f) = st.fill {
+                m.push(bar(x, y, cw, rh, 0.0, f.0));
+            }
+            if let Some(b) = st.bar {
+                m.push(bar(x + 2.0, y + rh * 0.18, (cw - 4.0) * b.clamp(0.0, 1.0), rh * 0.64, 2.0, SERIES[0] & 0xFFFF_FF00 | 0x38));
+            }
+            let s = st.text.unwrap_or(s);
             if !s.is_empty() {
-                m.push(label(tx, base + rh * (r + 1) as f32, fit(&s, SANS, fs, cw - pad * 1.5), fs, SANS, INK, al));
+                let face = if st.bold { BOLD } else { SANS };
+                m.push(label(tx, base + y, fit(&s, face, fs, cw - pad * 1.5), fs, face, st.color.map_or(INK, |c| c.0), al));
             }
         }
         if total && last {

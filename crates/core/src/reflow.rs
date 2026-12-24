@@ -1,0 +1,283 @@
+//! Phone layout: while viewing on a narrow screen, a wide page is rearranged
+//! into one column. Boxes keep what lies on them, rows wrap, charts and text
+//! are laid out again at their new width instead of being shrunk.
+use crate::art::build;
+use crate::editor::{Editor, FULL};
+
+use crate::model::*;
+
+const EDGE: f32 = 16.0;
+const GAP: f32 = 12.0;
+
+struct Flow<'a> {
+    from: &'a [Node],
+    kids: Vec<Vec<usize>>,
+    page_w: f32,
+    out: Vec<Node>,
+}
+
+/// Something things can lie on.
+fn holds(n: &Node) -> bool {
+    n.rot == 0.0 && (matches!(n.kind, Kind::Rect { .. } | Kind::Ellipse | Kind::Image { .. }))
+}
+
+impl Editor {
+    /// Switch to the phone layout if the screen calls for it.
+    pub fn reflow(&mut self) {
+        let w = (self.view.w / self.scale).floor();
+        if !self.viewing || self.wide.is_some() || !(280.0..700.0).contains(&w) || self.doc.page.w < w * 1.2 {
+            return;
+        }
+        let page = self.doc.page;
+        let doc = &self.doc;
+        let mut f = Flow { from: doc.nodes(), kids: vec![], page_w: page.w, out: doc.nodes().to_vec() };
+        f.kids = vec![vec![]; f.from.len()];
+        let mut roots: Vec<Vec<usize>> = vec![vec![]; page.count as usize];
+        // Running headers and page numbers make no sense once pages are joined.
+        let skip = |n: &Node| !n.shown || (n.repeat && !page.single && page.count > 1);
+        for (i, n) in f.from.iter().enumerate().filter(|(_, n)| !skip(n)) {
+            let r = n.frame().grow(-2.0);
+            // The smallest thing beneath that contains it.
+            let on = (0..i)
+                .filter(|j| {
+                    let h = &f.from[*j];
+                    h.shown && holds(h) && h.frame().contains(&r) && h.w * h.h > n.w * n.h * 1.02
+                })
+                .min_by(|a, b| (f.from[*a].w * f.from[*a].h).total_cmp(&(f.from[*b].w * f.from[*b].h)));
+            match on {
+                Some(j) => f.kids[j].push(i),
+                None => roots[page.at(n.center()[1]) as usize].push(i),
+            }
+        }
+        let script = &mut *self.script;
+        let mut build = |n: &mut Node| build(n, &doc.data, script);
+        // Pages follow each other in one long column, unless they are separate screens.
+        let mut heights = vec![];
+        let mut starts = vec![];
+        let mut y = 0.0;
+        for r in &roots {
+            if page.single {
+                y = 0.0;
+            }
+            starts.push(y);
+            let h = f.place(r, 0.0, w, y, true, &mut build);
+            y = h + if page.single { 0.0 } else { GAP };
+            heights.push(h);
+        }
+        let h = heights.iter().copied().fold(0.0, f32::max) + EDGE;
+        if page.single {
+            for (i, r) in roots.iter().enumerate() {
+                let dy = i as f32 * (h + PAGE_GAP);
+                let mut todo = r.clone();
+                while let Some(k) = todo.pop() {
+                    f.out[k].y += dy;
+                    todo.extend(&f.kids[k]);
+                }
+            }
+        }
+        let mut phone = Doc::default();
+        phone.page = Page { w, h, count: if page.single { page.count } else { 1 }, ..page };
+        phone.title = doc.title.clone();
+        phone.assets = doc.assets.clone();
+        let gone: Vec<Id> = f.from.iter().filter(|n| skip(n)).map(|n| n.id).collect();
+        let out = std::mem::take(&mut f.out);
+        for n in out.into_iter().filter(|n| !gone.contains(&n.id)) {
+            phone.push(n);
+        }
+        phone.data = std::mem::take(&mut self.doc.data);
+        self.heights = if page.single { heights } else { vec![h - EDGE] };
+        self.starts = starts;
+        self.wide = Some(std::mem::replace(&mut self.doc, phone));
+        self.mark(FULL);
+    }
+
+    /// Go back to the document as it was made. Returns whether it was rearranged.
+    pub fn unflow(&mut self) -> bool {
+        let Some(wide) = self.wide.take() else { return false };
+        let data = std::mem::take(&mut self.doc.data);
+        self.doc = wide;
+        self.doc.data = data;
+        self.heights.clear();
+        self.mark(FULL);
+        true
+    }
+}
+
+impl Flow<'_> {
+    /// Lay out `items` between `x` and `x + w` from `y` down. Returns the bottom.
+    fn place(&mut self, items: &[usize], x: f32, w: f32, y: f32, top: bool, build: &mut dyn FnMut(&mut Node)) -> f32 {
+        let mut items = items.to_vec();
+        items.sort_by(|a, b| self.from[*a].frame().y0.total_cmp(&self.from[*b].frame().y0));
+        // Rows: things that share most of their height.
+        let mut rows: Vec<(Vec<usize>, f32, f32)> = vec![];
+        for i in items {
+            let r = self.from[i].frame();
+            match rows.last_mut() {
+                Some((row, _, y1)) if r.y0 < *y1 - (r.y1 - r.y0).min(*y1 - self.from[row[0]].y) * 0.5 => {
+                    row.push(i);
+                    *y1 = y1.max(r.y1);
+                }
+                _ => rows.push((vec![i], r.y0, r.y1)),
+            }
+        }
+        // A grid of equal cards flows as one row, so lines stay full.
+        let mut k = 1;
+        while k < rows.len() {
+            let size = self.card(rows[k].0[0]);
+            if size.is_some() && rows[k - 1].0.len() > 1 && rows[k].0.iter().chain(&rows[k - 1].0).all(|i| self.card(*i) == size) {
+                let (mut more, _, y1) = rows.remove(k);
+                more.sort_by(|a, b| self.from[*a].x.total_cmp(&self.from[*b].x));
+                rows[k - 1].0.sort_by(|a, b| (self.from[*a].y, self.from[*a].x).partial_cmp(&(self.from[*b].y, self.from[*b].x)).unwrap());
+                rows[k - 1].0.append(&mut more);
+                rows[k - 1].2 = y1;
+            } else {
+                k += 1;
+            }
+        }
+        let mut y = y;
+        let mut last: Option<f32> = None;
+        for (mut row, y0, y1) in rows {
+            let full = |n: &Node| top && holds(n) && n.w >= self.page_w * 0.95;
+            let bleed = row.iter().any(|i| full(&self.from[*i]));
+            let gap = match last {
+                Some(l) => (y0 - l).clamp(if bleed { 0.0 } else { 6.0 }, 26.0),
+                None if top && !bleed => (y0 % (self.from[row[0]].y.abs() + 1.0)).clamp(EDGE, 28.0),
+                None => 0.0,
+            };
+            y += gap;
+            last = Some(y1);
+            if !row.iter().all(|i| self.card(*i).is_some() && self.card(*i) == self.card(row[0])) {
+                row.sort_by(|a, b| self.from[*a].x.total_cmp(&self.from[*b].x));
+            }
+            let (rx, rw) = if top && !bleed { (x + EDGE, w - 2.0 * EDGE) } else { (x, w) };
+            let many = row.len() > 1;
+            let mut want: Vec<f32> = row.iter().map(|i| self.width(*i, rw, many)).collect();
+            // Matching cards stay matching.
+            if many && row.iter().all(|i| self.card(*i).is_some() && self.card(*i) == self.card(row[0])) && want.iter().any(|w| *w == rw) {
+                want.fill(rw);
+            }
+            // A menu that doesn't fit beside the name goes below it.
+            let menu = row.len() > 3 && row.iter().all(|i| matches!(self.from[*i].kind, Kind::Text(_))) && want.iter().sum::<f32>() + GAP * (row.len() - 1) as f32 > rw;
+            // Fill lines from the left, starting a new one when something doesn't fit.
+            let (mut cx, mut line_h) = (rx, 0.0f32);
+            let mut line: Vec<usize> = vec![];
+            for (k, i) in row.iter().enumerate() {
+                let nw = want[k].min(rw);
+                if cx > rx && (cx + nw > rx + rw + 0.5 || (menu && k == 1)) {
+                    self.level(&line, y, line_h);
+                    y += line_h + GAP;
+                    (cx, line_h) = (rx, 0.0);
+                    line.clear();
+                }
+                // Things that sat at the right edge stay there if there's room.
+                let n = &self.from[*i];
+                let right = many && !menu && k + 1 == row.len() && k > 0 && cx > rx && n.x + n.w > self.page_w * 0.8;
+                let nx = if right { rx + rw - nw } else { cx };
+                let h = self.set(*i, nx, y, nw, build);
+                line.push(*i);
+                line_h = line_h.max(h);
+                cx = nx + nw + GAP;
+            }
+            self.level(&line, y, line_h);
+            y += line_h;
+        }
+        y
+    }
+
+    /// Center things on their line, and make boxes on it equally tall.
+    fn level(&mut self, line: &[usize], y: f32, h: f32) {
+        for i in line {
+            let n = &mut self.out[*i];
+            if holds(n) && !self.kids[*i].is_empty() {
+                n.h = h;
+            } else if line.len() > 1 && n.y == y {
+                n.y += (h - n.h) / 2.0;
+            }
+        }
+    }
+
+    /// Size of a box with things on it, if it's narrow enough to sit beside others.
+    fn card(&self, i: usize) -> Option<(f32, f32)> {
+        let n = &self.from[i];
+        (holds(n) && !self.kids[i].is_empty() && n.w < self.page_w * 0.6).then_some((n.w, n.h))
+    }
+    fn width(&self, i: usize, room: f32, many: bool) -> f32 {
+        let n = &self.from[i];
+        let half = (room - GAP) / 2.0;
+        match &n.kind {
+            Kind::Text(t) if many => {
+                // The box may be far wider than its words.
+                let words = n.art.iter().filter_map(|m| if let crate::art::Prim::Text { s, size, face, .. } = &m.prim { Some(face.width(s, *size)) } else { None });
+                let fits = words.fold(0.0, f32::max) + 2.0;
+                if n.h > t.size * 2.0 { room } else { (fits * shrink(t.size) / t.size).min(n.w) }
+            }
+            Kind::Chart(_) | Kind::Table(_) | Kind::Text(_) => room,
+            Kind::Custom { .. } | Kind::Input(_) if n.w > half => room,
+            _ if holds(n) && !self.kids[i].is_empty() && many => {
+                if n.w <= self.page_w * 0.36 && half >= 140.0 && self.kids[i].iter().all(|k| self.small(*k)) { half } else { room }
+            }
+            _ if holds(n) && !self.kids[i].is_empty() && n.w > half => room,
+            _ => n.w.min(room),
+        }
+    }
+    /// Short enough to read at half width.
+    fn small(&self, i: usize) -> bool {
+        let n = &self.from[i];
+        match &n.kind {
+            Kind::Text(t) => n.h < t.size * 2.0 && t.size < 40.0,
+            Kind::Chart(_) | Kind::Table(_) => false,
+            Kind::Custom { .. } | Kind::Input(_) => n.w <= self.page_w * 0.25,
+            _ => self.kids[i].is_empty(),
+        }
+    }
+
+    /// Put a node at its new place and width. Returns its height.
+    fn set(&mut self, i: usize, x: f32, y: f32, w: f32, build: &mut dyn FnMut(&mut Node)) -> f32 {
+        let old = &self.from[i];
+        let mut n = old.clone();
+        (n.x, n.y, n.w) = (x, y, w);
+        let k = if old.w > 0.0 { w / old.w } else { 1.0 };
+        match &mut n.kind {
+            Kind::Text(t) => {
+                t.size = shrink(t.size);
+                // A number that no longer fits its card gets smaller, not wrapped.
+                if old.h < old.line() * 1.5 {
+                    let need = n.art.iter().filter_map(|m| if let crate::art::Prim::Text { s, face, .. } = &m.prim { Some(face.width(s, t.size)) } else { None }).fold(0.0, f32::max);
+                    if need > w && need < w * 1.7 && !t.text.contains('\n') {
+                        t.size *= w / need * 0.99;
+                    }
+                }
+            }
+            Kind::Chart(_) => n.h = (old.h * k).clamp(old.h.min(220.0), old.h.max(220.0)),
+            Kind::Image { .. } | Kind::Path { .. } => n.h = old.h * k,
+            _ => {}
+        }
+        let kids = self.kids[i].clone();
+        if !kids.is_empty() {
+            let edge = |v: fn(&Rect, &Node) -> f32| kids.iter().map(|c| v(&self.from[*c].frame(), old)).fold(f32::MAX, f32::min);
+            let band = w >= old.w.min(self.page_w) || old.w >= self.page_w * 0.95;
+            let px = edge(|r, o| r.x0 - o.x).clamp(0.0, if band { EDGE + 2.0 } else { 14.0 }).max(if old.w >= self.page_w * 0.95 { EDGE } else { 0.0 });
+            let pt = edge(|r, o| r.y0 - o.y).clamp(0.0, 40.0);
+            let pb = edge(|r, o| o.y + o.h - r.y1).clamp(0.0, 40.0);
+            let bottom = self.place(&kids, x + px, (w - 2.0 * px).max(40.0), y + pt, false, build);
+            let need = bottom - y + pb;
+            n.h = if matches!(n.kind, Kind::Image { .. }) { n.h.max(need) } else { need };
+        }
+        build(&mut n);
+        let h = n.h;
+        self.out[i] = n;
+        h
+    }
+}
+
+/// Headlines made for a wide page are tamed; body text keeps its size.
+fn shrink(size: f32) -> f32 {
+    if size > 28.0 { (28.0 * (size / 28.0).sqrt()).min(44.0) } else { size.max(12.0) }
+}
+
+impl Node {
+    fn line(&self) -> f32 {
+        if let Kind::Text(t) = &self.kind { t.size * crate::font::LINE_HEIGHT } else { 0.0 }
+    }
+}
+

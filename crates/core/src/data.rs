@@ -85,9 +85,22 @@ pub struct Table {
     pub name: Rc<str>,
     pub cols: Vec<String>,
     pub rows: Vec<Vec<Cell>>,
+    /// Lua that computes the rows from other tables. Empty for stored data.
+    pub code: Rc<str>,
+    /// Address the page reloads the data from, and how often in seconds.
+    pub url: Rc<str>,
+    pub every: u32,
+    /// Why the last computation failed.
+    pub error: Rc<str>,
 }
 
 impl Table {
+    fn new(name: &str, cols: Vec<String>, rows: Vec<Vec<Cell>>) -> Table {
+        Table { name: name.into(), cols, rows, code: "".into(), url: "".into(), every: 0, error: "".into() }
+    }
+    pub fn computed(name: &str, code: &str) -> Table {
+        Table { code: code.into(), ..Table::new(name, vec![], vec![]) }
+    }
     pub fn col(&self, name: &str) -> Option<usize> {
         self.cols.iter().position(|c| c == name)
     }
@@ -129,7 +142,7 @@ impl Table {
             .into_iter()
             .map(|r| (0..n).map(|i| r.get(i).map_or(Cell::Str("".into()), |c| Cell::parse(c))).collect())
             .collect();
-        Ok(Table { name: name.into(), cols, rows })
+        Ok(Table::new(name, cols, rows))
     }
 
     /// Rows as arrays (with `cols`) or as objects.
@@ -149,6 +162,9 @@ impl Table {
             }
         }
         if names.is_empty() {
+            if list.is_empty() && cols.is_none() {
+                return Ok(Table::new(name, vec![], vec![]));
+            }
             return Err("no columns: give cols, or rows as objects".into());
         }
         let blank = Json::Null;
@@ -162,13 +178,18 @@ impl Table {
                 (0..names.len()).map(|i| Cell::from_json(at(i).unwrap_or(&blank))).collect()
             })
             .collect();
-        Ok(Table { name: name.into(), cols: names, rows })
+        Ok(Table::new(name, names, rows))
     }
 
     pub fn to_json(&self) -> Json {
-        Json::obj()
-            .with("name", &*self.name)
-            .with("cols", self.cols.iter().map(|c| Json::from(&**c)).collect::<Vec<_>>())
+        if !self.code.is_empty() {
+            return Json::obj().with("name", &*self.name).with("lua", &*self.code);
+        }
+        let mut j = Json::obj().with("name", &*self.name);
+        if !self.url.is_empty() {
+            j = j.with("url", &*self.url).with("every", self.every);
+        }
+        j.with("cols", self.cols.iter().map(|c| Json::from(&**c)).collect::<Vec<_>>())
             .with("rows", self.rows.iter().map(|r| Json::Arr(r.iter().map(Cell::to_json).collect())).collect::<Vec<_>>())
     }
 }

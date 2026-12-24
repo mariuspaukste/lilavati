@@ -45,7 +45,23 @@ impl Editor {
         self.view
     }
     pub fn set_view(&mut self, v: View) {
-        let v = View { zoom: v.zoom.clamp(0.02, 64.0), ..v };
+        let mut v = View { zoom: v.zoom.clamp(0.02, 64.0), ..v };
+        if self.viewing {
+            // Readers scroll within the document instead of losing it.
+            let p = self.doc.page;
+            let (first, last) = if p.single { (self.current, self.current) } else { (0, p.count - 1) };
+            let (a, mut b) = (p.rect(first), p.rect(last));
+            if let Some(h) = self.heights.get(last as usize) {
+                b.y1 = b.y0 + h + 16.0;
+            }
+            let hold = |at: f32, lo: f32, hi: f32, size: f32, pad: f32| {
+                let (lo, hi) = (lo * v.zoom - pad, hi * v.zoom + pad);
+                if hi - lo <= size { (size - hi - lo) / 2.0 } else { at.clamp(size - hi, -lo) }
+            };
+            let pad = if self.wide.is_some() { 0.0 } else { 12.0 * self.scale };
+            v.x = hold(v.x, a.x0, a.x1, v.w, pad);
+            v.y = if (b.y1 - a.y0) * v.zoom + 2.0 * pad <= v.h { pad - a.y0 * v.zoom } else { hold(v.y, a.y0, b.y1, v.h, pad) };
+        }
         if v != self.view && v.x.is_finite() && v.y.is_finite() {
             self.view = v;
             self.mark(crate::editor::FULL);
@@ -76,10 +92,32 @@ impl Editor {
         self.tool
     }
     pub fn set_viewing(&mut self, on: bool) {
+        if !on {
+            self.unflow();
+        }
         self.viewing = on;
+        self.current = 0;
+        self.reflow();
         self.select(vec![]);
         self.tool = Tool::Select;
         self.mark(crate::editor::FULL);
+    }
+    /// Whether a node belongs to what's on show.
+    pub(crate) fn on_show(&self, n: &Node) -> bool {
+        !self.viewing || !self.doc.page.single || self.doc.page.at(n.center()[1]) == self.current
+    }
+    /// Show a page: go to it, or switch to it when pages are shown one at a time.
+    pub fn go_to(&mut self, page: u32, pad: f32) {
+        if let (true, false, Some(y)) = (self.wide.is_some(), self.doc.page.single, self.starts.get(page as usize)) {
+            let zoom = self.scale;
+            return self.set_view(View { x: 0.0, y: -y * zoom, zoom, ..self.view });
+        }
+        self.current = page.min(self.doc.page.count - 1);
+        self.mark(crate::editor::FULL);
+        self.fit(self.current, pad, true);
+    }
+    pub fn current(&self) -> u32 {
+        self.current
     }
     pub fn set_editing(&mut self, id: Id) {
         for i in [self.editing, id] {
@@ -97,7 +135,7 @@ impl Editor {
         let r = Rect::new(p, p);
         for i in (0..self.doc.nodes.len()).rev() {
             let n = &self.doc.nodes[i];
-            if !n.shown || !self.doc.bounds[i].hits(&r) || !n.hit(p, 0.0) {
+            if !n.shown || !self.on_show(n) || !self.doc.bounds[i].hits(&r) || !n.hit(p, 0.0) {
                 continue;
             }
             let l = n.to_local(p);
@@ -117,7 +155,7 @@ impl Editor {
     /// The visible node a tap in viewing mode lands on.
     pub fn node_at(&self, px: [f32; 2]) -> Option<&Node> {
         let p = self.view.to_doc(px);
-        self.doc.nodes.iter().rev().find(|n| n.shown && n.hit(p, 0.0) && (matches!(n.kind, Kind::Input(_)) || !n.link.is_empty()))
+        self.doc.nodes.iter().rev().find(|n| n.shown && self.on_show(n) && n.hit(p, 0.0) && (matches!(n.kind, Kind::Input(_)) || !n.link.is_empty()))
     }
 
     pub fn pointer_down(&mut self, px: [f32; 2], mods: u32) {
@@ -370,9 +408,11 @@ impl Editor {
         self.scale
     }
     pub fn resize_view(&mut self, w: f32, h: f32, scale: f32) {
+        self.unflow();
         self.scale = scale.clamp(0.5, 8.0);
         self.view.w = w;
         self.view.h = h;
+        self.reflow();
         self.mark(crate::editor::FULL);
     }
 

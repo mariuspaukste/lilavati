@@ -65,6 +65,14 @@ pub struct Editor {
     pub viewing: bool,
     pub(crate) ask_edit: bool,
     pub(crate) scale: f32,
+    /// The real document while a phone layout stands in for it.
+    pub(crate) wide: Option<Doc>,
+    /// Height of each page of the phone layout.
+    pub(crate) heights: Vec<f32>,
+    /// Where each page begins in the phone layout.
+    pub(crate) starts: Vec<f32>,
+    /// The page on show when pages are viewed one at a time.
+    pub(crate) current: u32,
 }
 
 pub(crate) const FULL: Rect = Rect { x0: f32::MIN, y0: f32::MIN, x1: f32::MAX, y1: f32::MAX };
@@ -81,12 +89,12 @@ pub struct Command {
 const NODE_HELP: &str = "Add one element. kind: rect, ellipse, line, path, text, image, chart, table, custom, input. \
 x,y is the top left in px; pages are stacked down with a 40px gap (see page). Colors are #rrggbb, #rrggbbaa or none. \
 text: {{ lua }} shows live values, e.g. {{ sum(sales.amount) }}; fill is its color; height follows the text. \
-chart: type bar|hbar|line|area|pie, data = table name, xcol, ycols, agg. table: data, cols, total; long tables continue on extra PDF pages. \
+chart: type bar|hbar|stacked|line|area|pie|scatter, data = table name, xcol, ycols, agg. table: data, cols, total; long tables continue on extra PDF pages. \
 input: control select|toggle|slider|text with a name, read in Lua as input.<name>; column makes a select filter that data column. \
 custom: code is Lua that draws with rect{}, ellipse{}, path{}, text{} inside w by h. \
 Any element: show = Lua condition such as input.region == 'North'; link; rot (degrees); opacity; repeat = also draw on continuation pages. Returns the new id.";
 
-pub const PROPS: &str = r##""x":{"type":"number"},"y":{"type":"number"},"w":{"type":"number"},"h":{"type":"number"},"rot":{"type":"number"},"fill":{"type":"string"},"stroke":{"type":"string"},"stroke_w":{"type":"number"},"opacity":{"type":"number"},"show":{"type":"string"},"link":{"type":"string"},"repeat":{"type":"boolean"},"radius":{"type":"number"},"points":{"type":"array","description":"[x,y] pairs as fractions of the box","items":{"type":"array","items":{"type":"number"}}},"closed":{"type":"boolean"},"text":{"type":"string"},"size":{"type":"number","description":"font size"},"font":{"enum":["sans","serif","mono"]},"bold":{"type":"boolean"},"italic":{"type":"boolean"},"align":{"enum":["left","center","right"]},"src":{"type":"string","description":"data:image URL"},"type":{"enum":["bar","hbar","line","area","pie"]},"data":{"type":"string"},"xcol":{"type":"string"},"ycols":{"type":"array","items":{"type":"string"}},"agg":{"enum":["sum","avg","count","min","max"]},"title":{"type":"string"},"cols":{"type":"array","items":{"type":"string"}},"total":{"type":"boolean"},"code":{"type":"string"},"control":{"enum":["select","toggle","slider","text"]},"name":{"type":"string"},"label":{"type":"string"},"options":{"type":"array","items":{"type":"string"}},"column":{"type":"string"},"min":{"type":"number"},"max":{"type":"number"},"value":{}"##;
+pub const PROPS: &str = r##""x":{"type":"number"},"y":{"type":"number"},"w":{"type":"number"},"h":{"type":"number"},"rot":{"type":"number"},"fill":{"type":"string"},"stroke":{"type":"string"},"stroke_w":{"type":"number"},"opacity":{"type":"number"},"show":{"type":"string"},"link":{"type":"string"},"repeat":{"type":"boolean"},"radius":{"type":"number"},"points":{"type":"array","description":"[x,y] pairs as fractions of the box","items":{"type":"array","items":{"type":"number"}}},"closed":{"type":"boolean"},"text":{"type":"string"},"size":{"type":"number","description":"font size"},"font":{"enum":["sans","serif","mono"]},"bold":{"type":"boolean"},"italic":{"type":"boolean"},"align":{"enum":["left","center","right"]},"src":{"type":"string","description":"data:image URL"},"md":{"type":"boolean","description":"read **bold**, *italic*, `code`, # headings, - bullets"},"type":{"enum":["bar","hbar","line","area","pie","stacked","scatter"]},"by":{"type":"string","description":"split into one series per value of this column"},"sort":{"enum":["none","value","label"]},"limit":{"type":"integer"},"goal":{"type":"number","description":"reference line"},"unit":{"type":"string","description":"after numbers, e.g. \" €\""},"heads":{"type":"array","items":{"type":"string"},"description":"table headings"},"style":{"type":"string","description":"Lua per table cell; sees value, col, row; returns nil, text, or {text=,color=,fill=,bold=,bar=0..1}"},"data":{"type":"string"},"xcol":{"type":"string"},"ycols":{"type":"array","items":{"type":"string"}},"agg":{"enum":["sum","avg","count","min","max"]},"title":{"type":"string"},"cols":{"type":"array","items":{"type":"string"}},"total":{"type":"boolean"},"clip":{"type":"boolean","description":"show only the rows that fit; no extra PDF pages"},"code":{"type":"string"},"control":{"enum":["select","toggle","slider","text"]},"name":{"type":"string"},"label":{"type":"string"},"options":{"type":"array","items":{"type":"string"}},"column":{"type":"string"},"min":{"type":"number"},"max":{"type":"number"},"value":{}"##;
 
 const IDS: &str = r#""ids":{"type":"array","items":{"type":"integer"},"description":"defaults to the selection"}"#;
 
@@ -100,8 +108,8 @@ pub const COMMANDS: &[Command] = &[
     Command { name: "get", help: "All properties of one element.", props: r#""id":{"type":"integer"}"# },
     Command { name: "list", help: "Pages, data tables, inputs and every element, back to front.", props: "" },
     Command { name: "select", help: "Select elements on the canvas.", props: "$IDS" },
-    Command { name: "page", help: "Set the size of all pages, their color, how many there are, and the document title. A4 is 794 x 1123.", props: r#""w":{"type":"number"},"h":{"type":"number"},"color":{"type":"string"},"count":{"type":"integer"},"title":{"type":"string"}"# },
-    Command { name: "data", help: "Add or replace a data table from csv text, or from rows (objects, or arrays plus cols). remove=true deletes it.", props: r#""name":{"type":"string"},"csv":{"type":"string"},"cols":{"type":"array","items":{"type":"string"}},"rows":{"type":"array"},"remove":{"type":"boolean"}"# },
+    Command { name: "page", help: "Set the size of all pages, their color, how many there are, and the document title. A4 is 794 x 1123.", props: r#""w":{"type":"number"},"h":{"type":"number"},"color":{"type":"string"},"count":{"type":"integer"},"title":{"type":"string"},"single":{"type":"boolean","description":"when viewing, show one page at a time, like a website"}"# },
+    Command { name: "data", help: "Add or replace a data table from csv text, from rows (objects, or arrays plus cols), or computed: lua code that returns a list of row objects made from other tables, e.g. return pivot(sales, 'region', 'month', 'amount'). It recomputes when data, filters or inputs change. url makes the page reload CSV or JSON from that address, every so many seconds. remove=true deletes it.", props: r#""name":{"type":"string"},"lua":{"type":"string"},"url":{"type":"string"},"every":{"type":"integer"},"csv":{"type":"string"},"cols":{"type":"array","items":{"type":"string"}},"rows":{"type":"array"},"remove":{"type":"boolean"}"# },
     Command { name: "filter", help: "Show only rows where a column has this value, in every table that has the column. Leave out value to clear it.", props: r#""column":{"type":"string"},"value":{}"# },
     Command { name: "input", help: "Set the current value of an input.", props: r#""name":{"type":"string"},"value":{}"# },
     Command { name: "undo", help: "Undo the last step.", props: "" },
@@ -145,10 +153,14 @@ fn strings(v: &Json, k: &str) -> Result<Rc<[String]>, String> {
     }
     v.arr().ok_or_else(|| format!("{k} must be a list"))?.iter().map(|s| Ok(Cell::from_json(s).to_string())).collect()
 }
+/// "#2" leads to page 2. Returns it counted from 0.
+pub fn page_link(s: &str) -> Option<u32> {
+    s.strip_prefix('#')?.parse::<u32>().ok()?.checked_sub(1)
+}
 /// Links are opened by browsers and PDF readers, so only allow harmless kinds.
 pub fn safe_link(s: &str) -> bool {
     let l = s.trim().to_ascii_lowercase();
-    s.is_empty() || ["https://", "http://", "mailto:", "tel:"].iter().any(|p| l.starts_with(p))
+    s.is_empty() || page_link(s).is_some() || ["https://", "http://", "mailto:", "tel:"].iter().any(|p| l.starts_with(p))
 }
 
 impl Default for Editor {
@@ -177,6 +189,10 @@ impl Editor {
             viewing: false,
             ask_edit: false,
             scale: 1.0,
+            wide: None,
+            heights: vec![],
+            starts: vec![],
+            current: 0,
         }
     }
 
@@ -308,6 +324,7 @@ impl Editor {
     /// Redraw everything that reads data, after data, a filter or an input changed.
     pub(crate) fn refresh(&mut self) {
         self.doc.data.rev += 1;
+        self.compute();
         for i in 0..self.doc.nodes.len() {
             if !self.doc.nodes[i].is_live() {
                 continue;
@@ -318,6 +335,30 @@ impl Editor {
                 self.mark(self.doc.bounds[i]);
                 self.mark(n.bounds());
                 self.doc.replace(i, n);
+            }
+        }
+    }
+
+    /// Recompute scripted tables, in order, so later ones can build on earlier ones.
+    fn compute(&mut self) {
+        for i in 0..self.doc.data.tables.len() {
+            let t = self.doc.data.tables[i].clone();
+            if t.code.is_empty() {
+                continue;
+            }
+            let new = match self.script.table(&t.name, &t.code, &self.doc.data) {
+                Ok(n) => {
+                    // Nothing found: keep the columns, so charts stay valid.
+                    let cols = if n.rows.is_empty() && n.cols.is_empty() { t.cols.clone() } else { n.cols.clone() };
+                    Table { code: t.code.clone(), cols, ..n }
+                }
+                Err(e) => Table { error: e.into(), ..Table::computed(&t.name, &t.code) },
+            };
+            if new != *t {
+                let mut all = self.doc.data.tables.to_vec();
+                all[i] = Rc::new(new);
+                self.doc.data.tables = all.into();
+                self.doc.data.rev += 1;
             }
         }
     }
@@ -470,6 +511,9 @@ impl Editor {
                 if let Some(v) = a.get("count") {
                     p.count = num(v, "count")?.clamp(1.0, 500.0) as u32;
                 }
+                if let Some(v) = a.get("single") {
+                    p.single = flag(v, "single")?;
+                }
                 if let Some(v) = a.get("title") {
                     self.doc.title = string(v, "title")?.chars().take(200).collect();
                     self.rev += 1;
@@ -487,11 +531,25 @@ impl Editor {
                 if a.get("remove").and_then(Json::bool) == Some(true) {
                     t.remove(at.ok_or_else(|| format!("no table \"{name}\""))?);
                 } else {
-                    let new = match (a.get("csv"), a.get("rows")) {
-                        (Some(c), _) => Table::from_csv(name, string(c, "csv")?)?,
-                        (_, Some(r)) => Table::from_json(name, a.get("cols"), r)?,
-                        _ => return Err("data needs csv or rows".into()),
+                    let mut new = match (a.get("lua"), a.get("csv"), a.get("rows")) {
+                        (Some(l), _, _) => Table::computed(name, string(l, "lua")?),
+                        (_, Some(c), _) => Table::from_csv(name, string(c, "csv")?)?,
+                        (_, _, Some(r)) => Table::from_json(name, a.get("cols"), r)?,
+                        _ if a.get("url").is_some() => at.map(|i| (*t[i]).clone()).unwrap_or_else(|| Table::computed(name, "")),
+                        _ => return Err("data needs csv, rows, lua or url".into()),
                     };
+                    // New rows for a table keep where it loads them from.
+                    if let (Some(i), None, true) = (at, a.get("url"), new.code.is_empty()) {
+                        (new.url, new.every) = (t[i].url.clone(), t[i].every);
+                    }
+                    if let Some(u) = a.get("url") {
+                        let u = string(u, "url")?;
+                        if !u.is_empty() && !u.starts_with("https://") && u.contains(':') {
+                            return Err("url must start with https://, or be a path next to the page".into());
+                        }
+                        new.url = u.into();
+                        new.every = a.get("every").map_or(Ok(0.0), |v| num(v, "every"))?.max(0.0) as u32;
+                    }
                     reply = Json::obj().with("columns", new.cols.join(", ")).with("rows", new.rows.len());
                     match at {
                         Some(i) => t[i] = Rc::new(new),
@@ -500,6 +558,12 @@ impl Editor {
                 }
                 self.apply(Op::Tables(t.into()));
                 self.refresh();
+                if let Some(t) = self.doc.data.table(name).filter(|t| !t.code.is_empty()) {
+                    if !t.error.is_empty() {
+                        return Err(format!("{name}: {}", t.error));
+                    }
+                    reply = Json::obj().with("columns", t.cols.join(", ")).with("rows", t.rows.len());
+                }
                 Ok(reply)
             }
             "filter" => {
@@ -593,7 +657,7 @@ impl Editor {
             "ellipse" => (Kind::Ellipse, 120.0, 120.0, blue, none, 1.0),
             "line" => (Kind::Path { pts: [[0.0, 0.0], [1.0, 1.0]].into(), closed: false }, 200.0, 0.0, none, ink, 2.0),
             "path" => (Kind::Path { pts: [[0.0, 0.0], [1.0, 1.0]].into(), closed: false }, 100.0, 100.0, none, ink, 3.0),
-            "text" => (Kind::Text(Text { text: "Text".into(), size: 24.0, face: Face::default(), align: 0 }), 240.0, 31.0, ink, none, 0.0),
+            "text" => (Kind::Text(Text { text: "Text".into(), size: 24.0, face: Face::default(), align: 0, md: false }), 240.0, 31.0, ink, none, 0.0),
             "image" => (Kind::Image { asset: u32::MAX }, 200.0, 200.0, none, none, 0.0),
             "chart" => {
                 // Something sensible from the first table, so a dropped chart isn't blank.
@@ -604,12 +668,12 @@ impl Editor {
                     let y = (0..t.cols.len()).find(|i| *i != x && numeric(t, *i));
                     (t.cols[x].clone(), y.map(|i| t.cols[i].clone()).into_iter().collect())
                 });
-                let c = Chart { ty: 0, data: t.map_or("".into(), |t| t.name.clone()), x, y: y.into(), agg: 0, title: String::new(), size: 12.0 };
+                let c = Chart { ty: 0, data: t.map_or("".into(), |t| t.name.clone()), x, y: y.into(), agg: 0, by: String::new(), sort: 0, limit: 0, goal: None, unit: String::new(), title: String::new(), size: 12.0 };
                 (Kind::Chart(c), 360.0, 240.0, none, none, 0.0)
             }
             "table" => {
                 let data = self.doc.data.tables.first().map_or("".into(), |t| t.name.clone());
-                (Kind::Table { data, cols: Rc::new([]), size: 12.0, total: false }, 480.0, 300.0, none, none, 0.0)
+                (Kind::Table(TableView { data, cols: Rc::new([]), heads: Rc::new([]), size: 12.0, total: false, clip: false, style: "".into() }), 480.0, 300.0, none, none, 0.0)
             }
             "custom" => (Kind::Custom { code: "rect{ x=0, y=0, w=w, h=h, r=8, fill='#e8f0fb' }\ntext{ x=w/2, y=h/2+6, text='Custom', size=16, align='center' }".into() }, 240.0, 140.0, none, none, 0.0),
             "input" => {
@@ -656,7 +720,7 @@ impl Editor {
                 "link" => {
                     let s = string(v, k)?;
                     if !safe_link(s) {
-                        return Err("link must start with https://, http://, mailto: or tel:".into());
+                        return Err("link must start with https://, http://, mailto: or tel:, or be a page such as #2".into());
                     }
                     n.link = s.into();
                 }
@@ -682,9 +746,10 @@ impl Editor {
                     (Kind::Text(t), "font") => t.face.font = pick(v, k, &FONTS)?,
                     (Kind::Text(t), "bold") => t.face.bold = flag(v, k)?,
                     (Kind::Text(t), "italic") => t.face.italic = flag(v, k)?,
+                    (Kind::Text(t), "md") => t.md = flag(v, k)?,
                     (Kind::Text(t), "align") => t.align = pick(v, k, &["left", "center", "right"])?,
                     (
-                        Kind::Text(Text { size, .. }) | Kind::Chart(Chart { size, .. }) | Kind::Table { size, .. } | Kind::Input(Input { size, .. }),
+                        Kind::Text(Text { size, .. }) | Kind::Chart(Chart { size, .. }) | Kind::Table(TableView { size, .. }) | Kind::Input(Input { size, .. }),
                         "size",
                     ) => *size = num(v, k)?.clamp(1.0, 2000.0),
                     (Kind::Image { asset }, "src") => {
@@ -699,9 +764,17 @@ impl Editor {
                     (Kind::Chart(c), "ycols") => c.y = strings(v, k)?,
                     (Kind::Chart(c), "agg") => c.agg = pick(v, k, &AGGS)?,
                     (Kind::Chart(c), "title") => c.title = string(v, k)?.into(),
-                    (Kind::Chart(Chart { data, .. }) | Kind::Table { data, .. }, "data") => *data = string(v, k)?.into(),
-                    (Kind::Table { cols, .. }, "cols") => *cols = strings(v, k)?,
-                    (Kind::Table { total, .. }, "total") => *total = flag(v, k)?,
+                    (Kind::Chart(Chart { data, .. }) | Kind::Table(TableView { data, .. }), "data") => *data = string(v, k)?.into(),
+                    (Kind::Table(t), "cols") => t.cols = strings(v, k)?,
+                    (Kind::Table(t), "heads") => t.heads = strings(v, k)?,
+                    (Kind::Table(t), "total") => t.total = flag(v, k)?,
+                    (Kind::Table(t), "clip") => t.clip = flag(v, k)?,
+                    (Kind::Table(t), "style") => t.style = string(v, k)?.into(),
+                    (Kind::Chart(c), "by") => c.by = string(v, k)?.into(),
+                    (Kind::Chart(c), "sort") => c.sort = pick(v, k, &SORTS)?,
+                    (Kind::Chart(c), "limit") => c.limit = num(v, k)?.max(0.0) as u32,
+                    (Kind::Chart(c), "goal") => c.goal = if matches!(v, Json::Null) || v.str() == Some("") { None } else { Some(num(v, k)?) },
+                    (Kind::Chart(c), "unit") => c.unit = string(v, k)?.into(),
                     (Kind::Custom { code }, "code") => *code = string(v, k)?.into(),
                     (Kind::Input(i), "control") => i.ty = pick(v, k, &CONTROLS)?,
                     (Kind::Input(i), "name") => {
@@ -724,6 +797,20 @@ impl Editor {
         Ok(())
     }
 
+    /// Replace a table's rows with freshly loaded ones, without an undo step.
+    pub fn reload(&mut self, name: &str, new: Table) -> Result<(), String> {
+        let at = self.doc.data.tables.iter().position(|t| &*t.name == name).ok_or_else(|| format!("no table \"{name}\""))?;
+        let old = &self.doc.data.tables[at];
+        let new = Table { url: old.url.clone(), every: old.every, ..new };
+        if new != **old {
+            let mut all = self.doc.data.tables.to_vec();
+            all[at] = Rc::new(new);
+            self.doc.data.tables = all.into();
+            self.refresh();
+        }
+        Ok(())
+    }
+
     fn describe(&self, n: &Node) -> Json {
         let j = n.to_json(&self.doc.assets);
         match &n.kind {
@@ -734,7 +821,7 @@ impl Editor {
 
     fn list(&self) -> Json {
         let p = &self.doc.page;
-        let page = Json::obj().with("title", &*self.doc.title).with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count);
+        let page = Json::obj().with("title", &*self.doc.title).with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single);
         let tables: Vec<Json> = self
             .doc
             .data
@@ -772,7 +859,7 @@ impl Editor {
         Json::obj()
             .with("lilavati", 1u32)
             .with("title", &*self.doc.title)
-            .with("page", Json::obj().with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count))
+            .with("page", Json::obj().with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single))
             .with("data", self.doc.data.tables.iter().map(|t| t.to_json()).collect::<Vec<_>>())
             .with("filters", self.filters())
             .with("nodes", self.doc.nodes.iter().map(|n| self.describe(n)).collect::<Vec<_>>())
@@ -799,6 +886,7 @@ impl Editor {
         self.sel.clear();
         self.drag = Drag::None;
         self.editing = 0;
+        self.current = 0;
         self.rev += 1;
         self.mark(FULL);
         Ok(())
@@ -812,7 +900,11 @@ impl Editor {
             self.run("page", p)?;
         }
         for t in j.get("data").and_then(Json::arr).unwrap_or(&[]) {
-            self.run("data", t)?;
+            // A computed table may need ones further down; it reports trouble where it's used.
+            let r = self.run("data", t);
+            if t.get("lua").is_none() {
+                r?;
+            }
         }
         for (i, n) in j.get("nodes").and_then(Json::arr).unwrap_or(&[]).iter().enumerate() {
             // Keep ids, so links between files, scripts and Claude's notes stay valid.

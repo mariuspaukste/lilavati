@@ -18,7 +18,7 @@ const ICONS = {
   text: 'M5 6V4h14v2M12 4v16M9 20h6', rect: 'M4 6h16v12H4z', ellipse: 'M12 5a8 7 0 1 0 0 14 8 7 0 0 0 0-14z', line: 'M5 19 19 5', pen: 'M4 20c3-8 5-1 8-6s4-7 8-9',
   image: 'M4 5h16v14H4zM4 16l5-5 4 4 3-2 4 4M15.500 9.500v.01', chart: 'M4 20h16M7 20v-7M12 20V6M17 20v-10', table: 'M4 5h16v14H4zM4 10h16M4 14.500h16M10 5v14',
   input: 'M3 8h18v8H3zM15 11l2 2 2-2', custom: 'm8 8-4 4 4 4M16 8l4 4-4 4M13.500 6l-3 12',
-  copy: 'M9 9h11v11H9zM5 15H4V4h11v1', up: 'M12 19V5M6 11l6-6 6 6', down: 'M12 5v14M6 13l6 6 6-6', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5', close: 'M6 6l12 12M18 6 6 18',
+  copy: 'M9 9h11v11H9zM5 15H4V4h11v1', up: 'M12 19V5M6 11l6-6 6 6', down: 'M12 5v14M6 13l6 6 6-6', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5', close: 'M6 6l12 12M18 6 6 18', prev: 'm15 5-7 7 7 7', next: 'm9 5 7 7-7 7',
 };
 
 // ---- start the engine
@@ -77,7 +77,15 @@ function resize() {
   if (first || viewing) fit();
   if (editing) placeEditor();
 }
-const fit = () => { send(9, 0, (wide.matches ? 32 : 10) * dpr, viewing || !wide.matches ? 1 : 0); };
+const fit = () => {
+  if (viewing) send(12, E.call('@state').page.current, innerWidth < 700 ? 0 : 12 * dpr);
+  else send(9, 0, (wide.matches ? 32 : 10) * dpr, wide.matches ? 0 : 1);
+};
+/** Turn to a page. In the editor this only scrolls there. */
+function turn(i) {
+  $('tip').hidden = true;
+  if (viewing) { send(12, i, innerWidth < 700 ? 0 : 12 * dpr); changed(); } else send(9, i, 10 * dpr, 1);
+}
 
 // ---- panels that follow the document
 
@@ -103,6 +111,12 @@ function changed() {
       ...[['copy', 'Duplicate', 'duplicate', {}], ['up', 'Bring forward', 'order', { to: 'up' }], ['down', 'Send backward', 'order', { to: 'down' }], ['trash', 'Delete', 'delete', {}]]
         .map(([i, l, c, a]) => { const b = el('button', { className: 'icon', title: l, onclick: () => cmd(c, a) }, icon(ICONS[i])); b.setAttribute('aria-label', l); return b; }));
   }
+  const many = viewing && state.page.single && state.page.count > 1;
+  $('pager').hidden = !many;
+  if (many) {
+    const step = (d, i, l) => { const b = el('button', { className: 'icon', disabled: state.page.current + d < 0 || state.page.current + d >= state.page.count, onclick: () => turn(state.page.current + d) }, icon(ICONS[i])); b.setAttribute('aria-label', l); return b; };
+    $('pager').replaceChildren(step(-1, 'prev', 'Previous page'), `${state.page.current + 1} / ${state.page.count}`, step(1, 'next', 'Next page'));
+  }
   const talk = !$('chat').hidden;
   $('props').hidden = !(some && (wide.matches || propsOpen)) || talk;
   if (!some) propsOpen = false;
@@ -122,9 +136,11 @@ function reveal() {
   if (bottom > room - 12 || top < 12) send(4, 0, (Math.max(12, (room - (bottom - top)) / 2) - top) * dpr);
 }
 
+// Set while showing someone's link, so it never replaces your own document.
+let guest = false;
 let warned = false;
 function keep() {
-  if (state.rev === savedRev) return;
+  if (guest || state.rev === savedRev) return;
   try { localStorage.setItem('lilavati.doc', E.text('@save')); savedRev = state.rev; warned = false; } catch {
     if (!warned) toast('This document is too big to keep in the browser. Save it to a file from the menu.');
     warned = true;
@@ -136,19 +152,19 @@ const table = n => state.tables.find(t => t.name === n);
 const lines = v => (Array.isArray(v) ? v : []).join('\n');
 // key, label, type, extra
 const FIELDS = {
-  text: [['size', 'Size', 'number'], ['font', 'Font', ['sans', 'serif', 'mono']], ['align', 'Align', ['left', 'center', 'right']], ['fill', 'Color', 'color'], ['bold', 'Bold', 'check'], ['italic', 'Italic', 'check'], ['text', 'Text', 'area']],
+  text: [['size', 'Size', 'number'], ['font', 'Font', ['sans', 'serif', 'mono']], ['align', 'Align', ['left', 'center', 'right']], ['fill', 'Color', 'color'], ['bold', 'Bold', 'check'], ['italic', 'Italic', 'check'], ['md', 'Use **bold**, # headings, - lists', 'check', 1], ['text', 'Text', 'area']],
   rect: [['fill', 'Fill', 'paint'], ['stroke', 'Border', 'paint'], ['stroke_w', 'Border width', 'number'], ['radius', 'Corner radius', 'number']],
   ellipse: [['fill', 'Fill', 'paint'], ['stroke', 'Border', 'paint'], ['stroke_w', 'Border width', 'number']],
   line: [['stroke', 'Color', 'color'], ['stroke_w', 'Thickness', 'number']],
   path: [['stroke', 'Color', 'paint'], ['stroke_w', 'Thickness', 'number'], ['fill', 'Fill', 'paint'], ['closed', 'Close the shape', 'check']],
   image: [],
-  chart: [['title', 'Title', 'text', 1], ['type', 'Type', ['bar', 'hbar', 'line', 'area', 'pie']], ['data', 'Data table', 'table'], ['xcol', 'Group by', 'col'], ['agg', 'Combine by', ['sum', 'avg', 'count', 'min', 'max']], ['size', 'Text size', 'number'], ['ycols', 'Values', 'cols']],
-  table: [['data', 'Data table', 'table'], ['size', 'Text size', 'number'], ['total', 'Totals row', 'check'], ['cols', 'Columns (none ticked shows all)', 'cols']],
+  chart: [['title', 'Title', 'text', 1], ['type', 'Type', ['bar', 'hbar', 'stacked', 'line', 'area', 'pie', 'scatter']], ['data', 'Data table', 'table'], ['xcol', 'Group by', 'col'], ['agg', 'Combine by', ['sum', 'avg', 'count', 'min', 'max']], ['by', 'Split by', 'mycol'], ['sort', 'Order', ['none', 'value', 'label']], ['limit', 'Show at most (0 = all)', 'number'], ['goal', 'Goal line', 'maybe'], ['unit', 'Unit after numbers', 'text'], ['size', 'Text size', 'number'], ['ycols', 'Values', 'cols']],
+  table: [['data', 'Data table', 'table'], ['size', 'Text size', 'number'], ['total', 'Totals row', 'check'], ['clip', 'Only rows that fit, no extra PDF pages', 'check', 1], ['cols', 'Columns (none ticked shows all)', 'cols'], ['heads', 'Headings, one a line', 'lines'], ['style', 'Lua for each cell: value, col, row', 'code']],
   custom: [['code', 'Lua that draws the widget', 'code']],
   input: [['control', 'Control', ['select', 'toggle', 'slider', 'text']], ['name', 'Name in Lua: input.…', 'text'], ['label', 'Label', 'text'], ['column', 'Filter by column', 'anycol'], ['min', 'Slider from', 'number'], ['max', 'Slider to', 'number'], ['size', 'Text size', 'number'], ['options', 'Choices, one a line', 'lines']],
 };
 const COMMON = [['x', 'X', 'number'], ['y', 'Y', 'number'], ['w', 'Width', 'number'], ['h', 'Height', 'number'], ['rot', 'Rotation', 'number'], ['opacity', 'Opacity, 0 to 1', 'number'],
-  ['show', 'Show only when (Lua)', 'text', 1, "input.region == 'North'"], ['link', 'Link', 'text', 1, 'https://…'], ['repeat', 'Repeat on pages added for long tables', 'check', 1]];
+  ['show', 'Show only when (Lua)', 'text', 1, "input.region == 'North'"], ['link', 'Link, or a page such as #2', 'text', 1, 'https://…'], ['repeat', 'Repeat on pages added for long tables', 'check', 1]];
 let propsKey = '';
 
 function showProps(n) {
@@ -179,8 +195,8 @@ function showProps(n) {
       off?.setAttribute('aria-pressed', none);
       return el('div', {}, el('label', {}, label), el('div', { className: 'color' }, c, off));
     }
-    if (type === 'table' || type === 'col' || type === 'anycol') {
-      const opts = type === 'table' ? state.tables.map(t => t.name) : type === 'col' ? table(n.data)?.cols ?? [] : ['', ...new Set(state.tables.flatMap(t => t.cols))];
+    if (type === 'table' || type === 'col' || type === 'mycol' || type === 'anycol') {
+      const opts = type === 'table' ? state.tables.map(t => t.name) : type === 'col' ? table(n.data)?.cols ?? [] : type === 'mycol' ? ['', ...(table(n.data)?.cols ?? [])] : ['', ...new Set(state.tables.flatMap(t => t.cols))];
       if (!opts.includes(v)) opts.unshift(v);
       const s = el('select', { onchange: () => set(k, s.value) }, ...opts.map(o => el('option', { value: o, selected: o === v }, o || 'None')));
       s.dataset.key = k;
@@ -200,6 +216,11 @@ function showProps(n) {
       const a = el('textarea', { value: type === 'lines' ? lines(v) : v, rows: type === 'code' ? 12 : 3, spellcheck: type === 'area', className: type === 'code' ? 'code' : '', onchange: () => set(k, type === 'lines' ? a.value.split('\n').map(s => s.trim()).filter(Boolean) : a.value) });
       a.dataset.key = k;
       return el('label', { className: 'full' }, label, a);
+    }
+    if (type === 'maybe') {
+      const i = el('input', { type: 'number', step: 'any', value: v ?? '', onchange: () => set(k, i.value === '' ? '' : +i.value) });
+      i.dataset.key = k;
+      return el('label', {}, label, i);
     }
     const i = el('input', { type, value: type === 'number' ? +(+v || 0).toFixed(2) : v ?? '', step: 'any', placeholder: hint ?? '', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, onchange: () => { if (type !== 'number') set(k, i.value); else if (i.value !== '') set(k, +i.value); } });
     if (k === 'opacity') i.value = +(n.opacity ?? 1).toFixed(2);
@@ -269,11 +290,30 @@ function finishText() {
 
 const at = e => { const r = overlay.getBoundingClientRect(); return [(e.clientX - r.left) * dpr, (e.clientY - r.top) * dpr]; };
 const mods = e => (e.shiftKey ? 1 : 0) | (e.pointerType === 'touch' ? 2 : 0);
+let glide = 0, trail = [];
+/** Keep scrolling a little after a flick. */
+function coast() {
+  const a = trail[0], b = trail.at(-1);
+  if (!a || b.t - a.t < 10 || performance.now() - b.t > 60) return;
+  let vx = (b.p[0] - a.p[0]) / (b.t - a.t), vy = (b.p[1] - a.p[1]) / (b.t - a.t), last = performance.now();
+  const go = now => {
+    const dt = Math.min(40, now - last);
+    last = now;
+    send(4, vx * dt, vy * dt);
+    const k = Math.exp(-dt / 325);
+    vx *= k;
+    vy *= k;
+    glide = Math.hypot(vx, vy) > .03 ? requestAnimationFrame(go) : 0;
+  };
+  glide = requestAnimationFrame(go);
+}
 const fingers = new Map();
 let pinch = null, slider = null, started = null, panning = false;
 
 overlay.addEventListener('pointerdown', e => {
   closePop();
+  cancelAnimationFrame(glide);
+  trail = [];
   if (editing) { finishText(); if (e.pointerType === 'touch') return; }
   if (document.activeElement !== overlay) document.activeElement?.blur?.();
   overlay.focus({ preventScroll: true });
@@ -313,6 +353,7 @@ overlay.addEventListener('pointermove', e => {
   if (!started) return;
   if (Math.hypot(p[0] - started.p[0], p[1] - started.p[1]) > 6 * dpr) started.moved = true;
   if (slider) return slide(p);
+  if (viewing) { trail.push({ p, t: performance.now() }); while (trail.length > 1 && performance.now() - trail[0].t > 90) trail.shift(); $('tip').hidden = true; }
   send(1, ...p, mods(e));
 });
 function lift(e) {
@@ -324,6 +365,7 @@ function lift(e) {
   if (slider) { slider = null; changed(); return; }
   if (e.type === 'pointercancel') send(3); else send(2, ...p, mods(e));
   if (panning) { panning = false; send(7, 0); }
+  if (viewing && !tap && e.pointerType === 'touch') coast();
   if (viewing && tap && e.type !== 'pointercancel') press(p); else if (!editing) changed();
 }
 overlay.addEventListener('pointerup', lift);
@@ -379,6 +421,7 @@ function press(p) {
     pop(spot, [t]);
     return t.focus();
   }
+  if (/^#\d+$/.test(h.link)) return turn(+h.link.slice(1) - 1);
   if (h.link) return void open(h.link, '_blank', 'noopener,noreferrer');
   if (h.column) cmd('filter', h.on ? { column: h.column } : { column: h.column, value: h.value });
   changed();
@@ -521,8 +564,10 @@ async function takeFile(f, p = [scene.width / 2, scene.height / 2]) {
 function load(src, name) {
   try { E.text('@load', src); } catch (e) { toast(`Can't open ${name}: ${e.message}`); return false; }
   forgetPictures();
+  guest = false;
   fit();
   changed();
+  watchData();
   return true;
 }
 addEventListener('dragover', e => e.preventDefault());
@@ -543,9 +588,9 @@ function download(data, name, type) {
 }
 const fileName = ext => (state.title.replace(/[^\p{L}\p{N} _-]+/gu, '').trim() || 'document') + ext;
 
-function exportPdf() {
+function exportPdf(column = '') {
   attempt(() => {
-    const b = E.bytes('@pdf'), n = new DataView(b.buffer, b.byteOffset).getUint32(0, true);
+    const b = E.bytes('@pdf', column), n = new DataView(b.buffer, b.byteOffset).getUint32(0, true);
     const info = JSON.parse(new TextDecoder().decode(b.subarray(4, 4 + n)));
     download(b.slice(4 + n), fileName('.pdf'), 'application/pdf');
     toast(info.missing ? `Saved, but the PDF fonts lack these characters: ${info.missing}` : `Saved a ${info.pages}-page PDF.`);
@@ -573,13 +618,18 @@ function dataSheet() {
   const csv = el('textarea', { className: 'code', rows: 8, placeholder: 'month,amount\nJan,120\nFeb,90' });
   csv.setAttribute('aria-label', 'CSV data');
   const name = el('input', { placeholder: 'sales', autocapitalize: 'off', autocomplete: 'off' });
-  const list = el('div', { className: 'tables' }, ...state.tables.map(t => el('div', {}, el('span', {}, el('b', {}, t.name), el('p', { className: 'hint' }, `${t.rows} rows: ${t.cols.join(', ')}`)),
+  const HINTS = { csv: ['Paste CSV, or cells copied from a spreadsheet', 'month,amount\nJan,120\nFeb,90'], lua: ['Lua that returns rows, made from other tables', "return pivot(sales, 'region', 'month', 'amount')"], url: ['Address of a CSV or JSON file', 'https://example.com/data.csv'] };
+  const every = el('input', { type: 'number', min: 0, value: 60 }), often = el('label', { hidden: true }, 'Reload every … seconds (0 = once)', every), what = el('span');
+  const kind = el('select', { onchange: () => { [what.textContent, csv.placeholder] = HINTS[kind.value]; often.hidden = kind.value !== 'url'; } }, el('option', { value: 'csv' }, 'Paste data'), el('option', { value: 'url' }, 'Load from an address'), el('option', { value: 'lua' }, 'Compute in Lua'));
+  kind.onchange();
+  const list = el('div', { className: 'tables' }, ...state.tables.map(t => el('div', {}, el('span', {}, el('b', {}, t.name), el('p', { className: 'hint' }, t.error || `${t.rows} rows: ${t.cols.join(', ')}${t.lua ? '. Computed in Lua' : t.url ? `. Loads from ${t.url}` : ''}`)),
+    t.lua ? el('button', { onclick: () => { kind.value = 'lua'; name.value = t.name; csv.value = t.lua; kind.onchange(); } }, 'Edit') : null,
     el('button', { className: 'bad', onclick: () => { cmd('data', { name: t.name, remove: true }); dataSheet(); } }, 'Remove'))));
   sheet('Data', 'Charts, tables and live text read these. A table with a name already in use is replaced.', list,
-    el('label', {}, 'Table name', name), el('label', {}, 'Paste CSV, or cells copied from a spreadsheet', csv),
+    el('div', { className: 'fields' }, el('label', {}, 'Table name', name), el('label', {}, 'Source', kind), often), el('label', {}, what, csv),
     el('div', { className: 'row' }, el('button', { onclick: done }, 'Close'),
       el('button', { onclick: () => pick('.csv,.tsv,.json,text/csv', async f => { await takeFile(f); dataSheet(); }) }, 'Choose file'),
-      el('button', { className: 'main', onclick: () => { if (!csv.value.trim()) return csv.focus(); if (cmd('data', { name: tableName(name.value || 'data'), csv: csv.value })) dataSheet(); } }, 'Add table')));
+      el('button', { className: 'main', onclick: () => { if (!csv.value.trim()) return csv.focus(); const v = csv.value, k = kind.value, a = { name: k === 'lua' ? name.value || 'computed' : tableName(name.value || 'data') }; a[k] = k === 'url' ? v.trim() : v; if (k === 'url') a.every = +every.value; const r = attempt(() => { E.call('data', a); return true; }); changed(); if (r) { dataSheet(); if (k === 'url') watchData(true); } } }, 'Add table')));
 }
 let script = `-- Every command is doc.<name>{...}. One run is one undo step.
 for i = 0, 11 do
@@ -601,9 +651,10 @@ const PAPER = { 'A4 portrait': [794, 1123], 'A4 landscape': [1123, 794], 'Screen
 function pageSheet() {
   const p = state.page, w = el('input', { type: 'number', value: p.w }), h = el('input', { type: 'number', value: p.h }), n = el('input', { type: 'number', min: 1, value: p.count });
   const c = el('input', { type: 'color', value: p.color === 'none' ? '#ffffff' : p.color.slice(0, 7) });
+  const one = el('input', { type: 'checkbox', checked: p.single });
   const s = el('select', { onchange: () => { if (PAPER[s.value]) [w.value, h.value] = PAPER[s.value]; } }, el('option', {}, 'Custom'), ...Object.entries(PAPER).map(([k, [a, b]]) => el('option', { selected: a === p.w && b === p.h }, k)));
-  sheet('Pages', 'All pages share one size, in pixels. 96 px is one inch.', el('div', { className: 'fields' }, el('label', { className: 'full' }, 'Size', s), el('label', {}, 'Width', w), el('label', {}, 'Height', h), el('label', {}, 'Pages', n), el('label', {}, 'Color', c)),
-    el('div', { className: 'row' }, el('button', { onclick: done }, 'Cancel'), el('button', { className: 'main', onclick: () => { done(); cmd('page', { w: +w.value, h: +h.value, count: +n.value, color: c.value }); fit(); } }, 'Apply')));
+  sheet('Pages', 'All pages share one size, in pixels. 96 px is one inch.', el('div', { className: 'fields' }, el('label', { className: 'full' }, 'Size', s), el('label', {}, 'Width', w), el('label', {}, 'Height', h), el('label', {}, 'Pages', n), el('label', {}, 'Color', c), el('label', { className: 'check full' }, one, 'Show one page at a time, like a website')),
+    el('div', { className: 'row' }, el('button', { onclick: done }, 'Cancel'), el('button', { className: 'main', onclick: () => { done(); cmd('page', { w: +w.value, h: +h.value, count: +n.value, color: c.value, single: one.checked }); fit(); } }, 'Apply')));
 }
 function replaceDoc(what, go) {
   if (!state.total) return go();
@@ -624,6 +675,7 @@ $('title').onchange = () => cmd('page', { title: $('title').value.trim() || 'Unt
 $('title').onkeydown = e => { if (e.key === 'Enter') $('title').blur(); };
 function setMode(v) {
   finishText();
+  if (!v && guest) toast('This is a copy. Use Save in the menu to keep your changes.');
   viewing = v;
   $('mode').textContent = v ? 'Edit' : 'View';
   $('tip').hidden = true;
@@ -639,11 +691,71 @@ $('menu').onclick = () => {
   const r = $('menu').getBoundingClientRect();
   pop([r.right, r.bottom], [
     ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''], ['Lua script', luaSheet], ['Pages', pageSheet], ['Fit to screen', fit], '-',
-    ['Export PDF', exportPdf], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua'], ['Open', () => pick('.lua,.csv,.tsv,.json', f => /\.lua$/i.test(f.name) ? replaceDoc('Open ' + f.name, () => takeFile(f)) : takeFile(f))], '-',
-    ['New document', () => replaceDoc('New document', () => load('return { nodes = {} }', 'the blank document'))], ['Load the example', () => replaceDoc('Load the example', example)],
+    ['Export PDF', () => exportPdf()], ['Export PDF for each…', eachSheet], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua'], ['Open', () => pick('.lua,.csv,.tsv,.json', f => /\.lua$/i.test(f.name) ? replaceDoc('Open ' + f.name, () => takeFile(f)) : takeFile(f))], '-',
+    ['New document', () => replaceDoc('New document', () => load('return { nodes = {} }', 'the blank document'))], ['Examples', examplesSheet], ['Share or publish', shareSheet],
   ], true);
 };
 const example = async () => load(await (await fetch('sample.lua')).text(), 'the example');
+const EXAMPLES = [['sample.lua', 'Sales report', 'Filters, live text, a goal slider'], ['examples/finance.lua', 'Annual results', 'Four pages, pivot table, contents'], ['examples/operations.lua', 'Deliveries dashboard', 'Heat map, targets, worst days'],
+  ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator']];
+function examplesSheet() {
+  sheet('Examples', 'Open one to see how it is made. All data in them is made up.', el('div', { className: 'cards' }, ...EXAMPLES.map(([f, n, d]) => el('button', { onclick: () => { done(); replaceDoc('Open ' + n, async () => load(await (await fetch(f)).text(), n)); } }, el('b', {}, n), el('small', {}, d)))),
+    el('div', { className: 'row' }, el('button', { onclick: done }, 'Close')));
+}
+function eachSheet() {
+  const cols = [...new Set(state.tables.filter(t => !t.lua).flatMap(t => t.cols))];
+  if (!cols.length) return toast('Add a data table first.');
+  const s = el('select', {}, ...cols.map(c => el('option', {}, c)));
+  sheet('A PDF for each value', 'Prints the document once for every value of a column, filtered to it. For example, one report per region, or one statement per customer.', el('label', {}, 'Column', s),
+    el('div', { className: 'row' }, el('button', { onclick: done }, 'Cancel'), el('button', { className: 'main', onclick: () => { done(); exportPdf(s.value); } }, 'Export')));
+}
+function shareSheet() {
+  const base = location.origin + location.pathname, u = el('input', { placeholder: 'https://raw.githubusercontent.com/you/repo/main/report.lua', autocapitalize: 'off', spellcheck: false }), out = el('pre', { hidden: true });
+  const make = () => { const v = u.value.trim(); out.hidden = !v; out.textContent = v ? `${base}?open=${encodeURIComponent(v)}` : ''; };
+  u.oninput = make;
+  sheet('Share or publish', 'Save the document, put the .lua file anywhere public, such as a GitHub repository, and paste its address here. The link opens it ready to read, as a report or a website. Anyone with the link can see the document and its data.',
+    el('label', {}, 'Address of the .lua file', u), out,
+    el('div', { className: 'row' }, el('button', { onclick: done }, 'Close'), el('button', { onclick: save }, 'Save the file'), el('button', { className: 'main', onclick: async () => { if (!out.textContent) return u.focus(); try { await navigator.clipboard.writeText(out.textContent); toast('Link copied.'); } catch { toast('Select the link and copy it.'); } } }, 'Copy link')));
+}
+
+// ---- data that loads itself
+
+const allowed = new Set();
+let timers = [];
+/** Start loading tables that have an address. Other sites are asked about once. */
+function watchData(sure = false) {
+  timers.forEach(clearInterval);
+  timers = [];
+  const live = state.tables.filter(t => t.url);
+  const far = [...new Set(live.map(t => new URL(t.url, location.href).origin))].filter(o => o !== location.origin && !allowed.has(o));
+  if (sure) far.forEach(o => allowed.add(o));
+  else if (far.length) {
+    sheet('Load live data?', `This document gets data from ${far.map(o => new URL(o).host).join(', ')}. That site will see your network address.`,
+      el('div', { className: 'row' }, el('button', { onclick: done }, 'Not now'), el('button', { className: 'main', onclick: () => { done(); watchData(true); } }, 'Load')));
+  }
+  for (const t of live) {
+    if (!allowed.has(new URL(t.url, location.href).origin) && new URL(t.url, location.href).origin !== location.origin) continue;
+    let failed = false;
+    const get = async () => {
+      if (document.hidden) return;
+      try {
+        const r = await fetch(new URL(t.url, location.href), { cache: 'no-store', credentials: 'omit' });
+        if (!r.ok) throw new Error('error ' + r.status);
+        const s = await r.text(), a = { name: t.name };
+        if (/^\s*[[{]/.test(s)) { const j = JSON.parse(s); a.rows = Array.isArray(j) ? j : Object.values(j).find(Array.isArray); if (!a.rows) throw new Error('no list of rows in the JSON'); } else a.csv = s;
+        E.text('@data', a);
+        failed = false;
+        repaint(3);
+        if (!editing) changed();
+      } catch (e) {
+        if (!failed) toast(`Can't load ${t.name}: ${e instanceof TypeError ? 'the site did not answer, or does not allow other pages to read it' : e.message}`);
+        failed = true;
+      }
+    };
+    get();
+    if (t.every > 0) timers.push(setInterval(get, Math.max(5, t.every) * 1000));
+  }
+}
 
 addEventListener('pointerdown', () => stage.classList.remove('keys'), true);
 addEventListener('keydown', e => {
@@ -684,8 +796,21 @@ dark.addEventListener('change', () => { theme(); full(); });
 wide.addEventListener('change', () => changed());
 new ResizeObserver(resize).observe(stage);
 resize();
+const opens = new URLSearchParams(location.search).get('open');
+let shown = false;
+if (opens) {
+  try {
+    const u = new URL(opens, location.href);
+    if (u.protocol !== 'https:' && u.origin !== location.origin) throw new Error('the address must start with https://');
+    const r = await fetch(u, { credentials: 'omit' });
+    if (!r.ok) throw new Error('error ' + r.status);
+    shown = load(await r.text(), u.pathname.split('/').pop());
+    guest = shown;
+  } catch (e) { toast(`Can't open the link: ${e.message}`); }
+}
 let kept = null;
-try { kept = localStorage.getItem('lilavati.doc'); } catch { /* storage is off */ }
-if (!kept || !load(kept, 'your last document')) await example();
+if (!shown) try { kept = localStorage.getItem('lilavati.doc'); } catch { /* storage is off */ }
+if (!shown && (!kept || !load(kept, 'your last document'))) await example();
 changed();
+if (shown) setMode(true);
 document.documentElement.dataset.ready = '1';

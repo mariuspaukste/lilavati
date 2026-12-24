@@ -21,6 +21,7 @@ jobs:
         run: |
           mkdir dist
           cp web/*.html web/*.css web/*.js web/sample.lua crates/core/fonts/OFL.txt dist/
+          cp -r web/examples dist/
           rm dist/engine-native.js
           cp target/wasm32-unknown-unknown/release/lilavati_web.wasm dist/lilavati.wasm
           ls -l dist

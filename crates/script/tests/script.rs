@@ -107,7 +107,7 @@ fn widgets_are_isolated() {
 }
 #[test]
 fn pdf_continues_long_tables() {
-    let e = sample();
+    let mut e = sample();
     let p = e.pdf();
     assert!(p.pages > 1 && p.missing.is_empty());
     assert!(p.bytes.starts_with(b"%PDF-1.7"));
@@ -169,4 +169,62 @@ fn random_edits_undo_and_redo_exactly() {
         assert_eq!(&shot(&e), s);
     }
     assert!(!matches!(e.doc.nodes()[0].kind, Kind::Image { .. }));
+}
+
+#[test]
+fn examples_have_no_errors() {
+    for f in ["invoice", "finance", "operations", "website"] {
+        let src = std::fs::read_to_string(format!("{}/../../web/examples/{f}.lua", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let mut e = editor();
+        load(&mut e, &src).unwrap_or_else(|x| panic!("{f}: {x}"));
+        for t in e.doc.data.tables.iter() {
+            assert!(t.error.is_empty(), "{f}: {}: {}", t.name, t.error);
+        }
+        for n in e.doc.nodes() {
+            let w = words(&e, n.id);
+            assert!(!["line ", "attempt", "No table", "has no column"].iter().any(|b| w.contains(b)), "{f}: {w}");
+        }
+        let s = save(&e);
+        let mut g = editor();
+        load(&mut g, &s).unwrap();
+        assert_eq!(s, save(&g), "{f}");
+        // Phone layout and back again leaves the document as it was.
+        e.resize_view(390.0, 700.0, 1.0);
+        e.set_viewing(true);
+        for n in e.doc.nodes() {
+            assert!(n.x >= -0.5 && n.x + n.w <= 391.0, "{f}: {} sticks out: {} {}", words(&e, n.id), n.x, n.w);
+        }
+        e.set_viewing(false);
+        assert_eq!(s, save(&e), "{f}");
+    }
+}
+#[test]
+fn rich_text_handles_any_letters() {
+    let mut e = editor();
+    for t in ["ąčę **žąsis** `ū` *ė*", "`", "**", "* a * b", "**a", "`š", "# Ž\n- ų\n\n### ", "a**b**c", "***x***"] {
+        let a = Json::obj().with("kind", "text").with("md", true).with("text", t).with("w", 60u32);
+        e.exec("add", &a).unwrap();
+    }
+    assert_eq!(words(&e, 1), "ąčę|žąsis|ū|ė");
+}
+#[test]
+fn computed_tables_follow_filters_and_undo() {
+    let mut e = editor();
+    ex(&mut e, "data", r#"{"name":"s","csv":"r,m,v\nN,1,10\nS,1,5\nN,2,1"}"#);
+    ex(&mut e, "data", r#"{"name":"p","lua":"return pivot(s,'r','m','v')"}"#);
+    ex(&mut e, "data", r#"{"name":"q","lua":"return {{n=sum(p.total)}}"}"#);
+    let t = ex(&mut e, "add", r#"{"kind":"text","text":"{{ q.n[1] }}"}"#).num().unwrap() as u32;
+    assert_eq!(words(&e, t), "16");
+    ex(&mut e, "filter", r#"{"column":"r","value":"S"}"#);
+    assert_eq!(words(&e, t), "5");
+    ex(&mut e, "filter", r#"{"column":"r"}"#);
+    ex(&mut e, "data", r#"{"name":"s","csv":"r,m,v\nN,1,7"}"#);
+    assert_eq!(words(&e, t), "7");
+    e.undo();
+    assert_eq!(words(&e, t), "16");
+    assert!(e.exec("data", &Json::parse(r#"{"name":"bad","lua":"return 5"}"#).unwrap()).is_err());
+    assert!(e.doc.data.table("bad").is_none());
+    let p = e.pdf_each("r").unwrap();
+    assert_eq!(p.pages, 2);
+    assert_eq!(words(&e, t), "16");
 }

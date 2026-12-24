@@ -53,6 +53,8 @@ pub struct Lua<H> {
     /// Whatever native functions need to reach.
     pub host: H,
     pub globals: TableRef,
+    /// Built-ins that scripts can't see or replace, whatever `globals` is.
+    hidden: TableRef,
     natives: Vec<Native<H>>,
     strings: Value,
     stack: Vec<Value>,
@@ -83,7 +85,7 @@ impl<H> Drop for Lua<H> {
 impl<H> Lua<H> {
     pub fn new(host: H) -> Lua<H> {
         let mut l = Lua {
-            host, globals: Rc::default(), natives: vec![], strings: Value::Nil, stack: vec![], depth: 0,
+            host, globals: Rc::default(), hidden: Rc::default(), natives: vec![], strings: Value::Nil, stack: vec![], depth: 0,
             steps: 0, mem: 0, output: String::new(), seed: 0x2545_F491_4F6C_DD1D, tables: vec![], cells: vec![], sweep: 4096,
         };
         l.tables.push(Rc::downgrade(&l.globals));

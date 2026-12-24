@@ -52,7 +52,7 @@ pub(crate) fn open<H>(l: &mut Lua<H>) {
         let m = l.meta(arg(a, 0), "__pairs");
         if !m.is_nil() { return Ok(Vals::Many(l.call(&m, a)?)); }
         tab(a, 0)?;
-        let n = l.globals.borrow().get_str("next");
+        let n = l.hidden.borrow().get_str("next");
         Ok(Vals::Many(vec![n, a[0].clone(), Value::Nil]))
     });
     let step = l.native(|l, a| {
@@ -60,10 +60,12 @@ pub(crate) fn open<H>(l: &mut Lua<H>) {
         let v = l.index(arg(a, 0), &Value::Int(i))?;
         Ok(if v.is_nil() { Value::Nil.into() } else { Vals::Many(vec![Value::Int(i), v]) })
     });
-    l.globals.borrow_mut().set_str("\0ipairs", step);
+    l.hidden.borrow_mut().set_str("ipairs", step);
+    let next = l.globals.borrow().get_str("next");
+    l.hidden.borrow_mut().set_str("next", next);
     l.set_native("ipairs", |l, a| {
         if arg(a, 0).is_nil() { return Err("ipairs needs a table, not nil".into()); }
-        let n = l.globals.borrow().get_str("\0ipairs");
+        let n = l.hidden.borrow().get_str("ipairs");
         Ok(Vals::Many(vec![n, a[0].clone(), Value::Int(0)]))
     });
     l.set_native("rawget", |_, a| Ok(tab(a, 0)?.borrow().get(arg(a, 1)).into()));
