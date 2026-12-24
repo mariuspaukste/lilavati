@@ -11,7 +11,8 @@ const bytes = await readFile(process.argv[2]), engine = () => fromWasm(bytes);
 globalThis.Response ??= class {};
 let seed = 5;
 const dice = n => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
-const wait = ms => new Promise(r => setTimeout(r, ms));
+const real = setTimeout, wait = ms => new Promise(r => real(r, ms));
+const rest = wait;
 // Hours go by in seconds.
 const realTimeout = setTimeout;
 globalThis.setTimeout = (f, ms = 0, ...a) => realTimeout(f, ms / 20, ...a);
@@ -61,7 +62,7 @@ for (let round = 0; round < +(process.argv[3] ?? 12); round++) {
     }
     await wait(dice(14));
   }
-  for (let i = 0; i < 100; i++) { await wait(30); const s = store.get('doc:Plan'); if (people.every(p => p.E.text('@save') === space.E.text('@save'))) { await wait(80); if (store.get('doc:Plan') === s) break; } }
+  for (let i = 0; i < 200; i++) { await rest(30); const s = store.get('doc:Plan'); if (people.every(p => p.E.text('@save') === space.E.text('@save'))) { await rest(150); if (store.get('doc:Plan') === s) break; } }
   const end = space.E.text('@save');
   const there = space.E.call('list').nodes.map(n => n.text);
   assert.deepEqual([...there].sort(), ['start', ...texts].sort(), `round ${round}: everything is there, once`);

@@ -94,6 +94,12 @@ impl App {
                 let c = lilavati_script::join(&mut self.ed, of("base")?, of("theirs")?)?;
                 text(Json::from(c.into_iter().map(Json::from).collect::<Vec<_>>()).to_string())
             }
+            // The same without touching the document that is open.
+            "@merge" => {
+                let j = Json::parse(arg)?;
+                let of = |k: &str| lilavati_script::read(j.get(k).and_then(Json::str).ok_or_else(|| format!("{k} is missing"))?);
+                text(lilavati_script::text(&lilavati_core::merge::merge(&of("base")?, &of("ours")?, &of("theirs")?).0))
+            }
             "@mcp" => {
                 let ed = &mut self.ed;
                 text(lilavati_mcp::handle(arg, "", lilavati_mcp::tools, |n, a| lilavati_mcp::call(ed, n, a)).map_or(String::new(), |j| j.to_string()))

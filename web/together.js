@@ -1,11 +1,12 @@
 // A document that lives on a server, open in several places at once. Changes
 // travel as whole documents and are joined element by element by the engine.
 export function together({ E, address, start, update, busy, say, status }) {
-  let ws, base = null, settled = null, may = 'view', wait = 1000, left = false, timer = 0, sent = null;
+  // `met` says that this connection has told where the document is.
+  let ws, met = false, base = null, settled = null, may = 'view', wait = 1000, left = false, timer = 0, sent = null;
   const text = () => E.text('@save');
   const push = () => {
     clearTimeout(timer);
-    if (left || !base || may !== 'edit' || ws?.readyState !== 1) return;
+    if (left || !met || may !== 'edit' || ws?.readyState !== 1) return;
     if (busy()) { timer = setTimeout(push, 400); return; }
     const mine = text();
     // Until the last one is answered, another would start from the same version.
@@ -31,10 +32,13 @@ export function together({ E, address, start, update, busy, say, status }) {
       if (mine === settled) E.text('@adopt', m.text);
       else if (mine !== m.text) E.call('@join', { base: own ? sent.text : base.text, theirs: m.text });
     } catch (e) { say(`Can't take over a change: ${e.message}`); return; }
+    // My change is still on its way. The answer will hold it on top of this one.
+    if (sent && !own && !m.done && !m.late) sent.text = E.text('@merge', JSON.stringify({ base: base.text, ours: sent.text, theirs: m.text }));
     const now = text();
     if (mine === settled || now === m.text) settled = now;
     else { settled = m.text; api.touch(); }
     base = { rev: m.rev, text: m.text };
+    if (m.done) met = true;
     if (own || m.late || m.done) sent = null;
     update(m.by);
   };
@@ -48,7 +52,7 @@ export function together({ E, address, start, update, busy, say, status }) {
         if (m.may) may = m.may;
         status(may);
         if (base) { queue.push(m); next(); }
-        else { E.text('@block', '' + m.block); base = { rev: m.rev, text: m.text }; start(m); settled = text(); }
+        else { E.text('@block', '' + m.block); base = { rev: m.rev, text: m.text }; start(m); settled = text(); met = true; }
       } else if (m.type === 'clashes') say(`Changed by both at once, and the other stayed: ${m.clashes[0]}${m.clashes.length > 1 ? `, and ${m.clashes.length - 1} more` : ''}`);
       else if (m.type === 'same') { queue.push(m); next(); }
       else if (m.type === 'gone') { say('This document was deleted. What you see is still here; use Save to keep it.'); api.leave(); }
@@ -56,6 +60,7 @@ export function together({ E, address, start, update, busy, say, status }) {
     };
     ws.onclose = () => {
       if (left) return;
+      met = false;
       status('offline');
       setTimeout(connect, wait);
       wait = Math.min(wait * 2, 30000);
