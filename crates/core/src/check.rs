@@ -136,7 +136,7 @@ impl Editor {
         let page = self.doc.page;
         let (mut words, mut shapes) = (vec![], vec![]);
         let mut order = 0;
-        for n in self.doc.nodes.iter().filter(|n| n.shown && n.opacity > 0.05) {
+        for n in self.doc.nodes.iter().filter(|n| n.shown && n.opacity > 0.05 && !matches!(&n.kind, Kind::Html(t) if !t.run.is_empty() || matches!(t.live, 1 | 3) && t.paper.is_empty())) {
             let home = page.at(n.center()[1]) as f32;
             for p in 0..if n.every { page.count.min(50) } else { 1 } {
                 let dy = if n.every { (p as f32 - home) * page.stride() } else { 0.0 };

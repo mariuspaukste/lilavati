@@ -1188,3 +1188,42 @@ fn pieces_for_assessments_draw() {
         assert!(d.mistake.as_ref().unwrap().what.contains(words), "{bad}: {}", d.mistake.as_ref().unwrap().what);
     }
 }
+
+/// Web content is as tall as the browser says, on a page and on a phone.
+#[test]
+fn web_heights() {
+    let mut d = lilavati_script::Desk::default();
+    d.open("page{ size = \"web\" }\nweb[[<style>p{color:red}</style><p>a</p>]]\ntext(\"below\")").unwrap();
+    let id = d.ed.doc.nodes()[0].id;
+    for w in [1200.0, 390.0] {
+        d.ed.set_viewing(false);
+        d.ed.resize_view(w, 800.0, 1.0);
+        d.ed.set_viewing(true);
+        assert!(d.measured(id, 500.0 + w));
+        let (a, b) = (d.ed.doc.node(id).unwrap().clone(), d.ed.doc.nodes().last().unwrap().y);
+        assert_eq!(a.h, 500.0 + w, "at {}", a.w);
+        assert!(b > a.y + a.h, "{b} {}", a.y + a.h);
+        assert!(!d.measured(id, 500.0 + w));
+    }
+}
+
+/// Lua in HTML and texts sees local variables, loops over tables, and can't
+/// be tricked into tags by what the data says.
+#[test]
+fn embedded_lua() {
+    let run = |s: &str| {
+        let mut d = lilavati_script::Desk::default();
+        d.open(s).map(|_| match &d.ed.doc.nodes()[0].kind { lilavati_core::model::Kind::Html(h) => h.html.to_string(), lilavati_core::model::Kind::Text(t) => t.text.to_string(), _ => String::new() })
+    };
+    let data = "data(\"t\", { { a = \"x<b>\", n = 2 }, { a = \"{{ 1 }}\", n = 3 } })\n";
+    assert_eq!(run(&format!("{data}local k = 10\nweb[[{{% for i, r in ipairs(t) do %}}<i>{{{{ i * k }}}} {{{{ r.a }}}}</i>{{% end %}}{{{{ #t }}}} {{{{ sum(t, \"n\") }}}}]]")).unwrap(), "<i>10 x&lt;b&gt;</i><i>20 &#123;&#123; 1 }}</i>2 5");
+    assert_eq!(run(&format!("{data}web[[<script>f({{{{ json(t) }}}})</script>{{{{ raw(\"<hr>\") }}}}]]")).unwrap(), "<script>f([{\"a\":\"x\\u003cb\\u003e\",\"n\":2},{\"a\":\"{\\u007b 1 }}\",\"n\":3}])</script><hr>");
+    assert_eq!(run("local n = 4\ntext(\"{{ n + 1 }} of {{ n }}\")").unwrap(), "5 of 4");
+    // Mistakes are told with their line.
+    let e = run("local a = 1\nweb[[\n<p>\n{{ a.b.c }}\n</p>]]").unwrap_err();
+    assert!(e.contains("line 4"), "{e}");
+    let e = run("web[[\n<p>\n{% for %}\n</p>]]").unwrap_err();
+    assert!(e.contains("line 3") || e.contains("line 4"), "{e}");
+    let e = run("web[[\n<p>{{ 1 </p>]]").unwrap_err();
+    assert!(e.contains("}}"), "{e}");
+}

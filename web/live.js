@@ -16,7 +16,7 @@ export function player(url) {
  * box: the element that holds the frames. call: the engine. set(name, value):
  * change an input. pan(dx, dy): scroll the document. say(text): tell the reader.
  */
-export function live(box, { E, set, pan, say, repaint }) {
+export function live(box, { E, set, pan, say, repaint, tall }) {
   const on = new Map();
   let last = '', sent = '', viewing = false, playing = '';
 
@@ -69,6 +69,7 @@ export function live(box, { E, set, pan, say, repaint }) {
       if (d.hello) f.go();
       else if (d.ready) f.done();
       else if (d.still && x.wait) x.wait(d.src);
+      else if (Number.isFinite(d.tall)) tall(id, d.tall);
       else if (!viewing) return;
       else if (Array.isArray(d.set) && /^[A-Za-z_]\w{0,60}$/.test(d.set[0]) && ['string', 'number', 'boolean'].includes(typeof d.set[1])) set(...d.set);
       else if (Array.isArray(d.pan) && d.pan.every(Number.isFinite)) pan(...d.pan);
@@ -121,11 +122,28 @@ export function live(box, { E, set, pan, say, repaint }) {
   /** Ask everything that runs for a picture, for the PDF that comes next. */
   async function shoot() {
     const all = await Promise.all([...on].filter(([, x]) => x.ready && x.frame && !x.video).map(([id, x]) => new Promise(ok => {
-      const t = setTimeout(() => ok(null), 1500);
+      const t = setTimeout(() => ok(null), 5000);
       x.wait = src => { clearTimeout(t); x.wait = null; ok(/^data:image\/(png|jpeg);base64,/.test(src ?? '') ? [id, src] : null); };
-      x.frame.contentWindow.postMessage({ still: 1 }, '*');
+      x.frame.contentWindow.postMessage({ still: 1, back: x.n.back }, '*');
     })));
     E.text('@shots', JSON.stringify(Object.fromEntries(all.filter(Boolean))));
   }
-  return { sync, follow, shoot };
+  /** Learn how tall things are on a phone, for a web page that is saved next. */
+  async function measure() {
+    const list = JSON.parse(E.text('@phone')), room = el('div');
+    room.style.cssText = 'position:fixed;left:-9999px;top:0;visibility:hidden';
+    document.body.append(room);
+    const got = await Promise.all(list.map(n => new Promise(ok => {
+      const f = el('iframe', { src: 'frame.html' }), end = h => { clearTimeout(t); removeEventListener('message', hear); ok(h && [n.id, n.w, h, n.html]); };
+      const t = setTimeout(end, 4000);
+      const hear = e => { if (e.source !== f.contentWindow || e.data?.lilavati !== 1) return; if (e.data.hello) f.contentWindow.postMessage({ html: n.html, color: n.color, inputs: JSON.parse(sent || '{}') }, '*'); else if (e.data.tall) end(e.data.tall); };
+      addEventListener('message', hear);
+      f.setAttribute('sandbox', 'allow-scripts');
+      f.style.cssText = `border:0;width:${n.w}px;height:100px`;
+      room.append(f);
+    })));
+    room.remove();
+    E.text('@heights', JSON.stringify(got.filter(Boolean)));
+  }
+  return { sync, follow, shoot, measure };
 }

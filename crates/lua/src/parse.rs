@@ -48,9 +48,9 @@ fn lex(src: &str) -> R<Vec<(T, u32)>> {
         if c == b'[' {
             if let Some((mut s, e, a)) = long(b, i) {
                 if e == usize::MAX { return Err(format!("line {line}: unfinished long string")); }
-                let l = line;
+                let mut l = line;
                 line += b[s..e].iter().filter(|c| **c == b'\n').count() as u32;
-                if b[s..e].starts_with(b"\r\n") { s += 2 } else if b[s..e].starts_with(b"\n") { s += 1 }
+                if b[s..e].starts_with(b"\r\n") { s += 2; l += 1 } else if b[s..e].starts_with(b"\n") { s += 1; l += 1 }
                 out.push((T::Str(b[s..e].to_vec()), l));
                 i = a;
                 continue;
@@ -139,10 +139,14 @@ struct Fs {
     loops: u32,
 }
 
-struct P { t: Vec<(T, u32)>, i: usize, fs: Vec<Fs>, depth: u32 }
+/// Given the function that a text is passed to and the text, gives the code it
+/// stands for if it is a template.
+pub type Fill = fn(&str, &str) -> Result<Option<String>, String>;
 
-pub fn parse(src: &str) -> R<Rc<Proto>> {
-    let mut p = P { t: lex(src)?, i: 0, fs: vec![Fs { vararg: true, ..Fs::default() }], depth: 0 };
+struct P { t: Vec<(T, u32)>, i: usize, fs: Vec<Fs>, depth: u32, fill: Option<Fill>, to: Option<String> }
+
+pub fn parse(src: &str, fill: Option<Fill>) -> R<Rc<Proto>> {
+    let mut p = P { fill, to: None, t: lex(src)?, i: 0, fs: vec![Fs { vararg: true, ..Fs::default() }], depth: 0 };
     let body = p.block()?;
     if *p.peek() != T::Eof { return Err(p.near("unexpected")); }
     let f = p.fs.pop().unwrap();
@@ -350,7 +354,7 @@ impl P {
         Ok(v)
     }
     fn args(&mut self) -> R<Vec<Expr>> {
-        if let T::Str(s) = self.peek().clone() { self.i += 1; return Ok(vec![Expr::Const(Value::Str(s.into()))]); }
+        if let T::Str(s) = self.peek().clone() { let line = self.line(); self.i += 1; return Ok(vec![self.text(s, line)?]); }
         if self.is("{") { return Ok(vec![self.table()?]); }
         self.want("(")?;
         if self.eat(")") { return Ok(vec![]); }
@@ -374,8 +378,35 @@ impl P {
             if self.eat(".") { let k = self.name()?; e = Expr::Index(Box::new((e, Expr::Const(Value::from(&*k)))), line); }
             else if self.eat("[") { let k = self.expr(0)?; self.want("]")?; e = Expr::Index(Box::new((e, k)), line); }
             else if self.eat(":") { let k = self.name()?; let a = self.args()?; e = Expr::Method(Box::new((e, Value::from(&*k), a)), line); }
-            else { let a = self.args()?; e = Expr::Call(Box::new((e, a)), line); }
+            else {
+                // Which function a text goes to decides whether it is a template.
+                let to = match &e { Expr::Global(n) => Some(n.show().to_string()), _ => None };
+                let was = std::mem::replace(&mut self.to, to);
+                let a = self.args();
+                self.to = was;
+                e = Expr::Call(Box::new((e, a?)), line);
+            }
         }
+    }
+    /// A text, or the code that a template turns it into. That is compiled in
+    /// place, so it sees the same local variables as the code around it.
+    fn text(&mut self, s: Vec<u8>, line: u32) -> R<Expr> {
+        let code = match (self.fill, &self.to, std::str::from_utf8(&s)) {
+            (Some(f), Some(to), Ok(t)) => f(to, t).map_err(|e| format!("line {line}: {e}"))?,
+            _ => None,
+        };
+        let Some(code) = code else { return Ok(Expr::Const(Value::Str(s.into()))) };
+        let at = |e: String| match e.strip_prefix("line ").and_then(|r| r.split_once(':')).and_then(|(n, m)| Some((n.parse::<u32>().ok()?, m))) {
+            Some((n, m)) => format!("line {}:{m}", n + line - 1),
+            None => e,
+        };
+        let mut t = lex(&code).map_err(at)?;
+        t.iter_mut().for_each(|t| t.1 += line - 1);
+        let (was, i) = (std::mem::replace(&mut self.t, t), std::mem::replace(&mut self.i, 0));
+        let to = self.to.take();
+        let e = self.expr(0).and_then(|e| if *self.peek() == T::Eof { Ok(e) } else { Err(self.near("a template can't go on with")) });
+        (self.t, self.i, self.to) = (was, i, to);
+        e
     }
     fn table(&mut self) -> R<Expr> {
         let line = self.line();
@@ -401,7 +432,7 @@ impl P {
         let line = self.line();
         Ok(match self.peek().clone() {
             T::Num(n) => { self.i += 1; Expr::Const(parse_number(&n).ok_or_else(|| format!("line {line}: bad number {n}"))?) }
-            T::Str(s) => { self.i += 1; Expr::Const(Value::Str(s.into())) }
+            T::Str(s) => { self.i += 1; self.text(s, line)? }
             T::Sym("nil") => { self.i += 1; Expr::Const(Value::Nil) }
             T::Sym("true") => { self.i += 1; Expr::Const(Value::Bool(true)) }
             T::Sym("false") => { self.i += 1; Expr::Const(Value::Bool(false)) }

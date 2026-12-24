@@ -17,9 +17,55 @@ Every element, from a box to a chart, turns itself into a handful of drawing pri
 | `crates/mcp` | An MCP server for Claude and other clients. |
 | `crates/cli` | `lilavati`, which fills templates from the command line. |
 
-## Documents are Lua
+## One script makes the document
 
-A file returns a table. Saved files are plain data that diffs well. Handwritten ones can compute, like [`web/sample.lua`](web/sample.lua).
+A document is one Lua script. It runs from top to bottom, and each call puts something below the last one. Heights, page breaks, the phone layout, the PDF and the web page follow by themselves.
+
+```lua
+local color = setting("color", "#1d7a66", { label = "Brand color", group = "Branding" })
+page{ size = "A4", title = "Sales" }
+theme{ accent = color }
+data("sales", [[
+city,month,amount
+Vilnius,Nov,21950
+Kaunas,Nov,12850
+]])
+heading("Sales")
+text("In all **{{ money(sum(sales.amount)) }}**.")
+row{ kpi("Cities", #unique(sales.city)), kpi("Rows", #sales) }
+chart{ "sales", x = "city", y = "amount" }
+table{ "sales", total = true }
+```
+
+- **Script beside the page.** Choose **Script** in the mode menu. Tap an element to see the lines that make it, move the cursor to see what a line makes, and change colors, numbers and choices with the controls under the script.
+- **Settings are the limited view.** Whatever goes through `setting(...)` shows up in **Customize**, and nothing else does. What people choose is kept in one line at the top, `customized{ … }`.
+- **Assessments and insights.** `scales`, `gauge`, `bell`, `heatmap`, `grid`, `funnel` and `spread`. See [`talent.lua`](web/examples/talent.lua) and [`insights.lua`](web/examples/insights.lua).
+- **Everything it can say** is in [`help.md`](crates/script/src/help.md), the same guide that Claude reads.
+
+### Web pages with Lua inside
+
+`web[[ … ]]` holds real HTML, CSS and JavaScript, run by the browser: grid, variables, gradients, animations, media queries, canvas. Lua fills it in and sees every variable of the script.
+
+```lua
+web[[
+<style>
+  .crews { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 18px }
+  .crew  { border-top: 4px solid {{ color }}; padding: 20px }
+</style>
+<div class="crews">
+  {% for i, c in ipairs(crews) do %}
+  <article class="crew"><h2>{{ c.name }}</h2>{% if c.wins > 3 then %}<b>On a roll</b>{% end %}</article>
+  {% end %}
+</div>
+<script>const crews = {{ json(crews) }}</script>
+]]
+```
+
+It is as tall as its content, and what comes after it moves along. Values stay words, so data can't bring tags in, unless you say `raw(...)`. With `page{ size = "web", margin = 0 }` one such block is a whole site, and **Export web page** saves exactly that HTML. In a PDF it becomes a picture as the browser shows it at that moment; `web([[…]], { paper = [[simpler HTML]] })` gives selectable words instead. Made on the command line or by the server, where there is no browser, the PDF has a simplified drawing. See [`web.lua`](web/examples/web.lua).
+
+## Plain documents
+
+A file can also return a table. The editor saves documents arranged by hand like that, as plain data that diffs well. Handwritten ones can compute, like [`web/sample.lua`](web/sample.lua).
 
 ```lua
 return {

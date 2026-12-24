@@ -243,10 +243,42 @@ pub struct Data {
     pub languages: Langs,
     /// Drawing for a PDF rather than a screen.
     pub paper: bool,
+    /// How tall web content turned out in a browser.
+    pub tall: Rc<Heights>,
     /// Pictures of live elements, taken by the page just before printing.
     pub shots: Rc<Vec<(u32, Rc<str>)>>,
     /// Changes whenever anything above, except `props`, does.
     pub rev: u64,
+}
+
+/// Heights that a browser measured, by what was shown and how wide it was.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Heights {
+    exact: std::collections::HashMap<(u64, u32), f32>,
+    /// The last one of each element, as a guess for what it shows next.
+    last: std::collections::HashMap<(u32, u32), f32>,
+}
+impl Heights {
+    fn key(html: &str, w: f32) -> (u64, u32) {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        html.hash(&mut h);
+        (h.finish(), w as u32)
+    }
+    pub fn of(&self, id: u32, html: &str, w: f32) -> Option<f32> {
+        self.exact.get(&Self::key(html, w)).or(self.last.get(&(id, w as u32))).copied()
+    }
+    pub fn exact(&self, html: &str, w: f32) -> Option<f32> {
+        self.exact.get(&Self::key(html, w)).copied()
+    }
+    pub fn learn(&mut self, id: u32, html: &str, w: f32, h: f32) {
+        if self.exact.len() > 2000 {
+            self.exact.clear();
+            self.last.clear();
+        }
+        self.last.insert((id, w as u32), h);
+        self.exact.insert(Self::key(html, w), h);
+    }
 }
 
 /// A payload without its empty places: a field that is null and one that isn't

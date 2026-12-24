@@ -53,7 +53,43 @@ fn ink(o: &mut String, i: &Ink) {
 }
 
 impl Editor {
+    /// The document, if it is nothing but one web page from edge to edge.
+    fn whole_page(&self) -> Option<&str> {
+        let mut shown = self.doc.nodes.iter().filter(|n| n.shown && n.on != 2);
+        let (n, None) = (shown.next()?, shown.next()) else { return None };
+        match &n.kind {
+            Kind::Html(t) if t.live == 3 && !t.run.is_empty() && n.x < 1.0 && n.w > self.doc.page.w - 2.0 => Some(&t.run),
+            _ => None,
+        }
+    }
+    /// Web content as the phone layout of an exported page has it: what a
+    /// browser should measure first.
+    pub fn on_phone(&mut self) -> crate::json::Json {
+        use crate::json::Json;
+        let was = (self.view, self.scale, self.viewing, self.current);
+        let flowed = self.unflow();
+        self.viewing = true;
+        self.scale = 1.0;
+        self.view.w = 390.0;
+        self.reflow();
+        let list: Vec<Json> = self.doc.nodes.iter().filter_map(|n| match &n.kind {
+            Kind::Html(t) if t.live == 3 && !t.run.is_empty() && self.doc.data.tall.exact(&t.run, n.w).is_none() => Some(Json::obj().with("id", n.id).with("w", n.w).with("html", &*t.run).with("color", n.fill.css())),
+            _ => None,
+        }).collect();
+        self.unflow();
+        (self.view, self.scale, self.viewing, self.current) = was;
+        if flowed {
+            self.reflow();
+        }
+        Json::Arr(list)
+    }
     pub fn html(&mut self) -> String {
+        if let Some(page) = self.whole_page() {
+            return format!(
+                "<!DOCTYPE html>\n<html lang=\"{}\">\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>{}</title>\n<meta name=\"generator\" content=\"Lilavati\">\n{}\n{page}\n</html>\n",
+                self.doc.data.lang().code, esc(&self.doc.title), FRAME.replace("<meta charset=\"utf-8\">", "")
+            );
+        }
         let was = (self.view, self.scale, self.viewing, self.current);
         let flowed = self.unflow();
         let single = self.doc.page.single && self.doc.page.count > 1;

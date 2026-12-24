@@ -5,6 +5,7 @@
 <title>Web content</title>
 <style>
 html, body { margin: 0; }
+body { display: flow-root; }
 body { font: 16px/1.4 Arial, 'Liberation Sans', sans-serif; overflow-wrap: break-word; }
 table { border-collapse: collapse; } td, th { padding: 2px; } ul, ol { padding-left: 28px; } blockquote, figure { margin: 1em 28px; }
 a { color: #1a56c4; } mark { background: #fff07a; } h1, h2, h3, h4 { line-height: 1.25; } body > :first-child { margin-top: 0; }
@@ -27,16 +28,56 @@ if (self.origin === 'null' && parent !== self) {
     /** The picture for PDFs: a canvas, a data URL, or a function that returns one. */
     still: x => { shot = x; },
   };
-  const picture = async () => {
+  const load = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+  const data = async url => { const b = await (await fetch(url)).blob(); return new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(b); }); };
+  // The page as it looks now, drawn by the browser itself.
+  const photo = async () => {
+    const w = innerWidth, h = Math.ceil(document.scrollingElement.scrollHeight), all = document.querySelectorAll('*');
+    const root = document.documentElement.cloneNode(true), twin = root.querySelectorAll('*');
+    const jobs = [];
+    [...all].slice(1).forEach((o, i) => {
+      const c = twin[i];
+      if (o.tagName === 'CANVAS') { const m = document.createElement('img'); for (const a of o.attributes) m.setAttribute(a.name, a.value); try { m.src = o.toDataURL(); } catch { /* read-protected */ } m.style.width = o.offsetWidth + 'px'; m.style.height = o.offsetHeight + 'px'; c.replaceWith(m); }
+      else if (o.tagName === 'IMG' && /^https?:/.test(o.currentSrc)) { c.removeAttribute('srcset'); jobs.push(data(o.currentSrc).then(d => c.setAttribute('src', d), () => c.removeAttribute('src'))); }
+      else if (o.tagName === 'INPUT') { c.setAttribute('value', o.value); o.checked ? c.setAttribute('checked', '') : c.removeAttribute('checked'); }
+      else if (o.tagName === 'TEXTAREA') c.textContent = o.value;
+      else if (o.tagName === 'SELECT') [...c.options].forEach((x, k) => x.toggleAttribute('selected', k === o.selectedIndex));
+    });
+    await Promise.all(jobs);
+    root.querySelectorAll('script, meta, title').forEach(x => x.remove());
+    // Everything that moves in stands where it ends up.
+    const end = document.createElement('style');
+    end.textContent = '*, *::before, *::after { animation-delay: -999s !important; animation-play-state: paused !important; animation-fill-mode: both !important; transition: none !important; }';
+    root.querySelector('head').append(end);
+    const xml = new XMLSerializer().serializeToString(root);
+    const i = await load('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><foreignObject width="100%" height="100%">${xml}</foreignObject></svg>`));
+    // Sharp enough to print, small enough for a phone's memory.
+    const z = Math.min(2, Math.sqrt(12e6 / (w * h)), 16000 / h), c = document.createElement('canvas');
+    c.width = w * z; c.height = h * z;
+    const g = c.getContext('2d');
+    g.scale(z, z);
+    g.drawImage(i, 0, 0, w, h);
+    return c;
+  };
+  const picture = async back => {
     let x = typeof shot === 'function' ? await shot() : shot;
     if (!x) { const all = [...document.querySelectorAll('canvas')].filter(c => c.offsetWidth); if (all.length === 1 && document.body.innerText.trim() === '') x = all[0]; }
+    x ||= await photo();
+    if (x?.toDataURL) {
+      if (back) { const c = document.createElement('canvas'); c.width = x.width; c.height = x.height; const g = c.getContext('2d'); g.fillStyle = back; g.fillRect(0, 0, c.width, c.height); g.drawImage(x, 0, 0); return c.toDataURL('image/jpeg', .93); }
+      // Without see-through places a JPEG does, at a tenth of the size.
+      const a = x.getContext('2d')?.getImageData(0, 0, x.width, x.height).data;
+      let i = 3;
+      if (a) while (i < a.length && a[i] > 250) i += 4;
+      if (a && i >= a.length) return x.toDataURL('image/jpeg', .93);
+    }
     return x?.toDataURL ? x.toDataURL('image/png') : typeof x === 'string' ? x : null;
   };
   addEventListener('message', async e => {
     if (e.source !== parent || !e.data) return;
     const d = e.data;
     if (d.inputs) { inputs = d.inputs; heard.forEach(f => f(inputs)); }
-    if (d.still) { let r = null; try { r = await picture(); } catch { /* a canvas with pictures from elsewhere can't be read */ } tell({ still: d.still, src: r }); }
+    if (d.still) { let r = null; try { r = await picture(d.back); } catch { /* a canvas with pictures from elsewhere can't be read */ } tell({ still: d.still, src: r }); }
     if (d.html == null || window.filled) return;
     window.filled = true;
     const doc = new DOMParser().parseFromString(d.html, 'text/html');
@@ -55,6 +96,11 @@ if (self.origin === 'null' && parent !== self) {
       if (wait) await wait;
     }
     tell({ ready: 1 });
+    // How tall it is, now and whenever that changes.
+    let was = 0;
+    const say = () => { const h = Math.ceil(document.body.getBoundingClientRect().height + parseFloat(getComputedStyle(document.body).marginTop) + parseFloat(getComputedStyle(document.body).marginBottom)); if (Math.abs(h - was) > 1) { was = h; tell({ tall: h }); } };
+    new ResizeObserver(say).observe(document.body);
+    say();
   });
   // Scrolling that this page has no use for moves the document instead.
   const roomy = (t, dy) => { for (; t && t !== document; t = t.parentElement) if (t.scrollHeight > t.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(t).overflowY) && (dy < 0 ? t.scrollTop > 0 : t.scrollTop + t.clientHeight < t.scrollHeight - 1)) return true; const r = document.scrollingElement; return r.scrollHeight > r.clientHeight + 1 && (dy < 0 ? r.scrollTop > 0 : r.scrollTop + r.clientHeight < r.scrollHeight - 1); };

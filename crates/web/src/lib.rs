@@ -76,7 +76,7 @@ impl App {
         let arg = &*String::from_utf8_lossy(if name == "@unpack" { &[] } else { raw });
         // The phone layout is only for looking at. Everything else works on the
         // document itself, and the layout is made again from the result.
-        let flowed = !matches!(name, "@live" | "@playing" | "@view" | "@boxes" | "@tip" | "@state" | "@asset" | "@font" | "@tools") && self.desk.ed.unflow();
+        let flowed = !matches!(name, "@live" | "@measured" | "@playing" | "@view" | "@boxes" | "@tip" | "@state" | "@asset" | "@font" | "@tools") && self.desk.ed.unflow();
         let r = if name == "@unpack" { self.desk.unpack(raw).map(|_| vec![]) } else { self.answer(name, arg) };
         if flowed {
             self.desk.ed.reflow();
@@ -136,6 +136,12 @@ impl App {
             }
             // The elements that the script made, as a document without a script.
             "@flat" => text(lilavati_script::save(&self.desk.ed)),
+            // How tall web content turned out: [id, height].
+            "@measured" => {
+                let j = Json::parse(arg)?;
+                let at = |i: usize| j.arr().and_then(|a| a.get(i)).and_then(Json::num).unwrap_or(0.0);
+                text(self.desk.measured(at(0) as u32, at(1) as f32).to_string())
+            }
             "@customize" => {
                 let j = Json::parse(arg)?;
                 self.desk.customize(j.get("name").and_then(Json::str).unwrap_or(""), j.get("value").unwrap_or(&Json::Null)).map(|_| vec![])
@@ -157,6 +163,20 @@ impl App {
                 let Json::Obj(o) = Json::parse(arg)? else { return Err("shots must be an object".into()) };
                 let ok = |s: &str| s.starts_with("data:image/png;base64,") || s.starts_with("data:image/jpeg;base64,");
                 self.desk.ed.set_shots(o.iter().filter_map(|(k, v)| Some((k.parse().ok()?, v.str().filter(|s| ok(s))?.into()))).collect());
+                Ok(vec![])
+            }
+            "@phone" => text(self.desk.ed.on_phone().to_string()),
+            // Heights at other widths: [[id, width, height, html], ...].
+            "@heights" => {
+                let j = Json::parse(arg)?;
+                let tall = std::rc::Rc::make_mut(&mut self.desk.ed.doc.data.tall);
+                for x in j.arr().unwrap_or(&[]) {
+                    if let Some([Json::Num(id), Json::Num(w), Json::Num(h), Json::Str(html)]) = x.arr() {
+                        if (1.0..=50_000.0).contains(h) {
+                            tall.learn(*id as u32, html, *w as f32, *h as f32);
+                        }
+                    }
+                }
                 Ok(vec![])
             }
             "@html" => text(self.desk.ed.html()),

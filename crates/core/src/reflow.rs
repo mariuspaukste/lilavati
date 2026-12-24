@@ -267,7 +267,7 @@ impl Flow<'_> {
         let mut y = y;
         let mut last: Option<f32> = None;
         for (mut row, y0, y1) in rows {
-            let full = |n: &Node| top && backs(n) && n.w >= self.page_w * 0.95;
+            let full = |n: &Node| top && (backs(n) || matches!(&n.kind, Kind::Html(t) if t.live == 3)) && n.w >= self.page_w * 0.95;
             let bleed = row.iter().any(|i| full(&self.from[*i]));
             let gap = match last {
                 Some(l) => (y0 - l).clamp(if bleed { 0.0 } else { 6.0 }, 26.0),

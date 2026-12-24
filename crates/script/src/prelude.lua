@@ -103,6 +103,13 @@ function heading(a, b)
 end
 function note(a, b) return text(a, merge({ size = look.size - 2, color = look.soft }, b or {})) end
 function html(a, b) return put(args("html", "html", a, b), "html") end
+-- HTML that the browser shows as it is, with everything it can do.
+function web(a, b) local t = args("web", "html", a, b) t.live = t.h and "always" or "fit" return put(t, "html") end
+-- In {{ }} of HTML, values are only words. raw(s) puts in tags, json(v) data for scripts.
+function raw(s) return { _raw = tostring(s) } end
+function json(v) if type(v) == "table" and rawlen(v) == 0 and #v > 0 then v = rows(v) end return raw((_json(v):gsub("{{", "{\\u007b"):gsub("[<>&]", { ["<"] = "\\u003c", [">"] = "\\u003e", ["&"] = "\\u0026" }))) end
+local plain = _esc
+function _esc(v) if type(v) == "table" and v._raw then return v._raw end return (plain(v):gsub("{", "&#123;")) end
 function image(a, b) return put(args("image", "src", a, b), "image") end
 function video(a, b) return put(args("video", "video", a, b), "video") end
 function draw(a, b) return put(args("draw", "code", a, b), "custom") end
@@ -225,5 +232,5 @@ end
 
 -- Words that data can't take for its name.
 taken = {}
-for _, w in ipairs{ "page", "title", "theme", "customized", "setting", "data", "sample", "text", "heading", "note", "html", "image", "video", "draw", "line", "box", "chart", "table", "control", "input", "filter", "row", "column", "card", "kpi", "space", "newpage", "footer", "header", "mix", "scales", "gauge", "bell", "heatmap", "grid", "funnel", "spread",
+for _, w in ipairs{ "page", "title", "theme", "customized", "setting", "data", "sample", "text", "heading", "note", "html", "web", "raw", "json", "image", "video", "draw", "line", "box", "chart", "table", "control", "input", "filter", "row", "column", "card", "kpi", "space", "newpage", "footer", "header", "mix", "scales", "gauge", "bell", "heatmap", "grid", "funnel", "spread",
   "sum", "avg", "min", "max", "count", "unique", "groupby", "sortby", "top", "bottom", "without", "where", "pivot", "rows", "fmt", "money", "datefmt", "today", "days", "adddays", "addmonths", "plural", "tr", "lang", "paper", "payload", "string", "math" } do taken[w] = true end

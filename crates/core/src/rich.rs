@@ -6,7 +6,7 @@ use crate::model::*;
 use std::rc::Rc;
 
 /// Text with {% lua %} blocks as one Lua expression, or what's wrong with it.
-fn template(s: &str, html: bool) -> Result<String, String> {
+pub fn template(s: &str, html: bool) -> Result<String, String> {
     let mut lua = String::from("(function() local _o = {} ");
     let say = |lua: &mut String, t: &str| {
         if !t.is_empty() {
@@ -20,6 +20,8 @@ fn template(s: &str, html: bool) -> Result<String, String> {
                 }
             }
             lua.push_str("\" ");
+            // Mistakes are told with their line.
+            lua.extend(t.chars().filter(|c| *c == '\n'));
         }
     };
     // Whether a new line starts here, as far as the text itself goes.
@@ -30,14 +32,17 @@ fn template(s: &str, html: bool) -> Result<String, String> {
         let code = rest[i..].starts_with("{%");
         let (body, after) = rest[i + 2..].split_once(if code { "%}" } else { "}}" }).ok_or(if code { "{% has no %}" } else { "{{ has no }}" })?;
         if code {
-            lua += &format!("{body}\n");
+            lua += &format!("{body} ");
             // A line holding only a block leaves no empty line behind.
             let alone = if i == 0 { fresh } else { rest[..i].ends_with('\n') };
             let cut = after.strip_prefix('\n').filter(|_| alone);
+            if cut.is_some() {
+                lua.push('\n');
+            }
             fresh = alone;
             rest = cut.unwrap_or(after);
         } else {
-            lua += &format!("_o[#_o + 1] = {}({body}\n) ", if html { "_esc" } else { "_show" });
+            lua += &format!("_o[#_o + 1] = {}({body}) ", if html { "_esc" } else { "_show" });
             fresh = false;
             rest = after;
         }

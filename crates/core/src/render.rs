@@ -232,6 +232,24 @@ impl Editor {
         out.words.push(END);
     }
 
+    /// The one color that lies behind an element, if it is that simple.
+    fn behind(&self, n: &Node) -> Option<Color> {
+        let b = n.frame();
+        let mut back = Some(self.doc.page.color).filter(|c| c.0 & 255 == 255);
+        if self.doc.page.color.0 & 255 == 0 {
+            back = Some(Color(0xffff_ffff));
+        }
+        for o in self.doc.nodes.iter().take_while(|o| o.id != n.id).filter(|o| o.shown && o.frame().hits(&b)) {
+            let r = o.frame();
+            let holds = r.x0 <= b.x0 && r.y0 <= b.y0 && r.x1 >= b.x1 && r.y1 >= b.y1;
+            back = match o.kind {
+                Kind::Rect { .. } if holds && o.rot == 0.0 && o.opacity == 1.0 && o.fill.0 & 255 == 255 => Some(o.fill),
+                Kind::Rect { .. } if holds && !o.fill.visible() => back,
+                _ => None,
+            };
+        }
+        back
+    }
     /// Elements the page can bring to life, with where they are. While one
     /// runs, tell `set_live`, and its stand-in is no longer painted.
     pub fn live(&self) -> Json {
@@ -239,7 +257,7 @@ impl Editor {
         let list = self.doc.nodes.iter().filter(|n| n.shown && page(n)).filter_map(|n| {
             let j = Json::obj().with("id", n.id).with("x", n.x).with("y", n.y).with("w", n.w).with("h", n.h).with("rot", n.rot).with("opacity", n.opacity);
             match &n.kind {
-                Kind::Html(t) if !t.run.is_empty() => Some(j.with("html", &*t.run).with("color", n.fill.css())),
+                Kind::Html(t) if !t.run.is_empty() => Some(j.with("html", &*t.run).with("color", n.fill.css()).with("back", self.behind(n).map_or(Json::Null, |c| c.css().into()))),
                 Kind::Video { src, title, .. } if !src.is_empty() => Some(j.with("video", &**src).with("title", &**title)),
                 _ => None,
             }
@@ -252,6 +270,23 @@ impl Editor {
             self.live = ids;
             self.mark(crate::editor::FULL);
         }
+    }
+    /// A browser says how tall web content is. Whether that is news.
+    pub fn measured(&mut self, id: Id, h: f32) -> bool {
+        let Some(n) = self.doc.node(id) else { return false };
+        let Kind::Html(t) = &n.kind else { return false };
+        if t.live != 3 || t.run.is_empty() || !(1.0..=50_000.0).contains(&h) {
+            return false;
+        }
+        let (html, w, was) = (t.run.clone(), n.w, n.h);
+        std::rc::Rc::make_mut(&mut self.doc.data.tall).learn(id, &html, w, h.ceil());
+        if (was - h).abs() <= 1.0 {
+            return false;
+        }
+        self.unflow();
+        self.refresh();
+        self.reflow();
+        true
     }
     /// Pictures of running elements, used in the next PDFs.
     pub fn set_shots(&mut self, shots: Vec<(Id, std::rc::Rc<str>)>) {

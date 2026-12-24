@@ -270,6 +270,33 @@ fn setup(l: &mut Lua<Host>) {
             };
             out.borrow_mut().set_str(name, Value::Table(v));
         }
+        // By number it gives whole rows, so ipairs and # work on it.
+        let kept = l.hidden("rows");
+        let meta = if let Value::Table(m) = kept { m } else {
+            let m = l.table();
+            let at = l.native(|l, a| {
+                let (Some(Value::Table(t)), Some(i)) = (a.first(), a.get(1).and_then(|v| if matches!(v, Value::Str(_)) { None } else { v.int() })) else { return Ok(Value::Nil.into()) };
+                let cells: Vec<(Value, Value)> = t.borrow().fields().filter_map(|(k, v)| if let Value::Table(c) = v { Some((k.clone(), c.borrow().get(&Value::Int(i)))) } else { None }).collect();
+                if cells.iter().all(|c| c.1.is_nil()) {
+                    return Ok(Value::Nil.into());
+                }
+                let row = l.table();
+                for (k, v) in cells {
+                    row.borrow_mut().set(&k, v);
+                }
+                Ok(Value::Table(row).into())
+            });
+            let len = l.native(|_, a| {
+                let Some(Value::Table(t)) = a.first() else { return Ok(Value::Int(0).into()) };
+                let n = t.borrow().fields().map(|(_, v)| if let Value::Table(c) = v { c.borrow().len() } else { 0 }).max().unwrap_or(0);
+                Ok(Value::Int(n as i64).into())
+            });
+            m.borrow_mut().set_str("__index", at);
+            m.borrow_mut().set_str("__len", len);
+            l.keep("rows", Value::Table(m.clone()));
+            m
+        };
+        out.borrow_mut().meta = Some(meta);
         // A computed table without rows can't say which columns it would have.
         if t.cols.is_empty() && t.error.is_empty() {
             // Only names are columns. Rows are asked for by number, and there are none.
@@ -456,7 +483,7 @@ fn setup(l: &mut Lua<Host>) {
              local h, v = tostring(t[col][i]), tonumber(t[val][i]) or 0
              r[h] = r[h] + v r.total = r.total + v
            end return out end
-         function rows(t) if t == nil or t[1] ~= nil then return t or {} end local out = {} for c, vals in pairs(t) do for i, v in ipairs(vals) do local r = out[i] if not r then r = {} out[i] = r end r[c] = v end end return out end",
+         function rows(t) if t == nil or rawlen(t) > 0 then return t or {} end local out = {} for c, vals in pairs(t) do for i, v in ipairs(vals) do local r = out[i] if not r then r = {} out[i] = r end r[c] = v end end return out end",
     )
     .map_err(|e| debug_assert!(false, "{e}"));
     l.set_native("rect", |l, a| {
@@ -602,6 +629,17 @@ fn list(a: &[Value]) -> Result<TableRef> {
     }
 }
 fn nums(a: &[Value]) -> Result<Vec<f64>> {
+    // sum(sales, "amount") as well as sum(sales.amount).
+    if let (Some(Value::Table(t)), Some(Value::Str(_))) = (a.first(), a.get(1)) {
+        if let c @ Value::Table(_) = t.borrow().get(&a[1]) {
+            return nums(&[c]);
+        }
+        let t = t.borrow();
+        if t.arr.is_empty() && t.fields().next().is_some() {
+            return Err(format!("there is no column {}", a[1].show()).into());
+        }
+        return Ok(t.arr.iter().filter_map(|r| if let Value::Table(r) = r { r.borrow().get(&a[1]).num() } else { None }).collect());
+    }
     Ok(list(a)?.borrow().arr.iter().filter(|v| v.text().is_none()).filter_map(Value::num).collect())
 }
 fn number_of(v: &Value) -> Result<f32> {

@@ -15,6 +15,7 @@ mod value;
 use ast::*;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
+pub use parse::Fill;
 pub use value::{Closure, Str, Table, TableRef, Value};
 
 pub struct Error(pub Value);
@@ -64,6 +65,8 @@ pub struct Lua<H> {
     stack: Vec<Value>,
     depth: u32,
     steps: u64,
+    /// Turns templates into code while compiling.
+    pub fill: Option<Fill>,
     /// The line of the main chunk that is being worked on.
     pub at: u32,
     mem: u64,
@@ -92,7 +95,7 @@ impl<H> Lua<H> {
     pub fn new(host: H) -> Lua<H> {
         let mut l = Lua {
             host, globals: Rc::default(), hidden: Rc::default(), lenient: false, natives: vec![], strings: Value::Nil, stack: vec![], depth: 0,
-            steps: 0, at: 0, mem: 0, output: String::new(), seed: 0x2545_F491_4F6C_DD1D, tables: vec![], cells: vec![], sweep: 4096,
+            steps: 0, fill: None, at: 0, mem: 0, output: String::new(), seed: 0x2545_F491_4F6C_DD1D, tables: vec![], cells: vec![], sweep: 4096,
         };
         l.tables.push(Rc::downgrade(&l.globals));
         stdlib::open(&mut l);
@@ -106,6 +109,9 @@ impl<H> Lua<H> {
         self.natives.push(f);
         Value::Native(self.natives.len() as u32 - 1)
     }
+    /// Something of the host's own that scripts can't reach.
+    pub fn keep(&mut self, name: &str, v: Value) { self.hidden.borrow_mut().set_str(name, v); }
+    pub fn hidden(&self, name: &str) -> Value { self.hidden.borrow().get_str(name) }
     pub fn set_native(&mut self, name: &str, f: Native<H>) {
         let v = self.native(f);
         self.globals.borrow_mut().set_str(name, v);
@@ -128,7 +134,7 @@ impl<H> Lua<H> {
 
     /// Compile a script into a function.
     pub fn load(&mut self, src: &str) -> Result<Value> {
-        Ok(Value::Func(Rc::new(Closure { proto: parse::parse(src)?, ups: vec![] })))
+        Ok(Value::Func(Rc::new(Closure { proto: parse::parse(src, self.fill)?, ups: vec![] })))
     }
     pub fn run(&mut self, src: &str) -> Result<Vec<Value>> {
         let f = self.load(src)?;

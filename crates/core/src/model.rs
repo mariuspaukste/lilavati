@@ -82,12 +82,12 @@ pub struct Web {
     pub html: Rc<str>,
     /// HTML for paper. Empty makes it from `html`.
     pub paper: Rc<str>,
-    /// Index into `LIVES`.
+    /// Index into `LIVES`. "fit" is always live and as tall as its content.
     pub live: u8,
     /// `html` with its values filled in, if it needs a browser. Derived.
     pub run: Rc<str>,
 }
-pub const LIVES: [&str; 3] = ["auto", "always", "never"];
+pub const LIVES: [&str; 4] = ["auto", "always", "never", "fit"];
 /// Where an element appears.
 pub const PLACES: [&str; 3] = ["both", "screen", "paper"];
 
@@ -356,7 +356,7 @@ impl Node {
     }
 
     /// Web content laid out by the engine, as tall as its words need.
-    pub(crate) fn is_drawn(&self) -> bool {
+    pub fn is_drawn(&self) -> bool {
         matches!(&self.kind, Kind::Html(t) if t.run.is_empty())
     }
     /// Whether data, filters or inputs can change how the node looks.

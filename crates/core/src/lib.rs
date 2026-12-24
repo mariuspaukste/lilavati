@@ -19,7 +19,7 @@ pub mod json;
 pub mod lang;
 mod markup;
 pub mod qr;
-mod rich;
+pub mod rich;
 mod svg;
 pub mod merge;
 pub mod model;

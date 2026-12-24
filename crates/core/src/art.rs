@@ -250,10 +250,16 @@ pub fn build(n: &mut Node, env: &mut Env) {
             let html = expand(src, data, script, true);
             let shot = data.shots.iter().find(|s| s.0 == n.id && data.paper && t.paper.is_empty());
             let s = still(&html, w, n.fill, data.paper.then(|| data.lang()), env.assets);
-            let live = t.live == 1 || t.live == 0 && s.foreign;
+            let fit = t.live == 3;
+            let live = t.live == 1 || fit || t.live == 0 && s.foreign;
             if let Kind::Html(t) = &mut n.kind {
-                t.run = if live && !data.paper { html.into() } else { "".into() };
+                t.run = if live && !data.paper { (*html).into() } else { "".into() };
             }
+            // Until a browser has told, the still version is a fair guess.
+            if fit && !(data.paper && shot.is_none()) {
+                n.h = data.tall.of(n.id, &html, w).unwrap_or(s.height.max(40.0)).min(50_000.0);
+            }
+            let h = n.h;
             match shot {
                 Some((_, p)) => vec![Prim::Image { x: 0.0, y: 0.0, w, h, asset: asset(env.assets, p) }.into()],
                 // Nothing here can be drawn without a browser, so at least say what it is.

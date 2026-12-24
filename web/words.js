@@ -12,7 +12,7 @@ export const OPTIONS = {
   table: { cols: 'list', heads: 'list', total: 'flag', cell: 'text', size: 'number', h: 'number', ...ANY },
   row: { widths: 'list', gap: 'number', align: ['top', 'center', 'bottom'] }, column: { gap: 'number' },
   card: { fill: 'color', stroke: 'color', pad: 'number', radius: 'number', gap: 'number', link: 'text', shadow: 'number', w: 'number' },
-  image: { h: 'number', ...ANY }, video: { title: 'text', ...ANY }, html: { h: 'number', paper: 'text', ...ANY }, line: { color: 'color' }, box: { h: 'number', color: 'color', radius: 'number', ...ANY },
+  image: { h: 'number', ...ANY }, video: { title: 'text', ...ANY }, html: { h: 'number', paper: 'text', ...ANY }, web: { h: 'number', paper: 'text', ...ANY }, line: { color: 'color' }, box: { h: 'number', color: 'color', radius: 'number', ...ANY },
   input: { name: 'text', label: 'text', options: 'list', column: 'column', type: ['select', 'toggle', 'slider', 'text'], min: 'number', max: 'number', value: 'text', ...ANY },
   data: { name: 'text', url: 'text', every: 'number' },
   scales: { rows: 'list', data: 'table', min: 'number', max: 'number', norm: 'list', ends: 'list', other: 'text', color: 'color', unit: 'text' },

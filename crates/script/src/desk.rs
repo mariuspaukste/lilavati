@@ -140,6 +140,12 @@ impl Desk {
         self.tables.push(Rc::new(t));
         if self.run() { Ok(()) } else { Err(self.mistake.as_ref().map_or(String::new(), said)) }
     }
+    /// A browser says how tall web content is. Whether things moved because of it.
+    pub fn measured(&mut self, id: u32, h: f32) -> bool {
+        let news = self.ed.measured(id, h) && (self.script.is_none() || self.run());
+        self.ed.reflow();
+        news
+    }
     /// An input or a filter, the way a reader sets it.
     pub fn choose(&mut self, what: &str, a: &Json) -> Result<(), String> {
         self.ed.exec(what, a)?;

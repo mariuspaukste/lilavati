@@ -1,7 +1,7 @@
 // The script of the document, beside what it makes.
 import { OPTIONS, SHAPES } from './words.js';
 const WORDS = new Set('and break do else elseif end false for function goto if in local nil not or repeat return then true until while'.split(' '));
-const OURS = new Set('scales gauge bell heatmap grid funnel spread mix page title theme setting customized data sample text heading note html image video draw line box chart table input row column card kpi space newpage footer header sum avg min max count unique groupby sortby top bottom without where pivot rows fmt money datefmt today days adddays addmonths plural tr payload filter'.split(' '));
+const OURS = new Set('scales gauge bell heatmap grid funnel spread mix page title theme setting customized data sample text heading note html web raw json image video draw line box chart table input row column card kpi space newpage footer header sum avg min max count unique groupby sortby top bottom without where pivot rows fmt money datefmt today days adddays addmonths plural tr payload filter'.split(' '));
 const TOKEN = /(--\[(=*)\[[\s\S]*?(?:\]\2\]|$)|--[^\n]*)|("(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?|\[(=*)\[[\s\S]*?(?:\]\4\]|$))|(\b0x[\da-fA-F]+|\b\d+\.?\d*(?:[eE][-+]?\d+)?)|([A-Za-z_]\w*)|([^\w"'[-]+|[[-])/g;
 const safe = s => s.replace(/[&<]/g, c => c === '&' ? '&amp;' : '&lt;');
 /** The words with their places, and for each the call it stands in. */
@@ -25,10 +25,40 @@ function parts(src, from = 0) {
   }
   return { out, open };
 }
+const color = (k, s) => k ? `<i class="${k}">${safe(s)}</i>` : safe(s);
+const LUA = /(\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\})/;
+const lua = s => `<b class="t">${color('k', s.slice(0, 2))}${paint(s.slice(2, -2)).slice(0, -1)}${color('k', s.slice(-2))}</b>`;
+// What each kind of text holds, besides the Lua in it.
+const INSIDE = {
+  html: [/(<!--[\s\S]*?(?:-->|$))|(<\/?[\w-]+|\/?>)|("[^"<>]*")|([\w:-]+(?==))/g, ['c', 'k', 's', 'o']],
+  style: [/(\/\*[\s\S]*?(?:\*\/|$))|(@[\w-]+|[.#][A-Za-z][\w-]*)|("[^"\n]*")|((?:--)?[\w-]+(?=\s*:))|(#[\da-f]{3,8}\b|\b\d[\w.%]*)/gi, ['c', 'k', 's', 'o', 'n']],
+  script: [/(\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\n]*)|\b(const|let|var|function|return|if|else|for|of|in|while|new|class|async|await|true|false|null|undefined|this|typeof|import|export|from|try|catch|throw)\b|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`)|(\b[\w$]+(?=\())|(\b\d[\d.]*)/g, ['c', 'k', 's', 'o', 'n']],
+};
+function tint(src, kind) {
+  const [re, names] = INSIDE[kind];
+  let out = '', at = 0;
+  for (const m of src.matchAll(re)) { out += safe(src.slice(at, m.index)) + color(names[m.slice(1).findIndex(Boolean)], m[0]); at = m.index + m[0].length; }
+  return out + safe(src.slice(at));
+}
+/** HTML with its styles, its scripts and the Lua between them. */
+function markup(src) {
+  let inside = 'html';
+  return src.split(LUA).map((part, i) => i % 2 ? lua(part) : part.split(/((?<=<(?:style|script)\b[^>]*>)|(?=<\/(?:style|script)>))/i).filter(Boolean).map(s => {
+    if (/^<\/(style|script)>/i.test(s)) inside = 'html';
+    const out = tint(s, inside), m = inside === 'html' && /<(style|script)\b[^>]*>$/i.exec(s);
+    if (m) inside = m[1].toLowerCase();
+    return out;
+  }).join('')).join('');
+}
 /** Colors for the words. */
 export function paint(src) {
   let out = '';
   for (const [all, note, , str, , num, word] of src.matchAll(TOKEN)) {
+    if (str && (all[0] === '[' && /<\/?[a-z]/i.test(all) || /\{\{|\{%/.test(all))) {
+      const n = /^\[=*\[|^./.exec(all)[0].length, e = /\]=*\]$|["']$/.exec(all.slice(n))?.[0].length ?? 0, body = all.slice(n, all.length - e);
+      out += color('s', all.slice(0, n)) + (all[0] === '[' && /<\/?[a-z]/i.test(all) ? markup(body) : body.split(LUA).map((p, i) => i % 2 ? lua(p) : p && color('s', p)).join('')) + (e ? color('s', all.slice(-e)) : '');
+      continue;
+    }
     const k = note ? 'c' : str ? 's' : num ? 'n' : word ? WORDS.has(word) ? 'k' : OURS.has(word) ? 'o' : '' : '';
     out += k ? `<i class="${k}">${safe(all)}</i>` : safe(all);
   }
@@ -43,6 +73,7 @@ const PIECES = [
   ['Between two poles', 'scales{\n  { left = "Reserved", right = "Outgoing", value = 6 },\n  { left = "Likes the known", right = "Looks for the new", value = 3 },\n  norm = { 4, 7 },\n}'],
   ['Gauge', 'gauge{ 78, unit = " %", bands = { { to = 40, label = "Low" }, { to = 70, label = "Fair" }, { to = 100, label = "High" } }, w = 260 }'], ['Percentile on a curve', 'bell(72, { group = "1200 people", w = 320 })'],
   ['Heat map', 'heatmap{ "TABLE", x = "COLUMN", y = "OTHER", value = "NUMBER" }'], ['Funnel', 'funnel{ { "Invited", 260 }, { "Interviewed", 41 }, { "Offered", 9 } }'], ['Spread of scores', 'spread{ "TABLE", x = "NUMBER", bins = 8 }'],
+  ['Web content', 'web[[\n<style>\n  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 16px; }\n  .tiles div { padding: 18px; border-radius: 12px; background: #eef3f8; }\n</style>\n<div class="tiles">\n  {% for i = 1, 3 do %}\n  <div><b>Tile {{ i }}</b></div>\n  {% end %}\n</div>\n]]'],
   ['HTML', 'html([[\n<p>Any <b>HTML</b> with <span style="color:#c5352b">styles</span></p>\n]])'], ['New page', 'newpage()'], ['Page number', 'footer("Page {page} of {pages}")'],
 ];
 

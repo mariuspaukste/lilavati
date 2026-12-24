@@ -32,6 +32,8 @@ chart{ "table", x = "column", y = "column" or { "a", "b" }, type = "bar" | "hbar
 table{ "table", cols = { "a", "b" }, heads = { "A", "B" }, total = true, cell = [[ Lua with value, col, row that returns text, or { text=, color=, fill=, bold=, bar=0..1 } ]] }
 image("https://… or data:", { w = 200 }), video("https://…"), line(), box{ h = 8, color = "#…" }
 html([[<p>Everyday HTML and CSS is drawn and is the same in the PDF. With <script> it runs as a web page</p>]], { h = 200, paper = "HTML for the PDF" })
+web[[<style>…</style><section>…</section><script>…</script>]]: a real web page inside the document, with everything browsers can do: grid, flex, variables, gradients, @media, @keyframes, fonts, SVG, canvas, modules from https. It is as tall as its content. { h = 400 } fixes that. One web[[…]] with page{ size = "web", margin = 0 } makes a whole website. Each has its own styles, kept apart from the rest. In a PDF it is a picture taken by the browser; { paper = "simpler HTML" } gives words that can be selected instead.
+Lua inside html, web and texts sees every variable of the script: {{ value }} puts one in (tags in it stay words), {% for i, r in ipairs(sales) do %}…{% end %}, {% if x > 3 then %}…{% else %}…{% end %}. {{ raw(html) }} puts in tags, {{ json(sales) }} hands data to JavaScript. In its scripts lila.set("region", "North") sets an input of the document, lila.on(inputs => …) hears changes. Don't put {{ in JavaScript or CSS for anything else.
 draw([[ rect{ x=, y=, w=, h=, r=, fill=, tip= } ellipse{…} path{ points = {{0,0},{10,10}}, stroke=, stroke_w=, fill=, closed= } text{ x=, y=, text=, size=, fill=, align= } qr{ text=, x=, y=, w= } return height ]]) with w for the width.
 input{ name = "region", label = "Region", options = { "North", "South" } } or column = "region" (filters tables with it), or max = 100 (slider), or type = "toggle" | "text". Read it as input.region: the script runs again when it changes. value = "North" is what it starts with. Without one a list starts with its first choice, and a slider with min.
 Any element: w = 200 with place = "center" | "right"; link = "https://…", "#2" or "input.tab=costs"; on = "screen" | "paper"; show = "Lua condition as text"; x and y together place it freely, out of the flow.
@@ -53,7 +55,7 @@ Loops, if and functions of your own work as in any Lua: for _, r in ipairs(rows(
 setting("name", value, { label, group, type = "color" | "text" | "long" | "number" | "toggle" | "choice" | "image", options = { … } }) gives its present value. Expose brand color, logo, company name, texts and switches. A line customized{ … } at the top holds what they chose. Keep that line.
 
 ## Data
-data("name", [[CSV]]) or data("name", { { a = 1 }, … }), also data{ name=, url = "https://….csv", every = 60 }. Then name.column is a list, rows(name) are the rows. The name can't be a word that scripts use, such as days or text.
+data("name", [[CSV]]) or data("name", { { a = 1 }, … }), also data{ name=, url = "https://….csv", every = 60 }. Then name.column is a list, and for i, r in ipairs(name) goes over the rows, #name says how many. The name can't be a word that scripts use, such as days or text.
 sample{ customer = { name = "…" } } is an example of what a program will send. Read payload.customer.name. The real one replaces it.
 Live text: {{ sum(sales.amount) }} inside a text is worked out again when someone filters by tapping a chart. Plain Lua (..) is worked out when the script runs.
 

@@ -38,6 +38,15 @@ fn mistake(e: String, at: u32) -> Mistake {
     n.map_or(Mistake { line: 0, what: e.clone() }, |(line, what)| Mistake { line, what })
 }
 
+fn fill(to: &str, s: &str) -> Result<Option<String>, String> {
+    let html = matches!(to, "html" | "web");
+    if !(html || matches!(to, "text" | "heading" | "note" | "kpi" | "footer" | "header" | "title")) || !(s.contains("{{") || s.contains("{%")) {
+        return Ok(None);
+    }
+    let code = lilavati_core::rich::template(s, html)?;
+    Ok(Some(code.replacen("(function() ", "(function() _asked() ", 1)))
+}
+
 /// Like `build`, and once more if inputs start with other values than the ones
 /// they had. `begun` remembers those, so that a reader's choice stays.
 pub fn begin(src: &str, data: &mut Data, begun: &mut Vec<(Rc<str>, Cell)>) -> Result<Built, Mistake> {
@@ -69,6 +78,7 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     let s = live.state(&given);
     let l = &mut s.lua;
     l.set_native("_line", |l, _| Ok(Value::Int(l.at as i64).into()));
+    l.set_native("_json", |_, a| Ok(Value::from(crate::to_json(a.first().unwrap_or(&Value::Nil), 0)?.to_string()).into()));
     l.set_native("_asked", |l, _| {
         l.host.asked = true;
         Ok(Value::Nil.into())
@@ -128,6 +138,8 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     l.set_budget(STEPS);
     l.run(PRELUDE).map_err(|e| Mistake { line: 0, what: format!("prelude: {e}") })?;
     l.at = 0;
+    // {{ }} and {% %} in texts and HTML see everything the script does.
+    s.lua.fill = Some(fill);
     let v = s.run(src, false, &[], STEPS).map_err(|e| mistake(e, s.lua.at))?;
     let finish = s.base.borrow().get_str("_finish");
     s.lua.set_budget(STEPS);
@@ -164,6 +176,7 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     };
     let mut ed = crate::editor();
     ed.doc.data.lang = data.lang.clone();
+    ed.doc.data.tall = data.tall.clone();
     ed.set_today(data.today);
     let load = |ed: &mut Editor, j: &Json| -> Result<(), Mistake> {
         let wrong = |what| Mistake { line: 0, what };
@@ -231,6 +244,7 @@ impl Place<'_> {
             (Kind::Table(t), _) => art::table_height(t, &self.ed.doc.data, 0),
             (Kind::Chart(_), _) => 260.0,
             (Kind::Image { asset }, _) => self.ed.doc.assets.get(*asset as usize).and_then(|a| lilavati_core::image::size(&lilavati_core::image::base64(a.split_once(",")?.1))).map_or(200.0, |(w, h)| n.w * h as f32 / w.max(1) as f32),
+            (Kind::Html(_), _) => n.h,
             (Kind::Video { .. }, _) => n.w * 9.0 / 16.0,
             _ => n.h,
         }
