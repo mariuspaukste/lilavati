@@ -61,11 +61,12 @@ impl App {
 
     /// Text in, text out. The first byte of the reply is 1 for success.
     /// Commands starting with @ are for the page; the rest are editor commands.
-    pub fn exec(&mut self, name: &str, arg: &str) {
+    pub fn exec(&mut self, name: &str, raw: &[u8]) {
+        let arg = &*String::from_utf8_lossy(if name == "@unpack" { &[] } else { raw });
         // The phone layout is only for looking at. Everything else works on the
         // document itself, and the layout is made again from the result.
         let flowed = !matches!(name, "@tip" | "@state" | "@asset" | "@font" | "@tools") && self.ed.unflow();
-        let r = self.answer(name, arg);
+        let r = if name == "@unpack" { self.ed.unpack(raw).map(|_| vec![]) } else { self.answer(name, arg) };
         if flowed {
             self.ed.reflow();
         }
@@ -82,6 +83,7 @@ impl App {
         match name {
             "@load" => lilavati_script::load(&mut self.ed, arg).map(|_| vec![]),
             "@save" => text(lilavati_script::save(&self.ed)),
+            "@pack" => Ok(self.ed.pack()),
             "@lua" => text(lilavati_script::run(&mut self.ed, arg)?),
             "@tools" => text(Json::Arr(lilavati_script::tools()).to_string()),
             "@state" => text(self.state().to_string()),
@@ -159,7 +161,7 @@ impl App {
             .data
             .tables
             .iter()
-            .map(|t| Json::obj().with("name", &*t.name).with("rows", t.rows.len()).with("lua", &*t.code).with("error", &*t.error).with("url", &*t.url).with("every", t.every).with("cols", t.cols.iter().map(|c| Json::from(&**c)).collect::<Vec<_>>()))
+            .map(|t| Json::obj().with("name", &*t.name).with("rows", t.len).with("lua", &*t.code).with("error", &*t.error).with("url", &*t.url).with("every", t.every).with("cols", t.cols.iter().map(|c| Json::from(&**c)).collect::<Vec<_>>()))
             .collect();
         let filters: Vec<Json> = e.doc.data.filters.iter().map(|(c, v)| Json::obj().with("column", &**c).with("value", v.to_json())).collect();
         Json::obj()
@@ -213,7 +215,7 @@ mod ffi {
     pub extern "C" fn exec(split: usize) {
         let a = ARG.take();
         let (n, v) = a.split_at(split.min(a.len()));
-        APP.with_borrow_mut(|x| x.exec(&String::from_utf8_lossy(n), &String::from_utf8_lossy(v)))
+        APP.with_borrow_mut(|x| x.exec(&String::from_utf8_lossy(n), v))
     }
     #[no_mangle]
     pub extern "C" fn out() -> *const u8 {

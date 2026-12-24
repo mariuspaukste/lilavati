@@ -3,7 +3,8 @@
 mod format;
 mod hook;
 
-use lilavati_core::editor::{Editor, COMMANDS};
+use lilavati_core::commands::COMMANDS;
+use lilavati_core::editor::Editor;
 use lilavati_core::json::Json;
 use lilavati_lua::{Lua, Result, TableRef, Value, Vals};
 
@@ -135,7 +136,7 @@ pub fn run(ed: &mut Editor, src: &str) -> std::result::Result<String, String> {
 
 /// Every command, plus `run_lua`, described for Claude.
 pub fn tools() -> Vec<Json> {
-    let mut t = lilavati_core::editor::tools();
+    let mut t = lilavati_core::commands::tools();
     let schema = Json::parse(r#"{"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}"#).unwrap();
     t.push(
         Json::obj()

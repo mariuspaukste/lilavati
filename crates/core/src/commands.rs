@@ -1,0 +1,501 @@
+//! The commands that the page, Lua, MCP and Claude share.
+use crate::data::{Cell, Setting, Table};
+use crate::editor::{Editor, Op};
+use crate::json::Json;
+use crate::model::*;
+use crate::props::*;
+use std::rc::Rc;
+
+pub struct Command {
+    pub name: &'static str,
+    pub help: &'static str,
+    /// JSON Schema of the properties object.
+    pub props: &'static str,
+}
+
+const NODE_HELP: &str = "Add one element. kind: rect, ellipse, line, path, text, image, chart, table, custom, input. \
+x,y is the top left in px; pages are stacked down with a 40px gap (see page). Colors are #rrggbb, #rrggbbaa or none. \
+text: {{ lua }} shows live values, e.g. {{ sum(sales.amount) }}; fill is its color; height follows the text. \
+chart: type bar|hbar|stacked|line|area|pie|scatter, data = table name, xcol, ycols, agg. table: data, cols, total; long tables continue on extra PDF pages. \
+input: control select|toggle|slider|text with input = its name, read in Lua as input.<name>; column makes a select filter that data column. \
+custom: code is Lua that draws with rect{}, ellipse{}, path{}, text{} inside w by h. \
+Any element: show = Lua condition such as input.region == 'North'; link; rot (degrees); opacity; repeat = also draw on continuation pages. Returns the new id.";
+
+pub const PROPS: &str = r##""x":{"type":"number"},"y":{"type":"number"},"w":{"type":"number"},"h":{"type":"number"},"rot":{"type":"number"},"fill":{"type":"string"},"stroke":{"type":"string"},"stroke_w":{"type":"number"},"opacity":{"type":"number"},"show":{"type":"string"},"link":{"type":"string"},"repeat":{"type":"boolean"},"radius":{"type":"number"},"points":{"type":"array","description":"[x,y] pairs as fractions of the box","items":{"type":"array","items":{"type":"number"}}},"closed":{"type":"boolean"},"text":{"type":"string"},"size":{"type":"number","description":"font size"},"font":{"enum":["sans","serif","mono"]},"bold":{"type":"boolean"},"italic":{"type":"boolean"},"align":{"enum":["left","center","right"]},"src":{"type":"string","description":"data:image URL"},"md":{"type":"boolean","description":"read **bold**, *italic*, `code`, # headings, - bullets"},"type":{"enum":["bar","hbar","line","area","pie","stacked","scatter"]},"by":{"type":"string","description":"split into one series per value of this column"},"sort":{"enum":["none","value","label"]},"limit":{"type":"integer"},"goal":{"type":"number","description":"reference line"},"unit":{"type":"string","description":"after numbers, e.g. \" €\""},"heads":{"type":"array","items":{"type":"string"},"description":"table headings"},"style":{"type":"string","description":"Lua per table cell; sees value, col, row; returns nil, text, or {text=,color=,fill=,bold=,bar=0..1}"},"data":{"type":"string"},"xcol":{"type":"string"},"ycols":{"type":"array","items":{"type":"string"}},"agg":{"enum":["sum","avg","count","min","max"]},"title":{"type":"string"},"cols":{"type":"array","items":{"type":"string"}},"total":{"type":"boolean"},"clip":{"type":"boolean","description":"show only the rows that fit; no extra PDF pages"},"code":{"type":"string"},"control":{"enum":["select","toggle","slider","text"]},"input":{"type":"string","description":"name of an input in Lua"},"name":{"type":"string","description":"label for the author"},"bind":{"type":"object","description":"property = Lua expression, e.g. {\"fill\":\"setting.accent\"}"},"locked":{"type":"boolean"},"dash":{"type":"number"},"shadow":{"type":"number"},"leading":{"type":"number"},"use":{"type":"string"},"props":{"type":"object"},"label":{"type":"string"},"options":{"type":"array","items":{"type":"string"}},"column":{"type":"string"},"min":{"type":"number"},"max":{"type":"number"},"value":{}"##;
+
+const IDS: &str = r#""ids":{"type":"array","items":{"type":"integer"},"description":"defaults to the selection"}"#;
+
+pub const COMMANDS: &[Command] = &[
+    Command { name: "add", help: NODE_HELP, props: r#""kind":{"enum":["rect","ellipse","line","path","text","image","chart","table","custom","input","component"]},$PROPS"# },
+    Command { name: "set", help: "Change properties of elements. Takes ids plus any property that add takes.", props: "$IDS,$PROPS" },
+    Command { name: "delete", help: "Delete elements.", props: "$IDS" },
+    Command { name: "duplicate", help: "Copy elements, offset by dx, dy. Returns the new ids.", props: r#"$IDS,"dx":{"type":"number"},"dy":{"type":"number"}"# },
+    Command { name: "order", help: "Restack elements.", props: r#"$IDS,"to":{"enum":["front","back","up","down"]}"# },
+    Command { name: "align", help: "Align elements with each other, or one element with its page.", props: r#"$IDS,"to":{"enum":["left","center","right","top","middle","bottom"]}"# },
+    Command { name: "get", help: "All properties of one element.", props: r#""id":{"type":"integer"}"# },
+    Command { name: "list", help: "Pages, data tables, inputs and every element, back to front.", props: "" },
+    Command { name: "select", help: "Select elements on the canvas.", props: "$IDS" },
+    Command { name: "page", help: "Set the size of all pages, their color, how many there are, and the document title. A4 is 794 x 1123.", props: r#""w":{"type":"number"},"h":{"type":"number"},"color":{"type":"string"},"count":{"type":"integer"},"title":{"type":"string"},"single":{"type":"boolean","description":"when viewing, show one page at a time, like a website"}"# },
+    Command { name: "data", help: "Add or replace a data table from csv text, from rows (objects, or arrays plus cols), or computed: lua code that returns a list of row objects made from other tables, e.g. return pivot(sales, 'region', 'month', 'amount'). It recomputes when data, filters or inputs change. url makes the page reload CSV or JSON from that address, every so many seconds. remove=true deletes it.", props: r#""name":{"type":"string"},"lua":{"type":"string"},"url":{"type":"string"},"every":{"type":"integer"},"csv":{"type":"string"},"cols":{"type":"array","items":{"type":"string"}},"rows":{"type":"array"},"remove":{"type":"boolean"}"# },
+    Command { name: "filter", help: "Show only rows where a column has this value, in every table that has the column. Leave out value to clear it.", props: r#""column":{"type":"string"},"value":{}"# },
+    Command { name: "input", help: "Set the current value of an input.", props: r#""name":{"type":"string"},"value":{}"# },
+    Command { name: "setting", help: "Expose a value for others to change without the full editor, such as a brand color. Link it with bind = {fill = 'setting.accent'} or read {{ setting.company }} in text. With only name and value it changes the value. remove=true deletes it.", props: r#""name":{"type":"string"},"label":{"type":"string"},"type":{"enum":["text","color","number","toggle","choice","image","long"]},"value":{},"options":{"type":"array","items":{"type":"string"}},"group":{"type":"string","description":"heading, e.g. Branding"},"remove":{"type":"boolean"}"# },
+    Command { name: "component", help: "Turn elements (ids or the selection) into a reusable component, replaced by its first copy. Or define it with nodes (positions from its top left) and settings. Inside, expressions read prop.<setting>. own lists document settings that each copy gets for itself. Add copies with add kind=component use=<name> props={...}. The same name updates every copy.", props: r#""name":{"type":"string"},$IDS,"nodes":{"type":"array"},"settings":{"type":"array"},"own":{"type":"array","items":{"type":"string"}},"w":{"type":"number"},"h":{"type":"number"},"remove":{"type":"boolean"}"# },
+    Command { name: "detach", help: "Turn component copies back into separate elements.", props: "$IDS" },
+    Command { name: "group", help: "Make elements selectable as one, or with on=false undo that.", props: r#"$IDS,"on":{"type":"boolean"}"# },
+    Command { name: "undo", help: "Undo the last step.", props: "" },
+    Command { name: "redo", help: "Redo.", props: "" },
+];
+
+/// The commands as tool definitions for Claude and other MCP clients.
+pub fn tools() -> Vec<Json> {
+    COMMANDS
+        .iter()
+        .map(|c| {
+            let props = c.props.replace("$PROPS", PROPS).replace("$IDS", IDS);
+            let schema = format!(r#"{{"type":"object","properties":{{{props}}}}}"#);
+            Json::obj()
+                .with("name", c.name)
+                .with("description", c.help)
+                .with("input_schema", Json::parse(&schema).expect("command schemas are valid JSON"))
+        })
+        .collect()
+}
+
+fn rename(s: &str, from: &str, to: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find(from) {
+        let after = &rest[i + from.len()..];
+        let whole = !after.starts_with(|c: char| c.is_alphanumeric() || c == '_');
+        out.push_str(&rest[..i]);
+        out.push_str(if whole { to } else { from });
+        rest = after;
+    }
+    out + rest
+}
+
+impl Editor {
+    /// Run a command as one undo step. A failed command changes nothing.
+    pub fn exec(&mut self, name: &str, a: &Json) -> Result<Json, String> {
+        self.commit();
+        let r = self.run(name, a);
+        if r.is_ok() {
+            self.commit()
+        } else {
+            self.rollback()
+        }
+        r
+    }
+
+    pub(crate) fn targets(&self, a: &Json) -> Result<Vec<Id>, String> {
+        let one = |j: &Json| -> Result<Id, String> {
+            let id = j.num().ok_or("ids must be numbers")? as Id;
+            self.doc.pos(id).map(|_| id).ok_or_else(|| format!("no element {id}"))
+        };
+        match (a.get("ids"), a.get("id")) {
+            (Some(Json::Arr(l)), _) => l.iter().map(one).collect(),
+            (Some(Json::Obj(o)), _) if o.is_empty() => Ok(vec![]),
+            (Some(j), _) | (None, Some(j)) => Ok(vec![one(j)?]),
+            _ => Ok(self.sel.clone()),
+        }
+    }
+
+    /// Like `exec`, but joins the undo step that is already open.
+    pub fn run(&mut self, name: &str, a: &Json) -> Result<Json, String> {
+        match name {
+            "add" => Ok(self.add(a)?.into()),
+            "set" => {
+                let ids = self.targets(a)?;
+                // Check every change before making any.
+                let mut out = vec![];
+                for id in &ids {
+                    let mut n = self.doc.node(*id).unwrap().clone();
+                    patch(&mut n, a, &mut self.doc.assets)?;
+                    out.push(n);
+                }
+                for n in out {
+                    self.update(n);
+                }
+                if let Some(v) = a.get("value") {
+                    for id in ids {
+                        self.default_input(id, Some(v));
+                    }
+                }
+                Ok(Json::Null)
+            }
+            "delete" => {
+                let mut at: Vec<usize> = self.targets(a)?.iter().filter_map(|id| self.doc.pos(*id)).collect();
+                at.sort_unstable_by(|a, b| b.cmp(a));
+                at.dedup();
+                for i in at {
+                    self.apply(Op::Del(self.doc.nodes[i].id));
+                }
+                let doc = &self.doc;
+                self.sel.retain(|id| doc.pos(*id).is_some());
+                Ok(Json::Null)
+            }
+            "duplicate" => {
+                let d = |k| a.get(k).map_or(Ok(16.0), |v| num(v, k));
+                let (dx, dy) = (d("dx")?, d("dy")?);
+                let mut at: Vec<usize> = self.targets(a)?.iter().filter_map(|id| self.doc.pos(*id)).collect();
+                at.sort_unstable();
+                let mut ids = vec![];
+                for i in at {
+                    let mut n = self.doc.nodes[i].clone();
+                    n.id = self.doc.next;
+                    n.x += dx;
+                    n.y += dy;
+                    ids.push(n.id);
+                    self.apply(Op::Put(self.doc.nodes.len(), n));
+                }
+                self.select(ids.clone());
+                Ok(ids.into_iter().map(Json::from).collect::<Vec<_>>().into())
+            }
+            "order" => {
+                let to = pick(a.get("to").unwrap_or(&Json::Null), "to", &["front", "back", "up", "down"])?;
+                let mut ids = self.targets(a)?;
+                ids.sort_by_key(|id| self.doc.pos(*id));
+                // Move the far ones first, so a group keeps its own order.
+                if to == 1 || to == 2 {
+                    ids.reverse();
+                }
+                let top = self.doc.nodes.len().saturating_sub(1);
+                for (k, id) in ids.into_iter().enumerate() {
+                    let at = self.doc.pos(id).unwrap();
+                    let dest = match to {
+                        0 => top,
+                        1 => 0,
+                        2 => (at + 1).min(top - k),
+                        _ => at.saturating_sub(1).max(k),
+                    };
+                    if dest != at {
+                        self.apply(Op::Order(id, dest));
+                    }
+                }
+                Ok(Json::Null)
+            }
+            "align" => {
+                let to = pick(a.get("to").unwrap_or(&Json::Null), "to", &["left", "center", "right", "top", "middle", "bottom"])?;
+                let ids = self.targets(a)?;
+                let frames: Vec<Rect> = ids.iter().map(|id| self.doc.node(*id).unwrap().frame()).collect();
+                let all = match &frames[..] {
+                    [one] => self.doc.page.rect(self.doc.page.at(one.center()[1])),
+                    f => f.iter().fold(Rect::EMPTY, |r, f| r.union(f)),
+                };
+                for (id, f) in ids.iter().zip(&frames) {
+                    let mut n = self.doc.node(*id).unwrap().clone();
+                    match to {
+                        0 => n.x += all.x0 - f.x0,
+                        1 => n.x += all.center()[0] - f.center()[0],
+                        2 => n.x += all.x1 - f.x1,
+                        3 => n.y += all.y0 - f.y0,
+                        4 => n.y += all.center()[1] - f.center()[1],
+                        _ => n.y += all.y1 - f.y1,
+                    }
+                    self.update(n);
+                }
+                Ok(Json::Null)
+            }
+            "get" => {
+                let id = self.targets(a)?;
+                let n = id.first().and_then(|i| self.doc.node(*i)).ok_or("nothing selected")?;
+                Ok(self.describe(n))
+            }
+            "list" => Ok(self.list()),
+            "select" => {
+                let ids = self.targets(a)?;
+                self.select(ids);
+                Ok(Json::Null)
+            }
+            "page" => {
+                let mut p = self.doc.page;
+                if let Some(v) = a.get("w") {
+                    p.w = num(v, "w")?.clamp(16.0, 14_000.0);
+                }
+                if let Some(v) = a.get("h") {
+                    p.h = num(v, "h")?.clamp(16.0, 14_000.0);
+                }
+                if let Some(v) = a.get("color") {
+                    p.color = Color::parse(string(v, "color")?)?;
+                }
+                if let Some(v) = a.get("count") {
+                    p.count = num(v, "count")?.clamp(1.0, 500.0) as u32;
+                }
+                if let Some(v) = a.get("single") {
+                    p.single = flag(v, "single")?;
+                }
+                if let Some(v) = a.get("title") {
+                    self.doc.title = string(v, "title")?.chars().take(200).collect();
+                    self.rev += 1;
+                }
+                if p != self.doc.page {
+                    self.apply(Op::Page(p));
+                }
+                Ok(Json::Null)
+            }
+            "data" => {
+                let name = string(a.get("name").ok_or("data needs a name")?, "name")?;
+                let mut t: Vec<Rc<Table>> = self.doc.data.tables.to_vec();
+                let at = t.iter().position(|t| &*t.name == name);
+                let mut reply = Json::Null;
+                if a.get("remove").and_then(Json::bool) == Some(true) {
+                    t.remove(at.ok_or_else(|| format!("no table \"{name}\""))?);
+                } else {
+                    let mut new = match (a.get("lua"), a.get("csv"), a.get("rows")) {
+                        (Some(l), _, _) => Table::computed(name, string(l, "lua")?),
+                        (_, Some(c), _) => Table::from_csv(name, string(c, "csv")?)?,
+                        (_, _, Some(r)) => Table::from_json(name, a.get("cols"), r)?,
+                        _ if a.get("url").is_some() => at.map(|i| (*t[i]).clone()).unwrap_or_else(|| Table::computed(name, "")),
+                        _ => return Err("data needs csv, rows, lua or url".into()),
+                    };
+                    // New rows for a table keep where it loads them from.
+                    if let (Some(i), None, true) = (at, a.get("url"), new.code.is_empty()) {
+                        (new.url, new.every) = (t[i].url.clone(), t[i].every);
+                    }
+                    if let Some(u) = a.get("url") {
+                        let u = string(u, "url")?;
+                        if !u.is_empty() && !u.starts_with("https://") && u.contains(':') {
+                            return Err("url must start with https://, or be a path next to the page".into());
+                        }
+                        new.url = u.into();
+                        new.every = a.get("every").map_or(Ok(0.0), |v| num(v, "every"))?.max(0.0) as u32;
+                    }
+                    reply = Json::obj().with("columns", new.cols.join(", ")).with("rows", new.len);
+                    match at {
+                        Some(i) => t[i] = Rc::new(new),
+                        None => t.push(Rc::new(new)),
+                    }
+                }
+                self.apply(Op::Tables(t.into()));
+                self.refresh();
+                if let Some(t) = self.doc.data.table(name).filter(|t| !t.code.is_empty()) {
+                    if !t.error.is_empty() {
+                        return Err(format!("{name}: {}", t.error));
+                    }
+                    reply = Json::obj().with("columns", t.cols.join(", ")).with("rows", t.len);
+                }
+                Ok(reply)
+            }
+            "filter" => {
+                let col = string(a.get("column").ok_or("filter needs a column")?, "column")?;
+                self.set_filter(col, a.get("value").map(Cell::from_json));
+                self.refresh();
+                Ok(Json::Null)
+            }
+            "input" => {
+                let name = string(a.get("name").ok_or("input needs a name")?, "name")?.to_string();
+                let v = Cell::from_json(a.get("value").unwrap_or(&Json::Null));
+                let column = self.doc.nodes.iter().find_map(|n| match &n.kind {
+                    Kind::Input(i) if *i.name == *name => Some(i.column.clone()),
+                    _ => None,
+                });
+                let column = column.ok_or_else(|| format!("no input named \"{name}\""))?;
+                self.set_input(&name, v.clone());
+                if !column.is_empty() {
+                    self.set_filter(&column, Some(v));
+                }
+                self.refresh();
+                Ok(Json::Null)
+            }
+            "setting" => {
+                let name = string(a.get("name").ok_or("a setting needs a name")?, "name")?;
+                let mut all = self.doc.data.settings.to_vec();
+                let at = all.iter().position(|s| *s.name == *name);
+                if a.get("remove").and_then(Json::bool) == Some(true) {
+                    all.remove(at.ok_or_else(|| format!("no setting \"{name}\""))?);
+                } else {
+                    let new = Setting::from_json(a, at.map(|i| &all[i]))?;
+                    match at {
+                        Some(i) => all[i] = new,
+                        None => all.push(new),
+                    }
+                }
+                self.apply(Op::Settings(all.into()));
+                self.refresh();
+                Ok(Json::Null)
+            }
+            "component" => self.component(a),
+            "detach" => {
+                let mut out = vec![];
+                for id in self.targets(a)? {
+                    let at = self.doc.pos(id).unwrap();
+                    let n = self.doc.nodes[at].clone();
+                    let Kind::Component(c) = &n.kind else { continue };
+                    let Some(comp) = self.doc.components.iter().find(|x| x.name == c.name).cloned() else { continue };
+                    self.apply(Op::Del(id));
+                    let (sx, sy) = (n.w / comp.w.max(1.0), n.h / comp.h.max(1.0));
+                    let group = self.doc.next;
+                    // Draw with this copy's values, so linked properties keep them.
+                    self.doc.data.props = comp.settings.iter().map(|s| (s.name.clone(), c.props.iter().find(|p| p.0 == s.name).map_or(s.value.clone(), |p| p.1.clone()))).collect();
+                    for (k, child) in comp.nodes.iter().enumerate() {
+                        let mut m = child.clone();
+                        m.id = self.doc.next;
+                        m.group = group;
+                        (m.x, m.y, m.w, m.h) = (n.x + m.x * sx, n.y + m.y * sy, m.w * sx, m.h * sy);
+                        self.draw(&mut m);
+                        out.push(m.id);
+                        self.apply(Op::Put(at + k, m));
+                    }
+                    self.doc.data.props.clear();
+                }
+                self.select(out.clone());
+                Ok(out.into_iter().map(Json::from).collect::<Vec<_>>().into())
+            }
+            "group" => {
+                let on = a.get("on").and_then(Json::bool).unwrap_or(true);
+                let group = if on { self.doc.next } else { 0 };
+                self.doc.next += on as u32;
+                for id in self.targets(a)? {
+                    let mut n = self.doc.node(id).unwrap().clone();
+                    n.group = group;
+                    self.update(n);
+                }
+                Ok(Json::Null)
+            }
+            "undo" => Ok(self.undo().into()),
+            "redo" => Ok(self.redo().into()),
+            _ => Err(format!(
+                "unknown command \"{name}\". Commands: {}",
+                COMMANDS.iter().map(|c| c.name).collect::<Vec<_>>().join(", ")
+            )),
+        }
+    }
+
+    /// Define a component from elements, from a description, or remove one.
+    pub(crate) fn component(&mut self, a: &Json) -> Result<Json, String> {
+        let name = string(a.get("name").ok_or("a component needs a name")?, "name")?.trim().to_string();
+        if name.is_empty() {
+            return Err("a component needs a name".into());
+        }
+        let mut all = self.doc.components.to_vec();
+        let at = all.iter().position(|c| *c.name == *name);
+        if a.get("remove").and_then(Json::bool) == Some(true) {
+            all.remove(at.ok_or_else(|| format!("no component \"{name}\""))?);
+            self.apply(Op::Components(all.into()));
+            self.refresh();
+            return Ok(Json::Null);
+        }
+        let old = at.map(|i| all[i].clone());
+        let mut settings = old.as_ref().map_or(vec![], |c| c.settings.clone());
+        for s in a.get("settings").and_then(Json::arr).unwrap_or(&[]) {
+            let name = s.get("name").and_then(Json::str).unwrap_or("");
+            let k = settings.iter().position(|x| *x.name == *name);
+            let new = Setting::from_json(s, k.map(|k| &settings[k]))?;
+            match k {
+                Some(k) => settings[k] = new,
+                None => settings.push(new),
+            }
+        }
+        let mut swap: Option<(Vec<Id>, Rect)> = None;
+        let (mut nodes, mut w, mut h) = old.as_ref().map_or((vec![], 100.0, 100.0), |c| (c.nodes.clone(), c.w, c.h));
+        if let Some(list) = a.get("nodes").and_then(Json::arr) {
+            nodes = list.iter().map(|n| self.make(n)).collect::<Result<_, _>>()?;
+            let r = nodes.iter().fold(Rect::EMPTY, |r, n| r.union(&n.frame()));
+            (w, h) = if nodes.is_empty() { (100.0, 100.0) } else { (r.x1, r.y1) };
+        } else if a.get("settings").is_none() || a.get("ids").is_some() {
+            let mut ids = self.targets(a)?;
+            if ids.is_empty() {
+                return Err("select what the component is made of first".into());
+            }
+            ids.sort_by_key(|id| self.doc.pos(*id));
+            nodes = ids.iter().map(|id| self.doc.node(*id).unwrap().clone()).collect();
+            if nodes.iter().any(|n| matches!(&n.kind, Kind::Component(c) if *c.name == *name)) {
+                return Err("a component can't contain itself".into());
+            }
+            let r = nodes.iter().fold(Rect::EMPTY, |r, n| r.union(&n.frame()));
+            for n in &mut nodes {
+                n.x -= r.x0;
+                n.y -= r.y0;
+                n.group = 0;
+            }
+            (w, h) = (r.x1 - r.x0, r.y1 - r.y0);
+            swap = Some((ids, r));
+        }
+        if let Some(v) = a.get("w") {
+            w = num(v, "w")?.max(1.0);
+        }
+        if let Some(v) = a.get("h") {
+            h = num(v, "h")?.max(1.0);
+        }
+        // Document settings that each copy should have for itself.
+        for own in a.get("own").and_then(Json::arr).unwrap_or(&[]).iter().filter_map(Json::str) {
+            let s = self.doc.data.settings.iter().find(|s| *s.name == *own).ok_or_else(|| format!("no setting \"{own}\""))?.clone();
+            settings.retain(|x| x.name != s.name);
+            settings.push(s);
+            let (from, to) = (format!("setting.{own}"), format!("prop.{own}"));
+            for n in &mut nodes {
+                n.bind = n.bind.iter().map(|(k, e)| (k.clone(), rename(e, &from, &to))).collect();
+                n.show = rename(&n.show, &from, &to).into();
+                match &mut n.kind {
+                    Kind::Text(t) => t.text = rename(&t.text, &from, &to).into(),
+                    Kind::Custom { code } => *code = rename(code, &from, &to).into(),
+                    _ => {}
+                }
+            }
+        }
+        for (i, n) in nodes.iter_mut().enumerate() {
+            n.id = i as u32 + 1;
+        }
+        let new = Rc::new(Component { name: name.as_str().into(), w, h, settings, nodes });
+        match at {
+            Some(i) => all[i] = new,
+            None => all.push(new),
+        }
+        self.apply(Op::Components(all.into()));
+        self.refresh();
+        let mut reply = Json::Null;
+        if let Some((ids, r)) = swap {
+            let at = self.doc.pos(ids[0]).unwrap();
+            for id in ids {
+                self.apply(Op::Del(id));
+            }
+            let mut n = self.make(&Json::obj().with("kind", "component").with("use", name).with("x", r.x0).with("y", r.y0))?;
+            self.draw(&mut n);
+            reply = n.id.into();
+            self.select(vec![n.id]);
+            self.apply(Op::Put(at, n));
+        }
+        Ok(reply)
+    }
+
+    pub(crate) fn describe(&self, n: &Node) -> Json {
+        let j = n.to_json(&self.doc.assets);
+        match &n.kind {
+            Kind::Input(i) => j.with("value", self.doc.data.input(&i.name).map_or(Json::Null, Cell::to_json)),
+            _ => j,
+        }
+    }
+
+    pub(crate) fn list(&self) -> Json {
+        let p = &self.doc.page;
+        let page = Json::obj().with("title", &*self.doc.title).with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single);
+        let tables: Vec<Json> = self
+            .doc
+            .data
+            .tables
+            .iter()
+            .map(|t| {
+                let first = if t.len > 0 { Json::Arr(t.columns.iter().map(|c| c.get(0).to_json()).collect()) } else { Json::Null };
+                Json::obj().with("name", &*t.name).with("cols", t.cols.join(", ")).with("rows", t.len).with("first_row", first)
+            })
+            .collect();
+        let nodes: Vec<Json> = self
+            .doc
+            .nodes
+            .iter()
+            .map(|n| {
+                let mut j = self.describe(n);
+                if let Json::Obj(o) = &mut j {
+                    // Image bytes are of no use in a listing.
+                    o.retain(|(k, _)| k != "src");
+                }
+                j
+            })
+            .collect();
+        Json::obj().with("page", page).with("tables", tables).with("settings", self.doc.data.settings.iter().map(Setting::to_json).collect::<Vec<_>>()).with("components", self.doc.components.iter().map(|c| Json::obj().with("name", &*c.name).with("settings", c.settings.iter().map(Setting::to_json).collect::<Vec<_>>())).collect::<Vec<_>>()).with("filters", self.filters()).with("nodes", nodes)
+    }
+    pub(crate) fn filters(&self) -> Json {
+        Json::Obj(self.doc.data.filters.iter().map(|(c, v)| (c.clone(), v.to_json())).collect())
+    }
+}

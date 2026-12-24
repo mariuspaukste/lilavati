@@ -10,7 +10,7 @@ Every element, from a box to a chart, turns itself into a handful of drawing pri
 
 | Crate | What it does |
 |---|---|
-| `crates/core` | Documents, undo, dragging and snapping, data, charts, display lists, PDF. No I/O. |
+| `crates/core` | Documents, columnar tables, undo, dragging and snapping, data, charts, display lists, PDF. No I/O. |
 | `crates/lua` | A sandboxed interpreter for a large part of Lua 5.4. Usable on its own. |
 | `crates/script` | Live expressions, custom widgets, editing scripts, the file format. |
 | `crates/web` | A small C-style interface for the page in `web/`. |
@@ -40,6 +40,13 @@ return {
 - **Custom widgets:** Lua code with `w` and `h` that calls `rect{} ellipse{} path{} text{}`. Add `tip = "..."` for hover text.
 
 Files, expressions and widgets have no access to disk or network, and time, memory and call depth are limited. Coroutines and `goto` aren't supported.
+
+### Two file forms, one document
+
+- **`.lua`** is for people and git: stable ids, one element or row a line, and only what differs from the defaults.
+- **`.lila`** is for size and speed. It is one checked binary file: text is stored once, tables are columns (number differences, word dictionaries with run lengths or bit packing), and pictures are raw bytes. Fields a reader doesn't know are skipped. The layout is described in [`pack.rs`](crates/core/src/pack.rs).
+
+A table of 100,000 rows that takes 1005 kB as CSV takes 188 kB packed and opens in about 2 ms (`cargo run --release -p lilavati-core --example bench`). For large data in git, keep the CSV beside the document and load it with `url = "sales.csv"`.
 
 ### Computed tables, styled tables, rich text
 

@@ -48,7 +48,7 @@ fn main() -> std::io::Result<()> {
             }
             "/engine/exec" => {
                 let n = body[0] as usize;
-                app.exec(&String::from_utf8_lossy(&body[1..1 + n]), &String::from_utf8_lossy(&body[1 + n..]));
+                app.exec(&String::from_utf8_lossy(&body[1..1 + n]), &body[1 + n..]);
                 (200, "application/octet-stream", app.out.clone())
             }
             p => {

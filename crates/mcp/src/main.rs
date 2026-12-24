@@ -22,8 +22,8 @@ impl Server {
     fn tools(&self) -> Json {
         let file = r#""file":{"type":"string","description":"path inside the working folder"}"#;
         let mut t = vec![
-            tool("open", "Open a Lilavati document (.lua), replacing the current one.", file, r#""file""#),
-            tool("save", "Save the document as a .lua file.", file, r#""file""#),
+            tool("open", "Open a Lilavati document (.lua or packed .lila), replacing the current one.", file, r#""file""#),
+            tool("save", "Save the document. .lua is readable and suits git; .lila is much smaller for large data.", file, r#""file""#),
             tool("export_pdf", "Write the document to a .pdf file. Long tables continue on extra pages.", file, r#""file""#),
             tool("load_csv", "Load a CSV file from the working folder as a data table.", &format!(r#"{file},"name":{{"type":"string"}}"#), r#""file","name""#),
         ];
@@ -40,11 +40,11 @@ impl Server {
     }
 
     /// A path inside the folder, following links to make sure it stays there.
-    fn path(&self, a: &Json, ext: &str) -> Result<PathBuf, String> {
+    fn path(&self, a: &Json, ext: &[&str]) -> Result<PathBuf, String> {
         let f = a.get("file").and_then(Json::str).ok_or("file is missing")?;
         let p = Path::new(f);
-        if !p.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) || p.extension().is_none_or(|e| e != ext) {
-            return Err(format!("file must be a .{ext} path inside the working folder"));
+        if !p.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) || p.extension().is_none_or(|e| !ext.iter().any(|x| e == *x)) {
+            return Err(format!("file must be a .{} path inside the working folder", ext.join(" or .")));
         }
         let full = self.root.join(p);
         // For a new file, check the folder it goes in.
@@ -60,17 +60,23 @@ impl Server {
         let io = |e: std::io::Error| e.to_string();
         match name {
             "open" => {
-                let s = std::fs::read_to_string(self.path(a, "lua")?).map_err(io)?;
-                lilavati_script::load(&mut self.ed, &s)?;
+                let b = std::fs::read(self.path(a, &["lua", "lila"])?).map_err(io)?;
+                if lilavati_core::pack::is_packed(&b) {
+                    self.ed.unpack(&b)?;
+                } else {
+                    lilavati_script::load(&mut self.ed, &String::from_utf8(b).map_err(|_| "the file isn't text")?)?;
+                }
                 Ok(self.ed.exec("list", &Json::obj())?.to_string())
             }
             "save" => {
-                std::fs::write(self.path(a, "lua")?, lilavati_script::save(&self.ed)).map_err(io)?;
+                let p = self.path(a, &["lua", "lila"])?;
+                let b = if p.extension().is_some_and(|e| e == "lila") { self.ed.pack() } else { lilavati_script::save(&self.ed).into_bytes() };
+                std::fs::write(p, b).map_err(io)?;
                 Ok("saved".into())
             }
             "export_pdf" => {
                 let pdf = self.ed.pdf();
-                std::fs::write(self.path(a, "pdf")?, &pdf.bytes).map_err(io)?;
+                std::fs::write(self.path(a, &["pdf"])?, &pdf.bytes).map_err(io)?;
                 let mut s = format!("wrote {} page(s)", pdf.pages);
                 if !pdf.missing.is_empty() {
                     s += &format!("; the built-in fonts lack these characters: {}", pdf.missing.iter().collect::<String>());
@@ -78,7 +84,7 @@ impl Server {
                 Ok(s)
             }
             "load_csv" => {
-                let s = std::fs::read_to_string(self.path(a, "csv")?).map_err(io)?;
+                let s = std::fs::read_to_string(self.path(a, &["csv"])?).map_err(io)?;
                 let n = a.get("name").and_then(Json::str).ok_or("name is missing")?;
                 Ok(self.ed.exec("data", &Json::obj().with("name", n).with("csv", s))?.to_string())
             }

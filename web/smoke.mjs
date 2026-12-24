@@ -24,6 +24,12 @@ assert.equal(E.call('get', { id }).x, 10);
 const saved = E.text('@save');
 E.text('@load', saved);
 assert.equal(E.text('@save'), saved);
+const packed = E.bytes('@pack').slice();
+assert.ok(packed.length < saved.length / 2, `packed ${packed.length} of ${saved.length}`);
+E.text('@unpack', packed);
+assert.equal(E.text('@save'), saved);
+packed[40] ^= 1;
+assert.throws(() => E.text('@unpack', packed), /damaged/);
 
 // Runaway and deeply nested scripts must fail cleanly, not break the engine.
 for (const bad of ['while true do end', 'local function f() return f() + 1 end f()', 'return ' + '('.repeat(5000), 'local t = {} t.t = t doc.rect(t)', 'x = ("a"):rep(1e12)', 'x = ("a"):rep(4294967298)',

@@ -3,6 +3,7 @@
 //! Scripts see each data table as columns (`sales.amount` is a list), the
 //! inputs as `input.<name>`, and a few helpers for summing up lists.
 use lilavati_core::art::{CellStyle, Ink, Mark, Prim, Script, Tip};
+use lilavati_core::column::Column;
 use lilavati_core::data::{number, Cell, Data, Table};
 use lilavati_core::font::{Face, FONTS};
 use lilavati_core::model::{Color, Rect};
@@ -123,12 +124,12 @@ impl Script for Live {
         }
         .map_err(|e| format!("{e}. Return a list of rows, such as {{ {{ name = 'a', value = 1 }} }}"))
     }
-    fn cell(&mut self, code: &str, col: &str, cols: &[String], row: &[Cell], data: &Data) -> std::result::Result<CellStyle, String> {
+    fn cell(&mut self, code: &str, col: &str, table: &Table, row: usize, data: &Data) -> std::result::Result<CellStyle, String> {
         let s = self.state(data);
         let r = s.lua.table();
         let mut value = Value::Nil;
-        for (c, v) in cols.iter().zip(row) {
-            let v = cell(v);
+        for (c, v) in table.cols.iter().zip(&table.columns) {
+            let v = cell(&v.get(row));
             if c == col {
                 value = v.clone();
             }
@@ -163,17 +164,19 @@ fn setup(l: &mut Lua<Host>) {
         let Some(t) = l.host.tables.iter().find(|t| *t.name == *name).cloned() else { return Ok(Value::Nil.into()) };
         let d = Data { filters: l.host.filters.clone(), ..Data::default() };
         let out = l.table();
-        for c in &t.cols {
+        let rows = d.rows(&t, "");
+        for (name, col) in t.cols.iter().zip(&t.columns) {
             let v = l.table();
-            out.borrow_mut().set_str(c, Value::Table(v));
-        }
-        let cols: Vec<Value> = t.cols.iter().map(|c| out.borrow().get_str(c)).collect();
-        for r in d.rows(&t, "") {
-            for (c, v) in cols.iter().zip(r) {
-                if let Value::Table(c) = c {
-                    c.borrow_mut().arr.push(cell(v));
+            v.borrow_mut().arr = match col {
+                Column::Num(_) => rows.iter().map(|r| col.num(*r as usize).map_or(Value::from(""), Value::from)).collect(),
+                Column::Text { words, codes } => {
+                    // Rows with the same word share it.
+                    let words: Vec<Value> = words.iter().map(|w| Value::from(&**w)).collect();
+                    rows.iter().map(|r| words[codes[*r as usize] as usize].clone()).collect()
                 }
-            }
+                Column::Mixed(v) => rows.iter().map(|r| cell(&v[*r as usize])).collect(),
+            };
+            out.borrow_mut().set_str(name, Value::Table(v));
         }
         if let Value::Table(own) = &a[0] {
             own.borrow_mut().set_str(&name, Value::Table(out.clone()));

@@ -15,7 +15,7 @@ export function connect() {
     input: (...a) => +String.fromCharCode(...post('input', new Float32Array(a))),
     paint: (...a) => post('paint', new Float32Array(a)).buffer,
     exec(name, arg) {
-      const n = enc.encode(name), a = enc.encode(arg), b = new Uint8Array(1 + n.length + a.length);
+      const n = enc.encode(name), a = typeof arg === 'string' ? enc.encode(arg) : arg, b = new Uint8Array(1 + n.length + a.length);
       b[0] = n.length;
       b.set(n, 1);
       b.set(a, 1 + n.length);

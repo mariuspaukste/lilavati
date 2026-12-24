@@ -52,6 +52,9 @@ fn main() {
     time("load 100,000 rows of CSV", 5, |_| drop(e.exec("data", &Json::obj().with("name", "sales").with("csv", &*csv)).unwrap()));
     e.exec("add", &Json::parse(r#"{"kind":"chart","xcol":"month","ycols":["amount"]}"#).unwrap()).unwrap();
     time("filter them and redraw a chart", 20, |i| drop(e.exec("filter", &Json::obj().with("column", "region").with("value", format!("R{}", i % 5))).unwrap()));
+    let (text, packed) = (e.save().to_string(), e.pack());
+    println!("100,000 rows saved: {:.0} kB of CSV, {:.0} kB as text, {:.0} kB packed", csv.len() as f64 / 1e3, text.len() as f64 / 1e3, packed.len() as f64 / 1e3);
+    time("open the packed file", 10, |_| Editor::default().unpack(&packed).unwrap());
     e.exec("add", &Json::parse(r#"{"kind":"table","w":700,"h":1000}"#).unwrap()).unwrap();
     let t = Instant::now();
     let p = e.pdf();

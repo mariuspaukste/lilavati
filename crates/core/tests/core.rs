@@ -1,4 +1,5 @@
 use lilavati_core::data::*;
+use lilavati_core::commands::*;
 use lilavati_core::editor::*;
 use lilavati_core::font::*;
 use lilavati_core::json::Json;
@@ -25,10 +26,10 @@ fn wrapping() {
 fn csv() {
     let t = Table::from_csv("t", "\u{feff}a;b;c\r\n1;\"x;\"\"y\"\"\";007\r\n-2.5;;1e3\r\n\r\n").unwrap();
     assert_eq!(t.cols, ["a", "b", "c"]);
-    assert_eq!(t.rows.len(), 2);
-    assert_eq!(t.rows[0][1], Cell::Str("x;\"y\"".into()));
-    assert_eq!(t.rows[0][2], Cell::Str("007".into()));
-    assert_eq!(t.rows[1][2], Cell::Num(1000.0));
+    assert_eq!(t.len, 2);
+    assert_eq!(t.cell(0, 1), Cell::Str("x;\"y\"".into()));
+    assert_eq!(t.cell(0, 2), Cell::Str("007".into()));
+    assert_eq!(t.cell(1, 2), Cell::Num(1000.0));
     assert!(Table::from_csv("t", "  \n").is_err());
     assert_eq!(number(1234567.891), "1\u{a0}234\u{a0}567.89");
     assert_eq!(number(-0.001), "0");
@@ -83,4 +84,48 @@ fn order_and_pointer() {
         assert!((a[0] - b[0]).hypot(a[1] - b[1]) < 0.01, "{rot}: {a:?} {b:?}");
         assert!(m.w != n.w || m.h != n.h);
     }
+}
+
+#[test]
+fn packed_files() {
+    let mut e = Editor::default();
+    let mut csv = "name,qty,price,note,mixed\n".to_string();
+    for i in 0..5000 {
+        csv += &format!("Ž{},{},{}.{:02},{},{}\n", i % 7, i * 3 - 100, i % 90, i % 100, if i % 5 == 0 { "" } else { "same" }, if i % 2 == 0 { "7" } else { "x" });
+    }
+    csv += "last,,1.5,,\n";
+    e.exec("data", &Json::obj().with("name", "t").with("csv", &*csv)).unwrap();
+    e.exec("add", &Json::obj().with("kind", "text").with("text", "ąč 🙂").with("x", 10.5f32)).unwrap();
+    e.exec("add", &Json::obj().with("kind", "image").with("src", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")).unwrap();
+    e.exec("add", &Json::parse(r#"{"kind":"path","points":[[0,0],[0.123456789,1],[1e-7,0.3]]}"#).unwrap()).unwrap();
+    let b = e.pack();
+    assert!(b.len() * 3 < csv.len(), "{} of {}", b.len(), csv.len());
+    let mut f = Editor::default();
+    f.unpack(&b).unwrap();
+    assert_eq!(e.save().to_string(), f.save().to_string());
+    assert_eq!(f.pack(), b);
+    // Damage anywhere is noticed, and never panics even with a matching checksum.
+    let mut r = 99u32;
+    for _ in 0..3000 {
+        r = r.wrapping_mul(1664525).wrapping_add(1013904223);
+        let mut c = b.clone();
+        let i = r as usize % c.len();
+        c[i] ^= 1 << (r >> 29);
+        assert!(Editor::default().unpack(&c).is_err());
+        let n = c.len() - 4;
+        let sum = {
+            let mut x = !0u32;
+            for y in &c[..n.min(600)] {
+                x ^= *y as u32;
+                for _ in 0..8 {
+                    x = x >> 1 ^ (0xEDB8_8320 & (x & 1).wrapping_neg());
+                }
+            }
+            !x
+        };
+        let mut c = c[..n.min(600)].to_vec();
+        c.extend(sum.to_le_bytes());
+        let _ = lilavati_core::pack::unpack(&c);
+    }
+    assert!(e.unpack(b"LILA").is_err());
 }

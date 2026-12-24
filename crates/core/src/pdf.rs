@@ -1,6 +1,7 @@
 //! PDF export with embedded, subset fonts, selectable text and links.
 use crate::art::{number_pages, table, Ink, Mark, Prim};
-use crate::editor::{page_link, Editor};
+use crate::editor::Editor;
+use crate::props::page_link;
 use crate::data::Cell;
 use crate::font::{u16be, u32be, Face, Font, SLANT};
 use crate::image::{base64, decode, Picture};
@@ -192,9 +193,9 @@ impl Editor {
         let mut values: Vec<Cell> = vec![];
         for t in self.doc.data.tables.iter() {
             if let Some(c) = t.col(column) {
-                for r in &t.rows {
-                    if !values.contains(&r[c]) && r[c] != Cell::Str("".into()) {
-                        values.push(r[c].clone());
+                for v in t.columns[c].distinct() {
+                    if v != Cell::Str("".into()) && !values.contains(&v) {
+                        values.push(v);
                     }
                 }
             }

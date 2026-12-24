@@ -1,4 +1,5 @@
 //! Tables, filters and input values that widgets read.
+use crate::column::{Builder, Column};
 use crate::json::Json;
 use std::rc::Rc;
 
@@ -84,7 +85,9 @@ pub fn grouped(n: f64, group: bool) -> String {
 pub struct Table {
     pub name: Rc<str>,
     pub cols: Vec<String>,
-    pub rows: Vec<Vec<Cell>>,
+    /// One for each of `cols`, all `len` long.
+    pub columns: Vec<Column>,
+    pub len: usize,
     /// Lua that computes the rows from other tables. Empty for stored data.
     pub code: Rc<str>,
     /// Address the page reloads the data from, and how often in seconds.
@@ -95,11 +98,15 @@ pub struct Table {
 }
 
 impl Table {
-    fn new(name: &str, cols: Vec<String>, rows: Vec<Vec<Cell>>) -> Table {
-        Table { name: name.into(), cols, rows, code: "".into(), url: "".into(), every: 0, error: "".into() }
+    pub fn from_columns(name: &str, cols: Vec<String>, columns: Vec<Column>) -> Table {
+        let len = columns.first().map_or(0, Column::len);
+        Table { name: name.into(), cols, columns, len, code: "".into(), url: "".into(), every: 0, error: "".into() }
     }
     pub fn computed(name: &str, code: &str) -> Table {
-        Table { code: code.into(), ..Table::new(name, vec![], vec![]) }
+        Table { code: code.into(), ..Table::from_columns(name, vec![], vec![]) }
+    }
+    pub fn cell(&self, row: usize, col: usize) -> Cell {
+        self.columns[col].get(row)
     }
     pub fn col(&self, name: &str) -> Option<usize> {
         self.cols.iter().position(|c| c == name)
@@ -108,7 +115,20 @@ impl Table {
     pub fn from_csv(name: &str, src: &str) -> Result<Table, String> {
         let first = src.lines().next().unwrap_or("");
         let sep = [',', ';', '\t'].into_iter().max_by_key(|s| (first.matches(*s).count(), *s == ',')).unwrap();
-        let mut rows: Vec<Vec<String>> = vec![];
+        let mut cols: Vec<String> = vec![];
+        let mut build: Vec<Builder> = vec![];
+        let mut end = |row: &mut Vec<String>| {
+            if row.iter().all(|c| c.trim().is_empty()) {
+            } else if cols.is_empty() {
+                cols = row.iter().map(|c| c.trim().to_string()).collect();
+                build = cols.iter().map(|_| Builder::default()).collect();
+            } else {
+                for (i, b) in build.iter_mut().enumerate() {
+                    b.push(row.get(i).map_or(Cell::Str("".into()), |c| Cell::parse(c)));
+                }
+            }
+            row.clear();
+        };
         let (mut row, mut cur, mut quoted) = (vec![], String::new(), false);
         let mut it = src.trim_start_matches('\u{feff}').chars().peekable();
         while let Some(c) = it.next() {
@@ -123,26 +143,19 @@ impl Table {
                 '\r' => {}
                 '\n' => {
                     row.push(std::mem::take(&mut cur));
-                    rows.push(std::mem::take(&mut row));
+                    end(&mut row);
                 }
                 c => cur.push(c),
             }
         }
         if !cur.is_empty() || !row.is_empty() {
             row.push(cur);
-            rows.push(row);
+            end(&mut row);
         }
-        rows.retain(|r| r.iter().any(|c| !c.trim().is_empty()));
-        if rows.is_empty() {
+        if cols.is_empty() {
             return Err("the CSV is empty".into());
         }
-        let cols: Vec<String> = rows.remove(0).iter().map(|c| c.trim().to_string()).collect();
-        let n = cols.len();
-        let rows = rows
-            .into_iter()
-            .map(|r| (0..n).map(|i| r.get(i).map_or(Cell::Str("".into()), |c| Cell::parse(c))).collect())
-            .collect();
-        Ok(Table::new(name, cols, rows))
+        Ok(Table::from_columns(name, cols, build.into_iter().map(Builder::finish).collect()))
     }
 
     /// Rows as arrays (with `cols`) or as objects.
@@ -163,22 +176,22 @@ impl Table {
         }
         if names.is_empty() {
             if list.is_empty() && cols.is_none() {
-                return Ok(Table::new(name, vec![], vec![]));
+                return Ok(Table::from_columns(name, vec![], vec![]));
             }
             return Err("no columns: give cols, or rows as objects".into());
         }
         let blank = Json::Null;
-        let rows = list
-            .iter()
-            .map(|r| {
-                let at = |i: usize| match r {
+        let mut build: Vec<Builder> = names.iter().map(|_| Builder::default()).collect();
+        for r in list {
+            for (i, b) in build.iter_mut().enumerate() {
+                let v = match r {
                     Json::Arr(a) => a.get(i),
                     r => r.get(&names[i]),
                 };
-                (0..names.len()).map(|i| Cell::from_json(at(i).unwrap_or(&blank))).collect()
-            })
-            .collect();
-        Ok(Table::new(name, names, rows))
+                b.push(Cell::from_json(v.unwrap_or(&blank)));
+            }
+        }
+        Ok(Table::from_columns(name, names, build.into_iter().map(Builder::finish).collect()))
     }
 
     pub fn to_json(&self) -> Json {
@@ -190,7 +203,7 @@ impl Table {
             j = j.with("url", &*self.url).with("every", self.every);
         }
         j.with("cols", self.cols.iter().map(|c| Json::from(&**c)).collect::<Vec<_>>())
-            .with("rows", self.rows.iter().map(|r| Json::Arr(r.iter().map(Cell::to_json).collect())).collect::<Vec<_>>())
+            .with("rows", (0..self.len).map(|r| Json::Arr(self.columns.iter().map(|c| c.get(r).to_json()).collect())).collect::<Vec<_>>())
     }
 }
 
@@ -278,14 +291,14 @@ impl Data {
     pub fn filter(&self, col: &str) -> Option<&Cell> {
         self.filters.iter().find(|(c, _)| c == col).map(|(_, v)| v)
     }
-    /// Rows that pass the filters, ignoring the filter on `except`.
-    pub fn rows<'a>(&self, t: &'a Table, except: &str) -> impl Iterator<Item = &'a Vec<Cell>> {
-        let tests: Vec<(usize, Cell)> = self
-            .filters
-            .iter()
-            .filter(|(c, _)| c != except)
-            .filter_map(|(c, v)| t.col(c).map(|i| (i, v.clone())))
-            .collect();
-        t.rows.iter().filter(move |r| tests.iter().all(|(i, v)| r[*i] == *v))
+    /// Numbers of the rows that pass the filters, ignoring the filter on `except`.
+    pub fn rows(&self, t: &Table, except: &str) -> Vec<u32> {
+        let mut rows: Vec<u32> = (0..t.len as u32).collect();
+        for (col, want) in self.filters.iter().filter(|(c, _)| c != except) {
+            if let Some(i) = t.col(col) {
+                t.columns[i].keep(&mut rows, want);
+            }
+        }
+        rows
     }
 }

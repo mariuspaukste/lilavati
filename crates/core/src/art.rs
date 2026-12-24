@@ -73,7 +73,7 @@ pub trait Script {
     /// Compute the rows of a table.
     fn table(&mut self, name: &str, code: &str, data: &Data) -> Result<crate::data::Table, String>;
     /// Style one cell of a table.
-    fn cell(&mut self, code: &str, col: &str, cols: &[String], row: &[Cell], data: &Data) -> Result<CellStyle, String>;
+    fn cell(&mut self, code: &str, col: &str, table: &crate::data::Table, row: usize, data: &Data) -> Result<CellStyle, String>;
 }
 
 #[derive(Default)]
@@ -97,7 +97,7 @@ impl Script for NoScript {
     fn table(&mut self, _: &str, _: &str, _: &Data) -> Result<Table2, String> {
         Err("no script engine".into())
     }
-    fn cell(&mut self, _: &str, _: &str, _: &[String], _: &[Cell], _: &Data) -> Result<CellStyle, String> {
+    fn cell(&mut self, _: &str, _: &str, _: &Table2, _: usize, _: &Data) -> Result<CellStyle, String> {
         Err("no script engine".into())
     }
 }
@@ -139,7 +139,7 @@ pub fn build(n: &mut Node, env: &mut Env) {
     for (k, e) in n.bind.clone().iter() {
         // A link that can't be followed leaves the last good value.
         if let Ok(v) = env.script.eval(e, env.data) {
-            let _ = crate::editor::patch(n, &crate::json::Json::Obj(vec![(k.clone(), v.to_json())]), env.assets);
+            let _ = crate::props::patch(n, &crate::json::Json::Obj(vec![(k.clone(), v.to_json())]), env.assets);
         }
     }
     let data = env.data;
@@ -435,52 +435,43 @@ fn group(c: &Chart, t: &Table2, data: &Data) -> Result<Groups, String> {
     let find = |n: &str| t.col(n).ok_or_else(|| format!("\"{}\" has no column \"{n}\". Columns: {}", t.name, t.cols.join(", ")));
     let xi = find(&c.x)?;
     let yi: Vec<usize> = c.y.iter().map(|y| find(y)).collect::<Result<_, _>>()?;
-    let split = if c.by.is_empty() { None } else { Some(find(&c.by)?) };
     let mut names: Vec<String> = c.y.to_vec();
-    if let Some(s) = split {
-        // Take series from all rows, so filtering never changes their colors.
-        names.clear();
-        for r in &t.rows {
-            let n = r[s].to_string();
-            if !names.contains(&n) {
-                names.push(n);
-                if names.len() > SERIES.len() {
-                    return Err(format!("\"{}\" has more than {} values, too many to tell apart.", c.by, SERIES.len()));
-                }
-            }
+    let rows = data.rows(t, &c.x);
+    // Which series each row belongs to, when a column splits them.
+    let split = if c.by.is_empty() {
+        None
+    } else {
+        let col = &t.columns[find(&c.by)?];
+        // Taken from all rows, so filtering never changes their colors.
+        let all = col.distinct();
+        if all.len() > SERIES.len() {
+            return Err(format!("\"{}\" has more than {} values, too many to tell apart.", c.by, SERIES.len()));
         }
-    }
-    let mut keys: Vec<Cell> = vec![];
-    let mut index = std::collections::HashMap::<String, usize>::new();
-    let mut acc: Vec<Vec<Agg>> = vec![];
-    for r in data.rows(t, &c.x) {
-        let k = *index.entry(format!("{:?}", r[xi])).or_insert_with(|| {
-            keys.push(r[xi].clone());
-            acc.push(names.iter().map(|_| Agg { n: 0.0, sum: 0.0, min: f64::MAX, max: f64::MIN }).collect());
-            keys.len() - 1
-        });
-        let mut add = |s: usize, cell: &Cell| {
-            let v = match cell {
-                Cell::Num(v) => *v,
-                Cell::Str(s) if s.is_empty() => return,
-                _ if c.agg == 2 => 0.0,
-                _ => return,
+        names = all.iter().map(Cell::to_string).collect();
+        let (keys, which) = col.groups(&rows);
+        let order: Vec<u32> = keys.iter().map(|k| all.iter().position(|a| a == k).unwrap_or(0) as u32).collect();
+        Some(which.into_iter().map(|k| order[k as usize]).collect::<Vec<u32>>())
+    };
+    let (keys, which) = t.columns[xi].groups(&rows);
+    let mut acc: Vec<Agg> = (0..keys.len() * names.len()).map(|_| Agg { n: 0.0, sum: 0.0, min: f64::MAX, max: f64::MIN }).collect();
+    for (s, y) in yi.iter().enumerate().take(if split.is_some() { 1 } else { usize::MAX }) {
+        let col = &t.columns[*y];
+        for (i, r) in rows.iter().enumerate() {
+            let r = *r as usize;
+            let v = match col.num(r) {
+                Some(v) => v,
+                None if c.agg == 2 && col.get(r) != Cell::Str("".into()) => 0.0,
+                None => continue,
             };
-            let a = &mut acc[k][s];
+            let s = split.as_ref().map_or(s, |x| x[i] as usize);
+            let a = &mut acc[which[i] as usize * names.len() + s];
             a.n += 1.0;
             a.sum += v;
             a.min = a.min.min(v);
             a.max = a.max.max(v);
-        };
-        match split {
-            Some(col) => {
-                let n = r[col].to_string();
-                add(names.iter().position(|x| *x == n).unwrap(), &r[yi[0]]);
-            }
-            None => yi.iter().enumerate().for_each(|(s, i)| add(s, &r[*i])),
         }
     }
-    let mut rows: Vec<(Cell, Vec<f64>)> = keys.into_iter().zip(acc.iter().map(|r| r.iter().map(|a| a.get(c.agg)).collect())).collect();
+    let mut rows: Vec<(Cell, Vec<f64>)> = keys.into_iter().zip(acc.chunks(names.len().max(1)).map(|r| r.iter().map(|a| a.get(c.agg)).collect())).collect();
     let order = |a: &Cell, b: &Cell| match (a, b) {
         (Cell::Num(a), Cell::Num(b)) => a.total_cmp(b),
         (a, b) => a.to_string().cmp(&b.to_string()),
@@ -748,25 +739,20 @@ fn scatter(c: &Chart, t: &Table2, w: f32, h: f32, data: &Data) -> Result<Vec<Mar
     let find = |n: &str| t.col(n).ok_or_else(|| format!("\"{}\" has no column \"{n}\".", t.name));
     let (xi, yi) = (find(&c.x)?, find(&c.y[0])?);
     let by = if c.by.is_empty() { None } else { Some(find(&c.by)?) };
-    let mut names: Vec<String> = vec![];
-    if let Some(b) = by {
-        for r in &t.rows {
-            let n = r[b].to_string();
-            if !names.contains(&n) {
-                names.push(n);
-            }
-        }
-        if names.len() > SERIES.len() {
-            return Err(format!("\"{}\" has more than {} values, too many to tell apart.", c.by, SERIES.len()));
-        }
+    let names: Vec<String> = by.map_or(vec![], |b| t.columns[b].distinct().iter().map(Cell::to_string).collect());
+    if names.len() > SERIES.len() {
+        return Err(format!("\"{}\" has more than {} values, too many to tell apart.", c.by, SERIES.len()));
     }
+    // Name points by their first text column.
+    let title = t.columns.iter().find(|c| matches!(c, crate::column::Column::Text { .. }));
     let pts: Vec<(f64, f64, usize, String)> = data
         .rows(t, "")
+        .into_iter()
         .filter_map(|r| {
-            let s = by.map_or(0, |b| names.iter().position(|n| *n == r[b].to_string()).unwrap());
-            // Name the point by its first text column.
-            let name = r.iter().find(|c| c.num().is_none()).map_or(String::new(), |c| format!("{c}: "));
-            Some((r[xi].num()?, r[yi].num()?, s, name))
+            let r = r as usize;
+            let (a, b) = (t.columns[xi].num(r)?, t.columns[yi].num(r)?);
+            let s = by.map_or(0, |b| names.iter().position(|n| *n == t.cell(r, b).to_string()).unwrap_or(0));
+            Some((a, b, s, title.map_or(String::new(), |c| format!("{}: ", c.get(r)))))
         })
         .take(5000)
         .collect();
@@ -900,7 +886,9 @@ pub fn table(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script
     } else {
         cols.iter().map(|c| t.col(c).ok_or_else(|| format!("\"{name}\" has no column \"{c}\"."))).collect::<Result<_, _>>()?
     };
-    let rows: Vec<_> = data.rows(t, "").collect();
+    let rows = data.rows(t, "");
+    let at = |r: &u32, i: usize| t.cell(*r as usize, i);
+    let num = |r: &u32, i: usize| t.columns[i].num(*r as usize);
     let rh = (fs * 1.9).round();
     let fits = ((h / rh + 0.01) as usize).saturating_sub(1).max(1);
     let left = rows.len().saturating_sub(from);
@@ -916,7 +904,7 @@ pub fn table(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script
         .iter()
         .enumerate()
         .map(|(c, &i)| {
-            let body = rows.iter().take(200).map(|r| SANS.width(&r[i].to_string(), fs)).fold(0.0, f32::max);
+            let body = rows.iter().take(200).map(|r| SANS.width(&at(r, i).to_string(), fs)).fold(0.0, f32::max);
             body.max(BOLD.width(head(c), fs)).min(fs * 24.0) + fs * 1.4
         })
         .collect();
@@ -927,16 +915,16 @@ pub fn table(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script
     let mut x = 0.0;
     for (c, &i) in idx.iter().enumerate() {
         let cw = want[c] * k;
-        let right = rows.iter().take(50).all(|r| matches!(&r[i], Cell::Num(_)) || r[i] == Cell::Str("".into())) && !rows.is_empty();
+        let right = rows.iter().take(50).all(|r| num(r, i).is_some() || at(r, i) == Cell::Str("".into())) && !rows.is_empty();
         let (tx, al) = if right { (x + cw - pad, 2) } else { (x + pad, 0) };
-        let big = rows.iter().take(5000).any(|r| r[i].num().is_some_and(|v| v.abs() >= 9999.995));
+        let big = rows.iter().take(5000).any(|r| num(r, i).is_some_and(|v| v.abs() >= 9999.995));
         m.push(label(tx, base, fit(head(c), BOLD, fs, cw - pad * 1.5), fs, BOLD, INK, al));
         for (r, row) in rows[from.min(rows.len())..].iter().take(shown).enumerate() {
-            let s = row[i].num().map_or_else(|| row[i].to_string(), |v| grouped(v, big));
+            let s = num(row, i).map_or_else(|| at(row, i).to_string(), |v| grouped(v, big));
             let y = rh * (r + 1) as f32;
             let mut st = CellStyle::default();
             if !v.style.is_empty() {
-                st = script.cell(&v.style, &t.cols[i], &t.cols, row, data).map_err(|e| format!("style: {e}"))?;
+                st = script.cell(&v.style, &t.cols[i], t, *row as usize, data).map_err(|e| format!("style: {e}"))?;
             }
             if let Some(f) = st.fill {
                 m.push(bar(x, y, cw, rh, 0.0, f.0));
@@ -953,7 +941,7 @@ pub fn table(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script
         if total && last {
             let y = base + rh * (shown + 1) as f32;
             if right {
-                let sum: f64 = rows.iter().filter_map(|r| r[i].num()).sum();
+                let sum: f64 = rows.iter().filter_map(|r| num(r, i)).sum();
                 m.push(label(tx, y, number(sum), fs, BOLD, INK, al));
             } else if c == 0 {
                 m.push(label(tx, y, "Total", fs, BOLD, INK, al));
@@ -976,9 +964,9 @@ pub fn choices(i: &Input, data: &Data) -> Vec<Cell> {
     let mut out: Vec<Cell> = vec![];
     for t in data.tables.iter() {
         if let Some(c) = t.col(&i.column) {
-            for r in &t.rows {
-                if out.len() < 500 && !out.contains(&r[c]) {
-                    out.push(r[c].clone());
+            for v in t.columns[c].distinct() {
+                if out.len() < 500 && !out.contains(&v) {
+                    out.push(v);
                 }
             }
         }

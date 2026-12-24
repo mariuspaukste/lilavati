@@ -4,7 +4,7 @@ const enc = new TextEncoder(), dec = new TextDecoder();
 export function wrap(raw) {
   // raw: input(kind,a,b,c) -> flags, paint(which,page,scale) -> ArrayBuffer, exec(name, arg) -> Uint8Array
   const run = (name, arg = '') => {
-    const out = raw.exec(name, typeof arg === 'string' ? arg : JSON.stringify(arg));
+    const out = raw.exec(name, typeof arg === 'string' || arg instanceof Uint8Array ? arg : JSON.stringify(arg));
     if (out[0] !== 1) throw new Error(dec.decode(out.subarray(1)));
     return out.subarray(1);
   };
@@ -31,7 +31,7 @@ export async function fromWasm(source) {
     input: (k, a, b, c) => x.input(k, a, b, c),
     paint(which, page, scale) { x.paint(which, page, scale); return out(); },
     exec(name, arg) {
-      const n = enc.encode(name), a = enc.encode(arg);
+      const n = enc.encode(name), a = typeof arg === 'string' ? enc.encode(arg) : arg;
       const p = x.arg(n.length + a.length) >>> 0;
       const m = new Uint8Array(x.memory.buffer);
       m.set(n, p);
