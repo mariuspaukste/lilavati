@@ -1,5 +1,6 @@
-// Claude on the page. It uses your own Claude API key, sent only to
-// api.anthropic.com, and edits through the same commands as Lua and MCP.
+// Claude on the page, editing through the same commands as Lua and MCP.
+// Inside claude.ai it asks as the signed-in viewer. Anywhere else it uses your
+// own Claude API key, sent only to api.anthropic.com.
 const MODELS = [['claude-opus-5-6', 'Opus 5.6'], ['claude-sonnet-5-6', 'Sonnet 5.6'], ['claude-haiku-5-5', 'Haiku 5.5']];
 const SYSTEM = `You edit reports and dashboards inside Lilavati, a canvas editor. The person sees the document change as you use your tools.
 Call list first to see pages, data and elements. Use run_lua for more than a few elements, so it is one undo step.
@@ -15,7 +16,9 @@ const store = {
 };
 
 export function chat(box, { engine, el, icon, changed, close }) {
-  let key = store.get(), model = MODELS[0][0], history = [], stop = null;
+  let key = store.get(), model = MODELS[0][0], history = [], stop = null, inside = null;
+  // Resolves to null outside claude.ai.
+  const ready = Promise.resolve(window.claude?.use?.('sample') ?? null).then(s => { inside = s; }, () => {});
   const log = el('div', { id: 'log' });
   const say = (cls, text) => { const p = el('p', { className: cls }, text); log.append(p); log.scrollTop = log.scrollHeight; return p; };
   const head = (...more) => { const x = el('button', { className: 'icon', onclick: close }, icon('close')); x.setAttribute('aria-label', 'Close'); return el('header', {}, el('b', {}, 'Claude'), ...more, x); };
@@ -50,8 +53,8 @@ export function chat(box, { engine, el, icon, changed, close }) {
       await ask(text);
       go.textContent = 'Send';
     } }, t, go);
-    const out = el('button', { onclick: () => { stop?.abort(); store.clear(); key = ''; history = []; log.replaceChildren(); setup(); } }, 'Disconnect');
-    box.replaceChildren(head(pick, out), log, form);
+    const out = inside ? null : el('button', { onclick: () => { stop?.abort(); store.clear(); key = ''; history = []; log.replaceChildren(); setup(); } }, 'Disconnect');
+    box.replaceChildren(inside ? head() : head(pick, out), log, form);
     if (!log.children.length) say('did', 'Claude can add data, charts, tables, text and Lua widgets. Undo works on everything it does.');
   }
 
@@ -63,7 +66,8 @@ export function chat(box, { engine, el, icon, changed, close }) {
     const wait = say('did', 'Thinking…');
     try {
       const tools = engine.call('@tools');
-      for (let round = 0; ; round++) {
+      if (inside) await askInside(tools, wait);
+      for (let round = 0; !inside; round++) {
         if (round === ROUNDS) { say('did', 'Paused after many steps. Send a message to go on.'); break; }
         const r = await fetch('https://api.anthropic.com/v1/messages', {
           method: 'POST', signal: stop.signal,
@@ -92,8 +96,8 @@ export function chat(box, { engine, el, icon, changed, close }) {
     } catch (e) {
       // Forget the unfinished exchange, so the next request is well formed.
       history.length = from;
-      if (e.name === 'AbortError') say('did', 'Stopped. Changes made so far are kept.');
-      else say('bad', e instanceof TypeError ? "Couldn't reach api.anthropic.com." : e.message);
+      if (e.name === 'AbortError' || e.code === 'aborted') say('did', 'Stopped. Changes made so far are kept.');
+      else say('bad', e.code === 'rate_limited' ? 'Claude is busy or your limit is reached. Try again in a while.' : e.code === 'not_granted' ? 'Claude was not allowed for this page.' : e instanceof TypeError ? "Couldn't reach api.anthropic.com." : e.message);
     }
     wait.remove();
     stop = null;
@@ -101,5 +105,35 @@ export function chat(box, { engine, el, icon, changed, close }) {
     log.scrollTop = log.scrollHeight;
   }
 
-  return { open() { if (key) main(); else setup(); box.querySelector('textarea, input')?.focus(); } };
+  /** Ask through claude.ai. It keeps no memory, so send the conversation each time. */
+  async function askInside(tools, wait) {
+    const p = el('p', {}, '');
+    const past = history.slice(-12);
+    while (past[0]?.role === 'assistant') past.shift();
+    const input = past.map((m, i) => (i ? m : { ...m, content: `${SYSTEM}\n\nThe person says:\n${m.content}` }));
+    const r = await inside(input, {
+      signal: stop.signal, cache: false, modelTier: 'complex',
+      onText: ({ text }) => { p.textContent = text; if (!p.isConnected) log.insertBefore(p, wait); log.scrollTop = log.scrollHeight; },
+      tools: tools.map(t => ({
+        name: t.name, description: t.description, inputSchema: t.input_schema,
+        execute(a) {
+          let bad = true;
+          try {
+            const out = engine.text(t.name, a ?? {});
+            bad = false;
+            return out === 'null' || !out ? 'done' : out.slice(0, LIMIT);
+          } finally {
+            log.insertBefore(el('p', { className: 'did' }, `${bad ? 'Tried' : 'Used'} ${t.name.replace('_', ' ')}`), wait);
+            changed();
+          }
+        },
+      })),
+    });
+    p.textContent = r.text;
+    if (!p.isConnected && r.text.trim()) log.insertBefore(p, wait);
+    history.push({ role: 'assistant', content: r.text || 'Done.' });
+    if (r.truncated) say('did', 'The answer was cut off by its length limit.');
+  }
+
+  return { async open() { if (window.claude?.use) await ready; if (inside || key) main(); else setup(); box.querySelector('textarea, input')?.focus(); } };
 }

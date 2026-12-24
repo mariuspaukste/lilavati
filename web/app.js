@@ -401,7 +401,7 @@ function showTip(text, p) {
 function slide(p) {
   const { x, w, min, max, size, name } = slider.input, v = E.call('@state').view, r = size * .55;
   const k = Math.max(0, Math.min(1, ((p[0] - v.x) / v.zoom - x - r) / (w - 2 * r)));
-  const step = max - min > 20 ? 1 : (max - min) / 100;
+  const step = max - min >= 5 ? 1 : (max - min) / 100;
   attempt(() => E.call('input', { name, value: +(min + Math.round(k * (max - min) / step) * step).toFixed(4) }));
   repaint(3);
 }
@@ -422,7 +422,7 @@ function press(p) {
     return t.focus();
   }
   if (/^#\d+$/.test(h.link)) return turn(+h.link.slice(1) - 1);
-  if (h.link) return void open(h.link, '_blank', 'noopener,noreferrer');
+  if (h.link) return void el('a', { href: h.link, target: '_blank', rel: 'noopener noreferrer' }).click();
   if (h.column) cmd('filter', h.on ? { column: h.column } : { column: h.column, value: h.value });
   changed();
   showTip(h.text, p);
@@ -522,6 +522,9 @@ for (const [kind, label, tool] of TOOLS) {
 
 // ---- files
 
+let saver = null;
+window.claude?.use?.('downloads').then(d => { saver = d; });
+
 function pick(accept, use) {
   const f = $('file');
   f.accept = accept;
@@ -582,6 +585,8 @@ function dropText(text, p) {
   if (id != null) cmd('select', { id });
 }
 function download(data, name, type) {
+  // Inside claude.ai, saving a file goes through the app.
+  if (saver) return void saver.save({ filename: name, data: new Blob([data], { type }) }).catch(e => toast(e.message || 'The file was not saved.'));
   const url = URL.createObjectURL(new Blob([data], { type }));
   el('a', { href: url, download: name }).click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
@@ -608,6 +613,8 @@ function exportPng() {
 
 function sheet(title, hint, ...body) {
   const d = $('sheet');
+  d.dataset.kind = sheet.kind ?? '';
+  sheet.kind = '';
   d.replaceChildren(el('h2', {}, title), hint ? el('p', { className: 'hint' }, hint) : '', ...body);
   if (!d.open) d.showModal();
   return d;
@@ -625,6 +632,7 @@ function dataSheet() {
   const list = el('div', { className: 'tables' }, ...state.tables.map(t => el('div', {}, el('span', {}, el('b', {}, t.name), el('p', { className: 'hint' }, t.error || `${t.rows} rows: ${t.cols.join(', ')}${t.lua ? '. Computed in Lua' : t.url ? `. Loads from ${t.url}` : ''}`)),
     t.lua ? el('button', { onclick: () => { kind.value = 'lua'; name.value = t.name; csv.value = t.lua; kind.onchange(); } }, 'Edit') : null,
     el('button', { className: 'bad', onclick: () => { cmd('data', { name: t.name, remove: true }); dataSheet(); } }, 'Remove'))));
+  sheet.kind = 'data';
   sheet('Data', 'Charts, tables and live text read these. A table with a name already in use is replaced.', list,
     el('div', { className: 'fields' }, el('label', {}, 'Table name', name), el('label', {}, 'Source', kind), often), el('label', {}, what, csv),
     el('div', { className: 'row' }, el('button', { onclick: done }, 'Close'),
@@ -747,6 +755,7 @@ function watchData(sure = false) {
         failed = false;
         repaint(3);
         if (!editing) changed();
+        if ($('sheet').open && $('sheet').dataset.kind === 'data' && !$('sheet').querySelector('textarea').value) dataSheet();
       } catch (e) {
         if (!failed) toast(`Can't load ${t.name}: ${e instanceof TypeError ? 'the site did not answer, or does not allow other pages to read it' : e.message}`);
         failed = true;
