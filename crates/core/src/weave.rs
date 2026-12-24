@@ -72,13 +72,101 @@ fn changes<'a>(a: &[&str], b: &'a [&'a str]) -> Vec<Change<'a>> {
     out
 }
 
-/// An empty text has no lines, rather than an empty one.
-fn split(s: &str) -> Vec<&str> {
-    if s.is_empty() { vec![] } else { s.split('\n').collect() }
+/// How much of the shorter line is in both, from its ends inwards. 0 to 1.
+fn alike(a: &str, b: &str) -> f32 {
+    let (x, y): (Vec<char>, Vec<char>) = (a.trim().chars().collect(), b.trim().chars().collect());
+    let n = x.len().min(y.len());
+    let head = x.iter().zip(&y).take_while(|(a, b)| a == b).count();
+    let tail = x[head..].iter().rev().zip(y[head..].iter().rev()).take_while(|(a, b)| a == b).count();
+    if n == 0 { 0.0 } else { (head + tail) as f32 / x.len().max(y.len()) as f32 }
 }
 
-/// `ours` with what `theirs` changed since `base`. Lines that both changed
-/// stay ours, and the ones that lost are returned.
+#[derive(Clone, PartialEq)]
+enum Fate<'a> {
+    Same,
+    Gone,
+    New(&'a str),
+}
+/// What one side did: to every piece of the old text, and put in before it.
+struct Side<'a> {
+    fate: Vec<Fate<'a>>,
+    before: Vec<Vec<&'a str>>,
+}
+fn side<'a>(o: &[&str], x: &'a [&'a str], lines: bool) -> Side<'a> {
+    let mut s = Side { fate: vec![Fate::Same; o.len()], before: vec![vec![]; o.len() + 1] };
+    for c in changes(o, x) {
+        let old = &o[c.at..c.at + c.gone];
+        let (n, m) = (old.len(), c.new.len());
+        // Which new line is an old one, changed? The rest were taken out or put in.
+        let mut pair = vec![None; m];
+        if n * m > 0 && n * m <= 4000 {
+            let mut best = vec![vec![0.0f32; m + 1]; n + 1];
+            let score = |i: usize, j: usize| {
+                let s = if lines { alike(old[i], c.new[j]) } else { 1.0 };
+                if s >= 0.5 { s } else { -1.0 }
+            };
+            for i in (0..n).rev() {
+                for j in (0..m).rev() {
+                    best[i][j] = best[i + 1][j].max(best[i][j + 1]).max(best[i + 1][j + 1] + score(i, j));
+                }
+            }
+            let (mut i, mut j) = (0, 0);
+            while i < n && j < m {
+                if score(i, j) > 0.0 && best[i][j] == best[i + 1][j + 1] + score(i, j) {
+                    pair[j] = Some(i);
+                    (i, j) = (i + 1, j + 1);
+                } else if best[i][j] == best[i + 1][j] {
+                    i += 1;
+                } else {
+                    j += 1;
+                }
+            }
+        }
+        for i in 0..n {
+            s.fate[c.at + i] = Fate::Gone;
+        }
+        // New ones go in front of the next old one that is still there.
+        let mut next = c.at;
+        for (j, l) in c.new.iter().enumerate() {
+            match pair[j] {
+                Some(i) => {
+                    s.fate[c.at + i] = Fate::New(l);
+                    next = c.at + i + 1;
+                }
+                None => s.before[next].push(l),
+            }
+        }
+    }
+    s
+}
+
+fn split(s: &str) -> Vec<&str> {
+    // An empty text has no lines, rather than an empty one.
+    if s.is_empty() { vec![] } else { s.split('\n').collect() }
+}
+/// Words, numbers and signs, each on its own.
+fn words(s: &str) -> Vec<&str> {
+    let kind = |c: char| if c.is_alphanumeric() || c == '_' { 0 } else if c.is_whitespace() { 1 } else { 2 };
+    let mut out = vec![];
+    let mut from = 0;
+    let mut was = None;
+    for (i, c) in s.char_indices() {
+        let k = kind(c);
+        if was.is_some_and(|w| w != k || k == 2) {
+            out.push(&s[from..i]);
+            from = i;
+        }
+        was = Some(k);
+    }
+    if from < s.len() {
+        out.push(&s[from..]);
+    }
+    out
+}
+
+/// `ours` with what `theirs` changed since `base`. Different lines, and
+/// different places in a line, never get in each other's way. Where both
+/// changed the same words, ours stay, and the line that lost is returned.
 pub fn weave(base: &str, ours: &str, theirs: &str) -> (String, Vec<String>) {
     if ours == theirs || theirs == base {
         return (ours.into(), vec![]);
@@ -87,90 +175,54 @@ pub fn weave(base: &str, ours: &str, theirs: &str) -> (String, Vec<String>) {
         return (theirs.into(), vec![]);
     }
     let (o, x, y) = (split(base), split(ours), split(theirs));
-    let (cx, cy) = (changes(&o, &x), changes(&o, &y));
-    let (mut out, mut lost): (Vec<&str>, Vec<String>) = (vec![], vec![]);
-    let (mut i, mut j, mut at) = (0, 0, 0);
-    while i < cx.len() || j < cy.len() {
-        let a = cx.get(i);
-        let b = cy.get(j);
-        let meet = matches!((a, b), (Some(a), Some(b)) if a.at < b.at + b.gone && b.at < a.at + a.gone);
-        if !meet {
-            // Added at one spot by both: ours first.
-            let ours = match (a, b) {
-                (Some(a), Some(b)) => (a.at, a.at + a.gone) <= (b.at, b.at + b.gone),
-                (a, _) => a.is_some(),
-            };
-            let c = if ours { i += 1; a.unwrap() } else { j += 1; b.unwrap() };
-            out.extend(&o[at..c.at.max(at)]);
-            // Both added the very same.
-            if !(a.is_some_and(|a| b.is_some_and(|b| a.at == b.at && a.gone == b.gone && a.new == b.new)) && ours) {
-                out.extend(c.new);
-            }
-            at = at.max(c.at + c.gone);
-            continue;
+    let (a, b) = (side(&o, &x, true), side(&o, &y, true));
+    let (mut out, mut lost): (Vec<String>, Vec<String>) = (vec![], vec![]);
+    for k in 0..=o.len() {
+        out.extend(a.before[k].iter().map(|s| s.to_string()));
+        if a.before[k] != b.before[k] {
+            out.extend(b.before[k].iter().map(|s| s.to_string()));
         }
-        // Take in all changes that hang together, from both sides.
-        let (from, mut to) = (a.unwrap().at.min(b.unwrap().at), a.unwrap().at.max(b.unwrap().at));
-        let (si, sj) = (i, j);
-        loop {
-            let was = (i, j);
-            while i < cx.len() && (cx[i].at < to || i == si) {
-                to = to.max(cx[i].at + cx[i].gone);
-                i += 1;
-            }
-            while j < cy.len() && (cy[j].at < to || j == sj) {
-                to = to.max(cy[j].at + cy[j].gone);
-                j += 1;
-            }
-            if (i, j) == was {
-                break;
-            }
+        if k == o.len() {
+            break;
         }
-        let side = |c: &[Change<'_>]| -> Vec<String> {
-            let (mut r, mut p) = (vec![], from);
-            for c in c {
-                r.extend(o[p..c.at].iter().map(|s| s.to_string()));
-                r.extend(c.new.iter().map(|s| s.to_string()));
-                p = c.at + c.gone;
-            }
-            r.extend(o[p..to].iter().map(|s| s.to_string()));
-            r
-        };
-        out.extend(&o[at..from]);
-        let (p, q) = (side(&cx[si..i]), side(&cy[sj..j]));
-        at = to;
-        let n = to - from;
-        // The same number of lines: go through them one by one. What is beyond
-        // them was added below.
-        for k in 0..p.len().max(q.len()) {
-            let old = if k < n { Some(o[from + k]) } else { None };
-            let (a, b) = (p.get(k), q.get(k));
-            let ours = if p.len() >= n && q.len() >= n {
-                match (a, b) {
-                    (Some(a), Some(b)) if a == b => Some(a),
-                    (Some(a), Some(b)) if old == Some(&**a) => Some(b),
-                    (Some(a), Some(b)) if old == Some(&**b) => Some(a),
-                    (Some(a), Some(b)) => {
-                        lost.push(b.clone());
-                        Some(a)
-                    }
-                    (Some(a), None) => Some(a),
-                    (None, b) => b,
+        match (&a.fate[k], &b.fate[k]) {
+            (Fate::Same, Fate::Same) => out.push(o[k].into()),
+            // Something changed is worth more than nothing.
+            (Fate::New(l), Fate::Same | Fate::Gone) | (Fate::Same | Fate::Gone, Fate::New(l)) => out.push(l.to_string()),
+            (Fate::New(p), Fate::New(q)) if p == q => out.push(p.to_string()),
+            (Fate::New(p), Fate::New(q)) => match within(o[k], p, q) {
+                Some(l) => out.push(l),
+                None => {
+                    lost.push(q.to_string());
+                    out.push(p.to_string());
                 }
-            } else {
-                if let Some(b) = b.filter(|b| !p.contains(b) && !o[from..to].contains(&&***b)) {
-                    lost.push(b.clone());
-                }
-                a
-            };
-            if let Some(l) = ours {
-                // Lives as long as the texts it came from.
-                let l: &str = l;
-                let l = x.iter().chain(&y).chain(&o).find(|s| ***s == *l).copied().unwrap_or("");
-                out.push(l);
-            }
+            },
+            _ => {}
         }
     }
-    out.extend(&o[at..]);
     (out.join("\n"), lost)
+}
+/// The same inside one line. None if both changed the same words.
+fn within(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    let (o, x, y) = (words(base), words(ours), words(theirs));
+    let (a, b) = (side(&o, &x, false), side(&o, &y, false));
+    let mut out = String::new();
+    for k in 0..=o.len() {
+        let (p, q) = (&a.before[k], &b.before[k]);
+        if !p.is_empty() && !q.is_empty() && p != q {
+            return None;
+        }
+        out.extend(if p.is_empty() { q.iter() } else { p.iter() }.copied());
+        if k == o.len() {
+            break;
+        }
+        match (&a.fate[k], &b.fate[k]) {
+            (Fate::Same, Fate::Same) => out += o[k],
+            (Fate::New(l), Fate::Same) | (Fate::Same, Fate::New(l)) => out += l,
+            (p, q) if p == q => if let Fate::New(l) = p { out += l },
+            (Fate::Gone, Fate::Same) | (Fate::Same, Fate::Gone) => {}
+            _ => return None,
+        }
+    }
+    Some(out)
 }

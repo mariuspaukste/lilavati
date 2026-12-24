@@ -10,7 +10,8 @@ const say = (body, status = 200) => new Response(body, { status, headers: { 'con
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (!env.KEY || env.KEY.length < 20 || !/^[\w-]+$/.test(env.KEY)) return say('Lilavati runs, but has no key yet. In the settings of this Worker add a secret named KEY: 20 or more letters and digits that nobody can guess.', 503);
+    const what = !env.KEY ? 'has no key yet' : env.KEY.length < 20 ? 'its KEY is shorter than 20 characters' : /^[\w-]+$/.test(env.KEY) ? '' : 'its KEY has a space or a sign in it. Use letters and digits only';
+    if (what) return say(`Lilavati runs, but ${what}. In Cloudflare open this Worker, then Settings, Variables and Secrets, and set a Secret named KEY: 20 or more letters and digits that nobody can guess.`, 503);
     if (url.pathname === '/') return say('Lilavati runs. In Claude, add a custom connector with this address, followed by /your key/mcp');
     const [, key, ...rest] = url.pathname.split('/');
     const role = (await keys(env.KEY))[key];

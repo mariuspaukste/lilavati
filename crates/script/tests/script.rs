@@ -1041,9 +1041,13 @@ fn texts_come_together_line_by_line() {
     is("a|b", "a|x|b", "a|y|b", "a|x|y|b", "");
     is("a|b", "a|x|b", "a|x|b", "a|x|b", "");
     is("a|b|c", "a|c", "a|b|c|d", "a|c|d", "");
-    is("a|b|c", "a|X|c", "a|Y|c", "a|X|c", "Y");
-    is("a|b|c", "a|X|c", "a|Y|c|d", "a|X|c|d", "Y");
+    is("a|line b|c", "a|line X|c", "a|line Y|c", "a|line X|c", "line Y");
+    is("a|line b|c", "a|line X|c", "a|line Y|c|d", "a|line X|c|d", "line Y");
     is("a|b|c|d", "a|X|c|d", "a|b|Y|d", "a|X|Y|d", "");
+    // Two places in one line, and a line put in beside one that the other changed.
+    is("text(a, { size = 1, x = 2 })", "text(a, { size = 9, x = 2 })", "text(a, { size = 1, x = 7 })", "text(a, { size = 9, x = 7 })", "");
+    is("p|text(one)|q", "p|new|text(one)|q", "p|text(one, 2)|q", "p|new|text(one, 2)|q", "");
+    is("p|text(one)|q", "p|text(one, 5)|q", "p|text(one, 2)|more|q", "p|text(one, 5)|more|q", "text(one, 2)");
     // Random edits of lines of their own: all are there in the end.
     let mut dice = Dice(3);
     for round in 0..4000 {
