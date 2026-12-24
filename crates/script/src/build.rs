@@ -1,7 +1,6 @@
 //! Runs a document script: Lua that says what is in the document, from top to
 //! bottom, and which settings others may change. `prelude.lua` has the words.
 use crate::hook::Live;
-use lilavati_core::art;
 use lilavati_core::data::{Cell, Data, Table};
 use lilavati_core::editor::Editor;
 use lilavati_core::json::Json;
@@ -325,12 +324,15 @@ fn items(j: &Json) -> &[Json] {
 }
 
 impl Place<'_> {
-    fn natural(&self, id: u32, asked: Option<f32>) -> f32 {
+    fn natural(&mut self, id: u32, asked: Option<f32>) -> f32 {
         let Some(n) = self.ed.doc.node(id) else { return 0.0 };
         match (&n.kind, asked) {
             (Kind::Text(_), _) => n.h,
             (_, Some(h)) => h,
-            (Kind::Table(t), _) => art::table_height(t, &self.ed.doc.data, 0),
+            (Kind::Table(t), _) => {
+                let (t, w) = (t.clone(), n.w);
+                self.ed.table_height(&t, w)
+            }
             (Kind::Chart(_), _) => 260.0,
             (Kind::Image { asset }, _) => self.ed.doc.assets.get(*asset as usize).and_then(|a| lilavati_core::image::size(&lilavati_core::image::base64(a.split_once(",")?.1))).map_or(200.0, |(w, h)| n.w * h as f32 / w.max(1) as f32),
             (Kind::Html(_), _) => n.h,
@@ -428,9 +430,10 @@ impl Place<'_> {
         }
     }
     /// The least of it that can stand at the bottom of a page.
-    fn least(&self, s: &Step) -> f32 {
+    fn least(&mut self, s: &Step) -> f32 {
         if let Some(t) = self.table(s) {
-            return s.h.min(t.row() * (t.lead(0) + 3) as f32);
+            let w = self.node(s.t).map_or(0.0, |n| n.w);
+            return s.h.min(self.ed.table_begins(&t, w));
         }
         self.breaks(s).first().map_or(s.h, |y| y.min(s.h))
     }
@@ -514,8 +517,8 @@ impl Place<'_> {
                 let (to, h) = if let Some(t) = &table {
                     let part = TableView { cut: [from, 0.0], ..t.clone() };
                     match self.ed.table_ends(&part, w, left) {
-                        Some(to) => (to as f32, t.row() * (to as f32 - from + t.lead(from as usize) as f32)),
-                        None => (0.0, art::table_height(&part, &self.ed.doc.data, 0)),
+                        (Some(to), h) => (to as f32, h),
+                        (None, h) => (0.0, h),
                     }
                 } else if s.h - from <= left + 0.5 {
                     (0.0, s.h - from)
@@ -544,7 +547,7 @@ impl Place<'_> {
         self.put(t, y);
     }
     /// How much has to fit for step `i` to begin here: itself, and what it stays with.
-    fn together(&self, steps: &[Step], i: usize, room: f32) -> f32 {
+    fn together(&mut self, steps: &[Step], i: usize, room: f32) -> f32 {
         let least = self.least(&steps[i]);
         let mut sum = 0.0;
         for (k, s) in steps.iter().enumerate().skip(i) {

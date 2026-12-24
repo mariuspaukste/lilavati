@@ -285,11 +285,12 @@ impl Editor {
         let grown = vec![false; from.len()];
         let mut s = Strip { out: from.clone(), from: &from, kids: &kids, grown, keep: false };
         let mut tall = vec![];
+        let (script, mut assets) = (&mut *self.script, doc.assets.clone());
         for n in s.out.iter_mut() {
             if let (Kind::Table(t), true) = (&n.kind, n.shown) {
                 if !t.clip {
                     // A page that only gets taller must stay a sensible size.
-                    let h = table_height(t, &doc.data, 0);
+                    let h = table_height(t, n.w, &doc.data, script, 0);
                     let h = n.h.max(if taller { h.min(40_000.0) } else { h });
                     if h > n.h {
                         n.h = h;
@@ -298,7 +299,6 @@ impl Editor {
                 }
             }
         }
-        let (script, mut assets) = (&mut *self.script, doc.assets.clone());
         let mut env = Env { data: &doc.data, script, assets: &mut assets, components: &doc.components, depth: 0 };
 
         // Pages of the result: what's on each, measured from its top.
@@ -519,10 +519,15 @@ fn divide(all: &mut Vec<Piece>, base: f32, end: f32, data: &crate::data::Data, e
     next
 }
 
+/// Room for the headings and two rows.
+fn table_begins(t: &TableView, w: f32, env: &mut Env, from: usize) -> f32 {
+    let t = TableView { cut: [from.max(t.cut[0] as usize) as f32, t.cut[1]], ..t.clone() };
+    crate::grid::begins(&t, w, env.data, env.script, 2)
+}
 fn can_cut(q: &Piece, room: f32, env: &mut Env) -> bool {
     let n = &q.nodes[0].1;
     match (&q.made, q.cut) {
-        (Kind::Table(t), Cut::Rows(_)) => room >= t.row() * (t.lead(1) + 2) as f32,
+        (Kind::Table(t), Cut::Rows(from)) => room >= table_begins(t, n.w, env, from),
         (Kind::Component(c), Cut::Blocks(from)) => repeat(c, n.w, 0.0, env, from).is_ok_and(|r| r.1 <= room),
         (_, Cut::Lines) => line_tops(&n.art, false).iter().filter(|y| **y <= room).count() >= 2,
         (_, Cut::Box) => room >= 24.0,
@@ -562,15 +567,15 @@ fn cut(q: &mut Piece, room: f32, data: &crate::data::Data, env: &mut Env) -> Opt
     let kind = q.made.clone();
     let left = match (&kind, q.cut) {
         (Kind::Table(t), Cut::Rows(from)) => {
-            let (mut art, next) = table(t, n.w, room.max(t.row() * (t.lead(from) + 1) as f32), data, env.script, from).ok()?;
+            let (mut art, next, h) = crate::grid::part(t, n.w, room.max(t.row() * (t.lead(from) + 1) as f32), data, env.script, from).ok()?;
             let next = next?;
             crate::art::tint(&mut art, n.fill);
             q.stale = false;
-            n.h = t.row() * (next - from.max(t.cut[0] as usize) + t.lead(from.max(t.cut[0] as usize))) as f32;
+            n.h = h;
             n.art = art.into();
             n.kind = done;
             rest.kind = n.kind.clone();
-            rest.h = table_height(t, data, next);
+            rest.h = table_height(t, n.w, data, env.script, next);
             Cut::Rows(next)
         }
         (Kind::Component(c), Cut::Blocks(from)) => {

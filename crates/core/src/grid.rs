@@ -3,8 +3,10 @@
 use crate::art::{label, CellStyle, Ink, Mark, Prim, Script, INK, INK2, SERIES};
 use crate::data::{Cell, Data, Table};
 use crate::font::{fit, wrap, Face};
+use crate::lang::Lang;
 use crate::model::*;
 use crate::rich::expand;
+use std::rc::Rc;
 
 const GRID: u32 = 0xe4e3deff;
 const SANS: Face = Face { font: 0, bold: false, italic: false };
@@ -21,14 +23,6 @@ impl TableView {
     pub fn lead(&self, from: usize) -> usize {
         if from > 0 && !self.again { 0 } else { 1 + self.groups.iter().any(|g| !g.is_empty()) as usize }
     }
-    /// Its rows, as positions in the data, up to where this part ends.
-    fn rows(&self, t: &Table, data: &Data) -> Vec<u32> {
-        let mut rows = data.rows(t, "").to_vec();
-        if self.cut[1] > 0.0 {
-            rows.truncate(self.cut[1] as usize);
-        }
-        rows
-    }
     fn first(&self, from: usize) -> usize {
         from.max(self.cut[0] as usize)
     }
@@ -39,16 +33,20 @@ impl TableView {
 }
 
 /// Height that shows every row from `from` on.
-pub fn table_height(v: &TableView, data: &Data, from: usize) -> f32 {
+pub fn table_height(v: &TableView, w: f32, data: &Data, script: &mut dyn Script, from: usize) -> f32 {
+    let Ok(f) = Frame::new(v, w, data, script) else { return v.row() * 2.0 };
     let from = v.first(from);
-    let mut n = data.table(&v.data).map_or(0, |t| data.rows(t, "").len());
-    if v.cut[1] > 0.0 {
-        n = n.min(v.cut[1] as usize);
-    }
-    if v.cut[0] > 0.0 && from >= n {
+    if f.gone(from) {
         return 0.0;
     }
-    v.row() * (n.saturating_sub(from) + v.lead(from) + v.sums() as usize) as f32
+    let rows: f32 = if f.single { v.row() * f.rows.len().saturating_sub(from) as f32 } else { f.measure(script, from, usize::MAX, f32::MAX).1.iter().sum() };
+    f.lead(from).iter().sum::<f32>() + rows + if v.sums() { v.row() } else { 0.0 }
+}
+/// Height of the headings and the first few rows.
+pub fn begins(v: &TableView, w: f32, data: &Data, script: &mut dyn Script, rows: usize) -> f32 {
+    let Ok(f) = Frame::new(v, w, data, script) else { return v.row() * 2.0 };
+    let from = v.first(0);
+    f.lead(from).iter().sum::<f32>() + f.measure(script, from, rows, f32::MAX).1.iter().sum::<f32>()
 }
 
 /// One cell, which may cover several columns and rows.
@@ -67,6 +65,9 @@ struct Laid {
     boxes: Vec<Box>,
     /// Row to go on with, if any are left.
     next: Option<usize>,
+    /// Tops of the rows, headings included, and the bottom of the last.
+    ys: Vec<f32>,
+    /// How many of them are not the sum.
     lines: usize,
     size: f32,
     pad: f32,
@@ -74,44 +75,82 @@ struct Laid {
     right: Vec<bool>,
     left: Vec<f32>,
 }
-
-/// Whether row `r` belongs to the same cell as the one above, for each merged column.
-struct Merged {
-    /// Which columns, in the order they are shown.
-    cols: Vec<bool>,
-}
-impl Merged {
-    fn new(v: &TableView, t: &Table, idx: &[usize], rows: &[u32]) -> Merged {
-        let all = v.merge.iter().any(|m| m == "*");
-        let words = |i: usize| rows.iter().take(50).any(|r| t.columns[i].num(*r as usize).is_none());
-        Merged { cols: idx.iter().map(|&i| v.merge.iter().any(|m| *m == t.cols[i]) || all && words(i)).collect() }
-    }
-    /// How many of the columns go on from the row above. A cell never goes
-    /// on where one to the left of it ends.
-    fn on(&self, t: &Table, idx: &[usize], rows: &[u32], r: usize) -> Vec<bool> {
-        let mut same = r > 0 && r < rows.len();
-        self.cols.iter().zip(idx).map(|(m, i)| {
-            if *m {
-                same = same && t.cell(rows[r] as usize, *i) == t.cell(rows[r - 1] as usize, *i);
-            }
-            *m && same
-        }).collect()
-    }
+/// A cell of the data on its way to a page.
+struct Placed {
+    row: usize,
+    col: usize,
+    cols: usize,
+    rows: usize,
+    text: String,
+    look: CellStyle,
 }
 
-/// How many of the `left` rows go on a page that has room for `fits`: at
-/// least two go on to the next, the sum isn't left alone, and rows with a
-/// cell in common stay together unless that would leave much of it empty.
-fn share(v: &TableView, left: usize, fits: usize, on: &mut dyn FnMut(usize) -> bool) -> usize {
-    if left < fits || left == fits && !v.sums() {
+/// Rows of longer tables with cells made by scripts, and of very long ones,
+/// are one line each, or measuring them would take too long.
+const STYLED: usize = 2000;
+const MOST: usize = 20_000;
+/// Distance of lines in a cell, and how many it has at most.
+const LEADING: f32 = 1.3;
+const TALLEST: usize = 40;
+
+/// What all parts of a table have in common.
+struct Frame<'a> {
+    v: &'a TableView,
+    data: &'a Data,
+    t: &'a Table,
+    /// Its columns in the data, and its rows up to where this part ends.
+    idx: Vec<usize>,
+    rows: Vec<u32>,
+    shape: Rc<Shape>,
+}
+impl std::ops::Deref for Frame<'_> {
+    type Target = Shape;
+    fn deref(&self) -> &Shape {
+        &self.shape
+    }
+}
+/// How its columns come out. Every part of a table has the same.
+struct Shape {
+    merged: Vec<bool>,
+    heads: Vec<String>,
+    groups: Vec<String>,
+    /// Edges of the columns.
+    x: Vec<f32>,
+    pad: f32,
+    size: f32,
+    right: Vec<bool>,
+    big: Vec<bool>,
+    /// No cell has more than one line.
+    single: bool,
+}
+
+/// The last shape, and all it was made from.
+struct Known {
+    t: Rc<Table>,
+    v: TableView,
+    w: f32,
+    rows: Vec<u32>,
+    lang: Rc<Lang>,
+    shape: Rc<Shape>,
+}
+thread_local! {
+    static KNOWN: std::cell::RefCell<Option<Known>> = const { std::cell::RefCell::new(None) };
+}
+
+/// How many rows go on a page, when `n` of the `left` rows fit: at least two
+/// go on to the next, the sum isn't left alone, and rows with a cell in
+/// common stay together unless that would leave much of the page empty.
+fn share(v: &TableView, left: usize, n: usize, sum_fits: bool, on: &dyn Fn(usize) -> bool) -> usize {
+    if n >= left && sum_fits {
         return left;
     }
-    let mut n = left.min(fits);
+    let mut n = n.min(left);
     if v.clip {
-        return n - (v.sums() && left == fits && fits > 1) as usize;
+        return if n == left && n > 1 { n - 1 } else { n };
     }
-    if left - n < if v.sums() { 1 } else { 2 } && n > 2 {
-        n = left - if v.sums() { 1 } else { 2 };
+    let least = if v.sums() { 1 } else { 2 };
+    if left - n < least && n > 2 {
+        n = left - least;
     }
     let mut back = n;
     while back > 1 && n - back <= n / 3 {
@@ -125,222 +164,343 @@ fn share(v: &TableView, left: usize, fits: usize, on: &mut dyn FnMut(usize) -> b
 
 /// Draws rows from `from` on. Returns the row to continue at, if any are left.
 pub fn table(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script, from: usize) -> Result<(Vec<Mark>, Option<usize>), String> {
+    part(v, w, h, data, script, from).map(|p| (p.0, p.1))
+}
+/// The same, and how tall it is.
+pub fn part(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script, from: usize) -> Result<(Vec<Mark>, Option<usize>, f32), String> {
     let l = lay(v, w, h, data, script, from)?;
-    Ok((paint(v, w, &l), l.next))
+    Ok((paint(v, w, &l), l.next, l.ys.last().copied().unwrap_or(0.0)))
 }
 /// Its cells, for those who can't see them.
 pub fn cells(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script, from: usize) -> Vec<Box> {
     lay(v, w, h, data, script, from).map_or(vec![], |l| l.boxes)
 }
-/// The row that a page with room for `h` ends before, if not all fit.
-pub fn ends(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script, from: usize) -> Option<usize> {
-    lay(v, w, h, data, script, from).ok()?.next
+
+fn face(look: &CellStyle) -> Face {
+    if look.bold { BOLD } else { SANS }
+}
+/// Width of the longest word.
+fn word(s: &str, f: Face, size: f32) -> f32 {
+    s.split([' ', '\n']).map(|w| f.width(w, size)).fold(0.0, f32::max)
 }
 
-fn lay(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script, from: usize) -> Result<Laid, String> {
-    if data.tables.is_empty() {
-        return Err("No data yet. Add a table to fill this.".into());
-    }
-    let name = &*v.data;
-    let t = data.table(name).ok_or_else(|| format!("No table \"{name}\"."))?;
-    if !t.error.is_empty() {
-        return Err(format!("{name}: {}", t.error));
-    }
-    let find = |c: &String| t.col(c).ok_or_else(|| format!("\"{name}\" has no column \"{c}\"."));
-    let idx: Vec<usize> = if v.cols.is_empty() { (0..t.cols.len()).collect() } else { v.cols.iter().map(find).collect::<Result<_, _>>()? };
-    for m in v.merge.iter().filter(|m| *m != "*") {
-        find(m)?;
-    }
-    let l = data.lang();
-    let all = data.rows(t, "");
-    let rows = v.rows(t, data);
-    let at = |r: &u32, i: usize| t.cell(*r as usize, i);
-    let num = |r: &u32, i: usize| t.columns[i].num(*r as usize);
-    let (rh, from, total) = (v.row(), v.first(from), v.sums());
-    let lead = v.lead(from);
-    let empty = Laid { boxes: vec![], next: None, lines: 0, size: v.size, pad: 0.0, right: vec![], left: vec![] };
-    if v.cut[0] > 0.0 && from >= rows.len() {
-        return Ok(empty);
-    }
-    let styled = !v.style.is_empty();
-    let reaches = styled && v.style.contains("rows");
-    let merged = Merged::new(v, t, &idx, &rows);
-    let left = rows.len().saturating_sub(from);
-    let fits = ((h / rh + 0.01) as usize).saturating_sub(lead).max(1);
+impl Shape {
+    fn new(v: &TableView, w: f32, t: &Table, idx: &[usize], all: &[u32], data: &Data, script: &mut dyn Script) -> Shape {
+        let l = data.lang();
+        let at = |r: &u32, i: usize| t.cell(*r as usize, i);
+        let num = |r: &u32, i: usize| t.columns[i].num(*r as usize);
+        let styled = !v.style.is_empty();
+        let every = v.merge.iter().any(|m| m == "*");
+        let merged = idx.iter().map(|&i| v.merge.iter().any(|m| *m == t.cols[i]) || every && all.iter().take(50).any(|r| num(r, i).is_none())).collect();
+        let heads: Vec<String> = (0..idx.len()).map(|c| v.heads.get(c).map(|h| expand(h, data, script, false)).filter(|h| !h.is_empty()).unwrap_or_else(|| t.cols[idx[c]].clone())).collect();
+        let mut groups: Vec<String> = v.groups.iter().map(|h| expand(h, data, script, false)).collect();
+        groups.resize(idx.len(), String::new());
+        let right: Vec<bool> = idx.iter().map(|&i| all.iter().take(50).all(|r| num(r, i).is_some() || at(r, i) == Cell::Str("".into())) && !all.is_empty()).collect();
+        let big: Vec<bool> = idx.iter().map(|&i| all.iter().take(5000).any(|r| num(r, i).is_some_and(|v| v.abs() >= 9999.995))).collect();
 
-    // Cells of scripts that reach down, for the rows where a page might end.
-    let mut wrong = None;
-    let mut style = |r: usize, c: usize, script: &mut dyn Script| -> CellStyle {
-        if !styled {
-            return CellStyle::default();
-        }
-        script.cell(&v.style, &t.cols[idx[c]], t, rows[r] as usize, data).unwrap_or_else(|e| {
-            wrong.get_or_insert(format!("style: {e}"));
-            CellStyle::default()
-        })
-    };
-    let shown = share(v, left, fits, &mut |n| {
-        let r = from + n;
-        merged.on(t, &idx, &rows, r).contains(&true)
-            || reaches && (r.saturating_sub(REACH).max(from)..r).any(|b| (0..idx.len()).any(|c| style(b, c, script).rows as usize > r - b))
-    });
-    let last = shown == left;
-
-    // Share the width by content, sampled so huge tables stay quick.
-    let heads: Vec<String> = v.heads.iter().map(|h| expand(h, data, script, false)).collect();
-    let head = |c: usize| heads.get(c).filter(|h| !h.is_empty()).unwrap_or(&t.cols[idx[c]]);
-    let groups: Vec<String> = v.groups.iter().map(|h| expand(h, data, script, false)).collect();
-    let group = |c: usize| groups.get(c).map_or("", |s| s.as_str());
-    let mut spans: Vec<(usize, usize, f32)> = vec![];
-    let mut want: Vec<f32> = idx
-        .iter()
-        .enumerate()
-        .map(|(c, &i)| {
-            let big = all.iter().take(200).any(|r| num(r, i).is_some_and(|v| v.abs() >= 9999.995));
-            let raw = |r: &u32| num(r, i).map_or_else(|| at(r, i).to_string(), |v| l.grouped(v, big));
-            let mut body = all.iter().take(if styled { 0 } else { 200 }).map(|r| SANS.width(&raw(r), v.size)).fold(0.0, f32::max);
-            // Styling may change the words, so ask it for some rows.
-            for r in all.iter().take(if styled { 40 } else { 0 }) {
-                let st = script.cell(&v.style, &t.cols[i], t, *r as usize, data).unwrap_or_default();
-                let need = (if st.bold { BOLD } else { SANS }).width(&st.text.unwrap_or_else(|| raw(r)), v.size);
+        // What each column would like to have, and the least that keeps its
+        // words whole. Sampled, so huge tables stay quick.
+        let mut spans: Vec<(usize, usize, f32)> = vec![];
+        let mut full: Vec<f32> = vec![];
+        let mut least: Vec<f32> = vec![];
+        for (c, &i) in idx.iter().enumerate() {
+            let raw = |r: &u32| num(r, i).map_or_else(|| at(r, i).to_string(), |v| l.grouped(v, big[c]));
+            let (mut a, mut b) = (word(&heads[c], BOLD, v.size), BOLD.width(&heads[c], v.size));
+            for r in all.iter().take(if styled { 40 } else { 200 }) {
+                let st = if styled { script.cell(&v.style, &t.cols[i], t, *r as usize, data).unwrap_or_default() } else { CellStyle::default() };
+                let s = st.text.clone().unwrap_or_else(|| raw(r));
+                let need = s.split('\n').map(|s| face(&st).width(s, v.size)).fold(0.0, f32::max);
                 if st.cols > 1 {
                     spans.push((c, st.cols as usize, need / st.rows.max(1) as f32));
                 } else {
                     // Over several rows, words can go on below.
-                    body = body.max(if st.rows > 1 { need / st.rows as f32 * 1.2 } else { need });
+                    b = b.max(if st.rows > 1 { need / st.rows as f32 * 1.2 } else { need });
+                    a = a.max(if right[c] { need } else { word(&s, face(&st), v.size) });
                 }
             }
             if v.total && all.first().is_some_and(|r| num(r, i).is_some()) {
-                body = body.max(BOLD.width(&l.number(all.iter().filter_map(|r| num(r, i)).sum()), v.size));
+                let sum = BOLD.width(&l.number(all.iter().filter_map(|r| num(r, i)).sum()), v.size);
+                (a, b) = (a.max(sum), b.max(sum));
             }
-            body.max(BOLD.width(head(c), v.size)).min(v.size * 24.0)
-        })
-        .collect();
-    for c in 0..idx.len() {
-        if !group(c).is_empty() && lead > 1 && (c == 0 || group(c - 1) != group(c)) {
-            spans.push((c, (c..idx.len()).take_while(|o| group(*o) == group(c)).count(), BOLD.width(group(c), v.size)));
+            // A word that long is divided anyway, such as an address.
+            least.push(if a > v.size * 14.0 { v.size * 9.0 } else { a });
+            full.push(b);
         }
-    }
-    // Columns below a wide cell share what it needs.
-    for (c, n, need) in spans {
-        let end = (c + n).min(idx.len());
-        let have = want[c..end].iter().sum::<f32>() + v.size * 0.6 * (end - c - 1) as f32;
-        let more = need.min(v.size * 40.0) - have;
-        if more > 0.0 {
-            want[c..end].iter_mut().for_each(|w| *w += more / (end - c) as f32);
+        for c in 0..idx.len() {
+            if !groups[c].is_empty() && (c == 0 || groups[c - 1] != groups[c]) {
+                spans.push((c, (c..idx.len()).take_while(|o| groups[*o] == groups[c]).count(), BOLD.width(&groups[c], v.size)));
+            }
         }
+        // Columns below a wide cell share what it needs.
+        for (c, n, need) in spans {
+            let end = (c + n).min(idx.len());
+            let have = full[c..end].iter().sum::<f32>() + v.size * 0.6 * (end - c - 1) as f32;
+            let more = need.min(v.size * 40.0) - have;
+            if more > 0.0 {
+                full[c..end].iter_mut().for_each(|w| *w += more / (end - c) as f32);
+            }
+        }
+        // When it's tight, first give up space between columns.
+        let n = idx.len().max(1) as f32;
+        let sum = |v: &[f32]| v.iter().sum::<f32>();
+        let short: Vec<f32> = full.iter().map(|f| f.min(v.size * 24.0)).collect();
+        let room = |pad: f32| (w - 2.0 * pad * n).max(1.0);
+        let mut pad = ((w - sum(&short)) / (2.0 * n)).clamp(v.size * 0.3, v.size * 0.7);
+        let mut small = (room(pad) / sum(&short).max(1.0)).clamp(0.6, 1.0);
+        let folds = v.wrap && !v.clip && all.len() <= if styled { STYLED } else { MOST };
+        let mut want = short;
+        if folds && (small < 0.93 || sum(&full) > room(pad)) {
+            // Then let words go on in another line: short columns stay whole,
+            // and long ones share what is left. Smaller letters come last.
+            pad = v.size * if sum(&least) > room(v.size * 0.5) { 0.3 } else { 0.5 };
+            small = (room(pad) / sum(&least).max(1.0)).clamp(0.6, 1.0);
+            let room = room(pad) / small;
+            let with = |top: f32| full.iter().zip(&least).map(|(f, l)| f.min(top.max(*l)).max(*l)).collect::<Vec<f32>>();
+            let (mut a, mut b) = (0.0, w / small);
+            for _ in 0..24 {
+                let m = (a + b) / 2.0;
+                if sum(&with(m)) > room { b = m } else { a = m }
+            }
+            want = with(a);
+        }
+        want.iter_mut().for_each(|v| *v = *v * small + 2.0 * pad);
+        let k = w / sum(&want).max(1.0);
+        let mut x = vec![0.0];
+        for c in &want {
+            x.push(x.last().unwrap() + c * k);
+        }
+        let size = v.size * small;
+        let long = |c: usize, i: usize| {
+            let room = x[c + 1] - x[c] - 2.0 * pad + 0.5;
+            !right[c] && match &t.columns[i] {
+                crate::column::Column::Text { words, .. } => words.iter().any(|s| s.contains('\n') || SANS.width(s, size) > room),
+                _ => all.iter().any(|r| SANS.width(&at(r, i).to_string(), size) > room),
+            }
+        };
+        let single = !folds || !styled && !idx.iter().enumerate().any(|(c, i)| long(c, *i));
+        Shape { merged, heads, groups, x, pad, size, right, big, single }
     }
-    // When it's tight, first give up space between columns, then text size.
-    let inner = want.iter().sum::<f32>();
-    let n = idx.len().max(1) as f32;
-    let pad = ((w - inner) / (2.0 * n)).clamp(v.size * 0.3, v.size * 0.7);
-    let small = ((w - 2.0 * pad * n) / inner.max(1.0)).clamp(0.6, 1.0);
-    let fs = v.size * small;
-    want.iter_mut().for_each(|v| *v = *v * small + 2.0 * pad);
-    let k = w / want.iter().sum::<f32>().max(1.0);
-    let mut x = vec![0.0];
-    for c in &want {
-        x.push(x.last().unwrap() + c * k);
-    }
-    let right: Vec<bool> = idx.iter().map(|&i| all.iter().take(50).all(|r| num(r, i).is_some() || at(r, i) == Cell::Str("".into())) && !all.is_empty()).collect();
-    let big: Vec<bool> = idx.iter().map(|&i| all.iter().take(5000).any(|r| num(r, i).is_some_and(|v| v.abs() >= 9999.995))).collect();
+}
 
-    // Words of a cell. One that covers more has room for more lines.
-    let make = |row: usize, col: usize, cols: usize, down: usize, text: &str, look: CellStyle, head: bool| {
-        let (cw, face) = (x[col + cols] - x[col] - 2.0 * pad + 0.5, if look.bold { BOLD } else { SANS });
-        let most = if head { 1 } else { ((down as f32 * rh - (rh - fs)) / (fs * 1.3)).max(1.0) as usize };
-        let mut lines: Vec<String> = vec![];
-        if most > 1 && (face.width(text, fs) > cw || text.contains('\n')) {
-            let all = wrap(text, face, fs, cw);
-            let end = all.len().min(most);
-            lines.extend(all[..end].iter().map(|s| s.to_string()));
-            if end < all.len() {
-                lines[end - 1] = fit(&all[end - 1..].join(" "), face, fs, cw);
-            }
-        } else if !text.is_empty() {
-            lines.push(fit(text, face, fs, cw));
+impl<'a> Frame<'a> {
+    fn new(v: &'a TableView, w: f32, data: &'a Data, script: &mut dyn Script) -> Result<Frame<'a>, String> {
+        if data.tables.is_empty() {
+            return Err("No data yet. Add a table to fill this.".into());
         }
-        Box { row, col, cols, rows: down, head, at: [x[col], row as f32 * rh, x[col + cols] - x[col], down as f32 * rh], lines, look }
+        let name = &*v.data;
+        let t = data.table(name).ok_or_else(|| format!("No table \"{name}\"."))?;
+        if !t.error.is_empty() {
+            return Err(format!("{name}: {}", t.error));
+        }
+        let find = |c: &String| t.col(c).ok_or_else(|| format!("\"{name}\" has no column \"{c}\"."));
+        let idx: Vec<usize> = if v.cols.is_empty() { (0..t.cols.len()).collect() } else { v.cols.iter().map(find).collect::<Result<_, _>>()? };
+        for m in v.merge.iter().filter(|m| *m != "*") {
+            find(m)?;
+        }
+        let l = data.lang();
+        // Widths come from all rows, so that every part has the same.
+        let all = data.rows(t, "").to_vec();
+        let mut rows = all.clone();
+        if v.cut[1] > 0.0 {
+            rows.truncate(v.cut[1] as usize);
+        }
+        // Scripts and live words may give something else each time.
+        let steady = v.style.is_empty() && !v.heads.iter().chain(v.groups.iter()).any(|h| h.contains("{{"));
+        let whole = TableView { cut: [0.0; 2], ..v.clone() };
+        let old = KNOWN.with_borrow(|k| k.as_ref().filter(|k| steady && k.w == w && Rc::ptr_eq(&k.t, t) && Rc::ptr_eq(&k.lang, &l) && k.v == whole && k.rows == all).map(|k| k.shape.clone()));
+        let shape = old.unwrap_or_else(|| {
+            let shape = Rc::new(Shape::new(v, w, t, &idx, &all, data, script));
+            if steady {
+                KNOWN.set(Some(Known { t: t.clone(), v: whole, w, rows: all, lang: l, shape: shape.clone() }));
+            }
+            shape
+        });
+        Ok(Frame { v, data, t, idx, rows, shape })
+    }
+    fn gone(&self, from: usize) -> bool {
+        self.v.cut[0] > 0.0 && from >= self.rows.len()
+    }
+    /// Words of a cell in lines, at most `most` of them.
+    fn fold(&self, text: &str, f: Face, col: usize, cols: usize, most: usize) -> Vec<String> {
+        let w = self.x[col + cols] - self.x[col] - 2.0 * self.pad + 0.5;
+        if text.is_empty() {
+            return vec![];
+        }
+        if most < 2 || f.width(text, self.size) <= w && !text.contains('\n') || cols == 1 && self.right[col] && !text.contains(' ') {
+            return vec![fit(&text.replace('\n', " "), f, self.size, w)];
+        }
+        let all = wrap(text, f, self.size, w);
+        let end = all.len().min(most);
+        let mut lines: Vec<String> = all[..end].iter().map(|s| s.to_string()).collect();
+        if end < all.len() {
+            lines[end - 1] = fit(&all[end - 1..].join(" "), f, self.size, w);
+        }
+        lines
+    }
+    /// Height that so many lines need.
+    fn tall(&self, lines: usize) -> f32 {
+        self.v.row() + lines.saturating_sub(1) as f32 * self.size * LEADING
+    }
+    /// Heights of the lines of headings.
+    fn lead(&self, from: usize) -> Vec<f32> {
+        let n = self.v.lead(from);
+        if n == 0 {
+            return vec![];
+        }
+        let folds = self.v.wrap && !self.v.clip;
+        let most = self.heads.iter().enumerate().map(|(c, h)| if folds { self.fold(h, BOLD, c, 1, 6).len() } else { 1 }).max().unwrap_or(1);
+        let mut out = vec![self.v.row(); n];
+        out[n - 1] = self.tall(most);
+        out
+    }
+    /// How far the merged cell in `col` that begins at `r` reaches. It never
+    /// goes on where one to the left of it ends.
+    fn reach(&self, r: usize, col: usize) -> usize {
+        if !self.merged[col] {
+            return 1;
+        }
+        let same = |a: usize, b: usize| (0..=col).filter(|c| self.merged[*c]).all(|c| {
+            let i = self.idx[c];
+            self.t.cell(self.rows[a] as usize, i) == self.t.cell(self.rows[b] as usize, i)
+        });
+        1 + (r + 1..self.rows.len()).take_while(|n| same(r, *n)).take(REACH * 8).count()
+    }
+    /// Cells of the rows from `from` on, and how tall the rows are, until
+    /// there are `most` or they take more than `room`.
+    fn measure(&self, script: &mut dyn Script, from: usize, most: usize, room: f32) -> (Vec<Placed>, Vec<f32>, Option<String>) {
+        let (v, t, wide) = (self.v, self.t, self.idx.len());
+        let l = self.data.lang();
+        let styled = !v.style.is_empty();
+        let mut wrong = None;
+        let mut style = |r: usize, c: usize| -> CellStyle {
+            if !styled {
+                return CellStyle::default();
+            }
+            script.cell(&v.style, &t.cols[self.idx[c]], t, self.rows[r] as usize, self.data).unwrap_or_else(|e| {
+                wrong.get_or_insert(format!("style: {e}"));
+                CellStyle::default()
+            })
+        };
+        let words = |r: usize, c: usize, st: &CellStyle| st.text.clone().unwrap_or_else(|| {
+            let (r, i) = (self.rows[r] as usize, self.idx[c]);
+            t.columns[i].num(r).map_or_else(|| t.cell(r, i).to_string(), |v| l.grouped(v, self.big[c]))
+        });
+        let left = self.rows.len().saturating_sub(from);
+        // Row in which each column is free again, and what is still needed by then.
+        let mut busy = vec![0usize; wide];
+        let mut owed: Vec<(usize, f32)> = vec![];
+        let (mut out, mut heights, mut sum): (Vec<Placed>, Vec<f32>, f32) = (vec![], vec![], 0.0);
+        let mut place = |r: usize, c: usize, look: CellStyle, rows: usize, text: String, busy: &mut Vec<usize>| -> (usize, usize, f32) {
+            // As far as nothing else is in the way.
+            let cols = (1..(look.cols.max(1) as usize).min(wide - c)).take_while(|i| busy[c + i] <= r).count() + 1;
+            let rows = rows.clamp(1, left - r);
+            busy[c..c + cols].fill(r + rows);
+            let need = if self.single { v.row() } else { self.tall(self.fold(&text, face(&look), c, cols, TALLEST).len()) };
+            out.push(Placed { row: r, col: c, cols, rows, text, look });
+            (cols, rows, need)
+        };
+        // What began on the page before and goes on here says so again.
+        if styled && v.style.contains("rows") && from > 0 && left > 0 {
+            for b in from.saturating_sub(REACH)..from {
+                for c in 0..wide {
+                    let st = style(b, c);
+                    let rows = (st.rows as usize).saturating_sub(from - b);
+                    if rows > 0 && busy[c] == 0 {
+                        let text = words(b, c, &st);
+                        let (_, rows, need) = place(0, c, st, rows, text, &mut busy);
+                        owed.push((rows, need));
+                    }
+                }
+            }
+        }
+        for r in 0..left.min(most) {
+            let mut h = v.row();
+            for c in 0..wide {
+                if busy[c] > r {
+                    continue;
+                }
+                let st = style(from + r, c);
+                let text = words(from + r, c, &st);
+                let rows = self.reach(from + r, c).max(st.rows as usize);
+                let (_, rows, need) = place(r, c, st, rows, text, &mut busy);
+                if rows == 1 { h = h.max(need) } else { owed.push((r + rows, sum + need)) }
+            }
+            // What a cell over several rows still needs goes to the last of them.
+            for o in owed.iter().filter(|o| o.0 == r + 1) {
+                h = h.max(o.1 - sum);
+            }
+            owed.retain(|o| o.0 > r + 1);
+            sum += h;
+            heights.push(h);
+            if sum > room {
+                break;
+            }
+        }
+        (out, heights, wrong)
+    }
+}
+
+fn lay(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script, from: usize) -> Result<Laid, String> {
+    let f = Frame::new(v, w, data, script)?;
+    let from = v.first(from);
+    if f.gone(from) {
+        return Ok(Laid { boxes: vec![], next: None, ys: vec![0.0], lines: 0, size: f.size, pad: 0.0, right: vec![], left: vec![] });
+    }
+    let (heads, wide) = (f.lead(from), f.idx.len());
+    let lead = heads.len();
+    let room = h - heads.iter().sum::<f32>() + v.row() * 0.01;
+    let (placed, tall, wrong) = f.measure(script, from, usize::MAX, room);
+    if let Some(e) = wrong {
+        return Err(e);
+    }
+    let left = f.rows.len().saturating_sub(from);
+    let mut sum = 0.0;
+    let fits = tall.iter().take_while(|t| { sum += **t; sum <= room }).count().max(1).min(left);
+    let all: f32 = tall[..fits].iter().sum::<f32>() + if v.sums() { v.row() } else { 0.0 };
+    let shown = share(v, left, fits, all <= room || fits < 2, &|n| placed.iter().any(|p| p.row < n && n < p.row + p.rows));
+    let last = shown == left;
+
+    let mut ys = vec![0.0];
+    for t in heads.iter().chain(&tall[..shown]) {
+        ys.push(ys.last().unwrap() + t);
+    }
+    let lines = ys.len() - 1;
+    if v.sums() && last {
+        ys.push(ys[lines] + v.row());
+    }
+    let make = |row: usize, col: usize, cols: usize, down: usize, text: &str, look: CellStyle, head: bool| {
+        let at = [f.x[col], ys[row], f.x[col + cols] - f.x[col], ys[row + down] - ys[row]];
+        let most = (((at[3] - v.row()) / (f.size * LEADING) + 0.02).max(0.0) as usize + 1).min(TALLEST);
+        Box { row, col, cols, rows: down, head, at, lines: f.fold(text, face(&look), col, cols, most), look }
     };
     let bold = |align: Option<u8>| CellStyle { bold: true, align, ..CellStyle::default() };
     let mut boxes = vec![];
     if lead > 0 {
         let mut c = 0;
-        while c < idx.len() && lead > 1 {
-            let g = group(c);
-            let n = if g.is_empty() { 1 } else { (c..idx.len()).take_while(|o| group(*o) == g).count() };
+        while c < wide && lead > 1 {
+            let g = &f.groups[c];
+            let n = if g.is_empty() { 1 } else { f.groups[c..].iter().take_while(|o| *o == g).count() };
             if !g.is_empty() {
                 boxes.push(make(0, c, n, 1, g, bold(Some(1)), true));
             }
             c += n;
         }
-        for c in 0..idx.len() {
-            let alone = lead > 1 && group(c).is_empty();
-            boxes.push(make(if alone { 0 } else { lead - 1 }, c, 1, if alone { 2 } else { 1 }, head(c), bold(None), true));
-        }
-    }
-    let wide = idx.len();
-    let mut taken = vec![false; wide * shown];
-    let words = |r: usize, c: usize| num(&rows[r], idx[c]).map_or_else(|| at(&rows[r], idx[c]).to_string(), |v| l.grouped(v, big[c]));
-    let put = |r: usize, c: usize, st: &CellStyle, down: usize, taken: &mut Vec<bool>| {
-        // As far as nothing else is in the way.
-        let cols = (1..(st.cols.max(1) as usize).min(wide - c)).take_while(|i| !taken[r * wide + c + i]).count() + 1;
-        let down = down.clamp(1, shown - r);
-        for i in 0..down {
-            taken[(r + i) * wide + c..(r + i) * wide + c + cols].fill(true);
-        }
-        (cols, down)
-    };
-    // What began on the page before and goes on here says so again.
-    if reaches && from > 0 {
-        for b in from.saturating_sub(REACH)..from {
-            for c in 0..wide {
-                let st = style(b, c, script);
-                let down = (st.rows as usize).saturating_sub(from - b);
-                if down > 0 && !taken[c] {
-                    let text = st.text.clone().unwrap_or_else(|| words(b, c));
-                    let (cols, down) = put(0, c, &st, down, &mut taken);
-                    boxes.push(make(lead, c, cols, down, &text, st, false));
-                }
-            }
-        }
-    }
-    let any = merged.cols.contains(&true);
-    // Rows until which each merged cell reaches.
-    let mut until = vec![vec![1usize; wide]; if any { shown } else { 0 }];
-    if any {
-        for r in (1..shown).rev() {
-            let on = merged.on(t, &idx, &rows, from + r);
-            for c in 0..wide {
-                if on[c] {
-                    until[r - 1][c] = until[r][c] + 1;
-                }
-            }
-        }
-    }
-    for r in 0..shown {
         for c in 0..wide {
-            if taken[r * wide + c] {
-                continue;
-            }
-            let st = style(from + r, c, script);
-            let text = st.text.clone().unwrap_or_else(|| words(from + r, c));
-            let down = if any { until[r][c] } else { 1 }.max(st.rows as usize);
-            let (cols, down) = put(r, c, &st, down, &mut taken);
-            boxes.push(make(lead + r, c, cols, down, &text, st, false));
+            let alone = lead > 1 && f.groups[c].is_empty();
+            boxes.push(make(if alone { 0 } else { lead - 1 }, c, 1, if alone { 2 } else { 1 }, &f.heads[c], bold(None), true));
         }
     }
-    if total && last {
+    for p in placed.into_iter().filter(|p| p.row < shown) {
+        boxes.push(make(lead + p.row, p.col, p.cols, p.rows.min(shown - p.row), &p.text, p.look, false));
+    }
+    if v.sums() && last {
+        let l = data.lang();
         for c in 0..wide {
-            let s = if right[c] { l.number(rows.iter().filter_map(|r| num(r, idx[c])).sum()) } else if c == 0 { l.words.total.to_string() } else { String::new() };
-            boxes.push(make(lead + shown, c, 1, 1, &s, bold(None), false));
+            let s = if f.right[c] { l.number(f.rows.iter().filter_map(|r| f.t.columns[f.idx[c]].num(*r as usize)).sum()) } else if c == 0 { l.words.total.to_string() } else { String::new() };
+            boxes.push(make(lines, c, 1, 1, &s, bold(None), false));
         }
     }
-    if let Some(e) = wrong {
-        return Err(e);
-    }
-    let lines = lead + shown;
-    Ok(Laid { boxes, next: (!last).then_some(from + shown), lines, size: fs, pad, right, left: x })
+    Ok(Laid { boxes, next: (!last).then_some(from + shown), ys, lines, size: f.size, pad: f.pad, right: f.right.clone(), left: f.x.clone() })
 }
 
 fn paint(v: &TableView, w: f32, l: &Laid) -> Vec<Mark> {
@@ -361,10 +521,10 @@ fn paint(v: &TableView, w: f32, l: &Laid) -> Vec<Mark> {
         let align = b.look.align.unwrap_or(if l.right[b.col] && b.cols == 1 { 2 } else { 0 });
         let tx = [x + pad, x + bw / 2.0, x + bw - pad][align.min(2) as usize];
         // A heading stands right above its column.
-        let top = if b.head { y + bh - rh } else { y } + rh / 2.0 + fs * 0.35;
+        let top = if b.head { y + bh - rh - b.lines.len().saturating_sub(1) as f32 * fs * LEADING } else { y } + rh / 2.0 + fs * 0.35;
         let (face, color) = (if b.look.bold { BOLD } else { SANS }, b.look.color.map_or(INK, |c| c.0));
         for (i, s) in b.lines.iter().enumerate().filter(|(_, s)| !s.is_empty()) {
-            m.push(label(tx, top + i as f32 * fs * 1.3, s.clone(), fs, face, color, align));
+            m.push(label(tx, top + i as f32 * fs * LEADING, s.clone(), fs, face, color, align));
         }
     }
     let mut line = |pts: [[f32; 2]; 2], c: u32| m.push(Prim::Path { pts: pts.into(), closed: false, ink: Ink::line(c, 1.0) }.into());
@@ -372,7 +532,7 @@ fn paint(v: &TableView, w: f32, l: &Laid) -> Vec<Mark> {
     let bottom = l.boxes.iter().map(|b| b.row + b.rows).max().unwrap_or(0);
     // Between rows, except where a cell covers both.
     for r in (if v.borders || lead == 0 { 0 } else { 1 })..=if v.borders { bottom } else { l.lines } {
-        let y = rh * r as f32;
+        let y = l.ys[r];
         let color = if r == lead && lead > 0 { INK2 } else { GRID };
         let mut over: Vec<[f32; 2]> = l.boxes.iter().filter(|b| b.row < r && r < b.row + b.rows).map(|b| [b.at[0], b.at[0] + b.at[2]]).collect();
         if r < lead && !v.borders {
@@ -396,7 +556,7 @@ fn paint(v: &TableView, w: f32, l: &Laid) -> Vec<Mark> {
             let mut y = 0.0;
             let mut over: Vec<[f32; 2]> = l.boxes.iter().filter(|b| b.at[0] < x - 0.5 && *x < b.at[0] + b.at[2] - 0.5).map(|b| [b.at[1], b.at[1] + b.at[3]]).collect();
             over.sort_by(|a, b| a[0].total_cmp(&b[0]));
-            let end = bottom as f32 * rh;
+            let end = l.ys[bottom];
             for o in over.iter().chain([&[end, end]]) {
                 if o[0] > y + 0.5 {
                     line([[*x, y], [*x, o[0]]], GRID);

@@ -135,6 +135,8 @@ pub struct TableView {
     pub merge: Rc<[String]>,
     /// A line above the headings. The same name next to itself is one cell.
     pub groups: Rc<[String]>,
+    /// Words too long for a cell go on in another line.
+    pub wrap: bool,
     /// Lines around every cell, not only between rows.
     pub borders: bool,
     /// Headings come again where the table goes on, on another page.
@@ -497,6 +499,7 @@ impl Node {
                 .with("style", &*t.style)
                 .with("merge", strs(&t.merge))
                 .with("groups", strs(&t.groups))
+                .with("wrap", t.wrap)
                 .with("borders", t.borders)
                 .with("repeat_head", t.again)
                 .with("cut", t.cut.map(Json::from).to_vec()),

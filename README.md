@@ -49,7 +49,7 @@ table{ "plan", merge = { "region", "city" }, groups = { "", "", { "2026", 3 } },
 text("Read this with the table.", { stick = true })
 ```
 
-`merge` makes one cell of equal values, `groups` puts names over several columns, and `cell` can return `cols` and `rows` to cover more. The PDF tells screen readers about merged cells too. In HTML, `colspan` and `rowspan` work.
+Long words go on in another line and make the row taller: short columns stay whole, long ones share the rest (`wrap = false` cuts them instead). `merge` makes one cell of equal values, `groups` puts names over several columns, and `cell` can return `cols` and `rows` to cover more. The PDF tells screen readers about merged cells too. In HTML, `colspan` and `rowspan` work.
 
 Rules for paper, which any element takes, with what they are called elsewhere:
 

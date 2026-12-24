@@ -1487,3 +1487,27 @@ fn merged_cells() {
     // An unknown column is told.
     assert!(lilavati_script::Desk::default().open(&format!("{data}table{{ \"t\", merge = \"zz\" }}")).is_ok());
 }
+
+#[test]
+fn long_words_in_cells() {
+    use lilavati_core::art::Prim;
+    let said = |d: &lilavati_script::Desk| -> Vec<(String, f32, f32)> { d.ed.doc.nodes().iter().flat_map(|n| n.art.iter()).filter_map(|m| if let Prim::Text { s, y, size, .. } = &m.prim { Some((s.to_string(), *y, *size)) } else { None }).collect() };
+    let data = "data(\"t\", { { a = \"short\", b = (\"many words here \"):rep(30) .. \"END\", n = 1 }, { a = \"next\", b = \"x\", n = 2 } })\n";
+    let d = laid(&format!("{data}table{{ \"t\", cols = {{ \"a\", \"b\", \"n\" }} }}\ntext(\"after\")"));
+    let w = said(&d);
+    let at = |s: &str| w.iter().find(|w| w.0.contains(s)).unwrap_or_else(|| panic!("no {s}")).1;
+    // All of it is there, in the usual size, and the next row begins below it.
+    assert!(at("END") > at("short") + 30.0 && at("next") > at("END"));
+    assert!(w.iter().all(|w| w.2 > 11.0 && !w.0.contains('…')));
+    // The element is as tall as its rows, so nothing lies on top of it.
+    let n = d.ed.doc.nodes();
+    assert!(n[0].h > at("next") && n[1].y >= n[0].y + n[0].h);
+    let cut = laid(&format!("{data}table{{ \"t\", cols = {{ \"a\", \"b\", \"n\" }}, wrap = false }}"));
+    assert!(said(&cut).iter().any(|w| w.0.ends_with('…')));
+    // Over pages: every row once, in order, and none past the end of a page.
+    let d = laid("local o = {} for i = 1, 80 do o[i] = { id = \"row\" .. i, b = (\"words \"):rep(i * 7 % 60) } end data(\"t\", o)\ntable{ \"t\" }");
+    let rows: Vec<String> = said(&d).into_iter().map(|w| w.0).filter(|s| s.starts_with("row")).collect();
+    assert_eq!(rows, (1..=80).map(|i| format!("row{i}")).collect::<Vec<_>>());
+    let p = d.ed.doc.page;
+    assert!(d.ed.doc.nodes().iter().all(|n| n.y + n.h <= p.rect(p.at(n.y)).y0 + p.h - 55.0));
+}

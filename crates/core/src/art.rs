@@ -224,14 +224,14 @@ pub fn build(n: &mut Node, env: &mut Env) {
         },
         Kind::Table(t) => match table(t, w, h, data, script, 0) {
             // Say so when rows don't fit. Only the first ones can be seen here.
-            Ok((_, Some(_))) if !t.clip && h > t.row() * 3.0 => match table(t, w, h - t.row(), data, script, 0) {
-                Ok((mut m, Some(next))) => {
+            Ok((_, Some(_))) if !t.clip && h > t.row() * 3.0 => match crate::grid::part(t, w, h - t.row(), data, script, 0) {
+                Ok((mut m, Some(next), tall)) => {
                     let left = data.table(&t.data).map_or(0, |d| data.rows(d, "").len()) - next;
-                    let at = t.row() * ((h / t.row() + 0.01).floor() - 0.5) + t.size * 0.35;
+                    let at = tall + t.row() * 0.5 + t.size * 0.35;
                     m.push(label(t.size * 0.7, at, { let l = data.lang(); l.words.more.replace("{}", &l.number(left as f64)) }, t.size, SANS, INK2, 0));
                     m
                 }
-                Ok((m, None)) => m,
+                Ok((m, ..)) => m,
                 Err(e) => notice(&e, w, h),
             },
             Ok((m, _)) => m,

@@ -18,8 +18,6 @@ struct Flow<'a> {
     kids: Vec<Vec<usize>>,
     page_w: f32,
     out: Vec<Node>,
-    /// Tables that show all their rows, and how tall that makes them.
-    tall: Vec<(Id, f32)>,
 }
 
 /// Whether the page can be read as it is on a screen this wide.
@@ -45,7 +43,7 @@ pub(crate) fn stack(from: &[Node], made: [f32; 2], w: f32, build: &mut dyn FnMut
     let strip = |n: &Node| matches!(n.kind, Kind::Rect { .. }) && n.rot == 0.0 && n.w <= 12.0 && n.h >= made[1] * 0.6;
     let skip = |n: &Node| !n.shown || strip(n);
     let (kids, roots) = nest(from, &page, backs, skip);
-    let mut f = Flow { from, kids, page_w: page.w, out: from.to_vec(), tall: vec![] };
+    let mut f = Flow { from, kids, page_w: page.w, out: from.to_vec() };
     let h = f.place(&roots[0], 0.0, w, 0.0, false, build);
     for n in f.out.iter_mut().filter(|n| strip(n)) {
         if n.x > made[0] / 2.0 {
@@ -143,20 +141,21 @@ impl Editor {
                 from.push(c);
             }
         }
-        let mut f = Flow { from: &from, kids: vec![], page_w: page.w, out: from.clone(), tall: vec![] };
+        let mut f = Flow { from: &from, kids: vec![], page_w: page.w, out: from.clone() };
         // Running headers and page numbers make no sense once pages are joined.
         let skip = |n: &Node| !n.shown || (n.repeat && !page.single && page.count > 1);
         let (kids, roots) = nest(f.from, &page, backs, skip);
         f.kids = kids;
-        if page.flow != Flowing::Off {
-            for n in f.out.iter_mut() {
-                if let Kind::Table(t) = &n.kind {
-                    f.tall.push((n.id, if t.clip { n.h } else { n.h.max(table_height(t, &doc.data, 0).min(20_000.0)) }));
+        let (script, mut assets) = (&mut *self.script, doc.assets.clone());
+        let grows = page.flow != Flowing::Off;
+        let mut build = |n: &mut Node| {
+            if let (Kind::Table(t), true) = (&n.kind, grows) {
+                if !t.clip {
+                    n.h = n.h.max(table_height(t, n.w, &doc.data, &mut *script, 0).min(20_000.0));
                 }
             }
-        }
-        let (script, mut assets) = (&mut *self.script, doc.assets.clone());
-        let mut build = |n: &mut Node| build(n, &mut Env { data: &doc.data, script: &mut *script, assets: &mut assets, components: &doc.components, depth: 0 });
+            build(n, &mut Env { data: &doc.data, script: &mut *script, assets: &mut assets, components: &doc.components, depth: 0 })
+        };
         // Pages follow each other in one long column, unless they are separate screens.
         let mut heights = vec![];
         let mut starts = vec![];
@@ -424,7 +423,6 @@ impl Flow<'_> {
                 let made = (old.w - c.gap * (c.columns - 1) as f32) / c.columns as f32;
                 c.columns = (((w + c.gap) / (made.min(w) * 0.65 + c.gap)) as u32).clamp(1, c.columns);
             }
-            Kind::Table(_) => n.h = self.tall.iter().find(|t| t.0 == n.id).map_or(n.h, |t| t.1),
             Kind::Component(_) if k < 1.0 => n.h = old.h * k.max(0.8),
             _ => {}
         }

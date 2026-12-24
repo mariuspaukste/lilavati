@@ -44,6 +44,16 @@ table{ "plan", heads = { "Area", "Place", "What", "Spring", "Summer", "Autumn" }
   ]] }
 note("Station Hall is closed for repairs in summer.")
 
+data("worries", [[
+worry,likely,answer,who
+Rain on the day of an outdoor concert,often,"The concert moves to the Station Hall. The choice is made by noon and stands on the door, on the radio and on the county's page.",Office
+Too few people come,sometimes,"Two events share one evening, and the bus is asked to wait.",Places
+Someone who performs falls ill,seldom,A list of six who live near and can come within a day.,Office
+The key can't be found,seldom,The neighbour has another.,Places
+]])
+heading("What could go wrong", { level = 2 })
+table{ "worries", heads = { "What", "How often", "What we do", "Who" }, borders = true }
+
 local parts = {
   { "Who it is for", "The programme is for the people who live here first, and for guests second. Most events begin after six in the evening, so that those who work can come, and one in five is meant for children. Every place has a way in without steps, and every reading has a printed text for those who would rather follow with their eyes. " },
   { "What it costs", "Seven events out of ten cost nothing. The others ask for a small fee, which goes to the people who perform. Those who can't pay tell the person at the door, who won't ask why. Workshops charge for clay, wool and paper at the price the county pays for them. " },
