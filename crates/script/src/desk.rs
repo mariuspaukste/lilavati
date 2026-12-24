@@ -1,0 +1,203 @@
+//! A document as people work on it: its text, and what the text makes. The
+//! text is what is kept. Files that are plain data can be changed by hand in
+//! the page as well, and then the text follows.
+use crate::build::{build, Mistake};
+use crate::format::{ident, plain};
+use lilavati_core::data::Cell;
+use lilavati_core::editor::Editor;
+use lilavati_core::json::Json;
+use std::rc::Rc;
+
+pub struct Desk {
+    pub ed: Editor,
+    /// A script that makes the document. Without one, the document speaks for itself.
+    script: Option<String>,
+    /// What a program sent, instead of the script's own example.
+    payload: Rc<Json>,
+    /// Which line made each element.
+    pub lines: Vec<(u32, u32)>,
+    asked: bool,
+    seen: (Vec<(String, Cell)>, Vec<(Rc<str>, Cell)>),
+    pub mistake: Option<Mistake>,
+}
+
+impl Default for Desk {
+    fn default() -> Desk {
+        Desk { ed: crate::editor(), script: None, payload: Rc::new(Json::Null), lines: vec![], asked: false, seen: (vec![], vec![]), mistake: None }
+    }
+}
+
+impl Desk {
+    pub fn scripted(&self) -> bool {
+        self.script.is_some()
+    }
+    /// The text of the document.
+    pub fn text(&self) -> String {
+        self.script.clone().unwrap_or_else(|| crate::save(&self.ed))
+    }
+    /// Open another document. If it has a mistake, nothing changes.
+    pub fn open(&mut self, src: &str) -> Result<(), String> {
+        if let Some(j) = plain(src)? {
+            self.ed.load(&j)?;
+            self.script = None;
+        } else {
+            let data = lilavati_core::data::Data { today: self.ed.doc.data.today, ..Default::default() };
+            let b = build(src, &data).map_err(|m| said(&m))?;
+            self.ed.load(&b.ed.save())?;
+            self.ed.notes = b.ed.notes.clone();
+            (self.lines, self.asked) = (b.lines, b.asked);
+            self.script = Some(src.into());
+        }
+        self.payload = Rc::new(Json::Null);
+        self.mistake = None;
+        self.seen = self.now();
+        Ok(())
+    }
+    /// Open a document that is being worked on, also with a mistake in it.
+    pub fn resume(&mut self, src: &str) {
+        if self.open(src).is_err() {
+            let _ = self.open("return { nodes = {} }");
+            self.write(src);
+        }
+    }
+    pub fn unpack(&mut self, b: &[u8]) -> Result<(), String> {
+        self.ed.unpack(b)?;
+        (self.script, self.mistake, self.payload) = (None, None, Rc::new(Json::Null));
+        Ok(())
+    }
+    /// The text changed. It is kept in any case; with a mistake in it, the
+    /// document stays as it was.
+    pub fn write(&mut self, src: &str) -> bool {
+        self.mistake = None;
+        match plain(src) {
+            Ok(Some(j)) => match crate::adopt(&mut self.ed, &j) {
+                Ok(()) => {
+                    self.script = None;
+                    return true;
+                }
+                Err(what) => self.mistake = Some(Mistake { line: 0, what }),
+            },
+            Err(what) => self.mistake = Some(Mistake { line: 0, what }),
+            Ok(None) => {}
+        }
+        self.script = Some(src.into());
+        self.mistake.is_none() && self.run()
+    }
+    fn now(&self) -> (Vec<(String, Cell)>, Vec<(Rc<str>, Cell)>) {
+        (self.ed.doc.data.filters.clone(), self.ed.doc.data.inputs.clone())
+    }
+    fn run(&mut self) -> bool {
+        let Some(src) = &self.script else { return true };
+        let mut data = self.ed.doc.data.clone();
+        data.payload = self.payload.clone();
+        match build(src, &data) {
+            Ok(b) => {
+                let title = b.ed.doc.title.clone();
+                self.ed.notes = b.ed.notes.clone();
+                self.ed.adopt(b.ed);
+                self.ed.doc.title = title;
+                // The text has its own way back.
+                self.ed.forget();
+                (self.lines, self.asked, self.mistake) = (b.lines, b.asked, None);
+                self.seen = self.now();
+                true
+            }
+            Err(m) => {
+                self.mistake = Some(m);
+                false
+            }
+        }
+    }
+    /// Someone tapped or typed in the document. A script that looks at that
+    /// runs again.
+    pub fn follow(&mut self) -> bool {
+        self.behind() && self.run()
+    }
+    /// The script looked at inputs that have changed since.
+    pub fn behind(&self) -> bool {
+        self.script.is_some() && self.asked && (self.seen.0 != self.ed.doc.data.filters || self.seen.1 != self.ed.doc.data.inputs)
+    }
+    pub fn send(&mut self, payload: Json) -> Result<(), String> {
+        if self.script.is_none() {
+            return self.ed.exec("payload", &Json::obj().with("value", payload)).map(|_| ());
+        }
+        self.payload = Rc::new(lilavati_core::data::tidy(&payload, 0)?);
+        if self.run() { Ok(()) } else { Err(self.mistake.as_ref().map_or(String::new(), said)) }
+    }
+    /// Change a setting, the way people do who don't see the script. It is
+    /// noted in one line of its own at the top.
+    pub fn customize(&mut self, name: &str, value: &Json) -> Result<(), String> {
+        let Some(src) = self.script.clone() else {
+            return self.ed.exec("setting", &Json::obj().with("name", name).with("value", value.clone())).map(|_| ());
+        };
+        if !self.ed.doc.data.settings.iter().any(|s| &*s.name == name) {
+            return Err(format!("there is no setting \"{name}\""));
+        }
+        const HEAD: &str = "customized{";
+        let old = src.lines().find(|l| l.starts_with(HEAD));
+        let mut all = match old.map(|l| crate::literal::read(&format!("return {}", &l[HEAD.len() - 1..]))) {
+            Some(Some(Json::Obj(o))) => o,
+            Some(_) => return Err("the line customized{ } in the script isn't plain values any more".into()),
+            None => vec![],
+        };
+        all.retain(|(k, _)| k != name);
+        // Null goes back to what the script says.
+        if *value != Json::Null {
+            all.push((name.into(), value.clone()));
+        }
+        let line = if all.is_empty() { String::new() } else {
+            let parts: Vec<String> = all.iter().map(|(k, v)| format!("{} = {}", if ident(k) { k.clone() } else { format!("[{}]", quoted(k)) }, match v {
+                Json::Str(s) => quoted(s),
+                v => v.to_string(),
+            })).collect();
+            format!("{HEAD} {} }}", parts.join(", "))
+        };
+        let new = match old {
+            Some(o) if line.is_empty() => src.replacen(&format!("{o}\n"), "", 1),
+            Some(o) => src.replacen(o, &line, 1),
+            None if line.is_empty() => src.clone(),
+            None => format!("{line}\n{src}"),
+        };
+        if self.write(&new) {
+            return Ok(());
+        }
+        let e = self.mistake.as_ref().map_or(String::new(), said);
+        self.write(&src);
+        Err(e)
+    }
+    /// Bring in what someone else made of `base` meanwhile.
+    pub fn join(&mut self, base: &str, theirs: &str) -> Result<Vec<String>, String> {
+        let (t, clashes) = join(base, &self.text(), theirs)?;
+        self.write(&t);
+        Ok(clashes)
+    }
+}
+
+/// Two versions of one document together: element by element if they are plain
+/// data, and otherwise line by line.
+pub fn join(base: &str, ours: &str, theirs: &str) -> Result<(String, Vec<String>), String> {
+    use lilavati_core::merge::merge;
+    if let (Ok(Some(b)), Ok(Some(o)), Ok(Some(t))) = (plain(base), plain(ours), plain(theirs)) {
+        let (j, c) = merge(&b, &o, &t);
+        return Ok((crate::text(&j), c));
+    }
+    let (t, lost) = lilavati_core::weave::weave(base, ours, theirs);
+    Ok((t, lost.iter().map(|l| l.trim().to_string()).collect()))
+}
+pub fn said(m: &Mistake) -> String {
+    if m.line > 0 { format!("line {}: {}", m.line, m.what) } else { m.what.clone() }
+}
+/// On one line, whatever is in it.
+fn quoted(s: &str) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' | '\\' => { o.push('\\'); o.push(c) }
+            '\n' => o += "\\n",
+            '\r' => o += "\\r",
+            c if c.is_control() => o += &format!("\\{:03}", c as u32),
+            c => o.push(c),
+        }
+    }
+    o + "\""
+}

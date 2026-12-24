@@ -66,11 +66,18 @@ for (const f of ['invoice', 'finance', 'operations', 'website', 'template', 'pro
   assert.match(E.text('@html'), /^<!DOCTYPE html>[^]*<text [^]*<\/html>\n$/, f);
 }
 
-// Two states of one document come together, and the protocol for Claude answers.
-E.text('@load', saved);
-E.text('@adopt', saved.replace('Sales report', 'Taken over'));
-assert.equal(E.call('@state').title, 'Taken over');
-assert.deepEqual(E.call('@join', { base: saved, theirs: saved }), []);
+// A script, its mistakes, its settings, and two versions of it.
+const script = 'local c = setting("color", "#257de0")\nheading("Hi")\ntext("One", { color = c })\n';
+assert.equal(E.call('@write', script), null);
+assert.equal(E.text('@save'), script);
+assert.equal(E.call('@write', script + 'nothing()\n').line, 4);
+assert.equal(E.call('list').nodes.length, 2);
+E.text('@write', script);
+E.text('@customize', JSON.stringify({ name: 'color', value: '#112233' }));
+assert.ok(E.text('@save').startsWith('customized{ color = "#112233" }\n'));
+assert.equal(E.call('get', { id: E.call('list').nodes[1].id }).fill, '#112233');
+assert.deepEqual(E.call('@join', { base: script, theirs: script + 'text("Two")\n' }), []);
+assert.equal(E.call('list').nodes.length, 3);
 const mcp = m => JSON.parse(E.text('@mcp', JSON.stringify({ jsonrpc: '2.0', id: 1, ...m })) || 'null');
-assert.ok(mcp({ method: 'tools/list' }).result.tools.length > 20);
-assert.equal(mcp({ method: 'tools/call', params: { name: 'add', arguments: { kind: 'nothing' } } }).result.isError, true);
+assert.ok(mcp({ method: 'tools/list' }).result.tools.length > 5);
+assert.equal(mcp({ method: 'tools/call', params: { name: 'edit_script', arguments: { edits: [{ old: 'not there', new: '' }] } } }).result.isError, true);

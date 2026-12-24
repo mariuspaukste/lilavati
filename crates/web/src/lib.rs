@@ -1,15 +1,16 @@
 //! The editor behind a small C-style interface, so the page needs no
 //! generated glue: numbers in, bytes out through one shared buffer.
 use lilavati_core::data::Table;
-use lilavati_core::editor::{Editor, View};
+use lilavati_core::editor::View;
 use lilavati_core::font::FILES;
 use lilavati_core::interact::Tool;
 use lilavati_core::json::Json;
 use lilavati_core::model::*;
 use lilavati_core::render::List;
+use lilavati_script::Desk;
 
 pub struct App {
-    pub ed: Editor,
+    pub desk: Desk,
     list: List,
     /// The last reply.
     pub out: Vec<u8>,
@@ -17,7 +18,7 @@ pub struct App {
 
 impl Default for App {
     fn default() -> Self {
-        App { ed: lilavati_script::editor(), list: List::default(), out: vec![] }
+        App { desk: Desk::default(), list: List::default(), out: vec![] }
     }
 }
 
@@ -27,7 +28,7 @@ impl App {
     /// Pointer, view and mode changes. Returns flags: 1 repaint the scene,
     /// 2 repaint the overlay, 4 start editing the selected text.
     pub fn input(&mut self, kind: u32, a: f32, b: f32, c: f32) -> u32 {
-        let e = &mut self.ed;
+        let e = &mut self.desk.ed;
         match kind {
             0 => e.pointer_down([a, b], c as u32),
             1 => e.pointer_move([a, b], c as u32),
@@ -44,6 +45,15 @@ impl App {
             11 => e.set_view(View { x: a, y: b, zoom: c, ..e.view() }),
             _ => {}
         }
+        // A script that looks at inputs runs again when one is moved or tapped.
+        if matches!(kind, 1 | 2) && self.desk.behind() {
+            let flowed = self.desk.ed.unflow();
+            self.desk.follow();
+            if flowed {
+                self.desk.ed.reflow();
+            }
+        }
+        let e = &mut self.desk.ed;
         let (scene, over) = e.needs_paint();
         scene as u32 | (over as u32) << 1 | (e.take_edit_request() as u32) << 2
     }
@@ -51,9 +61,9 @@ impl App {
     /// Fill `out` with a display list: 0 scene, 1 overlay, 2 a page at a scale.
     pub fn paint(&mut self, which: u32, page: u32, scale: f32) {
         match which {
-            0 => self.ed.paint(&mut self.list),
-            1 => self.ed.paint_overlay(&mut self.list),
-            _ => self.ed.paint_page(page, scale, &mut self.list),
+            0 => self.desk.ed.paint(&mut self.list),
+            1 => self.desk.ed.paint_overlay(&mut self.list),
+            _ => self.desk.ed.paint_page(page, scale, &mut self.list),
         }
         self.out.clear();
         self.out.extend(self.list.words.iter().flat_map(|w| w.to_le_bytes()));
@@ -65,10 +75,10 @@ impl App {
         let arg = &*String::from_utf8_lossy(if name == "@unpack" { &[] } else { raw });
         // The phone layout is only for looking at. Everything else works on the
         // document itself, and the layout is made again from the result.
-        let flowed = !matches!(name, "@live" | "@playing" | "@view" | "@tip" | "@state" | "@asset" | "@font" | "@tools") && self.ed.unflow();
-        let r = if name == "@unpack" { self.ed.unpack(raw).map(|_| vec![]) } else { self.answer(name, arg) };
+        let flowed = !matches!(name, "@live" | "@playing" | "@view" | "@tip" | "@state" | "@asset" | "@font" | "@tools") && self.desk.ed.unflow();
+        let r = if name == "@unpack" { self.desk.unpack(raw).map(|_| vec![]) } else { self.answer(name, arg) };
         if flowed {
-            self.ed.reflow();
+            self.desk.ed.reflow();
         }
         self.out.clear();
         self.out.push(r.is_ok() as u8);
@@ -81,55 +91,78 @@ impl App {
     fn answer(&mut self, name: &str, arg: &str) -> Result<Vec<u8>, String> {
         let text = |s: String| Ok(s.into_bytes());
         match name {
-            "@load" => lilavati_script::load(&mut self.ed, arg).map(|_| vec![]),
+            "@resume" => {
+                self.desk.resume(arg);
+                Ok(vec![])
+            }
+            // The tools that Claude has, for asking on the page itself.
+            "@desk" => text(Json::Arr(lilavati_script::desk_tools()).to_string()),
+            "@tool" => {
+                let j = Json::parse(arg)?;
+                text(self.desk.tool(j.get("name").and_then(Json::str).unwrap_or(""), j.get("input").unwrap_or(&Json::obj()))?)
+            }
+            "@load" => self.desk.open(arg).map(|_| vec![]),
             "@block" => {
-                self.ed.set_block(arg.parse().unwrap_or(0));
+                self.desk.ed.set_block(arg.parse().unwrap_or(0));
                 Ok(vec![])
             }
             // Another state of this document, from someone else who has it open.
-            "@adopt" => lilavati_script::adopt(&mut self.ed, &lilavati_script::read(arg)?).map(|_| vec![]),
+            "@adopt" => {
+                self.desk.write(arg);
+                Ok(vec![])
+            },
             "@join" => {
                 let j = Json::parse(arg)?;
                 let of = |k: &str| j.get(k).and_then(Json::str).ok_or_else(|| format!("{k} is missing"));
-                let c = lilavati_script::join(&mut self.ed, of("base")?, of("theirs")?)?;
+                let c = self.desk.join(of("base")?, of("theirs")?)?;
                 text(Json::from(c.into_iter().map(Json::from).collect::<Vec<_>>()).to_string())
             }
             // The same without touching the document that is open.
             "@merge" => {
                 let j = Json::parse(arg)?;
-                let of = |k: &str| lilavati_script::read(j.get(k).and_then(Json::str).ok_or_else(|| format!("{k} is missing"))?);
-                text(lilavati_script::text(&lilavati_core::merge::merge(&of("base")?, &of("ours")?, &of("theirs")?).0))
+                let of = |k: &str| j.get(k).and_then(Json::str).ok_or_else(|| format!("{k} is missing"));
+                text(lilavati_script::join_texts(of("base")?, of("ours")?, of("theirs")?)?.0)
             }
             "@mcp" => {
-                let ed = &mut self.ed;
-                text(lilavati_mcp::handle(arg, "", lilavati_mcp::tools, |n, a| lilavati_mcp::call(ed, n, a)).map_or(String::new(), |j| j.to_string()))
+                let desk = &mut self.desk;
+                text(lilavati_mcp::handle(arg, "", lilavati_mcp::tools, |n, a| desk.tool(n, a)).map_or(String::new(), |j| j.to_string()))
             }
-            "@save" => text(lilavati_script::save(&self.ed)),
+            "@save" => text(self.desk.text()),
+            // The script as it is being typed. Says what is wrong with it, if anything.
+            "@write" => {
+                self.desk.write(arg);
+                text(self.told().to_string())
+            }
+            "@customize" => {
+                let j = Json::parse(arg)?;
+                self.desk.customize(j.get("name").and_then(Json::str).unwrap_or(""), j.get("value").unwrap_or(&Json::Null)).map(|_| vec![])
+            }
             "@today" => {
-                self.ed.set_today(lilavati_core::date::parse(arg).unwrap_or(0));
+                self.desk.ed.set_today(lilavati_core::date::parse(arg).unwrap_or(0));
                 Ok(vec![])
             }
-            "@live" => text(self.ed.live().to_string()),
+            "@live" => text(self.desk.ed.live().to_string()),
             "@view" => {
-                let v = self.ed.view();
+                let v = self.desk.ed.view();
                 text(format!("{} {} {}", v.x, v.y, v.zoom))
             }
             "@playing" => {
-                self.ed.set_live(Json::parse(arg)?.arr().unwrap_or(&[]).iter().filter_map(Json::num).map(|n| n as u32).collect());
+                self.desk.ed.set_live(Json::parse(arg)?.arr().unwrap_or(&[]).iter().filter_map(Json::num).map(|n| n as u32).collect());
                 Ok(vec![])
             }
             "@shots" => {
                 let Json::Obj(o) = Json::parse(arg)? else { return Err("shots must be an object".into()) };
                 let ok = |s: &str| s.starts_with("data:image/png;base64,") || s.starts_with("data:image/jpeg;base64,");
-                self.ed.set_shots(o.iter().filter_map(|(k, v)| Some((k.parse().ok()?, v.str().filter(|s| ok(s))?.into()))).collect());
+                self.desk.ed.set_shots(o.iter().filter_map(|(k, v)| Some((k.parse().ok()?, v.str().filter(|s| ok(s))?.into()))).collect());
                 Ok(vec![])
             }
-            "@html" => text(self.ed.html()),
-            "@pack" => Ok(self.ed.pack()),
-            "@lua" => text(lilavati_script::run(&mut self.ed, arg)?),
+            "@html" => text(self.desk.ed.html()),
+            "@pack" => Ok(self.desk.ed.pack()),
+            "@lua" if self.desk.scripted() => Err("The script makes this document, so change it there".into()),
+            "@lua" => text(lilavati_script::run(&mut self.desk.ed, arg)?),
             "@tools" => text(Json::Arr(lilavati_script::tools()).to_string()),
             "@state" => text(self.state().to_string()),
-            "@asset" => text(arg.parse().ok().and_then(|i: usize| self.ed.doc.assets.get(i)).map(|s| s.to_string()).unwrap_or_default()),
+            "@asset" => text(arg.parse().ok().and_then(|i: usize| self.desk.ed.doc.assets.get(i)).map(|s| s.to_string()).unwrap_or_default()),
             "@font" => Ok(arg.parse().ok().and_then(|i: usize| FILES.get(i)).ok_or("no such font")?.to_vec()),
             "@data" => {
                 let j = Json::parse(arg)?;
@@ -139,10 +172,10 @@ impl App {
                     (_, Some(r)) => Table::from_json(name, None, r)?,
                     _ => return Err("no rows".into()),
                 };
-                self.ed.reload(name, t).map(|_| vec![])
+                self.desk.ed.reload(name, t).map(|_| vec![])
             }
             "@pdf" => {
-                let p = if arg.is_empty() { self.ed.pdf() } else { self.ed.pdf_each(arg)? };
+                let p = if arg.is_empty() { self.desk.ed.pdf() } else { self.desk.ed.pdf_each(arg)? };
                 let missing: String = p.missing.iter().take(20).collect();
                 let head = Json::obj().with("pages", p.pages).with("missing", missing).to_string();
                 let mut out = (head.len() as u32).to_le_bytes().to_vec();
@@ -155,26 +188,29 @@ impl App {
                 let at = |i: usize| j.arr().and_then(|a| a.get(i)).and_then(Json::num).unwrap_or(-1.0) as f32;
                 let p = [at(0), at(1)];
                 let mut o = Json::obj();
-                if let Some((_, t)) = self.ed.tip_at(p) {
+                if let Some((_, t)) = self.desk.ed.tip_at(p) {
                     o = o.with("text", &*t.text);
                     if !t.link.is_empty() {
                         o = o.with("link", &*t.link);
                     }
                     if let Some((c, v)) = &t.pick {
-                        let on = self.ed.doc.data.filter(c) == Some(v);
+                        let on = self.desk.ed.doc.data.filter(c) == Some(v);
                         o = o.with("column", &**c).with("value", v.to_json()).with("on", on);
                     }
                 }
-                if let Some(n) = self.ed.component_at(p) {
+                if let Some(n) = self.desk.ed.component_at(p) {
                     o = o.with("component", n);
                 }
-                if let Some(n) = self.ed.node_at(p) {
+                if let Some((_, l)) = self.desk.ed.top_at(p).and_then(|n| self.desk.lines.iter().find(|l| l.0 == n)) {
+                    o = o.with("line", *l);
+                }
+                if let Some(n) = self.desk.ed.node_at(p) {
                     if o.get("link").is_none() {
                         o = o.with("link", &*n.href);
                     }
                     if let Kind::Input(i) = &n.kind {
-                        let c = lilavati_core::art::choices(i, &self.ed.doc.data);
-                        let v = self.ed.doc.data.input(&i.name).map_or(Json::Null, |v| v.to_json());
+                        let c = lilavati_core::art::choices(i, &self.desk.ed.doc.data);
+                        let v = self.desk.ed.doc.data.input(&i.name).map_or(Json::Null, |v| v.to_json());
                         o = o
                             .with("input", n.to_json(&[]))
                             .with("value", v)
@@ -185,14 +221,35 @@ impl App {
             }
             _ => {
                 let a = if arg.is_empty() { Json::obj() } else { Json::parse(arg)? };
-                text(lilavati_script::call_tool(&mut self.ed, name, &a)?.to_string())
+                if self.desk.scripted() {
+                    match name {
+                        "setting" if a.get("remove").is_none() => {
+                            let n = a.get("name").and_then(Json::str).unwrap_or("");
+                            return self.desk.customize(n, a.get("value").unwrap_or(&Json::Null)).map(|_| b"null".to_vec());
+                        }
+                        "payload" if a.get("value").is_some() => return self.desk.send(a.get("value").unwrap().clone()).map(|_| b"null".to_vec()),
+                        "input" | "filter" => {
+                            let r = lilavati_script::call_tool(&mut self.desk.ed, name, &a)?;
+                            self.desk.follow();
+                            return text(r.to_string());
+                        }
+                        "list" | "get" | "check" | "language" | "payload" => {}
+                        _ => return Err("The script makes this document, so change it there".into()),
+                    }
+                }
+                text(lilavati_script::call_tool(&mut self.desk.ed, name, &a)?.to_string())
             }
         }
     }
 
+    /// The mistake in the script, or null.
+    fn told(&self) -> Json {
+        self.desk.mistake.as_ref().map_or(Json::Null, |m| Json::obj().with("line", m.line).with("what", &*m.what))
+    }
+
     /// What the page's own controls show.
     fn state(&self) -> Json {
-        let e = &self.ed;
+        let e = &self.desk.ed;
         let (undo, redo) = e.can_undo();
         let v = e.view();
         let nodes: Vec<Json> = e
@@ -221,7 +278,10 @@ impl App {
             .with("total", e.doc.nodes().len())
             .with("nodes", nodes)
             .with("view", Json::obj().with("x", v.x).with("y", v.y).with("zoom", v.zoom))
-            .with("byHand", e.by_hand)
+            .with("byHand", false)
+            .with("script", self.desk.scripted())
+            .with("mistake", self.told())
+            .with("lines", self.desk.lines.iter().map(|(i, l)| Json::from(vec![Json::from(*i), Json::from(*l)])).collect::<Vec<_>>())
             .with("notes", e.notes.iter().map(|n| Json::from(&**n)).collect::<Vec<_>>())
             .with("payload", outline(&e.doc.data.payload))
             .with("settings", e.doc.data.settings.iter().map(|s| s.to_json()).collect::<Vec<_>>())

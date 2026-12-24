@@ -4,6 +4,7 @@ import { fromWasm } from './engine.js';
 import { chat } from './claude.js';
 import { live } from './live.js';
 import { together } from './together.js';
+import { editor } from './code.js';
 
 // ---- start the engine
 
@@ -29,7 +30,7 @@ function toast(msg) {
 }
 /** Run something that may fail, and say so if it does. */
 function attempt(f) { try { return f(); } catch (e) { toast(e.message); } }
-const cmd = (name, arg = {}) => { const r = attempt(() => E.call(name, arg)); changed(); return r; };
+const cmd = (name, arg = {}) => { const r = attempt(() => E.call(name, arg)); if (name === 'setting' && shared?.may === 'fill') shared.customize(arg.name, arg.value); changed(); return r; };
 
 let flags = 0;
 function repaint(f = 3) {
@@ -86,8 +87,9 @@ function changed() {
   state = E.call('@state');
   document.title = `${state.title} – Lilavati`;
   if (document.activeElement !== $('title')) $('title').value = state.title;
-  $('undo').disabled = !state.undo;
-  $('redo').disabled = !state.redo;
+  $('undo').disabled = mode !== 'script' && !state.undo;
+  $('redo').disabled = mode !== 'script' && !state.redo;
+  $('title').readOnly = state.script;
   for (const b of $('tools').children) b.setAttribute('aria-pressed', b.dataset.tool === '' + state.tool);
   $('chips').replaceChildren(...(state.filters.map(f => {
     const b = el('button', { onclick: () => cmd('filter', { column: f.column }) }, `${f.column}: ${f.value} ✕`);
@@ -117,6 +119,8 @@ function changed() {
   document.body.classList.toggle('talk', talk);
   document.body.classList.toggle('viewing', viewing);
   document.body.classList.toggle('fill', mode === 'fill');
+  document.body.classList.toggle('script', mode === 'script');
+  if (mode === 'script' && !typing) code.set(E.text('@save'), state.mistake);
   shared?.touch();
   if (state.rev !== savedRev) { clearTimeout(changed.t); changed.t = setTimeout(keep, 700); }
 }
@@ -154,7 +158,7 @@ function keep() {
   if (guest || state.rev === savedRev) return;
   const rev = state.rev;
   savedRev = rev;
-  shelf('readwrite', s => s.put(E.bytes('@pack').slice(), 'last')).then(() => { warned = false; }, () => {
+  shelf('readwrite', s => s.put(state.script ? E.text('@save') : E.bytes('@pack').slice(), 'last')).then(() => { warned = false; }, () => {
     savedRev = -1;
     if (!warned) toast("This browser won't keep the document. Save it to a file from the menu.");
     warned = true;
@@ -661,6 +665,7 @@ function press(p) {
   if (act) { for (const [name, v] of act) cmd('input', { name, value: v === 'true' ? true : v === 'false' ? false : v !== '' && !isNaN(v) ? +v : v }); return; }
   if (/^#\d+$/.test(h.link)) return turn(+h.link.slice(1) - 1);
   if (h.link) return void el('a', { href: h.link, target: '_blank', rel: 'noopener noreferrer' }).click();
+  if (mode === 'script' && h.line && !h.column) return code.go(h.line, true);
   if (h.column) cmd('filter', h.on ? { column: h.column } : { column: h.column, value: h.value });
   changed();
   showTip(h.text, p);
@@ -832,7 +837,7 @@ async function takeFile(f, p = [scene.width / 2, scene.height / 2]) {
 const sendPayload = value => { const ok = attempt(() => { E.call('payload', { value }); return true; }); changed(); return ok; };
 function load(src, name) {
   // Another document has nothing to do with the one that was shared.
-  if (shared && !load.together) { shared.leave(); shared = null; }
+  if (shared) { shared.leave(); shared = null; }
   try { E.text(typeof src === 'string' ? '@load' : '@unpack', src); } catch (e) { toast(`Can't open ${name}: ${e.message}`); return false; }
   forgetPictures();
   guest = false;
@@ -964,8 +969,6 @@ function replaceDoc(what, go) {
     el('div', { className: 'row' }, el('button', { onclick: done }, 'Cancel'), el('button', { onclick: save }, 'Save a copy'), el('button', { className: 'main', onclick: () => { done(); go(); } }, 'Replace')));
 }
 const save = () => {
-  // Loops and notes of a handwritten file can't be told from what they made.
-  if (state.byHand && !guest) toast('Saved as plain elements. The original had Lua of its own, so keep it if you want to edit that.');
   download(E.text('@save'), fileName('.lua'), 'text/x-lua');
 };
 
@@ -975,20 +978,46 @@ $('undo').append(icon(ICONS.undo));
 $('redo').append(icon(ICONS.redo));
 $('ask').append(icon(ICONS.ask));
 $('menu').append(icon(ICONS.menu));
-$('undo').onclick = () => cmd('undo');
-$('redo').onclick = () => cmd('redo');
+$('undo').onclick = () => mode === 'script' ? code.undo() : cmd('undo');
+$('redo').onclick = () => mode === 'script' ? code.redo() : cmd('redo');
 $('title').onchange = () => cmd('page', { title: $('title').value.trim() || 'Untitled' });
 $('title').onkeydown = e => { if (e.key === 'Enter') $('title').blur(); };
+/** The script and its result side by side. Typing shows at once. */
+let typing = false;
+const code = editor($('code'), {
+  el, pop,
+  tables: () => state.tables.map(t => ({ ...t, number: t.numbers?.[0], text: t.cols.find(c => !t.numbers?.includes(c)) })),
+  write(src) {
+    const m = E.call('@write', src);
+    typing = true;
+    savedRev = -1;
+    forgetPictures();
+    changed();
+    typing = false;
+    return m;
+  },
+  // Move the line between the two. Without a place, it was let go.
+  moved(x, y) {
+    if (x == null) { try { localStorage.setItem('lilavati.split', document.body.style.getPropertyValue('--split')); } catch { /* storage is off */ } return; }
+    const beside = $('code').offsetLeft + $('code').offsetWidth < innerWidth - 10, f = beside ? x / innerWidth : 1 - y / innerHeight;
+    document.body.style.setProperty('--split', Math.max(18, Math.min(82, f * 100)).toFixed(1) + '%');
+  },
+});
+try { const s = localStorage.getItem('lilavati.split'); if (/^\d+(\.\d+)?%$/.test(s)) document.body.style.setProperty('--split', s); } catch { /* storage is off */ }
+// The keyboard of a phone covers the page. Use what is left.
+visualViewport?.addEventListener('resize', () => { document.body.style.height = innerHeight - visualViewport.height > 80 ? visualViewport.height + 'px' : ''; });
 function setMode(m) {
   finishText();
+  code.flush();
+  if (m === 'edit' && state?.script) m = 'script';
   const v = m !== 'edit';
   mode = m;
   picked = null;
   propsKey = '';
   propsOpen = false;
-  if (!v && guest && !shared) toast('This is a copy. Use Save in the menu to keep your changes.');
+  if (['edit', 'script'].includes(m) && guest && !shared) toast('This is a copy. Use Save in the menu to keep your changes.');
   viewing = v;
-  $('mode').textContent = { edit: 'Edit', fill: 'Customize', view: 'View' }[m] + ' ▾';
+  $('mode').textContent = { script: 'Script', edit: 'Arrange', fill: 'Customize', view: 'View' }[m] + ' ▾';
   $('tip').hidden = true;
   overlay.style.cursor = '';
   send(8, v ? 1 : 0);
@@ -1015,7 +1044,7 @@ $('endshow').onclick = endPresent;
 $('mode').textContent = 'Edit ▾';
 $('mode').onclick = () => {
   const r = $('mode').getBoundingClientRect();
-  pop([r.right, r.bottom], [...(limited ? [] : [['Edit', () => setMode('edit'), mode === 'edit', 'everything']]), ['Customize', () => setMode('fill'), mode === 'fill', 'exposed settings'], ['View', () => setMode('view'), mode === 'view', 'read and filter'], ['Present', present, null, 'full screen']], true);
+  pop([r.right, r.bottom], [...(limited ? [] : [['Script', () => setMode('script'), mode === 'script', 'beside the result'], ...(state.script ? [] : [['Arrange', () => setMode('edit'), mode === 'edit', 'by hand']])]), ['Customize', () => setMode('fill'), mode === 'fill', 'exposed settings'], ['View', () => setMode('view'), mode === 'view', 'read and filter'], ['Present', present, null, 'full screen']], true);
 };
 $('fillbar').onclick = () => { propsOpen = !propsOpen; propsKey = ''; changed(); };
 const talk = chat($('chat'), { engine: E, el, icon: n => icon(ICONS[n]), changed, close: () => { $('chat').hidden = true; changed(); } });
@@ -1024,13 +1053,14 @@ $('menu').onclick = () => {
   const r = $('menu').getBoundingClientRect();
   if (limited) return pop([r.right, r.bottom], [['Fit to screen', fit], ['Export PDF', () => exportPdf()], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua']], true);
   pop([r.right, r.bottom], [
-    ['Layers', () => { tab = 'layers'; propsOpen = true; propsKey = ''; changed(); }], ['Settings and components', () => { tab = 'settings'; propsOpen = true; propsKey = ''; changed(); }], ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''], ['Lua script', luaSheet], ['Check layout', checkSheet], ['Pages', pageSheet], ['Fit to screen', fit], '-',
-    ['Export PDF', () => exportPdf()], ['Export PDF for each…', eachSheet], ['Export web page', () => download(E.text('@html'), fileName('.html'), 'text/html'), null, 'HTML'], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua, readable'], ['Save packed', () => download(E.bytes('@pack').slice(), fileName('.lila'), 'application/octet-stream'), null, '.lila, small'], ['Open', () => pick('.lua,.lila,.csv,.tsv,.json,.html', f => /\.(lua|lila)$/i.test(f.name) ? replaceDoc('Open ' + f.name, () => takeFile(f)) : takeFile(f))], '-',
-    ['New document', () => replaceDoc('New document', () => load('return { nodes = {} }', 'the blank document'))], ['Examples', examplesSheet], ['Share or publish', shareSheet],
+    ['Layers', () => { tab = 'layers'; propsOpen = true; propsKey = ''; changed(); }], ['Settings and components', () => { tab = 'settings'; propsOpen = true; propsKey = ''; changed(); }], ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''], ...(state.script ? [] : [['Run a command script', luaSheet]]), ['Check layout', checkSheet], ['Pages', pageSheet], ['Fit to screen', fit], '-',
+    ['Export PDF', () => exportPdf()], ['Export PDF for each…', eachSheet], ['Export web page', () => download(E.text('@html'), fileName('.html'), 'text/html'), null, 'HTML'], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua, readable'], ...(state.script ? [] : [['Save packed', () => download(E.bytes('@pack').slice(), fileName('.lila'), 'application/octet-stream'), null, '.lila, small']]), ['Open', () => pick('.lua,.lila,.csv,.tsv,.json,.html', f => /\.(lua|lila)$/i.test(f.name) ? replaceDoc('Open ' + f.name, () => takeFile(f)) : takeFile(f))], '-',
+    ['New document', () => replaceDoc('New document', () => load(BLANK, 'the blank document'))], ['Examples', examplesSheet], ['Share or publish', shareSheet],
   ], true);
 };
-const example = async () => load(await (await fetch('sample.lua')).text(), 'the example');
-const EXAMPLES = [['sample.lua', 'Sales report', 'Filters, live text, a goal slider'], ['examples/finance.lua', 'Annual results', 'Four pages, pivot table, contents'], ['examples/operations.lua', 'Deliveries dashboard', 'Heat map, targets, worst days'],
+const example = async () => load(await (await fetch('examples/script.lua')).text(), 'the example');
+const BLANK = 'page{ size = "A4", title = "Untitled" }\n\nheading("Hello")\ntext("Write here. **Insert** has pieces to start with.")\n';
+const EXAMPLES = [['examples/script.lua', 'Sales, as a script', 'Start here: settings, cards, loops'], ['sample.lua', 'Sales report', 'Filters, live text, a goal slider'], ['examples/finance.lua', 'Annual results', 'Four pages, pivot table, contents'], ['examples/operations.lua', 'Deliveries dashboard', 'Heat map, targets, worst days'],
   ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/languages.lua', 'Invoice in six languages', 'Words, dates and money follow the customer'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator'], ['examples/template.lua', 'Price sheet template', 'Branding settings, reusable cards'], ['examples/project.lua', 'Project plan', 'Gantt chart, dates, tabs'], ['examples/explorer.lua', 'Café explorer', 'Tap to drill down'], ['examples/loan.lua', 'Loan calculator', 'Sliders and a full schedule'], ['examples/certificate.lua', 'Certificates', 'One page for each person'], ['examples/shop.lua', 'Bookshop website', 'Loops, menu, categories'], ['examples/letters.lua', 'Letters', 'Text with loops and conditions'], ['examples/inspection.lua', 'Inspection report', 'Grows on to new pages'], ['examples/branches.lua', 'Library branches', 'A panel for each branch'], ['examples/slides.lua', 'Talk with slides', 'Live charts, Present mode'], ['examples/lesson.lua', 'Lesson', 'HTML, a live experiment, a video'], ['examples/assessment.lua', 'Assessment report', 'Competencies, tests, interview questions'], ['examples/feedback360.lua', '360° feedback', 'Radar, gaps, comments'], ['examples/motivation.lua', 'Motivation report', 'Top 3 and lowest 5 from a payload'], ['examples/leadership.lua', 'Leadership style', 'Nine-square map from a payload'], ['examples/workstyle.lua', 'Work style summary', 'Statements chosen by score'], ['examples/factsheet.lua', 'Fund factsheet', 'Returns and risk from monthly prices']];
 function examplesSheet() {
   sheet('Examples', 'Open one to see how it is made. All data in them is made up.', el('div', { className: 'cards' }, ...EXAMPLES.map(([f, n, d]) => el('button', { onclick: () => { done(); replaceDoc('Open ' + n, async () => load(await (await fetch(f)).text(), n)); } }, el('b', {}, n), el('small', {}, d)))),
@@ -1042,6 +1072,7 @@ function checkSheet() {
   const found = cmd('check') ?? [];
   const show = p => {
     done();
+    if (state.script) { setMode('script'); const l = state.lines.find(l => l[0] === p.id)?.[1]; if (l) code.go(l); return; }
     setMode('edit');
     requestAnimationFrame(() => {
       // Copies on a phone or on later sheets go by numbers of their own.
@@ -1118,17 +1149,17 @@ addEventListener('pointerdown', () => stage.classList.remove('keys'), true);
 addEventListener('keydown', e => {
   if (e.key === 'Tab') stage.classList.add('keys');
   if (e.key === 'Escape') { closePop(); if (presenting) endPresent(); }
-  if (e.target.closest?.('input, textarea, select, dialog, #chat')) return;
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (mod && k === 's') { e.preventDefault(); return save(); }
+  if (e.target.closest?.('input, textarea, select, dialog, #chat')) return;
   const go = f => { e.preventDefault(); f(); };
   if (mod && k === 'z') return go(() => cmd(e.shiftKey ? 'redo' : 'undo'));
   if (mod && k === 'y') return go(() => cmd('redo'));
-  if (mod && k === 's') return go(save);
   if (viewing) {
     const turnBy = { arrowright: 1, pagedown: 1, ' ': 1, arrowleft: -1, pageup: -1 }[k];
     if (turnBy && state.page.single && state.page.count > 1 && !mod) return go(() => turn(Math.max(0, Math.min(state.page.count - 1, state.page.current + (e.shiftKey ? -turnBy : turnBy)))));
     if (turnBy && !mod && !k.startsWith('arrow')) return go(() => { send(4, 0, -turnBy * (e.shiftKey ? -1 : 1) * scene.height * 0.85); });
-    if (k === 'escape' && !limited && !presenting) setMode('edit');
+    if (k === 'escape' && !limited && !presenting && mode !== 'script') setMode('script');
     return;
   }
   if (mod && k === 'g') return go(() => cmd('group', { on: !e.shiftKey }));
@@ -1198,15 +1229,15 @@ if (meet && !shown) {
     const near = ['localhost', '127.0.0.1'].includes(u.hostname);
     if (u.protocol !== 'https:' && !(near && u.protocol === 'http:')) throw new Error('the address must start with https://');
     u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
-    const badge = $('live-badge'), WORDS = { connecting: 'Connecting…', offline: 'Offline. Your changes wait', edit: 'Together', view: 'Live' };
+    const badge = $('live-badge'), WORDS = { connecting: 'Connecting…', offline: 'Offline. Your changes wait', edit: 'Together', fill: 'Together', view: 'Live' };
     let mark = 0;
     shown = await new Promise(ok => {
       const late = setTimeout(() => { toast("The shared document doesn't answer. Check the connection and open the link again."); shared?.leave(); shared = null; ok(false); }, 8000);
       shared = together({
         E, address: u, say: toast,
-        busy: () => !!editing || pressed > 0,
+        busy: () => { code.flush(); return !!editing || pressed > 0; },
         status: s => { badge.hidden = !s; badge.textContent = WORDS[s] ?? ''; badge.dataset.on = s ?? ''; },
-        start: m => { load.together = true; load(m.text, m.name); load.together = false; guest = true; clearTimeout(late); setMode(m.may === 'edit' ? mode : 'view'); ok(true); },
+        start: m => { E.text('@resume', m.text); forgetPictures(); fit(); changed(); watchData(); guest = true; clearTimeout(late); limited = m.may === 'fill'; setMode({ edit: 'script', fill: 'fill' }[m.may] ?? 'view'); ok(true); },
         update: by => { forgetPictures(); changed(); watchData(); if (by === 'Claude' && Date.now() - mark > 20000) { mark = Date.now(); toast('Claude is changing the document.'); } },
       });
     });
@@ -1217,6 +1248,7 @@ if (!shown) try { kept = await shelf('readonly', s => s.get('last')) ?? localSto
 if (!shown && (!kept || !load(kept, 'your last document'))) await example();
 changed();
 if (shown && !shared) { limited = new URLSearchParams(location.search).has('customize'); setMode(limited ? 'fill' : 'view'); }
+else if (!shown) setMode('script');
 document.documentElement.dataset.ready = '1';
 /** A site that shows a document in a frame or window of its own may fill it in. Only a copy opened by a link takes part. */
 const around = parent !== window ? parent : opener;

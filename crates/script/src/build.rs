@@ -1,0 +1,265 @@
+//! Runs a document script: Lua that says what is in the document, from top to
+//! bottom, and which settings others may change. `prelude.lua` has the words.
+use crate::hook::Live;
+use lilavati_core::art;
+use lilavati_core::data::{Data, Table};
+use lilavati_core::editor::Editor;
+use lilavati_core::json::Json;
+use lilavati_core::model::Kind;
+use lilavati_lua::Value;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+const PRELUDE: &str = include_str!("prelude.lua");
+const STEPS: u64 = 60_000_000;
+
+pub struct Built {
+    /// The document, laid out.
+    pub ed: Editor,
+    /// Which line made each element.
+    pub lines: Vec<(u32, u32)>,
+    /// It reads inputs or filters, and wants to run again when they change.
+    pub asked: bool,
+}
+pub struct Mistake {
+    /// 0 when no line can be named.
+    pub line: u32,
+    pub what: String,
+}
+fn mistake(e: String, at: u32) -> Mistake {
+    // Mistakes in the use of our own words are told where they were used.
+    if let Some((_, m)) = e.split_once('\u{1}') {
+        return Mistake { line: at, what: m.into() };
+    }
+    let n = e.strip_prefix("line ").and_then(|r| r.split_once(": ")).and_then(|(n, m)| Some((n.parse().ok()?, m.to_string())));
+    n.map_or(Mistake { line: 0, what: e.clone() }, |(line, what)| Mistake { line, what })
+}
+
+/// `data` brings the day, the payload, inputs and filters of the moment.
+pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
+    let mut live = Live::default();
+    let given = Data { payload: data.payload.clone(), filters: data.filters.clone(), inputs: data.inputs.clone(), today: data.today, lang: data.lang.clone(), languages: data.languages.clone(), ..Data::default() };
+    let s = live.state(&given);
+    let l = &mut s.lua;
+    l.set_native("_line", |l, _| Ok(Value::Int(l.at as i64).into()));
+    l.set_native("_asked", |l, _| {
+        l.host.asked = true;
+        Ok(Value::Nil.into())
+    });
+    l.set_native("_payload", |l, a| {
+        let none = *l.host.payload == Json::Null;
+        if none {
+            let j = crate::to_json(a.first().unwrap_or(&Value::Nil), 0)?;
+            l.host.payload = Rc::new(lilavati_core::data::tidy(&j, 0)?);
+        }
+        l.lenient = true;
+        Ok(Value::Bool(none).into())
+    });
+    // Rows are there for the rest of the script at once. Gives what is wrong.
+    l.set_native("_table", |l, a| {
+        let j = crate::to_json(a.first().unwrap_or(&Value::Nil), 0)?;
+        let name = j.get("name").and_then(Json::str).unwrap_or("").to_string();
+        let t = match (j.get("csv").and_then(Json::str), j.get("lua").and_then(Json::str), j.get("rows")) {
+            (Some(c), _, _) => Table::from_csv(&name, c),
+            (_, Some(code), _) => (|| {
+                let f = l.load(code).map_err(|e| e.to_string())?;
+                let v = l.call(&f, &[]).map_err(|e| e.to_string())?;
+                let j = crate::to_json(v.first().unwrap_or(&Value::Nil), 0)?;
+                Table::from_json(&name, j.get("cols"), j.get("rows").unwrap_or(&j))
+            })(),
+            (_, _, Some(r)) => Table::from_json(&name, j.get("cols"), r),
+            _ => Ok(Table::from_columns(&name, vec![], vec![])),
+        };
+        Ok(match t {
+            Ok(t) => {
+                let mut all: Vec<Rc<Table>> = l.host.tables.iter().filter(|o| *o.name != *name).cloned().collect();
+                all.push(Rc::new(t));
+                l.host.tables = all.into();
+                Value::Nil
+            }
+            Err(e) => Value::from(e),
+        }.into())
+    });
+    l.set_budget(STEPS);
+    l.run(PRELUDE).map_err(|e| Mistake { line: 0, what: format!("prelude: {e}") })?;
+    l.at = 0;
+    let v = s.run(src, false, &[], STEPS).map_err(|e| mistake(e, s.lua.at))?;
+    let finish = s.base.borrow().get_str("_finish");
+    s.lua.set_budget(STEPS);
+    let out = s.lua.call(&finish, &[v]).map_err(|e| mistake(e.to_string(), 0))?;
+    let mut j = crate::to_json(out.first().unwrap_or(&Value::Nil), 0).map_err(|what| Mistake { line: 0, what })?;
+    let asked = s.lua.host.asked;
+    let mut lines = vec![];
+    let tree = if let Json::Obj(o) = &mut j {
+        let t = o.iter().position(|(k, _)| k == "tree").map(|i| o.remove(i).1);
+        if t.is_some() {
+            for n in o.iter_mut().filter(|(k, _)| k == "nodes").filter_map(|(_, v)| if let Json::Arr(a) = v { Some(a) } else { None }).flatten() {
+                if let Json::Obj(n) = n {
+                    if let (Some(Json::Num(id)), Some(i)) = (n.iter().find(|(k, _)| k == "id").map(|(_, v)| v.clone()), n.iter().position(|(k, _)| k == "at")) {
+                        if let Json::Num(l) = n.remove(i).1 {
+                            lines.push((id as u32, l as u32));
+                        }
+                    }
+                }
+            }
+        }
+        t
+    } else {
+        None
+    };
+    let mut ed = crate::editor();
+    ed.doc.data.lang = data.lang.clone();
+    ed.set_today(data.today);
+    let load = |ed: &mut Editor, j: &Json| ed.load(j).map_err(|what| Mistake { line: 0, what });
+    load(&mut ed, &j)?;
+    if let Some(t) = tree {
+        // Heights are known once everything has been drawn.
+        let mut place = Place { ed: &mut ed, at: HashMap::new() };
+        let (count, tall) = place.pages(&t);
+        let at = place.at;
+        if let Json::Obj(o) = &mut j {
+            for (k, v) in o.iter_mut() {
+                match (&**k, v) {
+                    ("nodes", Json::Arr(a)) => for n in a {
+                        if let (Some(id), Json::Obj(o)) = (n.get("id").and_then(Json::num), &mut *n) {
+                            if let Some((y, h)) = at.get(&(id as u32)) {
+                                o.retain(|(k, _)| k != "y" && k != "h");
+                                o.push(("y".into(), Json::from(*y)));
+                                o.push(("h".into(), Json::from(*h)));
+                            }
+                        }
+                    },
+                    ("page", Json::Obj(p)) => {
+                        p.retain(|(k, _)| k != "count" && (k != "h" || tall.is_none()));
+                        p.push(("count".into(), Json::from(count)));
+                        if let Some(h) = tall {
+                            p.push(("h".into(), Json::from(h)));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        load(&mut ed, &j)?;
+    }
+    Ok(Built { ed, lines, asked })
+}
+
+struct Place<'a> {
+    ed: &'a mut Editor,
+    /// Where each element goes: y and height.
+    at: HashMap<u32, (f32, f32)>,
+}
+fn num(j: &Json, k: &str) -> Option<f32> {
+    j.get(k).and_then(Json::num).map(|v| v as f32)
+}
+fn items(j: &Json) -> &[Json] {
+    j.get("items").and_then(Json::arr).unwrap_or(&[])
+}
+
+impl Place<'_> {
+    fn natural(&self, id: u32, asked: Option<f32>) -> f32 {
+        let Some(n) = self.ed.doc.node(id) else { return 0.0 };
+        match (&n.kind, asked) {
+            (Kind::Text(_), _) => n.h,
+            (_, Some(h)) => h,
+            (Kind::Table(t), _) => art::table_height(t, &self.ed.doc.data, 0),
+            (Kind::Chart(_), _) => 260.0,
+            (Kind::Image { asset }, _) => self.ed.doc.assets.get(*asset as usize).and_then(|a| lilavati_core::image::size(&lilavati_core::image::base64(a.split_once(",")?.1))).map_or(200.0, |(w, h)| n.w * h as f32 / w.max(1) as f32),
+            (Kind::Video { .. }, _) => n.w * 9.0 / 16.0,
+            _ => n.h,
+        }
+    }
+    /// Put something at `y` and say how tall it is.
+    fn put(&mut self, t: &Json, y: f32) -> f32 {
+        let id = num(t, "n").unwrap_or(0.0) as u32;
+        match t.get("k").and_then(Json::str) {
+            Some("space") => num(t, "h").unwrap_or(0.0),
+            Some("column") => self.stack(t, y),
+            Some("card") => {
+                let pad = num(t, "pad").unwrap_or(0.0);
+                let h = (self.stack(t, y + pad) + 2.0 * pad).max(num(t, "h").unwrap_or(0.0));
+                self.at.insert(id, (y, h));
+                h
+            }
+            Some("row") => {
+                let hs: Vec<f32> = items(t).iter().map(|i| self.put(i, y)).collect();
+                let tall = hs.iter().copied().fold(0.0, f32::max);
+                let align = t.get("align").and_then(Json::str).unwrap_or("top");
+                for (i, h) in items(t).iter().zip(hs) {
+                    if i.get("k").and_then(Json::str) == Some("card") {
+                        // Cards side by side end on one line.
+                        self.at.insert(num(i, "n").unwrap_or(0.0) as u32, (y, tall));
+                    } else if align != "top" {
+                        self.put(i, y + (tall - h) * if align == "bottom" { 1.0 } else { 0.5 });
+                    }
+                }
+                tall
+            }
+            Some("node") => {
+                let h = self.natural(id, num(t, "h"));
+                self.at.insert(id, (y, h));
+                h
+            }
+            _ => 0.0,
+        }
+    }
+    fn stack(&mut self, t: &Json, y: f32) -> f32 {
+        let gap = num(t, "gap").unwrap_or(0.0);
+        let mut at = y;
+        for (i, c) in items(t).iter().enumerate() {
+            if i > 0 {
+                at += gap + num(c, "before").unwrap_or(0.0);
+            }
+            at += self.put(c, at);
+        }
+        at - y
+    }
+    /// Fill pages from top to bottom. Gives their number, and the height of a
+    /// page that is as tall as its content.
+    fn pages(&mut self, t: &Json) -> (u32, Option<f32>) {
+        let page = self.ed.doc.page;
+        let (gap, margin) = (num(t, "gap").unwrap_or(0.0), num(t, "margin").unwrap_or(0.0));
+        let paged = page.flow == lilavati_core::model::Flowing::Pages;
+        let is = |c: &Json, k: &str| c.get("k").and_then(Json::str) == Some(k);
+        let (mut n, mut y, mut tall) = (0, margin, 0.0f32);
+        let list = items(t);
+        for (i, c) in list.iter().enumerate() {
+            if is(c, "break") {
+                tall = tall.max(y);
+                (n, y) = (n + 1, margin);
+                continue;
+            }
+            if y > margin {
+                y += gap + num(c, "before").unwrap_or(0.0);
+            }
+            let mut h = self.put(c, 0.0);
+            // A heading goes along with what it is about.
+            let with = match list.get(i + 1) {
+                Some(next) if c.get("stay").and_then(Json::bool) == Some(true) && !is(next, "break") => gap + self.put(next, 0.0).min(page.h * 0.5),
+                _ => 0.0,
+            };
+            let end = page.h - margin;
+            let table = is(c, "node") && self.ed.doc.node(num(c, "n").unwrap_or(0.0) as u32).is_some_and(|n| matches!(n.kind, Kind::Table(_)));
+            if paged && y > margin && y + h + with > end {
+                if table && end - y > 160.0 {
+                    // Its other rows go on by themselves on the next page.
+                    h = end - y;
+                } else {
+                    (n, y) = (n + 1, margin);
+                }
+            }
+            let top = page.rect(n).y0;
+            self.put(c, top + y);
+            if table && h > end - y && paged {
+                h = end - y;
+            }
+            if let (true, Some(id)) = (is(c, "node"), num(c, "n")) {
+                self.at.insert(id as u32, (top + y, h));
+            }
+            y += h;
+        }
+        let tall = tall.max(y) + margin;
+        (n + 1, (!paged && page.flow == lilavati_core::model::Flowing::Taller).then_some(tall.max(page.h * 0.4)))
+    }
+}

@@ -1,0 +1,55 @@
+# Lilavati scripts
+
+A document is one Lua script. It runs from top to bottom, and each call puts something on the page below the last one. Heights, page breaks, phone layout, PDF and web page follow by themselves. Don't place things by hand unless you must.
+
+```lua
+local color = setting("color", "#1d7a66", { label = "Brand color", group = "Branding" })
+page{ size = "A4", title = "Sales" }
+theme{ accent = color }
+data("sales", [[
+city,month,amount
+Vilnius,Nov,21950
+Kaunas,Nov,12850
+]])
+heading("Sales")
+text("In all **" .. money(sum(sales.amount)) .. "**.")
+row{ kpi("Cities", #unique(sales.city)), kpi("Best", top(rows(sales), 1, "amount")[1].city) }
+chart{ "sales", x = "city", y = "amount" }
+table{ "sales" }
+```
+
+## Page
+page{ size = "A4" | "A4 landscape" | "Letter" | "screen" | "web" | "square", or w, h; margin = 56, gap = 14, title, color, lang, flow = "pages" (go on to new pages) | "taller" (one tall page, for websites) | "off"; single = true shows one page at a time }
+theme{ size, color, soft, accent, colors = { series colors }, font = "sans" | "serif" | "mono" }
+newpage(), space(20), footer("Page {page} of {pages}"), header("…") on every page.
+
+## Elements. The first value may stand without its name
+heading("Title"), heading("Part", { level = 2 }): the first is large, others smaller.
+text("With **bold**, *italic*, [link](https://…), [link to page 2](#2), [colored]{#c5352b}\n- bullets", { size, bold, color, align = "center" | "right", font, leading })
+note("small and gray")
+kpi("Label", "value", "small line"): a card with a number.
+chart{ "table", x = "column", y = "column" or { "a", "b" }, type = "bar" | "hbar" | "stacked" | "line" | "area" | "pie" | "radar" | "scatter", by = "column that splits into series", agg = "sum" | "avg" | "count" | "min" | "max", sort = "value" | "label", limit = 10, goal = 100, unit = " €", title, names = { series names }, colors, h = 260 }
+table{ "table", cols = { "a", "b" }, heads = { "A", "B" }, total = true, cell = [[ Lua with value, col, row that returns text, or { text=, color=, fill=, bold=, bar=0..1 } ]] }
+image("https://… or data:", { w = 200 }), video("https://…"), line(), box{ h = 8, color = "#…" }
+html([[<p>Everyday HTML and CSS is drawn and is the same in the PDF. With <script> it runs as a web page</p>]], { h = 200, paper = "HTML for the PDF" })
+draw([[ rect{ x=, y=, w=, h=, r=, fill=, tip= } ellipse{…} path{ points = {{0,0},{10,10}}, stroke=, stroke_w=, fill=, closed= } text{ x=, y=, text=, size=, fill=, align= } qr{ text=, x=, y=, w= } return height ]]) with w for the width.
+input{ name = "region", label = "Region", options = { "North", "South" } } or column = "region" (filters tables with it), or max = 100 (slider), or type = "toggle" | "text". Read it as input.region: the script runs again when it changes. Give a value to start with: (input.region or "North").
+Any element: w = 200 with place = "center" | "right"; link = "https://…", "#2" or "input.tab=costs"; on = "screen" | "paper"; show = "Lua condition as text"; x and y together place it freely, out of the flow.
+
+## Groups
+row{ a, b, c, widths = { 2, 1 }, gap, align = "center" | "bottom" } side by side.
+card{ a, b, fill, stroke, pad = 16, radius, link } a box around what is in it. column{ a, b } stacks inside a row.
+Loops, if and functions of your own work as in any Lua: for _, r in ipairs(rows(sales)) do card{ text(r.city) } end
+
+## Settings: what others change without seeing the script
+setting("name", value, { label, group, type = "color" | "text" | "long" | "number" | "toggle" | "choice" | "image", options = { … } }) gives its present value. Expose brand color, logo, company name, texts and switches. A line customized{ … } at the top holds what they chose. Keep that line.
+
+## Data
+data("name", [[CSV]]) or data("name", { { a = 1 }, … }), also data{ name=, url = "https://….csv", every = 60 }. Then name.column is a list, rows(name) are the rows.
+sample{ customer = { name = "…" } } is an example of what a program will send. Read payload.customer.name. The real one replaces it.
+Live text: {{ sum(sales.amount) }} inside a text is worked out again when someone filters by tapping a chart. Plain Lua (..) is worked out when the script runs.
+
+## Helpers
+sum avg min max count(list), unique(list), groupby(keys, values) → map, sortby(rows, "key", true for descending), top(rows, 3, "key"), bottom(rows, 5, "key"), without(list, other), where(rows, function), pivot(table, "row", "col", "value")
+fmt(n, 2), money(n, "EUR", 0), datefmt("2026-12-24", "long" | "short" | "month" | "D MMM"), today(), days(a, b), adddays(d, n), addmonths(d, n), plural(n, "diena", "dienos", "dienų"), tr{ en = "Total", lt = "Iš viso" }
+page{ lang = "lt" } sets numbers, dates and sorting. lang = "payload.language or en" follows the reader.

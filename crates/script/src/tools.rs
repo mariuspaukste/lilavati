@@ -1,0 +1,111 @@
+//! What Claude can do with a document. It works on the script, like a person.
+use crate::desk::{said, Desk};
+use lilavati_core::json::Json;
+
+const HELP: &str = include_str!("help.md");
+
+pub fn desk_tools() -> Vec<Json> {
+    let tool = |name: &str, help: &str, props: &str, need: &str| {
+        let s = format!(r#"{{"type":"object","properties":{{{props}}},"required":[{need}]}}"#);
+        Json::obj().with("name", name).with("description", help).with("input_schema", Json::parse(&s).expect("a schema"))
+    };
+    vec![
+        tool("help", "How document scripts are written: every element, group, helper, and settings. Read it once before writing.", "", ""),
+        tool("read_script", "The Lua script that makes the open document, with its number of lines.", r#""from":{"type":"integer","description":"first line"},"to":{"type":"integer"}"#, ""),
+        tool("edit_script", "Change parts of the script. Each old text must be there exactly once. Everyone who has the document open sees the result at once. Answers with the mistake and its line, or with what the layout check found.", r#""edits":{"type":"array","items":{"type":"object","properties":{"old":{"type":"string"},"new":{"type":"string"}},"required":["old","new"]}}"#, r#""edits""#),
+        tool("write_script", "Replace the whole script. For a new document, or when most of it changes.", r#""script":{"type":"string"}"#, r#""script""#),
+        tool("look", "What the script made: pages, tables with their columns, settings, and each element with the line it comes from, its text, place and size.", "", ""),
+        tool("check", "What a reader would stumble over on the page, on a phone and on paper: words that overlap, are cut off, tiny or hard to see, and errors.", "", ""),
+        tool("customize", "Set one of the document's settings, such as its brand color, without touching the rest of the script. Without a value it goes back to what the script says.", r#""name":{"type":"string"},"value":{}"#, r#""name""#),
+        tool("payload", "Fill the document from one JSON value, instead of the script's own sample.", r#""value":{}"#, r#""value""#),
+    ]
+}
+
+impl Desk {
+    fn result(&mut self) -> String {
+        if let Some(m) = &self.mistake {
+            return format!("The script is saved, but it stopped, so the document still shows the last version that worked. {}", said(m));
+        }
+        let found = self.ed.check();
+        let pages = self.ed.doc.page.count;
+        let mut s = format!("Done. {pages} page{}, {} elements.", if pages == 1 { "" } else { "s" }, self.ed.doc.nodes().len());
+        if !found.is_empty() {
+            s += &format!(" The check found {}:", found.len());
+            for p in found.iter().take(8) {
+                s += &format!("\n- {}, page {}{}: {}: {}", p.layout, p.page, self.line(p.id), p.what, p.text.chars().take(120).collect::<String>());
+            }
+        }
+        s
+    }
+    fn line(&self, id: u32) -> String {
+        self.lines.iter().find(|l| l.0 == id && l.1 > 0).map_or(String::new(), |l| format!(", from line {}", l.1))
+    }
+    pub fn tool(&mut self, name: &str, a: &Json) -> Result<String, String> {
+        let text = |k: &str| a.get(k).and_then(Json::str).ok_or_else(|| format!("{k} is missing"));
+        match name {
+            "help" => Ok(HELP.into()),
+            "read_script" => {
+                let t = self.text();
+                let n = t.lines().count();
+                let of = |k: &str, or: usize| a.get(k).and_then(Json::num).map_or(or, |v| v.max(1.0) as usize);
+                let (from, to) = (of("from", 1), of("to", n).min(n));
+                let mut s = format!("{n} lines{}\n", self.mistake.as_ref().map_or(String::new(), |m| format!(". It stops: {}", said(m))));
+                let mut size = 0;
+                for (i, l) in t.lines().enumerate().skip(from - 1).take((to + 1).saturating_sub(from)) {
+                    size += l.len();
+                    if size > 90_000 {
+                        s += &format!("… cut here. Go on with from = {}", i + 1);
+                        break;
+                    }
+                    s += l;
+                    s.push('\n');
+                }
+                Ok(s)
+            }
+            "write_script" => {
+                self.write(text("script")?);
+                Ok(self.result())
+            }
+            "edit_script" => {
+                let mut t = self.text();
+                for (i, e) in a.get("edits").and_then(Json::arr).ok_or("edits is missing")?.iter().enumerate() {
+                    let of = |k: &str| e.get(k).and_then(Json::str).ok_or_else(|| format!("edit {}: {k} is missing", i + 1));
+                    let (old, new) = (of("old")?, of("new")?);
+                    let n = if old.is_empty() { 0 } else { t.matches(old).count() };
+                    if n != 1 {
+                        return Err(format!("edit {}: the old text is there {n} times, not once. Nothing was changed. {}", i + 1, if n == 0 { "Read the script again." } else { "Take more of the text around it." }));
+                    }
+                    t = t.replacen(old, new, 1);
+                }
+                self.write(&t);
+                Ok(self.result())
+            }
+            "check" => Ok(self.result()),
+            "customize" => {
+                self.customize(text("name")?, a.get("value").unwrap_or(&Json::Null))?;
+                Ok(self.result())
+            }
+            "payload" => {
+                self.send(a.get("value").cloned().ok_or("value is missing")?)?;
+                Ok(self.result())
+            }
+            "look" => {
+                let d = &self.ed.doc;
+                let mut s = format!("{}\npages: {} of {} x {}\n", d.title, d.page.count, d.page.w, d.page.h);
+                for t in d.data.tables.iter() {
+                    s += &format!("table {}: {} rows, columns {}{}\n", t.name, t.len, t.cols.join(", "), if t.error.is_empty() { String::new() } else { format!(", ERROR {}", t.error) });
+                }
+                for x in d.data.settings.iter() {
+                    s += &format!("setting {} ({}): {}\n", x.name, x.label, x.value.to_string().chars().take(60).collect::<String>());
+                }
+                for n in d.nodes().iter().take(400) {
+                    let j = n.to_json(&[]);
+                    let words = ["text", "title", "html", "data", "input", "src"].iter().find_map(|k| j.get(k).and_then(Json::str).filter(|s| !s.is_empty())).unwrap_or("");
+                    s += &format!("{} at {:.0},{:.0} size {:.0}x{:.0}{}: {}\n", n.kind.name(), n.x, n.y, n.w, n.h, self.line(n.id), words.chars().take(70).collect::<String>().replace('\n', " "));
+                }
+                Ok(s)
+            }
+            _ => Err(format!("there is no tool {name}")),
+        }
+    }
+}

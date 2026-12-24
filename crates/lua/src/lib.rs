@@ -64,6 +64,8 @@ pub struct Lua<H> {
     stack: Vec<Value>,
     depth: u32,
     steps: u64,
+    /// The line of the main chunk that is being worked on.
+    pub at: u32,
     mem: u64,
     /// What `print` wrote.
     pub output: String,
@@ -90,7 +92,7 @@ impl<H> Lua<H> {
     pub fn new(host: H) -> Lua<H> {
         let mut l = Lua {
             host, globals: Rc::default(), hidden: Rc::default(), lenient: false, natives: vec![], strings: Value::Nil, stack: vec![], depth: 0,
-            steps: 0, mem: 0, output: String::new(), seed: 0x2545_F491_4F6C_DD1D, tables: vec![], cells: vec![], sweep: 4096,
+            steps: 0, at: 0, mem: 0, output: String::new(), seed: 0x2545_F491_4F6C_DD1D, tables: vec![], cells: vec![], sweep: 4096,
         };
         l.tables.push(Rc::downgrade(&l.globals));
         stdlib::open(&mut l);
@@ -407,6 +409,7 @@ impl<H> Lua<H> {
                 let top = self.stack.len();
                 let r = self.push_args(&c.1, f).and_then(|_| {
                     if matches!(g, Value::Nil) { return Err(format!("attempt to call {}, which is nil", describe(&c.0)).into()); }
+                    if self.depth == 1 { self.at = *line; }
                     self.enter(&g, top)
                 });
                 self.stack.truncate(top);

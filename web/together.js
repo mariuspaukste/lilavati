@@ -70,6 +70,9 @@ export function together({ E, address, start, update, busy, say, status }) {
     };
   };
   const api = {
+    get may() { return may; },
+    /** A setting, from someone who may change nothing else. */
+    customize(name, value) { if (met && ws?.readyState === 1) ws.send(JSON.stringify({ type: 'customize', name, value })); else say('Not connected. The change stays here only.'); },
     /** The document may have changed here. */
     touch() { clearTimeout(timer); timer = setTimeout(push, 500); },
     leave() { left = true; clearTimeout(timer); ws?.close(); status(null); },

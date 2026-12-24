@@ -1,13 +1,13 @@
 // Documents that Claude and people work on together. This part knows nothing
 // of Cloudflare: it gets the engine, a place to keep things and a way to send.
 const KEEP = 20;
-const HELP = 'Reports, dashboards and small websites, kept online. documents lists them, open starts or continues one, and links gives addresses to pass on: people see every change at once, and can edit too. Start with list. Add data first, then charts, tables and text that use it. Use run_lua for layouts with many elements. Look at check before you finish, and give the person the link.';
+const HELP = 'Reports, dashboards and small websites, kept online. Each is one Lua script. Open one by name (this also starts a new one), read help once, then write_script or edit_script. Everyone who has the link sees each change at once and can edit too. Expose what others may change, such as brand color, logo and names, as settings: the customize link shows only those. Fix what the check finds, and give the person the edit link.';
 const tool = (name, description, properties = {}, required = [], hints = {}) => ({ name, description, inputSchema: { type: 'object', properties, required }, annotations: hints });
 const name = { type: 'string', description: 'name of the document' };
 const OWN = [
   tool('documents', 'The documents in this space, newest first, and which one is open.', {}, [], { readOnlyHint: true }),
   tool('open', 'Open a document by name. Makes an empty one if there is none with this name, unless existing is true. Everything after this is about it.', { name, existing: { type: 'boolean' } }, ['name']),
-  tool('links', 'Addresses of the open document: to edit it together, to only look, as PDF, as web page, and as a file.', {}, [], { readOnlyHint: true }),
+  tool('links', 'Addresses of the open document: edit (script and result side by side), customize (only the settings), look, PDF, web page, and the script as a file.', {}, [], { readOnlyHint: true }),
   tool('earlier', `Bring back the open document as it was some changes ago. The last ${KEEP} are kept, and this counts as a change too.`, { back: { type: 'integer', minimum: 1 } }, ['back'], { destructiveHint: true }),
   tool('remove_document', 'Delete a document for good. Ask the person first.', { name }, ['name'], { destructiveHint: true }),
 ];
@@ -32,12 +32,11 @@ export class Space {
     if (this.open?.name === n) return this.open;
     const i = this.info(n);
     if (!i) throw new Error(`there is no document "${n}"`);
-    this.E.bytes('@unpack', this.store.get(`version:${n}:${i.rev}`));
+    this.E.text('@resume', this.store.get(`version:${n}:${i.rev}`));
     return this.open = { name: n, rev: i.rev, text: this.E.text('@save'), done: i.done ?? [] };
   }
   create(n) {
-    this.E.text('@load', 'return { nodes = {} }');
-    this.E.call('page', { title: n });
+    this.E.text('@load', `page{ title = ${JSON.stringify(n)} }\n\nheading(${JSON.stringify(n)})\n`);
     this.open = { name: n, rev: 0, text: '', done: [] };
     this.keep('new');
   }
@@ -48,7 +47,7 @@ export class Space {
     o.text = now;
     if (reply) o.done = [...o.done, reply].slice(-30);
     o.rev++;
-    this.store.put(`version:${o.name}:${o.rev}`, this.E.bytes('@pack').slice());
+    this.store.put(`version:${o.name}:${o.rev}`, now);
     this.store.put('doc:' + o.name, JSON.stringify({ rev: o.rev, time: Date.now(), done: o.done }));
     this.store.delete(`version:${o.name}:${o.rev - KEEP}`);
     this.send(o.name, { type: 'doc', rev: o.rev, text: now, by, for: reply });
@@ -71,11 +70,7 @@ export class Space {
         const old = this.store.get(`version:${n}:${rev}`);
         // Too long ago to tell what changed. They get the current one and can try again.
         if (!old) return { type: 'doc', rev: o.rev, text: o.text, late: true };
-        this.E.bytes('@unpack', old);
-        const base = this.E.text('@save');
-        this.open = null;
-        this.load(n);
-        clashes = this.E.call('@join', { base, theirs });
+        clashes = this.E.call('@join', { base: old, theirs });
       }
     } catch (e) {
       this.open = null;
@@ -84,6 +79,14 @@ export class Space {
     const now = this.open;
     if (!this.keep('person', id)) return now.text === theirs ? { type: 'same' } : { type: 'doc', rev: now.rev, text: now.text, for: id };
     return clashes.length ? { type: 'clashes', clashes } : null;
+  }
+
+  /** Someone with the limited view changed a setting. */
+  customize(n, { name, value }) {
+    this.load(n);
+    try { this.E.text('@customize', JSON.stringify({ name, value })); } catch (e) { return { type: 'error', message: e.message }; }
+    this.keep('person');
+    return null;
   }
 
   files(n, ext) {
@@ -134,19 +137,16 @@ export class Space {
         if (this.info(want)) this.load(want);
         else if (a.existing) throw new Error(`there is no document "${want}". There are: ${names().join(', ') || 'none yet'}`);
         else this.create(want);
+        const o = this.open;
         this.store.put('last', want);
         if (session) this.store.put('session:' + session, want);
-        return { open: want, ...this.address(want), elements: this.E.call('list').nodes.length };
+        return { open: want, ...this.address(want), script_lines: o.text.split('\n').length };
       }
       case 'links': if (!this.info(at)) throw new Error('nothing is open yet'); return this.address(at);
       case 'earlier': {
         const o = this.load(at), rev = o.rev - Math.max(1, a.back | 0), old = this.store.get(`version:${at}:${rev}`);
         if (!old) throw new Error('that is further back than what is kept');
-        this.E.bytes('@unpack', old);
-        const was = this.E.text('@save');
-        this.open = null;
-        this.load(at);
-        this.E.text('@adopt', was);
+        this.E.text('@write', old);
         this.keep('Claude');
         return 'brought back';
       }
@@ -163,14 +163,14 @@ export class Space {
   }
 }
 
-/** Three keys from one secret: whoever has the address to look can't work out the one to edit. */
+/** Keys for each kind of link from one secret: whoever has the address to look can't work out the one to edit. */
 export async function keys(secret) {
   const enc = new TextEncoder(), k = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const of = async s => [...new Uint8Array(await crypto.subtle.sign('HMAC', k, enc.encode(s)))].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 40);
-  return { [secret]: 'claude', [await of('edit')]: 'edit', [await of('view')]: 'view' };
+  return { [secret]: 'claude', [await of('edit')]: 'edit', [await of('fill')]: 'fill', [await of('view')]: 'view' };
 }
 /** Addresses to pass on. The page reads its part after the #, which browsers don't send to its server. */
 export const addresses = (origin, page, all) => {
   const of = kind => Object.keys(all).find(k => all[k] === kind), view = of('view'), to = (k, n) => `${page}#live=${encodeURIComponent(`${origin}/${k}/live/${encodeURIComponent(n)}`)}`;
-  return n => ({ edit_together: to(of('edit'), n), look: to(view, n), ...Object.fromEntries(['pdf', 'html', 'lua'].map(x => [x, `${origin}/${view}/${encodeURIComponent(n)}.${x}`])) });
+  return n => ({ edit: to(of('edit'), n), customize: to(of('fill'), n), look: to(view, n), ...Object.fromEntries(['pdf', 'html', 'lua'].map(x => [x, `${origin}/${view}/${encodeURIComponent(n)}.${x}`])) });
 };

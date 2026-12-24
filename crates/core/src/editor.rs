@@ -284,6 +284,12 @@ impl Editor {
         self.undo.push(back);
         true
     }
+    /// No way back from here.
+    pub fn forget(&mut self) {
+        self.commit();
+        self.undo.clear();
+        self.redo.clear();
+    }
     pub fn can_undo(&self) -> (bool, bool) {
         (!self.undo.is_empty() || self.open.is_some(), !self.redo.is_empty())
     }

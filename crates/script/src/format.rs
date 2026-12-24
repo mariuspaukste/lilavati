@@ -3,7 +3,6 @@
 //! no access to the editor, files or network.
 use lilavati_core::editor::Editor;
 use lilavati_core::json::Json;
-use lilavati_lua::Lua;
 
 pub fn load(ed: &mut Editor, src: &str) -> Result<(), String> {
     if let Some(j) = plain(src)? {
@@ -11,13 +10,9 @@ pub fn load(ed: &mut Editor, src: &str) -> Result<(), String> {
         ed.by_hand = false;
         return Ok(());
     }
-    let mut l = Lua::new(());
-    // Enough for a hundred thousand elements, and over in a few seconds if
-    // someone sends a program that never ends.
-    l.set_budget(40_000_000);
-    let v = l.run(src).map_err(|e| e.to_string())?;
-    let j = crate::to_json(v.first().ok_or("the file must return a table")?, 0)?;
-    ed.load(&j)?;
+    let b = crate::build(src, &ed.doc.data).map_err(|m| crate::said(&m))?;
+    ed.load(&b.ed.save())?;
+    ed.notes = b.ed.notes.clone();
     ed.by_hand = true;
     Ok(())
 }
@@ -48,7 +43,7 @@ pub fn join(ed: &mut Editor, base: &str, theirs: &str) -> Result<Vec<String>, St
 }
 
 /// The document as values, if the file is plain data in Lua or JSON.
-fn plain(src: &str) -> Result<Option<Json>, String> {
+pub(crate) fn plain(src: &str) -> Result<Option<Json>, String> {
     let s = src.trim_start_matches('\u{feff}').trim_start();
     if s.starts_with('{') {
         return Json::parse(s).map(Some);
@@ -85,14 +80,14 @@ pub fn text(j: &Json) -> String {
     o
 }
 
-fn ident(s: &str) -> bool {
+pub(crate) fn ident(s: &str) -> bool {
     const WORDS: &str = " and break do else elseif end false for function goto if in local nil not or repeat return then true until while ";
     s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
         && s.bytes().next().is_some_and(|c| !c.is_ascii_digit())
         && !WORDS.contains(&format!(" {s} "))
 }
 
-fn string(s: &str, o: &mut String) {
+pub(crate) fn string(s: &str, o: &mut String) {
     // Several lines read best as they are: code, paragraphs.
     if s.contains('\n') && !s.chars().any(|c| c.is_control() && c != '\n') {
         let mut eq = String::new();

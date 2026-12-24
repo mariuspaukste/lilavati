@@ -14,22 +14,24 @@ use lilavati_lua::{Lua, Result, TableRef, Value, Vals};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-struct Host {
-    tables: Rc<[Rc<Table>]>,
+pub(crate) struct Host {
+    pub tables: Rc<[Rc<Table>]>,
     filters: Vec<(String, Cell)>,
     marks: Vec<Mark>,
     today: i64,
     lang: Rc<Lang>,
-    payload: Rc<Json>,
+    pub payload: Rc<Json>,
+    /// The script read an input or a filter, so it has to run again with them.
+    pub asked: bool,
     /// Fields the payload was asked for and didn't have.
     missed: Vec<String>,
     /// Words without a translation to the current language.
     untranslated: Vec<String>,
 }
 
-struct State {
-    lua: Lua<Host>,
-    base: TableRef,
+pub(crate) struct State {
+    pub lua: Lua<Host>,
+    pub base: TableRef,
     compiled: HashMap<String, std::result::Result<Value, String>>,
     /// What went wrong, for checking the document.
     failed: Vec<String>,
@@ -57,7 +59,7 @@ fn cell(c: &Cell) -> Value {
 }
 
 impl Live {
-    fn state(&mut self, data: &Data) -> &mut State {
+    pub(crate) fn state(&mut self, data: &Data) -> &mut State {
         if self.0.as_ref().is_none_or(|s| s.rev != data.rev) {
             // Compiled code doesn't depend on data, but holds natives by number,
             // which are registered in the same order each time.
@@ -67,7 +69,7 @@ impl Live {
             // What ran out before is likely to do so again.
             let pool = if self.0.as_ref().is_some_and(|s| s.pool == 0) { POOL / 10 } else { POOL };
             let compiled = self.0.take().map(|s| s.compiled).filter(|c| c.len() < 2000).unwrap_or_default();
-            let mut lua = Lua::new(Host { tables: data.tables.clone(), filters: data.filters.clone(), marks: vec![], today: data.today, lang: data.lang(), payload: data.payload.clone(), missed, untranslated });
+            let mut lua = Lua::new(Host { tables: data.tables.clone(), filters: data.filters.clone(), marks: vec![], today: data.today, lang: data.lang(), payload: data.payload.clone(), asked: false, missed, untranslated });
             lua.lenient = *data.payload != Json::Null;
             setup(&mut lua);
             let input = lua.table();
@@ -103,7 +105,7 @@ impl Live {
 
 impl State {
     /// Run code with globals of its own, so widgets can't disturb each other.
-    fn run(&mut self, src: &str, expr: bool, vars: &[(&str, Value)], budget: u64) -> std::result::Result<Value, String> {
+    pub(crate) fn run(&mut self, src: &str, expr: bool, vars: &[(&str, Value)], budget: u64) -> std::result::Result<Value, String> {
         let l = &mut self.lua;
         let f = match self.compiled.get(src) {
             Some(f) => f.clone(),

@@ -1,8 +1,11 @@
 //! Lua for Lilavati: live expressions, custom widgets, editing scripts and
 //! the document file format.
+mod build;
+mod desk;
 mod format;
 mod hook;
 mod literal;
+mod tools;
 
 use lilavati_core::commands::COMMANDS;
 use lilavati_core::editor::Editor;
@@ -10,7 +13,10 @@ use lilavati_core::json::Json;
 use lilavati_lua::{Lua, Result, TableRef, Value, Vals};
 
 pub use format::{adopt, join, json_text, load, read, save, text};
+pub use build::{build, Built, Mistake};
+pub use desk::{join as join_texts, said, Desk};
 pub use hook::Live;
+pub use tools::desk_tools;
 
 /// Today in UTC, for programs with a system clock.
 #[cfg(not(target_arch = "wasm32"))]

@@ -1,6 +1,5 @@
 //! The Model Context Protocol, without saying how messages travel or where
 //! files are kept: the command line server and the one in the cloud add that.
-use lilavati_core::editor::Editor;
 use lilavati_core::json::Json;
 
 pub fn tool(name: &str, help: &str, props: &str, need: &str) -> Json {
@@ -10,7 +9,7 @@ pub fn tool(name: &str, help: &str, props: &str, need: &str) -> Json {
 
 /// The tools for the document that is open.
 pub fn tools() -> Vec<Json> {
-    let mut t = lilavati_script::tools();
+    let mut t = lilavati_script::desk_tools();
     for c in &mut t {
         // MCP spells this key differently from the Claude API.
         if let Json::Obj(o) = c {
@@ -21,14 +20,6 @@ pub fn tools() -> Vec<Json> {
     }
     t
 }
-pub fn call(ed: &mut Editor, name: &str, a: &Json) -> Result<String, String> {
-    match lilavati_script::call_tool(ed, name, a)? {
-        Json::Null => Ok("done".into()),
-        Json::Str(s) => Ok(if s.is_empty() { "done".into() } else { s }),
-        j => Ok(j.to_string()),
-    }
-}
-
 /// Answer one message. Notifications get no answer.
 pub fn handle(line: &str, instructions: &str, tools: impl FnOnce() -> Vec<Json>, call: impl FnOnce(&str, &Json) -> Result<String, String>) -> Option<Json> {
     let reply = |id: Json| Json::obj().with("jsonrpc", "2.0").with("id", id);

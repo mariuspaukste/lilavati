@@ -1030,3 +1030,52 @@ fn numbers_from_different_blocks_never_meet() {
     a.load(&b.save()).unwrap();
     assert_eq!((add(&mut a), add(&mut a), add(&mut b)), (1, 2, first + 1));
 }
+
+#[test]
+fn texts_come_together_line_by_line() {
+    use lilavati_core::weave::weave;
+    let w = |a: &str, b: &str, c: &str| { let (t, l) = weave(&a.replace('|', "\n"), &b.replace('|', "\n"), &c.replace('|', "\n")); (t.replace('\n', "|"), l.join("|")) };
+    let is = |a, b, c, t: &str, l: &str| assert_eq!(w(a, b, c), (t.to_string(), l.to_string()), "{a} / {b} / {c}");
+    is("a|b|c|d|e", "A|b|c|d|e", "a|b|c|d|E", "A|b|c|d|E", "");
+    is("a|b|c|d|e", "a|x|b|c|d|y|e", "a|b|z|c|d|e", "a|x|b|z|c|d|y|e", "");
+    is("a|b", "a|x|b", "a|y|b", "a|x|y|b", "");
+    is("a|b", "a|x|b", "a|x|b", "a|x|b", "");
+    is("a|b|c", "a|c", "a|b|c|d", "a|c|d", "");
+    is("a|b|c", "a|X|c", "a|Y|c", "a|X|c", "Y");
+    is("a|b|c", "a|X|c", "a|Y|c|d", "a|X|c|d", "Y");
+    is("a|b|c|d", "a|X|c|d", "a|b|Y|d", "a|X|Y|d", "");
+    // Random edits of lines of their own: all are there in the end.
+    let mut dice = Dice(3);
+    for round in 0..4000 {
+        let base: Vec<String> = (0..dice.roll(12)).map(|i| format!("line {i}")).collect();
+        let mut n = 0;
+        let mut side = |who: usize, dice: &mut Dice| {
+            let mut v = base.clone();
+            let (mut added, mut gone) = (vec![], vec![]);
+            for _ in 0..dice.roll(6) {
+                n += 1;
+                if dice.roll(3) > 0 || v.is_empty() {
+                    let l = format!("new {who} {n}");
+                    v.insert(dice.roll(v.len() + 1), l.clone());
+                    added.push(l);
+                } else {
+                    let at = dice.roll(v.len());
+                    // Each side changes lines of its own.
+                    if v[at].strip_prefix("line ").and_then(|k| k.parse::<usize>().ok()).is_some_and(|k| k % 2 == who) {
+                        gone.push(v.remove(at));
+                    }
+                }
+            }
+            (v.join("\n"), added, gone)
+        };
+        let (a, b) = (side(0, &mut dice), side(1, &mut dice));
+        let (t, _) = weave(&base.join("\n"), &a.0, &b.0);
+        let l: Vec<&str> = t.split('\n').collect();
+        for x in a.1.iter().chain(&b.1) {
+            assert_eq!(l.iter().filter(|y| *y == x).count(), 1, "{round}: {x} in {t:?}\n{base:?}\n{:?}\n{:?}", a.0, b.0);
+        }
+        for x in base.iter().filter(|x| !a.2.contains(x) && !b.2.contains(x)) {
+            assert_eq!(l.iter().filter(|y| *y == x).count(), 1, "{round}: kept {x} in {t:?}\n{:?}\n{:?}", a.0, b.0);
+        }
+    }
+}

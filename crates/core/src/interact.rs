@@ -173,6 +173,11 @@ impl Editor {
         let p = self.view.to_doc(px);
         self.doc.nodes.iter().rev().find(|n| self.under(n, p) && matches!(n.kind, Kind::Component(_))).map(|n| n.id)
     }
+    /// What is on top at this place, of any kind.
+    pub fn top_at(&self, px: [f32; 2]) -> Option<Id> {
+        let p = self.view.to_doc(px);
+        self.doc.nodes.iter().rev().find(|n| self.under(n, p)).map(|n| n.id)
+    }
     /// The visible node a tap in viewing mode lands on.
     pub fn node_at(&self, px: [f32; 2]) -> Option<&Node> {
         let p = self.view.to_doc(px);

@@ -82,11 +82,9 @@ fn both(base: &Json, a: &Json, b: &Json, path: &str, clash: &mut Vec<String>) ->
         }
         (Json::Str(o), Json::Str(x), Json::Str(y)) if o.contains('\n') => {
             // Code and long text, line by line.
-            let lines = |s: &str| s.split('\n').map(Json::from).collect::<Vec<_>>();
-            match splice(&lines(o), &lines(x), &lines(y)) {
-                Some(v) => Json::Str(v.iter().filter_map(Json::str).collect::<Vec<_>>().join("\n")),
-                None => note(a, b, path, clash),
-            }
+            let (t, lost) = crate::weave::weave(o, x, y);
+            clash.extend(lost.iter().map(|l| format!("{path}: both changed a line, and this one lost: {}", l.trim())));
+            Json::Str(t)
         }
         _ => note(a, b, path, clash),
     }

@@ -3,16 +3,16 @@
 //!     lilavati-mcp [folder]
 //!
 //! Files are only read and written inside the folder (default: where it starts).
-use lilavati_core::editor::Editor;
 use lilavati_core::json::Json;
-use lilavati_mcp::{call, handle, tool, tools};
+use lilavati_script::Desk;
+use lilavati_mcp::{handle, tool, tools};
 use std::io::{BufRead, Write};
 use std::path::{Component, Path, PathBuf};
 
-const HELP: &str = "Builds reports and dashboards. Start with list. Add data first, then charts, tables and text that use it. Use run_lua for layouts with many elements. Finish with save (.lua) and export_pdf.";
+const HELP: &str = "Reports, dashboards and small websites, each made by one Lua script. Read help once, then open a file or write_script. Expose what others may change, such as colors and names, as settings. Fix what the check finds. Finish with save (.lua) and export_pdf.";
 
 struct Server {
-    ed: Editor,
+    desk: Desk,
     root: PathBuf,
 }
 
@@ -24,7 +24,6 @@ impl Server {
             tool("save", "Save the document. .lua is readable and suits git; .lila is much smaller for large data.", file, r#""file""#),
             tool("export_pdf", "Write the document to a .pdf file. Long tables continue on extra pages.", file, r#""file""#),
             tool("export_html", "Write the document as a plain web page (.html) with a wide and a phone layout. It needs no scripts, but filters and inputs are fixed at their current values.", file, r#""file""#),
-            tool("load_csv", "Load a CSV file from the working folder as a data table.", &format!(r#"{file},"name":{{"type":"string"}}"#), r#""file","name""#),
         ];
         t.extend(tools());
         t
@@ -53,20 +52,20 @@ impl Server {
             "open" => {
                 let b = std::fs::read(self.path(a, &["lua", "lila"])?).map_err(io)?;
                 if lilavati_core::pack::is_packed(&b) {
-                    self.ed.unpack(&b)?;
+                    self.desk.unpack(&b)?;
                 } else {
-                    lilavati_script::load(&mut self.ed, &String::from_utf8(b).map_err(|_| "the file isn't text")?)?;
+                    self.desk.resume(&String::from_utf8(b).map_err(|_| "the file isn't text")?);
                 }
-                Ok(self.ed.exec("list", &Json::obj())?.to_string())
+                self.desk.tool("look", a)
             }
             "save" => {
                 let p = self.path(a, &["lua", "lila"])?;
-                let b = if p.extension().is_some_and(|e| e == "lila") { self.ed.pack() } else { lilavati_script::save(&self.ed).into_bytes() };
+                let b = if p.extension().is_some_and(|e| e == "lila") { self.desk.ed.pack() } else { self.desk.text().into_bytes() };
                 std::fs::write(p, b).map_err(io)?;
                 Ok("saved".into())
             }
             "export_pdf" => {
-                let pdf = self.ed.pdf();
+                let pdf = self.desk.ed.pdf();
                 std::fs::write(self.path(a, &["pdf"])?, &pdf.bytes).map_err(io)?;
                 let mut s = format!("wrote {} page(s)", pdf.pages);
                 if !pdf.missing.is_empty() {
@@ -75,15 +74,10 @@ impl Server {
                 Ok(s)
             }
             "export_html" => {
-                std::fs::write(self.path(a, &["html"])?, self.ed.html()).map_err(io)?;
+                std::fs::write(self.path(a, &["html"])?, self.desk.ed.html()).map_err(io)?;
                 Ok("written".into())
             }
-            "load_csv" => {
-                let s = std::fs::read_to_string(self.path(a, &["csv"])?).map_err(io)?;
-                let n = a.get("name").and_then(Json::str).ok_or("name is missing")?;
-                Ok(self.ed.exec("data", &Json::obj().with("name", n).with("csv", s))?.to_string())
-            }
-            _ => call(&mut self.ed, name, a),
+            _ => self.desk.tool(name, a),
         }
     }
 }
@@ -97,8 +91,8 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let mut s = Server { ed: lilavati_script::editor(), root };
-    s.ed.set_today(lilavati_script::today());
+    let mut s = Server { desk: Desk::default(), root };
+    s.desk.ed.set_today(lilavati_script::today());
     let mut out = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };

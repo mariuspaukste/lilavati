@@ -37,13 +37,13 @@ for (let round = 0; round < +(process.argv[3] ?? 12); round++) {
   };
   const claude = (name, args) => space.mcp({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, 's').result;
   claude('open', { name: 'Plan' });
-  claude('add', { kind: 'text', text: 'start' });
+  claude('write_script', { script: 'text("start")\ntext("middle")\ntext("end")\n' });
   const people = [];
   for (let i = 0; i < 3; i++) {
     const E = await engine(), p = { E, said: [], ws: null };
     const Socket = globalThis.WebSocket;
     globalThis.WebSocket = class extends Socket { constructor(a) { super(a); p.ws = this; } };
-    await new Promise(ok => { p.live = together({ E, address: '', start: m => { E.text('@load', m.text); ok(); }, update: () => {}, busy: () => dice(6) === 0, say: s => p.said.push(s), status: () => {} }); });
+    await new Promise(ok => { p.live = together({ E, address: '', start: m => { E.text('@resume', m.text); ok(); }, update: () => {}, busy: () => dice(6) === 0, say: s => p.said.push(s), status: () => {} }); });
     globalThis.WebSocket = Socket;
     people.push(p);
   }
@@ -52,11 +52,13 @@ for (let round = 0; round < +(process.argv[3] ?? 12); round++) {
     const who = dice(4), t = `${round}-${step}`;
     if (who === 3) {
       if (dice(5) === 0) space = fresh();
-      assert.ok(!claude('add', { kind: 'text', text: t }).isError);
+      const lines = space.store.get('version:Plan:' + space.info('Plan').rev).split('\n'), near = lines[dice(lines.length - 1)];
+      assert.ok(!claude('edit_script', { edits: [{ old: near + '\n', new: `${near}\ntext("${t}")\n` }] }).isError);
       texts.push(t);
     } else {
-      const p = people[who], n = p.E.call('list').nodes;
-      if (dice(3)) { p.E.call('add', { kind: 'text', text: t }); texts.push(t); } else p.E.call('set', { ids: [n[dice(n.length)].id], x: dice(500) });
+      const p = people[who], lines = p.E.text('@save').split('\n');
+      if (dice(3)) { lines.splice(dice(lines.length), 0, `text("${t}")`); texts.push(t); } else { const at = dice(lines.length); if (lines[at].endsWith('")')) lines[at] = lines[at].replace('")', `", { size = ${10 + dice(9)} })`); }
+      p.E.text('@write', lines.join('\n'));
       p.live.touch();
       if (dice(12) === 0) p.ws.close();
     }
@@ -64,8 +66,9 @@ for (let round = 0; round < +(process.argv[3] ?? 12); round++) {
   }
   for (let i = 0; i < 200; i++) { await rest(30); const s = store.get('doc:Plan'); if (people.every(p => p.E.text('@save') === space.E.text('@save'))) { await rest(150); if (store.get('doc:Plan') === s) break; } }
   const end = space.E.text('@save');
+  assert.equal(space.E.call('@state').mistake, null, end);
   const there = space.E.call('list').nodes.map(n => n.text);
-  assert.deepEqual([...there].sort(), ['start', ...texts].sort(), `round ${round}: everything is there, once`);
+  assert.deepEqual([...there].sort(), ['start', 'middle', 'end', ...texts].sort(), `round ${round}: everything is there, once`);
   for (const [i, p] of people.entries()) assert.equal(p.E.text('@save'), end, `round ${round}, person ${i} sees the same. ${p.said}`);
   for (const p of people) p.live.leave();
 }
