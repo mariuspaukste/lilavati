@@ -99,7 +99,7 @@ function changed() {
   $('quick').hidden = !some || (!wide.matches && !!editing);
   if (some) {
     $('quick').replaceChildren(
-      el('button', { className: 'wide', onclick: () => { propsOpen = !propsOpen; changed(); } }, propsOpen ? 'Done' : 'Edit ' + (state.count > 1 ? state.count + ' items' : NAMES[n.kind].toLowerCase())),
+      el('button', { className: 'wide', onclick: () => { propsOpen = !propsOpen; changed(); if (propsOpen) reveal(); } }, propsOpen ? 'Done' : 'Edit ' + (state.count > 1 ? state.count + ' items' : NAMES[n.kind].toLowerCase())),
       ...[['copy', 'Duplicate', 'duplicate', {}], ['up', 'Bring forward', 'order', { to: 'up' }], ['down', 'Send backward', 'order', { to: 'down' }], ['trash', 'Delete', 'delete', {}]]
         .map(([i, l, c, a]) => { const b = el('button', { className: 'icon', title: l, onclick: () => cmd(c, a) }, icon(ICONS[i])); b.setAttribute('aria-label', l); return b; }));
   }
@@ -111,6 +111,15 @@ function changed() {
   document.body.classList.toggle('talk', talk);
   document.body.classList.toggle('viewing', viewing);
   if (state.rev !== savedRev) { clearTimeout(changed.t); changed.t = setTimeout(keep, 700); }
+}
+
+/** Move the view so the open settings sheet doesn't cover the selected element. */
+function reveal() {
+  const n = state.nodes[0], v = state.view;
+  if (wide.matches || !n) return;
+  const room = $('props').getBoundingClientRect().top - stage.getBoundingClientRect().top;
+  const top = (v.y + n.y * v.zoom) / dpr, bottom = (v.y + (n.y + n.h) * v.zoom) / dpr;
+  if (bottom > room - 12 || top < 12) send(4, 0, (Math.max(12, (room - (bottom - top)) / 2) - top) * dpr);
 }
 
 let warned = false;
@@ -203,7 +212,9 @@ function showProps(n) {
   const list = many
     ? [['fill', 'Fill', 'paint'], ['stroke', 'Border', 'paint'], ['opacity', 'Opacity, 0 to 1', 'number']].map(field)
     : [...FIELDS[n.kind], ...COMMON.filter(f => !(n.kind === 'text' && f[0] === 'h'))].map(field);
-  box.replaceChildren(el('h2', {}, many ? `${state.count} items` : NAMES[n.kind]),
+  const shut = el('button', { className: 'icon shut', onclick: () => { propsOpen = false; changed(); } }, icon(ICONS.close));
+  shut.setAttribute('aria-label', 'Close settings');
+  box.replaceChildren(el('div', { className: 'title' }, el('h2', {}, many ? `${state.count} items` : NAMES[n.kind]), shut),
     !many && n.shown === false ? el('p', { className: 'hint' }, 'Hidden right now by its condition.') : '',
     el('div', { className: 'fields' }, ...list, ...alignBox));
   box.scrollTop = top;
@@ -221,6 +232,7 @@ function editText() {
   const face = (['sans', 'serif', 'mono'].indexOf(n.font) * 2) + +n.bold;
   Object.assign(t.style, { font: `${n.italic ? 'italic ' : ''}${n.size}px lila${face}, ${FAMILY[face]}`, lineHeight: 1.3, color: n.fill, textAlign: n.align });
   editing = { t, n };
+  propsOpen = false;
   t.oninput = () => { t.style.height = 0; t.style.height = t.scrollHeight + 'px'; placeEditor(); };
   t.onblur = finishText;
   t.onkeydown = e => { e.stopPropagation(); if (e.key === 'Escape') t.blur(); };
@@ -230,7 +242,7 @@ function editText() {
   t.oninput();
   t.focus({ preventScroll: true });
   t.select();
-  $('quick').hidden = !wide.matches;
+  changed();
 }
 function placeEditor() {
   const { t, n } = editing, v = E.call('@state').view, z = v.zoom / dpr;
@@ -403,11 +415,30 @@ function place(kind, p) {
   if (kind === 'image') { place.at = p; return pick('image/png,image/jpeg', f => addPicture(f, p)); }
   const v = E.call('@state').view, [w, h] = SIZE[kind];
   const x = Math.round((p[0] - v.x) / v.zoom - w / 2), y = Math.round((p[1] - v.y) / v.zoom - h / 2);
+  // Adding something ends whatever drawing tool was on.
+  send(7, 0);
   const id = cmd('add', { kind, x, y, w, h });
   if (id == null) return;
   cmd('select', { id });
-  if (kind === 'text' && !wide.matches) editText();
-  else if (kind !== 'text' && !['rect', 'ellipse', 'line'].includes(kind)) { propsOpen = true; changed(); }
+  if (kind === 'text') editText();
+}
+/** Where to put a tapped element: the free spot nearest the middle of the view, or the middle. */
+function freeSpot(kind) {
+  const mid = [scene.width / 2, scene.height / 2];
+  if (kind === 'image' || state.total > 3000) return mid;
+  const v = E.call('@state').view, p = state.page, [w, h] = SIZE[kind], gap = 12, step = 16;
+  const taken = E.call('list').nodes.map(n => [n.x - gap, n.y - gap, n.x + n.w + gap, n.y + n.h + gap]);
+  const c = [(mid[0] - v.x) / v.zoom, (mid[1] - v.y) / v.zoom], half = [mid[0] / v.zoom, mid[1] / v.zoom];
+  const i = Math.max(0, Math.min(p.count - 1, Math.floor(c[1] / (p.h + 40)))), top = i * (p.h + 40);
+  let best = null, far = Infinity;
+  for (let y = top + 24; y + h <= top + p.h - 24; y += step) for (let x = 24; x + w <= p.w - 24; x += step) {
+    const dx = Math.abs(x + w / 2 - c[0]), dy = Math.abs(y + h / 2 - c[1]);
+    if (dx + w / 2 > half[0] || dy + h / 2 > half[1] || dx + dy >= far) continue;
+    if (taken.some(t => x < t[2] && x + w > t[0] && y < t[3] && y + h > t[1])) continue;
+    far = dx + dy;
+    best = [x + w / 2, y + h / 2];
+  }
+  return best ? [best[0] * v.zoom + v.x, best[1] * v.zoom + v.y] : mid;
 }
 for (const [kind, label, tool] of TOOLS) {
   const b = el('button', {}, icon(ICONS[kind]), label);
@@ -440,7 +471,8 @@ for (const [kind, label, tool] of TOOLS) {
   b.addEventListener('click', () => {
     if (b.dragged) return;
     if (tool != null) { send(7, tool); return changed(); }
-    place(kind, [scene.width / 2, scene.height / 2]);
+    finishText();
+    place(kind, freeSpot(kind));
   });
   $('tools').append(b);
 }

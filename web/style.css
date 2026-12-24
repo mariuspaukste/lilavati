@@ -84,7 +84,9 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   grid-area: stage; align-self: end; z-index: 5; max-height: 62%; overflow: auto; background: var(--panel); border-top: 1px solid var(--edge);
   padding: 12px 14px 16px; border-radius: 14px 14px 0 0; box-shadow: var(--shadow); overscroll-behavior: contain;
 }
-#props h2 { margin: 0 0 8px; font-size: 15px; }
+#props h2 { margin: 0; font-size: 15px; }
+#props .title { position: sticky; top: -12px; z-index: 1; display: flex; align-items: center; justify-content: space-between; min-height: 44px; margin: -12px 0 4px; background: var(--panel); }
+#props .shut { border: 0; background: none; }
 .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; align-items: end; }
 .fields > .full { grid-column: 1 / -1; }
 label { display: grid; gap: 3px; font-size: 13px; color: var(--soft); min-width: 0; }
@@ -142,7 +144,7 @@ dialog pre.bad { color: var(--bad); }
   #tools button { flex: 0 0 54px; touch-action: none; }
   #props { grid-area: props; align-self: stretch; max-height: none; border: 0; border-left: 1px solid var(--edge); border-radius: 0; box-shadow: none; }
   #quick { grid-area: stage; justify-self: center; align-self: end; margin-bottom: 14px; border: 1px solid var(--edge); border-radius: 12px; z-index: 4; box-shadow: var(--shadow); }
-  #quick .wide { display: none; }
+  #quick .wide, #props .shut { display: none; }
   #chat { grid-area: props; border-left: 1px solid var(--edge); }
 }
 body.viewing #tools, body.viewing #quick, body.viewing #props { display: none; }
