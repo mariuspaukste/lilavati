@@ -35,7 +35,7 @@ pub const COMMANDS: &[Command] = &[
     Command { name: "get", help: "All properties of one element.", props: r#""id":{"type":"integer"}"# },
     Command { name: "list", help: "Pages, data tables, inputs and every element, back to front.", props: "" },
     Command { name: "select", help: "Select elements on the canvas.", props: "$IDS" },
-    Command { name: "page", help: "Set the size of all pages, their color, how many there are, and the document title. A4 is 794 x 1123.", props: r#""w":{"type":"number"},"h":{"type":"number"},"color":{"type":"string"},"count":{"type":"integer"},"title":{"type":"string"},"single":{"type":"boolean","description":"when viewing, show one page at a time, like a website"},"fixed":{"type":"boolean","description":"on phones keep the layout instead of rearranging it into one column"}"# },
+    Command { name: "page", help: "Set the size of all pages, their color, how many there are, and the document title. A4 is 794 x 1123.", props: r#""w":{"type":"number"},"h":{"type":"number"},"color":{"type":"string"},"count":{"type":"integer"},"title":{"type":"string"},"single":{"type":"boolean","description":"when viewing, show one page at a time, like a website"},"fixed":{"type":"boolean","description":"on phones keep the layout instead of rearranging it into one column"},"flow":{"enum":["off","pages","taller"],"description":"when text, tables or repeated blocks outgrow their place, push what is below them down: on to new pages (best for reports) or by making the page taller (best for websites and dashboards). Shows when viewing and exporting"}"# },
     Command { name: "data", help: "Add or replace a data table from csv text, from rows (objects, or arrays plus cols), or computed: lua code that returns a list of row objects made from other tables, e.g. return pivot(sales, 'region', 'month', 'amount'). It recomputes when data, filters or inputs change. url makes the page reload CSV or JSON from that address, every so many seconds. remove=true deletes it.", props: r#""name":{"type":"string"},"lua":{"type":"string"},"url":{"type":"string"},"every":{"type":"integer"},"csv":{"type":"string"},"cols":{"type":"array","items":{"type":"string"}},"rows":{"type":"array"},"remove":{"type":"boolean"}"# },
     Command { name: "filter", help: "Show only rows where a column has this value, in every table that has the column. Leave out value to clear it.", props: r#""column":{"type":"string"},"value":{}"# },
     Command { name: "input", help: "Set the current value of an input.", props: r#""name":{"type":"string"},"value":{}"# },
@@ -227,6 +227,14 @@ impl Editor {
                 }
                 if let Some(v) = a.get("fixed") {
                     p.fixed = flag(v, "fixed")?;
+                }
+                if let Some(v) = a.get("flow") {
+                    p.flow = match string(v, "flow")? {
+                        "pages" => Flowing::Pages,
+                        "taller" => Flowing::Taller,
+                        "off" => Flowing::Off,
+                        _ => return Err("flow is off, pages or taller".into()),
+                    };
                 }
                 if let Some(v) = a.get("title") {
                     self.doc.title = string(v, "title")?.chars().take(200).collect();
@@ -479,7 +487,7 @@ impl Editor {
 
     pub(crate) fn list(&self) -> Json {
         let p = &self.doc.page;
-        let page = Json::obj().with("title", &*self.doc.title).with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single).with("fixed", p.fixed);
+        let page = Json::obj().with("title", &*self.doc.title).with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single).with("fixed", p.fixed).with("flow", FLOWS[p.flow as usize]);
         let tables: Vec<Json> = self
             .doc
             .data

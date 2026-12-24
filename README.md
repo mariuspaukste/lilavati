@@ -56,6 +56,7 @@ Everything below reacts to the data, on the page and in the PDF.
   ```
 
 - **Blocks for each row.** Draw one card as a component, then repeat it: `{ kind = "component", use = "Book", each = "rows(books)", columns = 4, gap = 20 }`. The row's values arrive as `prop.title` and so on. Phones get fewer columns, and the PDF continues on new pages.
+- **Content that grows.** With `flow = "pages"` on the page, whatever lies below growing text, tables or blocks moves down and continues on new pages. Headings stay with what they introduce, tables repeat their heading, and hidden parts close up. `flow = "taller"` makes one longer page instead, for websites and dashboards. The editor keeps showing the layout as drawn; View and exports show the result. See [`inspection.lua`](web/examples/inspection.lua).
 - **Shared parts.** `every = true` shows an element on all pages, for menus and footers.
 - **Links that act.** `link = "input.tab=costs"` sets an input, which makes tabs, buttons and breadcrumbs. Links may contain `{{ }}`.
 - **Drill-down.** `filter.country` is the current filter, so `show = "filter.country"` reveals the next level after a chart is tapped. See [`explorer.lua`](web/examples/explorer.lua).
@@ -68,7 +69,7 @@ lilavati shop.lua --data books=books.csv --set shop="My shop" -o site.html -o ca
 lilavati letters.lua --each customer -o letters.pdf
 ```
 
-An `.html` file made this way needs no script or WASM. It has a wide and a phone layout with real text and links, but its filters and inputs stay as they were when it was made, and a long table shows only the rows that fit its box.
+An `.html` file made this way needs no script or WASM. It has a wide and a phone layout with real text and links, but its filters and inputs stay as they were when it was made.
 
 ### Two file forms, one document
 
@@ -143,6 +144,7 @@ Pushing to `main` tests, builds and deploys to GitHub Pages. In the repository's
 | Pivot tables, conditional formatting | Power BI, Excel | Yes, in Lua |
 | Tabs and several pages | Metabase, Grafana | Yes |
 | One report per customer or region | Power BI paginated reports | Yes, "Export PDF for each" |
+| Sections that push each other down and break across pages | Crystal Reports, Word | Yes, `flow` |
 | Loops and conditions in text | Jinja, Handlebars | Yes, in Lua |
 | Fill templates from a script or CI | Quarto, Typst | Yes, `lilavati` |
 | Drill-down | Power BI, Metabase | Yes, with `filter.*` and links |
@@ -154,6 +156,6 @@ Pushing to `main` tests, builds and deploys to GitHub Pages. In the repository's
 - PDF text covers Latin (including Lithuanian), Greek and Cyrillic. Other scripts show on the page but not in PDFs. Export warns when that happens.
 - Rich text can set bold, italic and code per word, but not color or size.
 - Pictures must be PNG or JPEG.
-- Elements have fixed places on the page. Text and repeated blocks grow with their data, but what lies below them does not move down on wide pages.
+- Growing layouts show at most 300 pages on screen. PDFs go up to 5000.
 
 Fonts in `crates/core/fonts` are renamed subsets of the Liberation fonts under the SIL Open Font License.

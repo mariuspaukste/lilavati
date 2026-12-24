@@ -59,7 +59,7 @@ impl Editor {
                 let (lo, hi) = (lo * v.zoom - pad, hi * v.zoom + pad);
                 if hi - lo <= size { (size - hi - lo) / 2.0 } else { at.clamp(size - hi, -lo) }
             };
-            let pad = if self.wide.is_some() { 0.0 } else { 12.0 * self.scale };
+            let pad = if !self.starts.is_empty() { 0.0 } else { 12.0 * self.scale };
             v.x = hold(v.x, a.x0, a.x1, v.w, pad);
             v.y = if (b.y1 - a.y0) * v.zoom + 2.0 * pad <= v.h { pad - a.y0 * v.zoom } else { hold(v.y, a.y0, b.y1, v.h, pad) };
         }

@@ -173,7 +173,7 @@ fn random_edits_undo_and_redo_exactly() {
 
 #[test]
 fn examples_have_no_errors() {
-    for f in ["invoice", "finance", "operations", "website", "template", "project", "explorer", "loan", "certificate", "shop", "letters"] {
+    for f in ["invoice", "finance", "operations", "website", "template", "project", "explorer", "loan", "certificate", "shop", "letters", "inspection"] {
         let src = std::fs::read_to_string(format!("{}/../../web/examples/{f}.lua", env!("CARGO_MANIFEST_DIR"))).unwrap();
         let mut e = editor();
         load(&mut e, &src).unwrap_or_else(|x| panic!("{f}: {x}"));
@@ -351,4 +351,96 @@ fn text_templates_loop_and_branch() {
     assert!(say("{% for %}").contains("line"));
     assert!(say("{% x").contains("no %}"));
     assert!(say("{% while true do end %}").starts_with('['));
+}
+
+/// Every word a viewer or a printer would show, in document order.
+fn all_words(e: &Editor) -> Vec<String> {
+    let mut out = vec![];
+    for n in e.doc.nodes().iter().filter(|n| n.shown) {
+        for m in n.art.iter() {
+            if let lilavati_core::art::Prim::Text { s, .. } = &m.prim {
+                out.push(s.to_string());
+            }
+        }
+    }
+    out
+}
+#[test]
+fn growing_content_moves_the_rest() {
+    let mut e = editor();
+    e.resize_view(1000.0, 1200.0, 1.0);
+    let csv = |n: usize| format!("k,v\n{}", (0..n).map(|i| format!("row{i},{i}")).collect::<Vec<_>>().join("\n"));
+    e.exec("page", &Json::parse(r#"{"flow":"pages"}"#).unwrap()).unwrap();
+    e.exec("data", &Json::obj().with("name", "t").with("csv", csv(4))).unwrap();
+    ex(&mut e, "add", r#"{"kind":"text","x":40,"y":60,"w":600,"size":16,"text":"Head","repeat":true}"#);
+    let long = ex(&mut e, "add", r#"{"kind":"text","x":40,"y":100,"w":600,"size":16,"text":"{% for i, k in ipairs(t.k) do %}\nline{{ i }}\n{% end %}"}"#).num().unwrap() as u32;
+    ex(&mut e, "add", r##"{"kind":"rect","x":40,"y":200,"w":600,"h":160,"fill":"#eeeeee"}"##);
+    ex(&mut e, "add", r#"{"kind":"table","x":60,"y":220,"w":560,"h":120,"size":12,"data":"t"}"#);
+    ex(&mut e, "add", r#"{"kind":"text","x":40,"y":400,"w":600,"size":20,"bold":true,"text":"Title"}"#);
+    ex(&mut e, "add", r#"{"kind":"custom","x":40,"y":430,"w":600,"h":300,"code":"text{x=0,y=20,text='drawing'}"}"#);
+    ex(&mut e, "add", r#"{"kind":"text","x":40,"y":760,"w":600,"size":16,"text":"Gone","show":"false"}"#);
+    ex(&mut e, "add", r#"{"kind":"text","x":40,"y":800,"w":600,"size":16,"text":"The end"}"#);
+    let saved = save(&e);
+    e.set_viewing(true);
+    let at = |e: &Editor, w: &str| {
+        let n = e.doc.nodes().iter().find(|n| n.art.iter().any(|m| matches!(&m.prim, lilavati_core::art::Prim::Text { s, .. } if &**s == w))).unwrap_or_else(|| panic!("{w} is missing"));
+        (e.doc.page.at(n.y), n.y - e.doc.page.rect(e.doc.page.at(n.y)).y0)
+    };
+    // It fits as drawn, and the hidden line closes up.
+    assert_eq!(e.doc.page.count, 1);
+    assert_eq!((at(&e, "Title"), at(&e, "The end")), ((0, 400.0), (0, 760.0)));
+    e.set_viewing(false);
+    assert_eq!(saved, save(&e));
+    for n in [12, 40, 90, 400] {
+        e.exec("data", &Json::obj().with("name", "t").with("csv", csv(n))).unwrap();
+        let saved = save(&e);
+        e.set_viewing(true);
+        let all = all_words(&e);
+        for i in 0..n {
+            assert_eq!(all.iter().filter(|w| **w == format!("row{i}")).count(), 1, "row{i} of {n}");
+            assert_eq!(all.iter().filter(|w| **w == format!("line{}", i + 1)).count(), 1, "line{i} of {n}");
+        }
+        let (title, drawing) = (at(&e, "Title"), at(&e, "drawing"));
+        assert_eq!((title.0, title.1 + 30.0), drawing, "{n}: a heading stays with what it introduces");
+        assert_eq!(all.iter().filter(|w| *w == "Head").count(), e.doc.page.count as usize);
+        // Nothing crosses the edge of a page, and nothing covers anything else.
+        let page = e.doc.page;
+        let solid: Vec<_> = e.doc.nodes().iter().filter(|n| n.shown && n.kind.name() != "rect").map(|n| n.frame()).collect();
+        for (i, a) in solid.iter().enumerate() {
+            assert!(a.y1 <= page.rect(page.at(a.y0)).y1 + 0.5, "{n}: {a:?}");
+            for b in &solid[i + 1..] {
+                assert!(a.y1 <= b.y0 + 0.5 || b.y1 <= a.y0 + 0.5, "{n}: {a:?} {b:?}");
+            }
+        }
+        let count = page.count as usize;
+        e.set_viewing(false);
+        assert_eq!(saved, save(&e));
+        assert_eq!(e.pdf().pages, count);
+        // Or one tall page.
+        ex(&mut e, "page", r#"{"flow":"taller"}"#);
+        e.set_viewing(true);
+        assert_eq!(e.doc.page.count, 1);
+        assert_eq!(all_words(&e).iter().filter(|w| w.starts_with("row")).count(), n);
+        assert!(e.doc.nodes().iter().all(|n| n.y + n.h <= e.doc.page.h));
+        e.set_viewing(false);
+        ex(&mut e, "page", r#"{"flow":"pages"}"#);
+    }
+    assert!(e.doc.node(long).unwrap().h > 1000.0);
+}
+
+#[test]
+fn repeated_blocks_grow_with_their_words() {
+    let mut e = editor();
+    let long = "many words that need several lines ".repeat(6);
+    e.exec("data", &Json::obj().with("name", "p").with("csv", format!("name,note\nA,short\nB,{long}\nC,x\nD,y"))).unwrap();
+    ex(&mut e, "component", r#"{"name":"Row","w":200,"h":90,"nodes":[{"kind":"rect","w":200,"h":90},{"kind":"text","x":10,"y":10,"w":180,"size":14,"text":"{{ prop.name }}"},{"kind":"text","x":10,"y":40,"w":180,"size":14,"text":"{{ prop.note }}"},{"kind":"text","x":10,"y":64,"w":180,"size":10,"text":"below"}]}"#);
+    let id = ex(&mut e, "add", r#"{"kind":"component","use":"Row","x":40,"y":40,"w":410,"each":"rows(p)","columns":2,"gap":10}"#).num().unwrap() as u32;
+    let n = e.doc.node(id).unwrap();
+    let boxes: Vec<[f32; 2]> = n.art.iter().filter_map(|m| if let lilavati_core::art::Prim::Rect { y, h, .. } = m.prim { Some([y, h]) } else { None }).collect();
+    assert!(boxes[0][1] > 150.0 && boxes[0] == boxes[1], "{boxes:?}");
+    assert_eq!((boxes[2][0], boxes[2][1]), (boxes[0][1] + 10.0, 90.0));
+    assert_eq!(n.h, boxes[0][1] + 100.0);
+    let y = |w: &str, k: usize| n.art.iter().filter_map(|m| if let lilavati_core::art::Prim::Text { s, y, .. } = &m.prim { Some((s, *y)) } else { None }).filter(|t| t.0.contains(w)).nth(k).unwrap().1;
+    assert!(y("below", 1) > y("several", 5) + 10.0);
+    assert!(y("below", 1) < boxes[0][1]);
 }

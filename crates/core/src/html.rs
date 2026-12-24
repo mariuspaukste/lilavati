@@ -54,7 +54,11 @@ impl Editor {
         let was = (self.view, self.scale, self.viewing, self.current);
         let flowed = self.unflow();
         let single = self.doc.page.single && self.doc.page.count > 1;
+        let spread = self.spread(300);
         let wide = self.layer("wide");
+        if spread {
+            self.unflow();
+        }
         // Borrow the phone layout for a moment.
         self.viewing = true;
         self.scale = 1.0;

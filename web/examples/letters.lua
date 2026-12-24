@@ -45,7 +45,7 @@ add{ x = 72, y = 1070, w = 650, size = 11, align = "center", fill = soft, text =
 
 return {
   title = "Year-end letters",
-  page = { w = 794, h = 1123 },
+  page = { w = 794, h = 1123, flow = "pages" },
   settings = {
     { name = "company", label = "Company", type = "text", value = "Medaus namai" },
     { name = "sender", label = "Signed by", type = "text", value = "Lina Pavyzdė" },

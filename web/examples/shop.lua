@@ -35,7 +35,7 @@ text(48, top(3) + 180, 620, "{{ setting.about }}", { size = 18, md = true, leadi
 
 return {
   title = "Bookshop",
-  page = { w = W, h = H, color = paper, count = 3, single = true },
+  page = { w = W, h = H, color = paper, count = 3, single = true, flow = "taller" },
   settings = {
     { name = "shop", label = "Shop name", type = "text", value = "Knygų kampas", group = "Branding" },
     { name = "accent", label = "Accent color", type = "color", value = red, group = "Branding" },

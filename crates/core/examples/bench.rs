@@ -59,4 +59,12 @@ fn main() {
     let t = Instant::now();
     let p = e.pdf();
     println!("PDF of a 20,000-row table: {} pages, {:.1} MB, {:.0} ms", p.pages, p.bytes.len() as f64 / 1e6, t.elapsed().as_secs_f64() * 1e3);
+    for flow in ["pages", "taller"] {
+        e.exec("page", &Json::obj().with("flow", flow)).unwrap();
+        time(&format!("view it laid out: {flow}"), 3, |_| {
+            e.set_viewing(false);
+            e.set_viewing(true);
+        });
+        e.set_viewing(false);
+    }
 }

@@ -28,7 +28,7 @@ text(56, 1072, 682, "An estimate, not an offer. Page {page} of {pages}", { size 
 
 return {
   title = "Loan calculator",
-  page = { w = 794, h = 1123 },
+  page = { w = 794, h = 1123, flow = "pages" },
   settings = { { name = "start", label = "First payment", type = "text", value = "2027-01-01" } },
   data = {
     { name = "plan", lua = [[

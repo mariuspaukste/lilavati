@@ -42,7 +42,7 @@ impl Editor {
         Json::obj()
             .with("lilavati", FORMAT)
             .with("title", &*self.doc.title)
-            .with("page", Json::obj().with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single).with("fixed", p.fixed))
+            .with("page", Json::obj().with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single).with("fixed", p.fixed).with("flow", FLOWS[p.flow as usize]))
             .with("filters", self.filters())
             .with("settings", self.doc.data.settings.iter().map(Setting::to_json).collect::<Vec<_>>())
             .with("components", self.doc.components.iter().map(|c| {

@@ -197,6 +197,17 @@ pub fn build(n: &mut Node, env: &mut Env) {
             Err(e) => notice(&e, w, h),
         },
         Kind::Table(t) => match table(t, w, h, data, script, 0) {
+            // Say so when rows don't fit. Only the first ones can be seen here.
+            Ok((_, Some(_))) if !t.clip && h > t.row() * 3.0 => match table(t, w, h - t.row(), data, script, 0) {
+                Ok((mut m, Some(next))) => {
+                    let left = data.table(&t.data).map_or(0, |d| data.rows(d, "").len()) - next;
+                    let at = t.row() * ((h / t.row() + 0.01).floor() - 0.5) + t.size * 0.35;
+                    m.push(label(t.size * 0.7, at, format!("{} more rows", number(left as f64)), t.size, SANS, INK2, 0));
+                    m
+                }
+                Ok((m, None)) => m,
+                Err(e) => notice(&e, w, h),
+            },
             Ok((m, _)) => m,
             Err(e) => notice(&e, w, h),
         },
@@ -213,7 +224,7 @@ pub fn build(n: &mut Node, env: &mut Env) {
             Err(e) => notice(&e, w, h),
         },
         Kind::Component(c) => match find_component(c, env) {
-            Ok(comp) => instance(&comp, &c.props, [0.0, 0.0], w, h, env),
+            Ok(comp) => instance(&comp, &c.props, w, h, env),
             Err(e) => notice(&e, w, h),
         },
     };
@@ -255,28 +266,44 @@ pub fn repeat(c: &Instance, w: f32, room: f32, env: &mut Env, from: usize) -> Re
     let t = env.script.table("each", &format!("return {}", c.each), env.data)?;
     let cols = c.columns as usize;
     let cw = ((w - c.gap * (cols - 1) as f32) / cols as f32).max(1.0);
-    let step = comp.h + c.gap;
-    let lines = (((room + c.gap) / step) as usize).max(1);
-    let end = t.len.min(from.saturating_add(lines.saturating_mul(cols)));
     let mut out = vec![];
-    for r in from..end {
-        let mut props = c.props.clone();
-        for (name, col) in t.cols.iter().zip(&t.columns) {
-            props.retain(|(k, _)| **k != **name);
-            props.push((name.as_str().into(), col.get(r)));
+    let (mut at, mut y) = (from, 0.0);
+    while at < t.len {
+        let line: Vec<(Vec<Node>, f32)> = (at..t.len.min(at + cols))
+            .map(|r| {
+                let mut props = c.props.clone();
+                for (name, col) in t.cols.iter().zip(&t.columns) {
+                    props.retain(|(k, _)| **k != **name);
+                    props.push((name.as_str().into(), col.get(r)));
+                }
+                lay(&comp, &props, cw, comp.h, env)
+            })
+            .collect();
+        let tall = line.iter().map(|l| l.1).fold(0.0, f32::max);
+        if at > from && y + tall > room {
+            break;
         }
-        let k = r - from;
-        let at = [(k % cols) as f32 * (cw + c.gap), (k / cols) as f32 * step];
-        out.extend(instance(&comp, &props, at, cw, comp.h, env));
+        at += line.len();
+        for (k, (mut nodes, h)) in line.into_iter().enumerate() {
+            stretch(&mut nodes, comp.h, h, tall, env);
+            emit(&nodes, [k as f32 * (cw + c.gap), y], &mut out);
+        }
+        y += tall + c.gap;
         if out.len() > 200_000 {
             return Err("this repeats too often to draw".into());
         }
     }
-    let used = (end - from.min(end)).div_ceil(cols);
-    Ok((out, (used as f32 * step - c.gap).max(0.0), (end < t.len).then_some(end)))
+    Ok((out, (y - c.gap).max(0.0), (at < t.len).then_some(at)))
 }
 
-fn instance(comp: &Component, props: &[(Rc<str>, Cell)], at: [f32; 2], w: f32, h: f32, env: &mut Env) -> Vec<Mark> {
+fn instance(comp: &Component, props: &[(Rc<str>, Cell)], w: f32, h: f32, env: &mut Env) -> Vec<Mark> {
+    let mut out = vec![];
+    emit(&lay(comp, props, w, h, env).0, [0.0, 0.0], &mut out);
+    out
+}
+
+/// The parts of one copy, built with its values, and the height they need.
+fn lay(comp: &Component, props: &[(Rc<str>, Cell)], w: f32, h: f32, env: &mut Env) -> (Vec<Node>, f32) {
     // The component's own values first, then whatever this copy brings.
     let mut all: Vec<(Rc<str>, Cell)> = comp.settings.iter().map(|s| (s.name.clone(), s.value.clone())).collect();
     for (k, v) in props {
@@ -286,18 +313,42 @@ fn instance(comp: &Component, props: &[(Rc<str>, Cell)], at: [f32; 2], w: f32, h
         }
     }
     let data = Data { props: all, ..env.data.clone() };
+    let mut env = Env { data: &data, script: &mut *env.script, assets: &mut *env.assets, components: env.components, depth: env.depth + 1 };
     let (sx, sy) = (w / comp.w.max(1.0), h / comp.h.max(1.0));
-    let mut out = vec![];
-    for child in &comp.nodes {
-        let mut n = child.clone();
-        n.x = at[0] + n.x * sx;
-        n.y = at[1] + n.y * sy;
-        n.w *= sx;
-        n.h *= sy;
-        build(&mut n, &mut Env { data: &data, script: &mut *env.script, assets: &mut *env.assets, components: env.components, depth: env.depth + 1 });
-        if !n.shown {
-            continue;
+    let nodes: Vec<Node> = comp
+        .nodes
+        .iter()
+        .map(|child| {
+            let mut n = child.clone();
+            n.x *= sx;
+            n.y *= sy;
+            n.w *= sx;
+            n.h *= sy;
+            build(&mut n, &mut env);
+            n
+        })
+        .collect();
+    let (mut nodes, tall) = crate::flow::grow(nodes, h, &mut env);
+    stretch(&mut nodes, h, h, tall, &mut env);
+    (nodes, tall)
+}
+
+/// Backgrounds and side bars reach to the bottom of a copy that got taller.
+fn stretch(nodes: &mut [Node], made: f32, from: f32, to: f32, env: &mut Env) {
+    if to > from + 0.5 {
+        for n in nodes.iter_mut().filter(|n| crate::reflow::holds(n) && !matches!(n.kind, Kind::Image { .. }) && n.y + n.h >= from.min(made) - 1.0 && n.h >= made * 0.9) {
+            n.h = to - n.y;
+            // Its colors are settled by now, and its links may need the row.
+            let binds = std::mem::take(&mut n.bind);
+            build(n, env);
+            n.bind = binds;
         }
+    }
+}
+
+fn emit(nodes: &[Node], at: [f32; 2], out: &mut Vec<Mark>) {
+    for n in nodes.iter().filter(|n| n.shown) {
+        let n = Node { x: n.x + at[0], y: n.y + at[1], ..n.clone() };
         let first = out.len();
         out.extend(n.art.iter().map(|m| place(m, &n)));
         if let (false, Some(m)) = (n.href.is_empty(), out.get_mut(first)) {
@@ -305,7 +356,6 @@ fn instance(comp: &Component, props: &[(Rc<str>, Cell)], at: [f32; 2], w: f32, h
             m.tip = Some(Rc::new(Tip { text, pick, link: n.href.clone(), area: n.frame() }));
         }
     }
-    out
 }
 
 /// Move a mark from its node's box to where the node lies.
@@ -375,7 +425,8 @@ fn template(s: &str) -> Result<String, String> {
 fn expand(s: &str, data: &Data, script: &mut dyn Script) -> String {
     if s.contains("{%") {
         return match template(s).and_then(|l| script.eval(&l, data)) {
-            Ok(v) => v.to_string(),
+            // A loop at the end leaves the line break of its last round.
+            Ok(v) => v.to_string().trim_end_matches('\n').to_string(),
             Err(e) => format!("[{e}]"),
         };
     }
@@ -976,6 +1027,18 @@ fn pie(
 }
 
 /// Draws rows from `from` on. Returns the row to continue at, if any are left.
+impl TableView {
+    /// Height of a row.
+    pub fn row(&self) -> f32 {
+        (self.size * 1.9).round()
+    }
+}
+/// Height that shows every row from `from` on.
+pub fn table_height(v: &TableView, data: &Data, from: usize) -> f32 {
+    let rows = data.table(&v.data).map_or(0, |t| data.rows(t, "").len().saturating_sub(from));
+    v.row() * (rows + 1 + v.total as usize) as f32
+}
+
 pub fn table(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script, from: usize) -> Result<(Vec<Mark>, Option<usize>), String> {
     let (name, cols, fs, total) = (&*v.data, &v.cols, v.size, v.total);
     if data.tables.is_empty() {
@@ -993,7 +1056,7 @@ pub fn table(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script
     let rows = data.rows(t, "");
     let at = |r: &u32, i: usize| t.cell(*r as usize, i);
     let num = |r: &u32, i: usize| t.columns[i].num(*r as usize);
-    let rh = (fs * 1.9).round();
+    let rh = v.row();
     let fits = ((h / rh + 0.01) as usize).saturating_sub(1).max(1);
     let left = rows.len().saturating_sub(from);
     // The totals row needs a line of its own on the last part.

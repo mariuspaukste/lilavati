@@ -41,8 +41,8 @@ impl Out {
     }
 }
 
-/// Content of a finished page, and its links with their areas.
-type Sheet = (String, Vec<([f32; 4], String)>);
+/// Content of a finished page, its links with their areas, and its height.
+type Sheet = (String, Vec<([f32; 4], String)>, f32);
 
 #[derive(Default)]
 struct Ctx {
@@ -217,6 +217,12 @@ impl Editor {
     }
 
     fn print(&mut self, cx: &mut Ctx, pages: &mut Vec<Sheet>) {
+        if self.spread(5000 - pages.len().min(4999)) {
+            let total = self.doc.page.count;
+            self.print_as(cx, pages, total);
+            self.unflow();
+            return;
+        }
         let counted = self.doc.nodes.iter().any(|n| n.art.iter().any(|m| matches!(&m.prim, Prim::Text { s, .. } if s.contains("{pages}"))));
         // Long tables add pages, so the total is only known after a first run.
         let total = if counted && self.doc.nodes.iter().any(|n| matches!(n.kind, Kind::Table(_) | Kind::Component(_))) {
@@ -230,12 +236,14 @@ impl Editor {
     }
 
     fn print_as(&mut self, cx: &mut Ctx, pages: &mut Vec<Sheet>, total: u32) {
-        let page = self.doc.page;
+        let mut page = self.doc.page;
+        let tall = page.h;
         let start = pages.len();
         // Finished page that each document page begins at, for links between them.
         let mut begins = vec![];
         for i in 0..page.count {
             begins.push(pages.len());
+            page.h = tall;
             let area = page.rect(i);
             let nodes: Vec<Node> = self
                 .doc
@@ -251,6 +259,8 @@ impl Editor {
                     n
                 })
                 .collect();
+            let whose = page;
+            page.h = self.heights.get(i as usize).map_or(tall, |h| h + 16.0);
             // Where each long table continues.
             let mut next: Vec<(Id, usize)> = vec![];
             let mut first = true;
@@ -283,7 +293,7 @@ impl Editor {
                         c.h += c.y - top;
                         c.y = top;
                     }
-                    if let (Kind::Table(t), true) = (&n.kind, page.at(n.center()[1]) == i) {
+                    if let (Kind::Table(t), true) = (&n.kind, whose.at(n.center()[1]) == i) {
                         if first || from.is_some() {
                             if let Ok((m, rest)) = table(t, n.w, n.h, &self.doc.data, &mut *self.script, from.unwrap_or(0)) {
                                 part = Some(m);
@@ -291,7 +301,7 @@ impl Editor {
                             }
                         }
                     }
-                    if let (Kind::Component(c), true) = (&n.kind, page.at(n.y) == i && (first || from.is_some())) {
+                    if let (Kind::Component(c), true) = (&n.kind, whose.at(n.y) == i && (first || from.is_some())) {
                         if !c.each.is_empty() {
                             // Copies that don't fit go on to the next page.
                             let room = area.y1 - 48.0 - n.y;
@@ -330,7 +340,7 @@ impl Editor {
                         link(Rect { x0: a.x0 + n.x, y0: a.y0 + n.y, x1: a.x1 + n.x, y1: a.y1 + n.y }, &t.link);
                     }
                 }
-                pages.push((o, links));
+                pages.push((o, links, page.h));
                 first = false;
                 next = more;
                 if next.is_empty() {
@@ -387,7 +397,7 @@ impl Editor {
         out.obj(res, &format!("<</Font<<{fonts}>>/XObject<<{images}>>/ExtGState<<{gs}>>>>"));
         let mut kids = String::new();
         let ids: Vec<usize> = pages.iter().map(|_| out.id()).collect();
-        for ((body, links), &id) in pages.iter().zip(&ids) {
+        for ((body, links, h), &id) in pages.iter().zip(&ids) {
             let content = out.id();
             let _ = write!(kids, "{id} 0 R ");
             out.stream(content, "", format!("1 j 1 J\n{body}").as_bytes());
@@ -403,7 +413,7 @@ impl Editor {
                 .collect();
             out.obj(id, &format!(
                 "<</Type/Page/Parent {tree} 0 R/MediaBox[0 0 {:.2} {:.2}]/Resources {res} 0 R/Contents {content} 0 R/Annots[{notes}]>>",
-                page.w * PT, page.h * PT
+                page.w * PT, h * PT
             ));
         }
         out.obj(tree, &format!("<</Type/Pages/Kids[{kids}]/Count {}>>", pages.len()));

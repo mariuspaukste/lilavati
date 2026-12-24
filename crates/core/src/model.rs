@@ -472,7 +472,20 @@ pub struct Page {
     pub single: bool,
     /// Phones show the page as it is, smaller, instead of rearranging it.
     pub fixed: bool,
+    pub flow: Flowing,
 }
+
+/// What happens when content outgrows the place it was drawn in.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Flowing {
+    /// Everything stays where it is.
+    Off,
+    /// What lies below moves down, on to new pages if need be.
+    Pages,
+    /// What lies below moves down, and the page gets taller.
+    Taller,
+}
+pub const FLOWS: [&str; 3] = ["off", "pages", "taller"];
 
 /// Pages are stacked downwards with this much space between them.
 pub const PAGE_GAP: f32 = 40.0;
@@ -509,7 +522,7 @@ pub struct Doc {
 impl Default for Doc {
     fn default() -> Self {
         Doc {
-            page: Page { w: 794.0, h: 1123.0, color: Color(0xFFFF_FFFF), count: 1, single: false, fixed: false },
+            page: Page { w: 794.0, h: 1123.0, color: Color(0xFFFF_FFFF), count: 1, single: false, fixed: false, flow: Flowing::Off },
             nodes: vec![],
             bounds: vec![],
             index: HashMap::new(),

@@ -187,7 +187,7 @@ impl App {
             .with("settings", e.doc.data.settings.iter().map(|s| s.to_json()).collect::<Vec<_>>())
             .with("components", e.doc.components.iter().map(|c| Json::obj().with("name", &*c.name).with("w", c.w).with("h", c.h).with("settings", c.settings.iter().map(|s| s.to_json()).collect::<Vec<_>>())).collect::<Vec<_>>())
             .with("title", &*e.doc.title)
-            .with("page", Json::obj().with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single).with("fixed", p.fixed).with("current", e.current()))
+            .with("page", Json::obj().with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single).with("fixed", p.fixed).with("flow", lilavati_core::model::FLOWS[p.flow as usize]).with("current", e.current()))
             .with("tables", tables)
             .with("filters", filters)
     }

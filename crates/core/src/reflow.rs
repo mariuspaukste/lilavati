@@ -1,10 +1,11 @@
 //! Phone layout: while viewing on a narrow screen, a wide page is rearranged
 //! into one column. Boxes keep what lies on them, rows wrap, charts and text
 //! are laid out again at their new width instead of being shrunk.
-use crate::art::{build, Env};
+use crate::art::{build, table_height, Env};
 use crate::editor::{Editor, FULL};
-
+use crate::flow::drawn;
 use crate::model::*;
+use std::rc::Rc;
 
 const EDGE: f32 = 16.0;
 const GAP: f32 = 12.0;
@@ -14,18 +15,52 @@ struct Flow<'a> {
     kids: Vec<Vec<usize>>,
     page_w: f32,
     out: Vec<Node>,
+    /// Tables that show all their rows, and how tall that makes them.
+    tall: Vec<(Id, f32)>,
+}
+
+/// Whether the page can be read as it is on a screen this wide.
+fn page_fits(p: &Page, w: f32) -> bool {
+    !(280.0..700.0).contains(&w) || p.w < w * 1.2
 }
 
 /// Something things can lie on.
-fn holds(n: &Node) -> bool {
+pub(crate) fn holds(n: &Node) -> bool {
     n.rot == 0.0 && (matches!(n.kind, Kind::Rect { .. } | Kind::Ellipse | Kind::Image { .. }))
+}
+
+/// What lies on what: the things on each box, and the rest page by page.
+pub(crate) fn nest(from: &[Node], page: &Page, skip: impl Fn(&Node) -> bool) -> (Vec<Vec<usize>>, Vec<Vec<usize>>) {
+    let mut kids = vec![vec![]; from.len()];
+    let mut roots = vec![vec![]; page.count as usize];
+    let boxes: Vec<usize> = (0..from.len()).filter(|j| from[*j].shown && holds(&from[*j]) && !skip(&from[*j])).collect();
+    for (i, n) in from.iter().enumerate().filter(|(_, n)| !skip(n)) {
+        // Text may have outgrown its box, so go by the size it was drawn with.
+        let h = if n.rot == 0.0 { drawn(n) } else { n.h };
+        let r = Node { h, art: Rc::new([]), ..n.clone() }.frame().grow(-2.0);
+        // The smallest thing beneath that contains it.
+        let on = boxes
+            .iter()
+            .take_while(|j| **j < i)
+            .filter(|j| from[**j].frame().contains(&r) && from[**j].w * from[**j].h > n.w * h * 1.02)
+            .min_by(|a, b| (from[**a].w * from[**a].h).total_cmp(&(from[**b].w * from[**b].h)));
+        match on {
+            Some(j) => kids[*j].push(i),
+            None => roots[page.at(n.y + h / 2.0) as usize].push(i),
+        }
+    }
+    (kids, roots)
 }
 
 impl Editor {
     /// Switch to the phone layout if the screen calls for it.
     pub fn reflow(&mut self) {
         let w = (self.view.w / self.scale).floor();
-        if !self.viewing || self.doc.page.fixed || self.wide.is_some() || !(280.0..700.0).contains(&w) || self.doc.page.w < w * 1.2 {
+        if self.viewing && self.wide.is_none() && (page_fits(&self.doc.page, w) || self.doc.page.fixed) {
+            self.spread(300);
+            return;
+        }
+        if !self.viewing || self.wide.is_some() {
             return;
         }
         let page = self.doc.page;
@@ -47,23 +82,16 @@ impl Editor {
                 from.push(c);
             }
         }
-        let mut f = Flow { from: &from, kids: vec![], page_w: page.w, out: from.clone() };
-        f.kids = vec![vec![]; f.from.len()];
-        let mut roots: Vec<Vec<usize>> = vec![vec![]; page.count as usize];
+        let mut f = Flow { from: &from, kids: vec![], page_w: page.w, out: from.clone(), tall: vec![] };
         // Running headers and page numbers make no sense once pages are joined.
         let skip = |n: &Node| !n.shown || (n.repeat && !page.single && page.count > 1);
-        for (i, n) in f.from.iter().enumerate().filter(|(_, n)| !skip(n)) {
-            let r = n.frame().grow(-2.0);
-            // The smallest thing beneath that contains it.
-            let on = (0..i)
-                .filter(|j| {
-                    let h = &f.from[*j];
-                    h.shown && holds(h) && h.frame().contains(&r) && h.w * h.h > n.w * n.h * 1.02
-                })
-                .min_by(|a, b| (f.from[*a].w * f.from[*a].h).total_cmp(&(f.from[*b].w * f.from[*b].h)));
-            match on {
-                Some(j) => f.kids[j].push(i),
-                None => roots[page.at(n.center()[1]) as usize].push(i),
+        let (kids, roots) = nest(f.from, &page, skip);
+        f.kids = kids;
+        if page.flow != Flowing::Off {
+            for n in f.out.iter_mut() {
+                if let Kind::Table(t) = &n.kind {
+                    f.tall.push((n.id, if t.clip { n.h } else { n.h.max(table_height(t, &doc.data, 0).min(20_000.0)) }));
+                }
             }
         }
         let (script, mut assets) = (&mut *self.script, doc.assets.clone());
@@ -116,6 +144,7 @@ impl Editor {
         self.doc = wide;
         self.doc.data = data;
         self.heights.clear();
+        self.starts.clear();
         self.mark(FULL);
         true
     }
@@ -276,6 +305,7 @@ impl Flow<'_> {
                 let made = (old.w - c.gap * (c.columns - 1) as f32) / c.columns as f32;
                 c.columns = (((w + c.gap) / (made.min(w) * 0.65 + c.gap)) as u32).clamp(1, c.columns);
             }
+            Kind::Table(_) => n.h = self.tall.iter().find(|t| t.0 == n.id).map_or(n.h, |t| t.1),
             Kind::Component(_) if k < 1.0 => n.h = old.h * k.max(0.8),
             _ => {}
         }
@@ -285,7 +315,8 @@ impl Flow<'_> {
             let band = w >= old.w.min(self.page_w) || old.w >= self.page_w * 0.95;
             let px = edge(|r, o| r.x0 - o.x).clamp(0.0, if band { EDGE + 2.0 } else { 14.0 }).max(if old.w >= self.page_w * 0.95 { EDGE } else { 0.0 });
             let pt = edge(|r, o| r.y0 - o.y).clamp(0.0, 40.0);
-            let pb = edge(|r, o| o.y + o.h - r.y1).clamp(0.0, 40.0);
+            let low = kids.iter().map(|c| self.from[*c].y + drawn(&self.from[*c])).fold(0.0, f32::max);
+            let pb = (old.y + old.h - low).clamp(0.0, pt.max(8.0));
             let bottom = self.place(&kids, x + px, (w - 2.0 * px).max(40.0), y + pt, false, build);
             let need = bottom - y + pb;
             n.h = if matches!(n.kind, Kind::Image { .. }) { n.h.max(need) } else { need };
