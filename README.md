@@ -154,5 +154,6 @@ Pushing to `main` tests, builds and deploys to GitHub Pages. In the repository's
 - PDF text covers Latin (including Lithuanian), Greek and Cyrillic. Other scripts show on the page but not in PDFs. Export warns when that happens.
 - Rich text can set bold, italic and code per word, but not color or size.
 - Pictures must be PNG or JPEG.
+- Elements have fixed places on the page. Text and repeated blocks grow with their data, but what lies below them does not move down on wide pages.
 
 Fonts in `crates/core/fonts` are renamed subsets of the Liberation fonts under the SIL Open Font License.
