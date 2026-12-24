@@ -173,7 +173,7 @@ fn random_edits_undo_and_redo_exactly() {
 
 #[test]
 fn examples_have_no_errors() {
-    for f in ["invoice", "finance", "operations", "website", "template", "project", "explorer", "loan", "certificate", "shop", "letters", "inspection", "slides", "branches"] {
+    for f in ["invoice", "finance", "operations", "website", "template", "project", "explorer", "loan", "certificate", "shop", "letters", "inspection", "slides", "branches", "lesson"] {
         let src = std::fs::read_to_string(format!("{}/../../web/examples/{f}.lua", env!("CARGO_MANIFEST_DIR"))).unwrap();
         let mut e = editor();
         load(&mut e, &src).unwrap_or_else(|x| panic!("{f}: {x}"));
@@ -186,7 +186,7 @@ fn examples_have_no_errors() {
         }
         let s = save(&e);
         let mut g = editor();
-        load(&mut g, &s).unwrap();
+        load(&mut g, &s).unwrap_or_else(|x| panic!("{f}: {x}"));
         assert_eq!(s, save(&g), "{f}");
         // Phone layout and back again leaves the document as it was.
         e.resize_view(390.0, 700.0, 1.0);
@@ -468,4 +468,52 @@ fn copies_see_only_their_rows() {
     assert_eq!(all.matches("|A").count(), 2, "{all}");
     let t = ex(&mut e, "add", r#"{"kind":"text","w":200,"text":"{{ sum(s.n) }}"}"#).num().unwrap() as u32;
     assert_eq!(words(&e, t), "33");
+}
+
+#[test]
+fn web_content_has_a_screen_and_a_paper_form() {
+    let mut e = editor();
+    e.exec("data", &Json::obj().with("name", "s").with("csv", "who,n\nA<b>,1\nB,2")).unwrap();
+    let plain = ex(&mut e, "add", r#"{"kind":"html","x":10,"y":10,"w":300,"html":"<ul>{% for _, r in ipairs(rows(s)) do %}<li>{{ r.who }}: {{ r.n }}</li>{% end %}</ul>{% if paper then %}<p>printed</p>{% end %}"}"#).num().unwrap() as u32;
+    let live = ex(&mut e, "add", r#"{"kind":"html","x":10,"y":300,"w":300,"h":200,"html":"<p>Hello</p><script>go()</script>"}"#).num().unwrap() as u32;
+    let own = ex(&mut e, "add", r#"{"kind":"html","x":10,"y":600,"w":300,"h":200,"html":"<canvas></canvas>","paper":"<b>Only on paper</b>"}"#).num().unwrap() as u32;
+    ex(&mut e, "add", r#"{"kind":"video","x":10,"y":800,"w":300,"h":170,"title":"Film","video":"https://youtu.be/yVkdfJ9PkRQ"}"#);
+    let note = ex(&mut e, "add", r#"{"kind":"text","x":10,"y":1000,"w":300,"text":"for paper","on":"paper"}"#).num().unwrap() as u32;
+    let text = words(&e, plain);
+    // Values can't bring tags along, and simple HTML needs no browser.
+    assert!(text.contains("A<b>: 1") && !text.contains("printed"), "{text}");
+    let list = e.live().get("list").unwrap().arr().unwrap().to_vec();
+    assert_eq!(list.iter().map(|n| n.get("id").unwrap().num().unwrap() as u32).collect::<Vec<_>>(), [live, own, own + 1]);
+    assert!(!e.doc.node(note).unwrap().shown);
+    let (before, saved) = (e.doc.nodes().to_vec(), save(&e));
+    let pdf = e.pdf();
+    assert!(pdf.missing.is_empty());
+    let body = String::from_utf8_lossy(&pdf.bytes).into_owned();
+    assert!(body.contains("youtu.be/yVkdfJ9PkRQ"));
+    // Printing leaves the screen as it was.
+    assert_eq!(before, e.doc.nodes());
+    assert_eq!(saved, save(&e));
+    let h = e.html();
+    assert!(h.contains("sandbox=\"allow-scripts") && !h.contains("allow-same-origin") && !h.contains("<script>go()"), "scripts only run inside a sandbox");
+}
+#[test]
+fn any_html_is_survived() {
+    let mut e = editor();
+    let id = ex(&mut e, "add", r#"{"kind":"html","x":0,"y":0,"w":300,"html":"x"}"#).num().unwrap() as u32;
+    let bits = ["<", ">", "</", "<p", "<table>", "<tr>", "<td colspan=9999>", "</td>", "ą", "&#x110000;", "&amp", "\"", "'", "=", "<img src=data:image/png;base64,AAAA>", "<style>a{", "}", "<div style='display:flex;width:-5px;padding:9999px'>", "<li>", "</ul>", "<!--", "-->", "<br>", "é style=", "/", "<script>", "font-size:1e30px", "<ol start=-2147483648>", " "];
+    let mut r = 7u32;
+    for _ in 0..3000 {
+        let mut s = String::new();
+        for _ in 0..12 {
+            r = r.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            s += bits[(r >> 16) as usize % bits.len()];
+        }
+        e.exec("set", &Json::obj().with("id", id).with("html", &*s)).unwrap();
+        let n = e.doc.node(id).unwrap();
+        assert!(n.h.is_finite() && n.h >= 0.0, "{s}: {}", n.h);
+    }
+    // Deep nesting ends in a flat page, not a crash.
+    for t in ["<div>", "<table><tr><td>", "<b>", "<ul><li>"] {
+        e.exec("set", &Json::obj().with("id", id).with("html", t.repeat(5000))).unwrap();
+    }
 }

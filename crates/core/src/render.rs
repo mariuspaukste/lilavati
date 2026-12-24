@@ -3,6 +3,7 @@
 use crate::art::{number_pages, Ink, Prim};
 use crate::editor::{Editor, FULL};
 use crate::interact::{line_ends, Drag, HANDLES};
+use crate::json::Json;
 use crate::model::*;
 
 pub const END: u32 = 0;
@@ -153,7 +154,7 @@ impl Editor {
                 }
                 continue;
             }
-            if !b.hits(&area) || n.id == self.editing || !self.on_show(n) {
+            if !b.hits(&area) || n.id == self.editing || !self.on_show(n) || self.live.contains(&n.id) {
                 continue;
             }
             // Hidden elements stay faintly visible while editing, or they'd be lost.
@@ -229,6 +230,32 @@ impl Editor {
             }
         }
         out.words.push(END);
+    }
+
+    /// Elements the page can bring to life, with where they are. While one
+    /// runs, tell `set_live`, and its stand-in is no longer painted.
+    pub fn live(&self) -> Json {
+        let page = |n: &Node| !self.viewing || self.on_show(n);
+        let list = self.doc.nodes.iter().filter(|n| n.shown && page(n)).filter_map(|n| {
+            let j = Json::obj().with("id", n.id).with("x", n.x).with("y", n.y).with("w", n.w).with("h", n.h).with("rot", n.rot).with("opacity", n.opacity);
+            match &n.kind {
+                Kind::Html(t) if !t.run.is_empty() => Some(j.with("html", &*t.run).with("color", n.fill.css())),
+                Kind::Video { src, title, .. } if !src.is_empty() => Some(j.with("video", &**src).with("title", &**title)),
+                _ => None,
+            }
+        });
+        let inputs = Json::Obj(self.doc.data.inputs.iter().map(|(k, v)| (k.to_string(), v.to_json())).collect());
+        Json::obj().with("list", list.collect::<Vec<_>>()).with("inputs", inputs)
+    }
+    pub fn set_live(&mut self, ids: Vec<Id>) {
+        if ids != self.live {
+            self.live = ids;
+            self.mark(crate::editor::FULL);
+        }
+    }
+    /// Pictures of running elements, used in the next PDFs.
+    pub fn set_shots(&mut self, shots: Vec<(Id, std::rc::Rc<str>)>) {
+        self.doc.data.shots = std::rc::Rc::new(shots);
     }
 
     pub fn take_edit_request(&mut self) -> bool {

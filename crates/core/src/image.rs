@@ -40,6 +40,17 @@ pub enum Picture {
     Raw { w: u32, h: u32, rgb: Vec<u8>, alpha: Option<Vec<u8>> },
 }
 
+/// Width and height, without unpacking the picture.
+pub fn size(b: &[u8]) -> Option<(u32, u32)> {
+    if b.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let n = |o: usize| b.get(o..o + 4).map(|b| u32::from_be_bytes(b.try_into().unwrap()));
+        return Some((n(16)?, n(20)?)).filter(|(w, h)| *w > 0 && *h > 0);
+    }
+    match jpeg(b)? {
+        Picture::Jpeg { w, h, .. } if w > 0 && h > 0 => Some((w, h)),
+        _ => None,
+    }
+}
 pub fn decode(b: &[u8]) -> Option<Picture> {
     if b.starts_with(b"\x89PNG\r\n\x1a\n") {
         png(b)

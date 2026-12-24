@@ -3,6 +3,9 @@
 use crate::data::{grouped, number, Cell, Data};
 use crate::font::{fit, wrap, Face, LINE_HEIGHT};
 use crate::model::*;
+pub use crate::markup::qr;
+use crate::markup::{film, note, still};
+use crate::rich::{expand, rich};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -116,7 +119,7 @@ const AXIS: u32 = 0xb9b8b1ff;
 const SANS: Face = Face { font: 0, bold: false, italic: false };
 const BOLD: Face = Face { font: 0, bold: true, italic: false };
 
-fn label(x: f32, y: f32, s: impl Into<Rc<str>>, size: f32, face: Face, color: u32, align: u8) -> Mark {
+pub(crate) fn label(x: f32, y: f32, s: impl Into<Rc<str>>, size: f32, face: Face, color: u32, align: u8) -> Mark {
     Prim::Text { x, y, s: s.into(), size, face, color: Color(color), align }.into()
 }
 fn bar(x: f32, y: f32, w: f32, h: f32, r: f32, c: u32) -> Mark {
@@ -154,8 +157,9 @@ pub fn build(n: &mut Node, env: &mut Env) {
             // A broken condition must not make things vanish.
             Err(_) => true,
         };
+    n.shown &= n.on == 0 || (n.on == 2) == data.paper;
     n.href = if n.link.contains("{{") {
-        let l = expand(&n.link, data, script);
+        let l = expand(&n.link, data, script, false);
         if crate::props::safe_link(&l) { l.into() } else { "".into() }
     } else {
         n.link.clone()
@@ -171,12 +175,12 @@ pub fn build(n: &mut Node, env: &mut Env) {
         }
         Kind::Image { asset } => vec![Prim::Image { x: 0.0, y: 0.0, w, h, asset: *asset }.into()],
         Kind::Text(t) if t.md => {
-            let (m, height) = rich(&expand(&t.text, data, script), t, n.fill, w);
+            let (m, height) = rich(&expand(&t.text, data, script, false), t, n.fill, w);
             n.h = height;
             m
         }
         Kind::Text(t) => {
-            let s = expand(&t.text, data, script);
+            let s = expand(&t.text, data, script, false);
             let lines = wrap(&s, t.face, t.size, w);
             let lh = t.size * t.leading;
             n.h = lh * lines.len() as f32;
@@ -216,6 +220,35 @@ pub fn build(n: &mut Node, env: &mut Env) {
             Err(e) => notice(&e, w, h),
         },
         Kind::Input(i) => control(i, w, h, data),
+        Kind::Html(t) => {
+            let src = if data.paper && !t.paper.is_empty() { &t.paper } else { &t.html };
+            let html = expand(src, data, script, true);
+            let shot = data.shots.iter().find(|s| s.0 == n.id && data.paper && t.paper.is_empty());
+            let s = still(&html, w, n.fill, data.paper, env.assets);
+            let live = t.live == 1 || t.live == 0 && s.foreign;
+            if let Kind::Html(t) = &mut n.kind {
+                t.run = if live && !data.paper { html.into() } else { "".into() };
+            }
+            match shot {
+                Some((_, p)) => vec![Prim::Image { x: 0.0, y: 0.0, w, h, asset: asset(env.assets, p) }.into()],
+                // Nothing here can be drawn without a browser, so at least say what it is.
+                None if live && data.paper && s.art.is_empty() => {
+                    let mut m = vec![];
+                    n.h = h.min(140.0);
+                    let name = if n.name.is_empty() { "This part".into() } else { n.name.to_string() };
+                    note(&format!("{name}: see the web version"), 0.0, 0.0, w, n.h, "", &mut m);
+                    m
+                }
+                None => {
+                    // A frame keeps the size it was given. Drawn content decides its own.
+                    if !live || data.paper {
+                        n.h = s.height;
+                    }
+                    s.art
+                }
+            }
+        }
+        Kind::Video { src, poster, title } => film(src, title, Some(*poster), w, h, data.paper, env.assets),
         Kind::Component(c) if !c.each.is_empty() => match repeat(c, w, f32::MAX, env, 0) {
             Ok((m, height, _)) => {
                 n.h = height;
@@ -399,71 +432,6 @@ pub(crate) fn place(m: &Mark, n: &Node) -> Mark {
     Mark { prim, tip }
 }
 
-/// Text with {% lua %} blocks as one Lua expression, or what's wrong with it.
-fn template(s: &str) -> Result<String, String> {
-    let mut lua = String::from("(function() local _o = {} ");
-    let say = |lua: &mut String, t: &str| {
-        if !t.is_empty() {
-            lua.push_str("_o[#_o + 1] = \"");
-            for c in t.chars() {
-                match c {
-                    '"' | '\\' => lua.extend(['\\', c]),
-                    '\n' => lua.push_str("\\n"),
-                    '\r' => {}
-                    c => lua.push(c),
-                }
-            }
-            lua.push_str("\" ");
-        }
-    };
-    let mut rest = s;
-    while let Some(i) = [rest.find("{%"), rest.find("{{")].into_iter().flatten().min() {
-        say(&mut lua, &rest[..i]);
-        let code = rest[i..].starts_with("{%");
-        let (body, after) = rest[i + 2..].split_once(if code { "%}" } else { "}}" }).ok_or(if code { "{% has no %}" } else { "{{ has no }}" })?;
-        if code {
-            lua += &format!("{body}\n");
-            // A line holding only a block leaves no empty line behind.
-            let alone = rest[..i].is_empty() || rest[..i].ends_with('\n');
-            rest = after.strip_prefix('\n').filter(|_| alone).unwrap_or(after);
-        } else {
-            lua += &format!("_o[#_o + 1] = _show({body}\n) ");
-            rest = after;
-        }
-    }
-    say(&mut lua, rest);
-    Ok(lua + "return table.concat(_o) end)()")
-}
-
-/// Replace each {{ expression }} with its value, and run {% lua %} blocks:
-/// {% for _, r in ipairs(rows(t)) do %}...{% end %}
-fn expand(s: &str, data: &Data, script: &mut dyn Script) -> String {
-    if s.contains("{%") {
-        return match template(s).and_then(|l| script.eval(&l, data)) {
-            // A loop at the end leaves the line break of its last round.
-            Ok(v) => v.to_string().trim_end_matches('\n').to_string(),
-            Err(e) => format!("[{e}]"),
-        };
-    }
-    let mut out = String::new();
-    let mut rest = s;
-    while let Some((a, b)) = rest.split_once("{{") {
-        let Some((e, after)) = b.split_once("}}") else { break };
-        out.push_str(a);
-        match script.eval(e, data) {
-            Ok(v) => out.push_str(&v.to_string()),
-            Err(e) => {
-                out.push_str("⟨");
-                out.push_str(&e);
-                out.push_str("⟩");
-            }
-        }
-        rest = after;
-    }
-    out.push_str(rest);
-    out.replace('⟨', "[").replace('⟩', "]")
-}
-
 fn notice(msg: &str, w: f32, h: f32) -> Vec<Mark> {
     let mut m = vec![Prim::Rect { x: 0.0, y: 0.0, w, h, r: 4.0, ink: Ink { fill: Color(0xf4f3efff), stroke: Color(AXIS), width: 1.0, dash: 0.0 } }.into()];
     let lines = wrap(msg, SANS, 13.0, (w - 16.0).max(20.0));
@@ -473,147 +441,6 @@ fn notice(msg: &str, w: f32, h: f32) -> Vec<Mark> {
     m
 }
 
-/// How a run of letters looks and where it leads.
-#[derive(Clone, PartialEq)]
-struct Look {
-    face: Face,
-    color: Color,
-    link: Rc<str>,
-}
-
-/// Text with light markup: **bold**, *italic*, `code`, [link](address),
-/// [colored]{#c00}, "# " headings, "- " bullets.
-fn rich(s: &str, t: &Text, color: Color, width: f32) -> (Vec<Mark>, f32) {
-    let mut out: Vec<Mark> = vec![];
-    let mut y = 0.0;
-    for (i, para) in s.split('\n').enumerate() {
-        let (scale, body, bullet) = match para {
-            p if p.starts_with("# ") => (1.7, &p[2..], false),
-            p if p.starts_with("## ") => (1.35, &p[3..], false),
-            p if p.starts_with("### ") => (1.1, &p[4..], false),
-            p if p.starts_with("- ") => (1.0, &p[2..], true),
-            p => (1.0, p, false),
-        };
-        let size = t.size * scale;
-        let base = Look { face: Face { bold: t.face.bold || scale > 1.0, ..t.face }, color, link: "".into() };
-        let lh = size * t.leading;
-        if scale > 1.0 && i > 0 {
-            y += size * 0.35;
-        }
-        let indent = if bullet { size * 1.1 } else { 0.0 };
-        // Pieces of one look, then words made of pieces.
-        let mut words: Vec<Vec<(String, Look)>> = vec![vec![]];
-        for (text, look) in spans(body, &base) {
-            for (k, part) in text.split(' ').enumerate() {
-                if k > 0 {
-                    words.push(vec![]);
-                }
-                if !part.is_empty() {
-                    words.last_mut().unwrap().push((part.into(), look.clone()));
-                }
-            }
-        }
-        let space = base.face.width(" ", size);
-        let mut line: Vec<(String, Look, f32)> = vec![];
-        let mut used = 0.0;
-        let mut flush = |line: &mut Vec<(String, Look, f32)>, used: f32, y: f32| {
-            let slack = (width - indent - used).max(0.0);
-            let left = indent + [0.0, slack / 2.0, slack][t.align as usize];
-            for (s, look, x) in line.drain(..) {
-                let (x, yb) = (left + x, y + base.face.baseline_in(size, t.leading));
-                let wide = look.face.width(&s, size);
-                let mut m: Mark = Prim::Text { x, y: yb, s: s.into(), size, face: look.face, color: look.color, align: 0 }.into();
-                if !look.link.is_empty() {
-                    m.tip = Some(Rc::new(Tip { text: "".into(), pick: None, link: look.link.clone(), area: Rect { x0: x, y0: y, x1: x + wide, y1: y + lh } }));
-                    out.push(m);
-                    let u = yb + size * 0.14;
-                    out.push(Prim::Path { pts: [[x, u], [x + wide, u]].into(), closed: false, ink: Ink::line(look.color.0, (size * 0.06).max(0.6)) }.into());
-                } else {
-                    out.push(m);
-                }
-            }
-        };
-        if bullet {
-            line.push(("•".into(), base.clone(), -size * 0.85));
-        }
-        for word in words {
-            let w: f32 = word.iter().map(|(s, f)| f.face.width(s, size)).sum();
-            let gap = if used > 0.0 { space } else { 0.0 };
-            if used > 0.0 && used + gap + w > width - indent {
-                flush(&mut line, used, y);
-                y += lh;
-                used = 0.0;
-            } else {
-                used += gap;
-            }
-            for (s, f) in word {
-                let w = f.face.width(&s, size);
-                // Join pieces of the same look, so PDF text selects as whole lines.
-                match line.last_mut() {
-                    Some((prev, pf, x)) if *pf == f && *x >= 0.0 && (*x + f.face.width(prev, size) + space - used).abs() < 0.01 => {
-                        prev.push(' ');
-                        prev.push_str(&s);
-                    }
-                    _ => line.push((s, f, used)),
-                }
-                used += w;
-            }
-        }
-        flush(&mut line, used, y);
-        y += lh;
-        if scale > 1.0 {
-            y += size * 0.15;
-        }
-    }
-    (out, y)
-}
-
-/// Reads "[words](address)" or "[words]{color}" at the start of `s`. Returns
-/// the words, what follows them, and how much that takes.
-fn bracket(s: &str) -> Option<(&str, char, &str, usize)> {
-    let (words, after) = s.strip_prefix('[')?.split_once(']')?;
-    let open = after.chars().next().filter(|c| "({".contains(*c))?;
-    let arg = after[1..].split_once(if open == '(' { ')' } else { '}' })?.0;
-    let ok = !words.is_empty() && !words.contains('[') && if open == '(' { !arg.is_empty() && crate::props::safe_link(arg) } else { Color::parse(arg).is_ok() };
-    ok.then_some((words, open, arg, words.len() + arg.len() + 4))
-}
-
-fn spans(s: &str, base: &Look) -> Vec<(String, Look)> {
-    let mut out: Vec<(String, Look)> = vec![];
-    let mut cur = String::new();
-    let (mut bold, mut italic) = (false, false);
-    let mut rest = s;
-    let look = |bold: bool, italic: bool| Look { face: Face { bold: base.face.bold || bold, italic: base.face.italic || italic, ..base.face }, ..base.clone() };
-    while let Some(c) = rest.chars().next() {
-        // A marker opens before a letter and needs a partner further on.
-        let opens = |m: &str| rest[m.len()..].starts_with(|c: char| !c.is_whitespace()) && rest[m.len()..].contains(m);
-        if rest.starts_with("**") && (bold || opens("**")) {
-            out.push((std::mem::take(&mut cur), look(bold, italic)));
-            bold = !bold;
-            rest = &rest[2..];
-        } else if c == '*' && !rest.starts_with("**") && (italic || opens("*")) {
-            out.push((std::mem::take(&mut cur), look(bold, italic)));
-            italic = !italic;
-            rest = &rest[1..];
-        } else if let Some(e) = rest.strip_prefix('`').and_then(|r| r.find('`')) {
-            let l = look(bold, italic);
-            out.push((std::mem::take(&mut cur), l.clone()));
-            out.push((rest[1..1 + e].into(), Look { face: Face { font: 2, ..l.face }, ..l }));
-            rest = &rest[e + 2..];
-        } else if let Some((words, kind, arg, len)) = bracket(rest) {
-            let l = look(bold, italic);
-            out.push((std::mem::take(&mut cur), l.clone()));
-            let inner = if kind == '(' { Look { link: arg.into(), ..l } } else { Look { color: Color::parse(arg).unwrap(), ..l } };
-            out.extend(spans(words, &inner));
-            rest = &rest[len..];
-        } else {
-            cur.push(c);
-            rest = &rest[c.len_utf8()..];
-        }
-    }
-    out.push((cur, look(bold, italic)));
-    out
-}
 
 struct Agg {
     n: f64,

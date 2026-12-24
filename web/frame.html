@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src https: data: blob: 'unsafe-inline' 'unsafe-eval'; form-action https:">
+<title>Web content</title>
+<style>
+html, body { margin: 0; }
+body { font: 16px/1.4 Arial, 'Liberation Sans', sans-serif; overflow-wrap: break-word; }
+table { border-collapse: collapse; } td, th { padding: 2px; } ul, ol { padding-left: 28px; } blockquote, figure { margin: 1em 28px; }
+a { color: #1a56c4; } mark { background: #fff07a; } h1, h2, h3, h4 { line-height: 1.25; } body > :first-child { margin-top: 0; }
+</style>
+<body>
+<script>
+// Runs the HTML of one element, away from the editor. The editor loads this in
+// a sandbox, which gives it an origin of its own: no storage, no cookies, no
+// way to the page around it. Opened any other way, it does nothing.
+if (self.origin === 'null' && parent !== self) {
+  const tell = m => parent.postMessage({ lilavati: 1, ...m }, '*');
+  const heard = [];
+  let shot = null, inputs = {};
+  /** What scripts inside can use. */
+  window.lila = {
+    /** Set an input of the document, such as lila.set('region', 'North'). */
+    set: (name, value) => tell({ set: ['' + name, value] }),
+    /** Call f(inputs) now and whenever an input changes. */
+    on: f => { heard.push(f); f(inputs); },
+    /** The picture for PDFs: a canvas, a data URL, or a function that returns one. */
+    still: x => { shot = x; },
+  };
+  const picture = async () => {
+    let x = typeof shot === 'function' ? await shot() : shot;
+    if (!x) { const all = [...document.querySelectorAll('canvas')].filter(c => c.offsetWidth); if (all.length === 1 && document.body.innerText.trim() === '') x = all[0]; }
+    return x?.toDataURL ? x.toDataURL('image/png') : typeof x === 'string' ? x : null;
+  };
+  addEventListener('message', async e => {
+    if (e.source !== parent || !e.data) return;
+    const d = e.data;
+    if (d.inputs) { inputs = d.inputs; heard.forEach(f => f(inputs)); }
+    if (d.still) { let r = null; try { r = await picture(); } catch { /* a canvas with pictures from elsewhere can't be read */ } tell({ still: d.still, src: r }); }
+    if (d.html == null || window.filled) return;
+    window.filled = true;
+    const doc = new DOMParser().parseFromString(d.html, 'text/html');
+    document.body.style.color = d.color;
+    for (const a of doc.body.attributes) document.body.setAttribute(a.name, a.value);
+    document.head.append(...doc.head.childNodes);
+    document.body.replaceChildren(...doc.body.childNodes);
+    for (const a of document.querySelectorAll('a[href^="http"]:not([target])')) { a.target = '_blank'; a.rel = 'noopener'; }
+    // Parsed scripts don't run. Fresh copies do, one after another.
+    for (const old of [...document.querySelectorAll('script')]) {
+      const s = document.createElement('script');
+      for (const a of old.attributes) s.setAttribute(a.name, a.value);
+      s.text = old.text;
+      const wait = s.src && !s.async && new Promise(ok => { s.onload = s.onerror = ok; });
+      old.replaceWith(s);
+      if (wait) await wait;
+    }
+    tell({ ready: 1 });
+  });
+  // Scrolling that this page has no use for moves the document instead.
+  const roomy = (t, dy) => { for (; t && t !== document; t = t.parentElement) if (t.scrollHeight > t.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(t).overflowY) && (dy < 0 ? t.scrollTop > 0 : t.scrollTop + t.clientHeight < t.scrollHeight - 1)) return true; const r = document.scrollingElement; return r.scrollHeight > r.clientHeight + 1 && (dy < 0 ? r.scrollTop > 0 : r.scrollTop + r.clientHeight < r.scrollHeight - 1); };
+  addEventListener('wheel', e => { if (!e.defaultPrevented && !e.ctrlKey && !roomy(e.target, e.deltaY)) tell({ pan: [-e.deltaX, -e.deltaY] }); }, { passive: true });
+  let at = null;
+  addEventListener('touchstart', e => { at = e.touches.length === 1 && !e.target.closest('input, textarea, select, button, canvas, video, audio, [draggable]') ? [e.touches[0].screenX, e.touches[0].screenY] : null; }, { passive: true });
+  addEventListener('touchmove', e => {
+    if (!at || e.defaultPrevented) return;
+    const p = [e.touches[0].screenX, e.touches[0].screenY], dy = p[1] - at[1];
+    if (!roomy(e.target, -dy)) tell({ pan: [p[0] - at[0], dy], touch: 1 });
+    at = p;
+  }, { passive: true });
+  tell({ hello: 1 });
+}
+</script>
+</body>
+</html>

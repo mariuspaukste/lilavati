@@ -279,6 +279,10 @@ pub struct Data {
     pub props: Vec<(Rc<str>, Cell)>,
     /// Days since 1970, told by the host. 0 when it hasn't said.
     pub today: i64,
+    /// Drawing for a PDF rather than a screen.
+    pub paper: bool,
+    /// Pictures of live elements, taken by the page just before printing.
+    pub shots: Rc<Vec<(u32, Rc<str>)>>,
     /// Changes whenever anything above, except `props`, does.
     pub rev: u64,
 }

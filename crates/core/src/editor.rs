@@ -74,6 +74,8 @@ pub struct Editor {
     pub(crate) starts: Vec<f32>,
     /// The page on show when pages are viewed one at a time.
     pub(crate) current: u32,
+    /// Elements running in the page above the canvas.
+    pub(crate) live: Vec<Id>,
 }
 
 pub(crate) const FULL: Rect = Rect { x0: f32::MIN, y0: f32::MIN, x1: f32::MAX, y1: f32::MAX };
@@ -108,6 +110,7 @@ impl Editor {
             heights: vec![],
             starts: vec![],
             current: 0,
+            live: vec![],
         }
     }
 

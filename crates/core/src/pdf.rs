@@ -180,11 +180,33 @@ impl Ctx {
 }
 
 impl Editor {
+    /// Draw everything as it should be on paper. Returns what to go back to.
+    fn to_paper(&mut self) -> (Vec<Node>, Rect) {
+        let was = (self.doc.nodes.clone(), self.dirty);
+        self.doc.data.paper = true;
+        self.refresh();
+        was
+    }
+    fn to_screen(&mut self, (nodes, dirty): (Vec<Node>, Rect)) {
+        self.doc.data.paper = false;
+        self.refresh();
+        // Some elements take the size of their stand-in on paper.
+        for (i, n) in nodes.into_iter().enumerate() {
+            if n != self.doc.nodes[i] {
+                self.doc.replace(i, n);
+            }
+        }
+        self.dirty = dirty;
+    }
+
     pub fn pdf(&mut self) -> Pdf {
+        let screen = self.to_paper();
         let mut cx = Ctx::default();
         let mut pages = vec![];
         self.print(&mut cx, &mut pages);
-        self.write_pdf(cx, pages)
+        let pdf = self.write_pdf(cx, pages);
+        self.to_screen(screen);
+        pdf
     }
 
     /// The document once for each value of a column, filtered to it: one
@@ -204,6 +226,7 @@ impl Editor {
             return Err(format!("\"{column}\" has {} values to make copies for", values.len()));
         }
         let before = self.doc.data.filter(column).cloned();
+        let screen = self.to_paper();
         let mut cx = Ctx::default();
         let mut pages = vec![];
         for v in values {
@@ -211,9 +234,10 @@ impl Editor {
             self.refresh();
             self.print(&mut cx, &mut pages);
         }
+        let pdf = self.write_pdf(cx, pages);
         self.set_filter(column, before);
-        self.refresh();
-        Ok(self.write_pdf(cx, pages))
+        self.to_screen(screen);
+        Ok(pdf)
     }
 
     fn print(&mut self, cx: &mut Ctx, pages: &mut Vec<Sheet>) {

@@ -64,6 +64,7 @@ pub(crate) fn patch(n: &mut Node, a: &Json, assets: &mut Vec<Rc<str>>) -> Result
             "opacity" => n.opacity = num(v, k)?.clamp(0.0, 1.0),
             "show" => n.show = string(v, k)?.into(),
             "name" => n.name = string(v, k)?.chars().take(80).collect::<String>().into(),
+            "on" => n.on = pick(v, k, &PLACES)?,
             "every" => n.every = flag(v, k)?,
             "locked" => n.locked = flag(v, k)?,
             "group" => n.group = num(v, k)?.max(0.0) as u32,
@@ -133,7 +134,8 @@ pub(crate) fn patch(n: &mut Node, a: &Json, assets: &mut Vec<Rc<str>>) -> Result
                     Kind::Text(Text { size, .. }) | Kind::Chart(Chart { size, .. }) | Kind::Table(TableView { size, .. }) | Kind::Input(Input { size, .. }),
                     "size",
                 ) => *size = num(v, k)?.clamp(1.0, 2000.0),
-                (Kind::Image { asset: number }, "src") => {
+                (Kind::Video { poster, .. }, "src") if v.str() == Some("") => *poster = u32::MAX,
+                (Kind::Image { asset: number } | Kind::Video { poster: number, .. }, "src") => {
                     let s = string(v, k)?;
                     if !["data:image/png;base64,", "data:image/jpeg;base64,"].iter().any(|p| s.starts_with(p)) {
                         return Err("src must be a PNG or JPEG data URL".into());
@@ -157,6 +159,17 @@ pub(crate) fn patch(n: &mut Node, a: &Json, assets: &mut Vec<Rc<str>>) -> Result
                 (Kind::Chart(c), "top") => c.top = if matches!(v, Json::Null) || v.str() == Some("") { None } else { Some(num(v, k)?) },
                 (Kind::Chart(c), "goal") => c.goal = if matches!(v, Json::Null) || v.str() == Some("") { None } else { Some(num(v, k)?) },
                 (Kind::Chart(c), "unit") => c.unit = string(v, k)?.into(),
+                (Kind::Html(t), "html") => t.html = string(v, k)?.into(),
+                (Kind::Html(t), "paper") => t.paper = string(v, k)?.into(),
+                (Kind::Html(t), "live") => t.live = pick(v, k, &LIVES)?,
+                (Kind::Video { src, .. }, "video") => {
+                    let s = string(v, k)?;
+                    if !s.is_empty() && !s.starts_with("https://") {
+                        return Err("video must be an https:// address".into());
+                    }
+                    *src = s.into();
+                }
+                (Kind::Video { title, .. }, "title") => *title = string(v, k)?.into(),
                 (Kind::Custom { code }, "code") => *code = string(v, k)?.into(),
                 (Kind::Input(i), "control") => i.ty = pick(v, k, &CONTROLS)?,
                 (Kind::Input(i), "input") => {
@@ -208,6 +221,11 @@ pub(crate) fn blank(kind: &str) -> Option<Node> {
             let code = "rect{ x=0, y=0, w=w, h=h, r=8, fill='#e8f0fb' }\ntext{ x=w/2, y=h/2+6, text='Custom', size=16, align='center' }";
             (Kind::Custom { code: code.into() }, 240.0, 140.0, none, none, 0.0)
         }
+        "html" => {
+            let html = "<h3>Web content</h3>\n<p>Everyday HTML looks the <b>same on paper</b>. Scripts and videos run here and get a stand-in in the PDF.</p>";
+            (Kind::Html(Web { html: html.into(), paper: "".into(), live: 0, run: "".into() }), 360.0, 200.0, ink, none, 0.0)
+        }
+        "video" => (Kind::Video { src: "".into(), poster: u32::MAX, title: "".into() }, 480.0, 270.0, none, none, 0.0),
         "input" => {
             let i = Input { ty: 0, name: "".into(), label: String::new(), options: Rc::new([]), column: String::new(), min: 0.0, max: 100.0, size: 13.0 };
             (Kind::Input(i), 180.0, 52.0, none, none, 0.0)
@@ -217,7 +235,7 @@ pub(crate) fn blank(kind: &str) -> Option<Node> {
     };
     Some(Node {
         id: 0, x: 0.0, y: 0.0, w, h, rot: 0.0, fill, stroke, stroke_w, opacity: 1.0, link: "".into(), show: "".into(), bind: Rc::new([]),
-        href: "".into(), every: false, name: "".into(), locked: false, group: 0, dash: 0.0, shadow: 0.0, repeat: false, kind, art: Rc::new([]), shown: true,
+        href: "".into(), every: false, on: 0, name: "".into(), locked: false, group: 0, dash: 0.0, shadow: 0.0, repeat: false, kind, art: Rc::new([]), shown: true,
     })
 }
 

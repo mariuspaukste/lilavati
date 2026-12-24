@@ -65,7 +65,7 @@ impl App {
         let arg = &*String::from_utf8_lossy(if name == "@unpack" { &[] } else { raw });
         // The phone layout is only for looking at. Everything else works on the
         // document itself, and the layout is made again from the result.
-        let flowed = !matches!(name, "@tip" | "@state" | "@asset" | "@font" | "@tools") && self.ed.unflow();
+        let flowed = !matches!(name, "@live" | "@playing" | "@view" | "@tip" | "@state" | "@asset" | "@font" | "@tools") && self.ed.unflow();
         let r = if name == "@unpack" { self.ed.unpack(raw).map(|_| vec![]) } else { self.answer(name, arg) };
         if flowed {
             self.ed.reflow();
@@ -85,6 +85,21 @@ impl App {
             "@save" => text(lilavati_script::save(&self.ed)),
             "@today" => {
                 self.ed.set_today(lilavati_core::date::parse(arg).unwrap_or(0));
+                Ok(vec![])
+            }
+            "@live" => text(self.ed.live().to_string()),
+            "@view" => {
+                let v = self.ed.view();
+                text(format!("{} {} {}", v.x, v.y, v.zoom))
+            }
+            "@playing" => {
+                self.ed.set_live(Json::parse(arg)?.arr().unwrap_or(&[]).iter().filter_map(Json::num).map(|n| n as u32).collect());
+                Ok(vec![])
+            }
+            "@shots" => {
+                let Json::Obj(o) = Json::parse(arg)? else { return Err("shots must be an object".into()) };
+                let ok = |s: &str| s.starts_with("data:image/png;base64,") || s.starts_with("data:image/jpeg;base64,");
+                self.ed.set_shots(o.iter().filter_map(|(k, v)| Some((k.parse().ok()?, v.str().filter(|s| ok(s))?.into()))).collect());
                 Ok(vec![])
             }
             "@html" => text(self.ed.html()),

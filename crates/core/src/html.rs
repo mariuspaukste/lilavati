@@ -8,7 +8,8 @@ use crate::model::*;
 use crate::props::{input_link, page_link};
 use std::fmt::Write;
 
-fn esc(s: &str) -> String {
+/// Text made safe to put inside HTML.
+pub fn esc(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -22,6 +23,8 @@ fn esc(s: &str) -> String {
     }
     o
 }
+/// What `frame.html` gives live content, for pages without the editor.
+const FRAME: &str = "<meta charset=\"utf-8\"><style>body{margin:0;font:16px/1.4 Arial,sans-serif}table{border-collapse:collapse}</style><script>window.lila={set(){},still(){},on(f){f({})}}</script>";
 /// Two decimals are plenty, and "10" is shorter than "10.00".
 fn n(v: f32) -> String {
     let s = format!("{v:.2}");
@@ -142,6 +145,17 @@ impl Editor {
             let _ = write!(o, " opacity=\"{}\"", n(node.opacity));
         }
         o.push_str(">\n");
+        if let Kind::Html(t) = &node.kind {
+            if !t.run.is_empty() {
+                // The browser runs it, kept apart from the page around it.
+                let _ = writeln!(
+                    o,
+                    "<foreignObject width=\"{}\" height=\"{}\"><iframe title=\"Web content\" loading=\"lazy\" sandbox=\"allow-scripts allow-popups allow-forms\" style=\"border:0;width:100%;height:100%\" srcdoc=\"{}\"></iframe></foreignObject></g>",
+                    n(node.w), n(node.h), esc(&format!("<!DOCTYPE html>{FRAME}<body style=\"color:{}\">{}", node.fill.css(), t.run))
+                );
+                return;
+            }
+        }
         for m in node.art.iter() {
             let tip = m.tip.as_ref();
             let p = number_pages(&m.prim, page + 1, self.doc.page.count);

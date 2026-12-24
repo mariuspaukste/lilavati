@@ -72,6 +72,7 @@ fn across(a: &Node, b: &Node) -> bool {
 pub(crate) fn drawn(n: &Node) -> f32 {
     match &n.kind {
         Kind::Text(t) if n.is_live() => n.h.min(t.size * t.leading),
+        Kind::Html(_) if n.is_drawn() => n.h.min(20.0),
         Kind::Component(c) if !c.each.is_empty() => n.h.min(8.0),
         _ => n.h,
     }
@@ -90,7 +91,39 @@ fn line_tops(art: &[Mark]) -> Vec<f32> {
         }
     }
     let body = lines.iter().map(|l| l.1).fold(f32::MAX, f32::min);
-    lines.windows(2).filter(|w| w[0].1 <= body * 1.05).map(|w| w[1].0 - w[1].1).collect()
+    let mut tops: Vec<f32> = lines.windows(2).filter(|w| w[0].1 <= body * 1.05).map(|w| w[1].0 - w[1].1).collect();
+    // Columns side by side need a place where all of them can be cut.
+    let solid: Vec<(f32, f32)> = art
+        .iter()
+        .filter_map(|m| match &m.prim {
+            Prim::Text { y, size, .. } => Some((y - size * 0.75, y + size * 0.2)),
+            Prim::Image { y, h, .. } | Prim::Ellipse { y, h, .. } => Some((*y, y + h)),
+            _ => None,
+        })
+        .collect();
+    tops.retain(|t| !solid.iter().any(|s| s.0 < t - 0.5 && s.1 > t + 0.5));
+    tops.sort_by(f32::total_cmp);
+    tops.dedup();
+    tops
+}
+/// Divide a drawing at a height. Boxes that reach across are cut in two.
+fn split(art: &[Mark], at: f32) -> (Vec<Mark>, Vec<Mark>) {
+    let (mut a, mut b) = (vec![], vec![]);
+    for m in art {
+        let middle = match &m.prim {
+            Prim::Text { y, size, .. } => y - size * 0.3,
+            Prim::Path { pts, .. } => pts.iter().map(|p| p[1]).sum::<f32>() / pts.len() as f32,
+            Prim::Rect { x, y, w, h, r, ink } if *y < at - 0.5 && y + h > at + 0.5 => {
+                let part = |y: f32, h: f32| Mark { prim: Prim::Rect { x: *x, y, w: *w, h, r: *r, ink: *ink }, tip: m.tip.clone() };
+                a.push(part(*y, at - y));
+                b.push(part(at, y + h - at));
+                continue;
+            }
+            Prim::Rect { y, h, .. } | Prim::Ellipse { y, h, .. } | Prim::Image { y, h, .. } => y + h / 2.0,
+        };
+        if middle < at { a.push(m.clone()) } else { b.push(m.clone()) }
+    }
+    (a, b)
 }
 
 impl Strip<'_> {
@@ -199,6 +232,7 @@ impl Strip<'_> {
             Kind::Table(t) if !t.clip => Cut::Rows(0),
             Kind::Component(c) if !c.each.is_empty() => Cut::Blocks(0),
             Kind::Text(_) => Cut::Lines,
+            Kind::Html(_) if n.is_drawn() => Cut::Lines,
             Kind::Rect { .. } if kids.is_empty() && n.h > room => Cut::Box,
             _ => Cut::No,
         };
@@ -521,12 +555,7 @@ fn cut(q: &mut Piece, room: f32, data: &crate::data::Data, env: &mut Env) -> Opt
         }
         (_, Cut::Lines) => {
             let at = line_tops(&n.art).into_iter().filter(|y| *y <= room && *y > 1.0).next_back()?;
-            let (a, b): (Vec<Mark>, Vec<Mark>) = n.art.iter().cloned().partition(|m| match &m.prim {
-                Prim::Text { y, .. } => *y <= at,
-                // The line under a link.
-                Prim::Path { pts, .. } => pts[0][1] <= at,
-                _ => true,
-            });
+            let (a, b) = split(&n.art, at);
             n.art = a.into();
             n.kind = done;
             rest.kind = n.kind.clone();

@@ -1,0 +1,131 @@
+// Live versions of elements, above the canvas. The engine always has a still
+// version to draw; this only takes over while something is really running, so
+// a page that can't run frames still shows every document whole.
+import { el } from './dom.js';
+
+/** Player address for a video page, or null for a plain file. */
+export function player(url) {
+  const u = new URL(url), host = u.hostname.replace(/^(www|m)\./, '');
+  const id = host === 'youtu.be' ? u.pathname.slice(1) : host === 'youtube.com' || host === 'youtube-nocookie.com' ? u.searchParams.get('v') ?? /^\/(?:embed|shorts|live)\/([^/]+)/.exec(u.pathname)?.[1] : null;
+  if (id && /^[\w-]{6,20}$/.test(id)) return `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0`;
+  const v = host === 'vimeo.com' || host === 'player.vimeo.com' ? /(\d{5,})/.exec(u.pathname)?.[1] : null;
+  return v ? `https://player.vimeo.com/video/${v}?autoplay=1&dnt=1` : null;
+}
+
+/**
+ * box: the element that holds the frames. call: the engine. set(name, value):
+ * change an input. pan(dx, dy): scroll the document. say(text): tell the reader.
+ */
+export function live(box, { E, set, pan, say, repaint }) {
+  const on = new Map();
+  let last = '', sent = '', viewing = false, playing = '';
+
+  const running = () => {
+    const ids = JSON.stringify([...on].filter(([, x]) => x.ready).map(([id]) => id));
+    if (ids !== playing) { playing = ids; E.text('@playing', ids); repaint(1); }
+  };
+  const drop = id => { on.get(id)?.box.remove(); on.delete(id); };
+
+  function frame(x, n) {
+    const f = el('iframe', { title: 'Web content', src: 'frame.html' });
+    // No allow-same-origin: whatever runs here can't reach this page or its storage.
+    f.setAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms');
+    f.setAttribute('allow', 'fullscreen; autoplay; encrypted-media');
+    f.style.visibility = 'hidden';
+    x.html = n.html;
+    x.next?.remove();
+    x.next = f;
+    f.go = () => f.contentWindow.postMessage({ html: n.html, color: n.color, inputs: JSON.parse(sent || '{}') }, '*');
+    // The old one stays until its successor is ready, so nothing flickers.
+    f.done = () => { if (x.next !== f) return; x.next = null; x.frame?.remove(); x.frame = f; f.style.visibility = ''; x.ready = true; running(); };
+    x.box.append(f);
+  }
+  function film(x, n) {
+    x.video = n.video;
+    x.ready = false;
+    const b = el('button', { className: 'play' });
+    b.setAttribute('aria-label', 'Play ' + (n.title || 'video'));
+    b.onclick = () => {
+      const p = player(n.video);
+      const v = p ? el('iframe', { src: p, title: n.title || 'Video', allowFullscreen: true }) : el('video', { src: n.video, controls: true, autoplay: true, playsInline: true });
+      if (p) {
+        v.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation allow-popups');
+        v.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
+        v.referrerPolicy = 'strict-origin-when-cross-origin';
+      } else v.onerror = () => { film(x, n); running(); say('This video can’t play here.'); };
+      x.box.replaceChildren(v);
+      x.ready = true;
+      running();
+      if (!p) v.focus();
+    };
+    x.box.replaceChildren(b);
+  }
+
+  addEventListener('message', e => {
+    const d = e.data;
+    if (!d || d.lilavati !== 1) return;
+    for (const [id, x] of on) for (const f of [x.next, x.frame]) {
+      if (!f || e.source !== f.contentWindow) continue;
+      if (d.hello) f.go();
+      else if (d.ready) f.done();
+      else if (d.still && x.wait) x.wait(d.src);
+      else if (!viewing) return;
+      else if (Array.isArray(d.set) && /^[A-Za-z_]\w{0,60}$/.test(d.set[0]) && ['string', 'number', 'boolean'].includes(typeof d.set[1])) set(...d.set);
+      else if (Array.isArray(d.pan) && d.pan.every(Number.isFinite)) pan(...d.pan);
+      return;
+    }
+  });
+  // Some hosts don't let pages show others inside them. Then the still stays.
+  document.addEventListener('securitypolicyviolation', e => {
+    if (!/^(frame|child|media)-src/.test(e.effectiveDirective)) return;
+    for (const [id, x] of on) if (x.video && x.ready) { const v = x.video; drop(id); last = ''; say('Videos can’t play inside this page.'); window.open(v, '_blank', 'noopener'); }
+    running();
+  });
+
+  /** Follow the document. Call when it or the mode may have changed. */
+  function sync(view) {
+    viewing = view;
+    const s = E.text('@live');
+    if (s + view === last) return;
+    last = s + view;
+    const { list, inputs } = JSON.parse(s), now = JSON.stringify(inputs);
+    const keep = new Set();
+    for (const n of list) {
+      if (n.video && !view) continue;
+      keep.add(n.id);
+      let x = on.get(n.id);
+      if (x && !!x.video !== !!n.video) { drop(n.id); x = null; }
+      if (!x) { x = { box: el('div') }; on.set(n.id, x); box.append(x.box); }
+      x.n = n;
+      Object.assign(x.box.style, { left: n.x + 'px', top: n.y + 'px', width: n.w + 'px', height: n.h + 'px', transform: n.rot ? `rotate(${n.rot}deg)` : '', opacity: n.opacity });
+      if (n.video) { if (x.video !== n.video) film(x, n); continue; }
+      if (x.html === n.html) continue;
+      // Typing and sliders change things many times a second.
+      clearTimeout(x.t);
+      if (!x.frame && !x.next) frame(x, n); else x.t = setTimeout(() => frame(x, x.n), 250);
+    }
+    for (const id of [...on.keys()]) if (!keep.has(id)) drop(id);
+    if (now !== sent) { sent = now; for (const x of on.values()) x.frame?.contentWindow?.postMessage({ inputs }, '*'); }
+    box.classList.toggle('on', view);
+    running();
+    place();
+  }
+  /** Follow scrolling and zooming. */
+  function place() {
+    if (!on.size) return;
+    const [x, y, z] = E.text('@view').split(' ').map(Number), d = Math.min(devicePixelRatio || 1, 3);
+    box.style.transform = `translate(${x / d}px, ${y / d}px) scale(${z / d})`;
+  }
+  /** After each repaint. Things follow the pointer while they are dragged. */
+  const follow = () => { if (on.size && !viewing) sync(false); else place(); };
+  /** Ask everything that runs for a picture, for the PDF that comes next. */
+  async function shoot() {
+    const all = await Promise.all([...on].filter(([, x]) => x.ready && x.frame && !x.video).map(([id, x]) => new Promise(ok => {
+      const t = setTimeout(() => ok(null), 1500);
+      x.wait = src => { clearTimeout(t); x.wait = null; ok(/^data:image\/(png|jpeg);base64,/.test(src ?? '') ? [id, src] : null); };
+      x.frame.contentWindow.postMessage({ still: 1 }, '*');
+    })));
+    E.text('@shots', JSON.stringify(Object.fromEntries(all.filter(Boolean))));
+  }
+  return { sync, follow, shoot };
+}

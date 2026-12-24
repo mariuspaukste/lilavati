@@ -64,6 +64,7 @@ impl Live {
                 filter.borrow_mut().set_str(k, cell(v));
             }
             lua.globals.borrow_mut().set_str("filter", Value::Table(filter));
+            lua.globals.borrow_mut().set_str("paper", Value::Bool(data.paper));
             lua.host.today = data.today;
             let base = lua.globals.clone();
             self.0 = Some(State { lua, base, compiled, rev: data.rev });
@@ -210,6 +211,13 @@ fn setup(l: &mut Lua<Host>) {
         None | Some(Value::Nil) => Value::from(""),
         Some(v) => v.num().filter(|_| !matches!(v, Value::Str(_))).map_or_else(|| Value::from(v.show()), |n| Value::from(lilavati_core::data::number(n))),
     }.into()));
+    l.set_native("_esc", |_, a| Ok(match a.first() {
+        None | Some(Value::Nil) => Value::from(""),
+        Some(v) => {
+            let s = v.num().filter(|_| !matches!(v, Value::Str(_))).map_or_else(|| v.show(), number);
+            Value::from(lilavati_core::html::esc(&s))
+        }
+    }.into()));
     l.set_native("today", |l, _| Ok(if l.host.today == 0 { Value::Nil } else { Value::from(date::iso(l.host.today)) }.into()));
     l.set_native("days", |_, a| {
         // days(a, b) is how many days b is after a.
@@ -261,6 +269,14 @@ fn setup(l: &mut Lua<Host>) {
         let g = Get::new(a)?;
         let p = Prim::Rect { x: g.num("x", 0.0)?, y: g.num("y", 0.0)?, w: g.num("w", 0.0)?.max(0.0), h: g.num("h", 0.0)?.max(0.0), r: g.num("r", 0.0)?, ink: g.ink(true)? };
         push(l, &g, p)
+    });
+    l.set_native("qr", |l, a| {
+        let g = Get::new(a)?;
+        let s = g.0.borrow().get_str("text").text().ok_or("qr needs text")?;
+        let ink = lilavati_core::model::Color::parse(&g.0.borrow().get_str("fill").text().unwrap_or("#000000".into()))?;
+        let m = lilavati_core::art::qr(&s, g.num("x", 0.0)?, g.num("y", 0.0)?, g.num("w", 120.0)?.max(1.0), ink).ok_or("that is too long for a QR code")?;
+        l.host.marks.extend(m);
+        Ok(Vals::Zero)
     });
     l.set_native("ellipse", |l, a| {
         let g = Get::new(a)?;

@@ -69,9 +69,27 @@ pub enum Kind {
     /// Lua code that draws the node.
     Custom { code: Rc<str> },
     Input(Input),
+    /// Web content. What the engine can lay out itself is drawn; the rest runs
+    /// in a frame on the page and has a stand-in on paper.
+    Html(Web),
+    Video { src: Rc<str>, poster: u32, title: Rc<str> },
     /// A copy of a component, with its own values for some settings.
     Component(Instance),
 }
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Web {
+    pub html: Rc<str>,
+    /// HTML for paper. Empty makes it from `html`.
+    pub paper: Rc<str>,
+    /// Index into `LIVES`.
+    pub live: u8,
+    /// `html` with its values filled in, if it needs a browser. Derived.
+    pub run: Rc<str>,
+}
+pub const LIVES: [&str; 3] = ["auto", "always", "never"];
+/// Where an element appears.
+pub const PLACES: [&str; 3] = ["both", "screen", "paper"];
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Instance {
@@ -167,6 +185,8 @@ impl Kind {
             Kind::Table(_) => "table",
             Kind::Custom { .. } => "custom",
             Kind::Input(_) => "input",
+            Kind::Html(_) => "html",
+            Kind::Video { .. } => "video",
             Kind::Component(_) => "component",
         }
     }
@@ -204,6 +224,8 @@ pub struct Node {
     pub href: Rc<str>,
     /// Shown on all pages, at the same place on each.
     pub every: bool,
+    /// Index into `PLACES`.
+    pub on: u8,
     /// Repeat on PDF pages added for long tables (letterheads, footers).
     pub repeat: bool,
     pub kind: Kind,
@@ -326,14 +348,19 @@ impl Node {
         }
     }
 
+    /// Web content laid out by the engine, as tall as its words need.
+    pub(crate) fn is_drawn(&self) -> bool {
+        matches!(&self.kind, Kind::Html(t) if t.run.is_empty())
+    }
     /// Whether data, filters or inputs can change how the node looks.
     pub fn is_live(&self) -> bool {
         !self.show.is_empty()
+            || self.on != 0
             || self.link.contains("{{")
             || !self.bind.is_empty()
             || match &self.kind {
                 Kind::Text(t) => t.text.contains("{{") || t.text.contains("{%"),
-                Kind::Chart(_) | Kind::Table(_) | Kind::Custom { .. } | Kind::Input(_) | Kind::Component(_) => true,
+                Kind::Chart(_) | Kind::Table(_) | Kind::Custom { .. } | Kind::Input(_) | Kind::Component(_) | Kind::Html(_) | Kind::Video { .. } => true,
                 _ => false,
             }
     }
@@ -345,6 +372,7 @@ impl Node {
             && self.stroke == o.stroke
             && self.stroke_w == o.stroke_w
             && self.show == o.show
+            && self.on == o.on
             && self.link == o.link
             && self.bind == o.bind
             && self.dash == o.dash
@@ -390,6 +418,9 @@ impl Node {
         }
         if self.shadow != 0.0 {
             j = j.with("shadow", self.shadow);
+        }
+        if self.on != 0 {
+            j = j.with("on", PLACES[self.on as usize]);
         }
         if self.every {
             j = j.with("every", true);
@@ -439,6 +470,14 @@ impl Node {
                 .with("total", t.total)
                 .with("clip", t.clip)
                 .with("style", &*t.style),
+            Kind::Html(h) => j.with("html", &*h.html).with("paper", &*h.paper).with("live", LIVES[h.live as usize]),
+            Kind::Video { src, poster, title } => {
+                let j = j.with("video", &**src).with("title", &**title);
+                match assets.get(*poster as usize) {
+                    Some(p) => j.with("src", &**p),
+                    None => j,
+                }
+            }
             Kind::Custom { code } => j.with("code", &**code),
             Kind::Input(i) => j
                 .with("control", CONTROLS[i.ty as usize])

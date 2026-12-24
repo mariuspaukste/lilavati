@@ -48,6 +48,17 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 
 #stage { grid-area: stage; position: relative; overflow: hidden; }
 #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+#stage > :not(canvas, #live) { z-index: 3; }
+/* Between the document and the selection while editing, above both while viewing. */
+#live { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+#overlay { z-index: 1; }
+#live.on { z-index: 2; }
+#live > div { position: absolute; overflow: hidden; pointer-events: none; }
+#live.on > div { pointer-events: auto; }
+#live iframe, #live video, #live .play { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: 0; background: none; }
+#live video { background: #000; }
+#live .play { cursor: pointer; padding: 0; min-height: 0; }
+#live .play:hover { background: rgb(255 255 255 / .08); }
 #editor {
   position: absolute; margin: 0; padding: 0; border: 0; outline: 1.5px solid var(--accent); background: none; resize: none; overflow: hidden;
   transform-origin: 0 0; line-height: 1.3; font-kerning: none; font-variant-ligatures: none; white-space: pre-wrap; overflow-wrap: anywhere;

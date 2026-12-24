@@ -42,6 +42,24 @@ return {
 
 Files, expressions and widgets have no access to disk or network, and time, memory and call depth are limited. Coroutines and `goto` aren't supported.
 
+## One document, two forms
+
+Every element has a **still** form that the engine draws, and some also have a **live** form that a browser runs. Paper always gets the still one. The web gets the live one where it can, and otherwise shows the still one, so a document is never broken, only quieter.
+
+| Element | On the web | In a PDF |
+|---|---|---|
+| Text, charts, tables, drawings, Lua widgets | Drawn, with taps and hover text | The same drawing |
+| `html` with everyday tags and CSS | Drawn | The same drawing, real text, breaks across pages |
+| `html` with scripts, canvas, animation | Runs in a sandbox | A picture of it as it looks right now, or `paper = "<p>other HTML</p>"` |
+| `video` (YouTube, Vimeo, a file) | Plays after a tap; nothing loads before that | The poster with a QR code to scan |
+| Anything with `on = "screen"` or `on = "paper"` | Only there | Only there |
+
+In Lua and templates `paper` is true while a PDF is made: `{% if paper then %}`, or `show = "not paper"`. Lua widgets can draw `qr{ text = "https://…", x = 0, y = 0, w = 120 }`.
+
+Scripts inside `html` can use `lila.set(name, value)` to change an input, `lila.on(f)` to follow inputs, and `lila.still(canvas)` to choose the picture for the PDF. They run in a frame with an origin of its own, so they can't reach the editor, its storage or your API key. Values put in with `{{ }}` are escaped.
+
+Drawn HTML covers headings, paragraphs, lists, tables with `colspan`, links, `data:` pictures, `display:flex` rows, and `<style>` with plain selectors for colors, fonts, borders, padding and margins. Anything beyond that makes the element live by itself; `live = "never"` or `"always"` overrules it. See [`lesson.lua`](web/examples/lesson.lua).
+
 ## Templates
 
 Everything below reacts to the data, on the page and in the PDF.
@@ -84,7 +102,7 @@ A table of 100,000 rows that takes 1005 kB as CSV takes 188 kB packed and opens 
 - **Computed tables:** `{ name = "byregion", lua = [[return pivot(sales, "region", "month", "amount")]] }` recomputes when data, filters or inputs change. Helpers: `pivot groupby rows where sortby top unique`.
 - **Live tables:** `{ name = "sales", url = "https://…/data.csv", every = 60 }` reloads CSV or JSON while the page is open.
 - **Styled cells:** a table's `style` is Lua that sees `value`, `col` and `row` and returns text, or `{ text=, color=, fill=, bold=, bar= }`.
-- **Rich text:** with `md = true`, text reads `**bold**`, `*italic*`, `` `code` ``, `# headings`, `- bullets`, `[links](https://…)` and `[colors]{#c5352b}`.
+- **Rich text:** with `md = true`, text reads `**bold**`, `*italic*`, `` `code` ``, `# headings`, `- bullets`, `[links](https://…)` and `[colors and sizes]{#c5352b 20}`.
 - **Page numbers:** `{page}` and `{pages}` in any text.
 
 ## Authors and everyone else
@@ -147,6 +165,7 @@ Pushing to `main` tests, builds and deploys to GitHub Pages. In the repository's
 | One report per customer or region | Power BI paginated reports | Yes, "Export PDF for each" |
 | Sections that push each other down and break across pages | Crystal Reports, Word | Yes, `flow` |
 | Talks from live data | Quarto, Observable | Yes, Present shows one page at a time full screen |
+| Embedded web content and videos | Notion, Power BI | Yes, each with a form for paper |
 | Loops and conditions in text | Jinja, Handlebars | Yes, in Lua |
 | Fill templates from a script or CI | Quarto, Typst | Yes, `lilavati` |
 | Drill-down | Power BI, Metabase | Yes, with `filter.*` and links |
@@ -156,8 +175,8 @@ Pushing to `main` tests, builds and deploys to GitHub Pages. In the repository's
 ## Limits
 
 - PDF text covers Latin (including Lithuanian), Greek and Cyrillic. Other scripts show on the page but not in PDFs. Export warns when that happens.
-- Rich text can set bold, italic, color and links per word, but not size.
 - Pictures must be PNG or JPEG.
+- Live HTML always lies above other elements. Inside a component only its still form shows. The command line has no browser, so there it can't take pictures of scripts.
 - Growing layouts show at most 300 pages on screen. PDFs go up to 5000.
 
 Fonts in `crates/core/fonts` are renamed subsets of the Liberation fonts under the SIL Open Font License.

@@ -259,7 +259,7 @@ impl Flow<'_> {
                 if n.h > t.size * 2.0 { room } else { (fits * shrink(t.size) / t.size).min(n.w) }
             }
             Kind::Chart(_) | Kind::Table(_) | Kind::Text(_) => room,
-            Kind::Custom { .. } | Kind::Input(_) | Kind::Component(_) if n.w > half => room,
+            Kind::Custom { .. } | Kind::Input(_) | Kind::Component(_) | Kind::Html(_) | Kind::Video { .. } if n.w > half => room,
             _ if holds(n) && !self.kids[i].is_empty() && many => {
                 if n.w <= self.page_w * 0.36 && half >= 140.0 && self.kids[i].iter().all(|k| self.small(*k)) { half } else { room }
             }
@@ -298,7 +298,7 @@ impl Flow<'_> {
                 }
             }
             Kind::Chart(_) => n.h = (old.h * k).clamp(old.h.min(220.0), old.h.max(220.0)),
-            Kind::Image { .. } | Kind::Path { .. } => n.h = old.h * k,
+            Kind::Image { .. } | Kind::Path { .. } | Kind::Video { .. } => n.h = old.h * k,
             // Keep a wide block in proportion unless that makes it unreadable.
             Kind::Component(c) if !c.each.is_empty() => {
                 // Fewer columns, so each copy stays about as wide as it was made.

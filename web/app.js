@@ -2,6 +2,7 @@ import { draw, FAMILY, forgetPictures } from './draw.js';
 import { $, el, icon, ICONS } from './dom.js';
 import { fromWasm } from './engine.js';
 import { chat } from './claude.js';
+import { live } from './live.js';
 
 // ---- start the engine
 
@@ -17,7 +18,7 @@ let mode = 'edit', tab = 'style', picked = null, dpr = 1, viewing = false, state
 let look;
 const theme = () => { look = { shadow: dark.matches ? '#00000030' : '#1c234010', accent: '#2b6cf0', dpr }; };
 
-const NAMES = { rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', path: 'Drawing', text: 'Text', image: 'Picture', chart: 'Chart', table: 'Table', custom: 'Lua widget', input: 'Input', component: 'Component' };
+const NAMES = { rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', path: 'Drawing', text: 'Text', image: 'Picture', chart: 'Chart', table: 'Table', custom: 'Lua widget', html: 'Web content', video: 'Video', input: 'Input', component: 'Component' };
 
 function toast(msg) {
   $('toast').textContent = msg;
@@ -35,10 +36,12 @@ function repaint(f = 3) {
   frame ||= requestAnimationFrame(() => {
     frame = 0;
     if (flags & 1) draw(sc, E.paint(0), look, i => E.text('@asset', '' + i), full);
+    if (flags & 1) layer.follow();
     if (flags & 2) draw(oc, E.paint(1), look);
     flags = 0;
   });
 }
+const layer = live($('live'), { E, repaint, say: toast, pan: (x, y) => send(4, x * dpr, y * dpr), set: (name, value) => cmd('input', { name, value }) });
 const full = () => { send(6, scene.width, scene.height, dpr); };
 /** Pass an event to the engine and act on its answer. */
 function send(...a) {
@@ -76,6 +79,7 @@ function turn(i) {
 /** Call after anything that may have changed the document. */
 function changed() {
   repaint(3);
+  layer.sync(viewing);
   state = E.call('@state');
   document.title = `${state.title} – Lilavati`;
   if (document.activeElement !== $('title')) $('title').value = state.title;
@@ -164,10 +168,12 @@ const FIELDS = {
   chart: [['title', 'Title', 'text', 1], ['type', 'Type', ['bar', 'hbar', 'stacked', 'line', 'area', 'pie', 'scatter']], ['data', 'Data table', 'table'], ['xcol', 'Group by', 'col'], ['agg', 'Combine by', ['sum', 'avg', 'count', 'min', 'max']], ['by', 'Split by', 'mycol'], ['sort', 'Order', ['none', 'value', 'label']], ['limit', 'Show at most (0 = all)', 'number'], ['goal', 'Goal line', 'maybe'], ['top', 'Axis goes up to', 'maybe', 1], ['unit', 'Unit after numbers', 'text'], ['size', 'Text size', 'number'], ['ycols', 'Values', 'cols']],
   table: [['data', 'Data table', 'table'], ['size', 'Text size', 'number'], ['total', 'Totals row', 'check'], ['clip', 'Only rows that fit, no extra PDF pages', 'check', 1], ['cols', 'Columns (none ticked shows all)', 'cols'], ['heads', 'Headings, one a line', 'lines'], ['style', 'Lua for each cell: value, col, row', 'code']],
   custom: [['code', 'Lua that draws the widget', 'code']],
+  html: [['html', 'HTML. {{ }} and {% %} work here', 'code'], ['fill', 'Text color', 'color'], ['live', 'Run as a web page', ['auto', 'always', 'never']], ['paper', 'HTML for the PDF, if it should differ', 'code']],
+  video: [['video', 'Address: YouTube, Vimeo or a file', 'text', 1, 'https://…'], ['title', 'Title', 'text', 1], ['src', 'Poster', 'image']],
   input: [['control', 'Control', ['select', 'toggle', 'slider', 'text']], ['input', 'Name in Lua: input.…', 'text'], ['label', 'Label', 'text'], ['column', 'Filter by column', 'anycol'], ['min', 'Slider from', 'number'], ['max', 'Slider to', 'number'], ['size', 'Text size', 'number'], ['options', 'Choices, one a line', 'lines']],
 };
 const COMMON = [['x', 'X', 'number'], ['y', 'Y', 'number'], ['w', 'Width', 'number'], ['h', 'Height', 'number'], ['rot', 'Rotation', 'number'], ['opacity', 'Opacity, 0 to 1', 'number'], ['shadow', 'Shadow', 'number'], ['dash', 'Dashes (0 = solid)', 'number'], ['name', 'Name in the layer list', 'text', 1], ['locked', 'Lock on the canvas', 'check', 1],
-  ['show', 'Show only when (Lua)', 'text', 1, "input.region == 'North'"], ['link', 'Link, page (#2) or action (input.tab=costs)', 'text', 1, 'https://…'], ['repeat', 'Repeat on pages added for long tables', 'check', 1], ['every', 'Show on every page', 'check', 1]];
+  ['on', 'Show on', ['both', 'screen', 'paper']], ['show', 'Show only when (Lua)', 'text', 1, "input.region == 'North'"], ['link', 'Link, page (#2) or action (input.tab=costs)', 'text', 1, 'https://…'], ['repeat', 'Repeat on pages added for long tables', 'check', 1], ['every', 'Show on every page', 'check', 1]];
 let propsKey = '';
 const opened = new Set(), closed = new Set();
 
@@ -450,7 +456,7 @@ function showProps(n) {
       section(comp ? 'This copy' : 'Element', [...own, ...FIELDS[n.kind].map(field)]),
       section('Position', [...pick('x', 'y', 'w', 'h', 'rot'), ...alignBox]),
       section('Look', pick('opacity', ...(['rect', 'ellipse', 'image', 'component'].includes(n.kind) ? ['shadow'] : []), ...(['rect', 'ellipse', 'line', 'path'].includes(n.kind) ? ['dash'] : []))),
-      section('Behaviour', pick('name', 'show', 'link', 'every', 'repeat', 'locked'), false)]));
+      section('Behaviour', pick('name', 'on', 'show', 'link', 'every', 'repeat', 'locked'), false)]));
   box.scrollTop = top;
   if (focus) box.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
 }
@@ -667,8 +673,8 @@ addEventListener('pointerdown', e => { if (!$('pop').hidden && !$('pop').contain
 
 // ---- the toolbar: tap to add, or drag onto the page
 
-const TOOLS = [['select', 'Select', 0], ['hand', 'Pan', 1], ['text', 'Text'], ['chart', 'Chart'], ['table', 'Table'], ['input', 'Input'], ['image', 'Picture'], ['rect', 'Box', 2], ['ellipse', 'Ellipse', 3], ['line', 'Line', 4], ['pen', 'Draw', 5], ['custom', 'Lua']];
-const SIZE = { text: [240, 31], chart: [360, 240], table: [480, 300], input: [180, 52], rect: [160, 100], ellipse: [120, 120], custom: [240, 140], line: [160, 0] };
+const TOOLS = [['select', 'Select', 0], ['hand', 'Pan', 1], ['text', 'Text'], ['chart', 'Chart'], ['table', 'Table'], ['input', 'Input'], ['image', 'Picture'], ['rect', 'Box', 2], ['ellipse', 'Ellipse', 3], ['line', 'Line', 4], ['pen', 'Draw', 5], ['custom', 'Lua'], ['html', 'HTML'], ['video', 'Video']];
+const SIZE = { text: [240, 31], chart: [360, 240], table: [480, 300], input: [180, 52], rect: [160, 100], ellipse: [120, 120], custom: [240, 140], html: [360, 200], video: [480, 270], line: [160, 0] };
 
 function place(kind, p) {
   if (kind === 'image') { place.at = p; return pick('image/png,image/jpeg', f => addPicture(f, p)); }
@@ -790,7 +796,8 @@ async function takeFile(f, p = [scene.width / 2, scene.height / 2]) {
     if (r) toast(`Added table "${name}" with ${r.rows} rows.`);
     return;
   }
-  toast(`${f.name}: use .lua or .lila documents, .csv or .json data, or PNG and JPEG pictures.`);
+  if (/\.html?$/i.test(f.name)) return dropHtml(s, p);
+  toast(`${f.name}: use .lua or .lila documents, .csv or .json data, .html, or PNG and JPEG pictures.`);
 }
 function load(src, name) {
   try { E.text(typeof src === 'string' ? '@load' : '@unpack', src); } catch (e) { toast(`Can't open ${name}: ${e.message}`); return false; }
@@ -808,7 +815,12 @@ addEventListener('drop', async e => {
   for (const f of files) await takeFile(f, p);
   if (!files.length && text) dropText(text, p);
 });
+function dropHtml(html, p) {
+  const v = state.view, id = cmd('add', { kind: 'html', html: html.slice(0, 500000), w: 600, h: 400, x: Math.max(0, (p[0] - v.x) / v.zoom - 300), y: Math.max(0, (p[1] - v.y) / v.zoom - 40) });
+  if (id != null) cmd('select', { id });
+}
 function dropText(text, p) {
+  if (/^\s*<(!doctype|html|[a-z][a-z0-9]*[\s>])/i.test(text) && /<\/|\/>/.test(text)) return dropHtml(text, p);
   const v = state.view, id = cmd('add', { kind: 'text', text: text.slice(0, 20000), size: 16, w: 320, x: (p[0] - v.x) / v.zoom - 160, y: (p[1] - v.y) / v.zoom });
   if (id != null) cmd('select', { id });
 }
@@ -821,7 +833,9 @@ function download(data, name, type) {
 }
 const fileName = ext => (state.title.replace(/[^\p{L}\p{N} _-]+/gu, '').trim() || 'document') + ext;
 
-function exportPdf(column = '') {
+async function exportPdf(column = '') {
+  // Things that run show the PDF how they look right now.
+  await layer.shoot().catch(() => {});
   attempt(() => {
     const b = E.bytes('@pdf', column), n = new DataView(b.buffer, b.byteOffset).getUint32(0, true);
     const info = JSON.parse(new TextDecoder().decode(b.subarray(4, 4 + n)));
@@ -956,13 +970,13 @@ $('menu').onclick = () => {
   if (limited) return pop([r.right, r.bottom], [['Fit to screen', fit], ['Export PDF', () => exportPdf()], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua']], true);
   pop([r.right, r.bottom], [
     ['Layers', () => { tab = 'layers'; propsOpen = true; propsKey = ''; changed(); }], ['Settings and components', () => { tab = 'settings'; propsOpen = true; propsKey = ''; changed(); }], ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''], ['Lua script', luaSheet], ['Pages', pageSheet], ['Fit to screen', fit], '-',
-    ['Export PDF', () => exportPdf()], ['Export PDF for each…', eachSheet], ['Export web page', () => download(E.text('@html'), fileName('.html'), 'text/html'), null, 'HTML'], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua, readable'], ['Save packed', () => download(E.bytes('@pack').slice(), fileName('.lila'), 'application/octet-stream'), null, '.lila, small'], ['Open', () => pick('.lua,.lila,.csv,.tsv,.json', f => /\.(lua|lila)$/i.test(f.name) ? replaceDoc('Open ' + f.name, () => takeFile(f)) : takeFile(f))], '-',
+    ['Export PDF', () => exportPdf()], ['Export PDF for each…', eachSheet], ['Export web page', () => download(E.text('@html'), fileName('.html'), 'text/html'), null, 'HTML'], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua, readable'], ['Save packed', () => download(E.bytes('@pack').slice(), fileName('.lila'), 'application/octet-stream'), null, '.lila, small'], ['Open', () => pick('.lua,.lila,.csv,.tsv,.json,.html', f => /\.(lua|lila)$/i.test(f.name) ? replaceDoc('Open ' + f.name, () => takeFile(f)) : takeFile(f))], '-',
     ['New document', () => replaceDoc('New document', () => load('return { nodes = {} }', 'the blank document'))], ['Examples', examplesSheet], ['Share or publish', shareSheet],
   ], true);
 };
 const example = async () => load(await (await fetch('sample.lua')).text(), 'the example');
 const EXAMPLES = [['sample.lua', 'Sales report', 'Filters, live text, a goal slider'], ['examples/finance.lua', 'Annual results', 'Four pages, pivot table, contents'], ['examples/operations.lua', 'Deliveries dashboard', 'Heat map, targets, worst days'],
-  ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator'], ['examples/template.lua', 'Price sheet template', 'Branding settings, reusable cards'], ['examples/project.lua', 'Project plan', 'Gantt chart, dates, tabs'], ['examples/explorer.lua', 'Café explorer', 'Tap to drill down'], ['examples/loan.lua', 'Loan calculator', 'Sliders and a full schedule'], ['examples/certificate.lua', 'Certificates', 'One page for each person'], ['examples/shop.lua', 'Bookshop website', 'Loops, menu, categories'], ['examples/letters.lua', 'Letters', 'Text with loops and conditions'], ['examples/inspection.lua', 'Inspection report', 'Grows on to new pages'], ['examples/branches.lua', 'Library branches', 'A panel for each branch'], ['examples/slides.lua', 'Talk with slides', 'Live charts, Present mode']];
+  ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator'], ['examples/template.lua', 'Price sheet template', 'Branding settings, reusable cards'], ['examples/project.lua', 'Project plan', 'Gantt chart, dates, tabs'], ['examples/explorer.lua', 'Café explorer', 'Tap to drill down'], ['examples/loan.lua', 'Loan calculator', 'Sliders and a full schedule'], ['examples/certificate.lua', 'Certificates', 'One page for each person'], ['examples/shop.lua', 'Bookshop website', 'Loops, menu, categories'], ['examples/letters.lua', 'Letters', 'Text with loops and conditions'], ['examples/inspection.lua', 'Inspection report', 'Grows on to new pages'], ['examples/branches.lua', 'Library branches', 'A panel for each branch'], ['examples/slides.lua', 'Talk with slides', 'Live charts, Present mode'], ['examples/lesson.lua', 'Lesson', 'HTML, a live experiment, a video']];
 function examplesSheet() {
   sheet('Examples', 'Open one to see how it is made. All data in them is made up.', el('div', { className: 'cards' }, ...EXAMPLES.map(([f, n, d]) => el('button', { onclick: () => { done(); replaceDoc('Open ' + n, async () => load(await (await fetch(f)).text(), n)); } }, el('b', {}, n), el('small', {}, d)))),
     el('div', { className: 'row' }, el('button', { onclick: done }, 'Close')));
