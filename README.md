@@ -80,6 +80,9 @@ Everything below reacts to the data, on the page and in the PDF.
 - **Links that act.** `link = "input.tab=costs"` sets an input, which makes tabs, buttons and breadcrumbs. Links may contain `{{ }}`.
 - **Contents.** `{page:4}` becomes the number of the page where page 4 of the design starts after everything has grown.
 - **Assessments and scorecards.** [`assessment.lua`](web/examples/assessment.lua) turns one row of scores per person into an 11-page report: bars, sentences, a style map, bell curves, interview questions and advice. [`feedback360.lua`](web/examples/feedback360.lua) sorts single ratings into strengths and blind spots, and [`factsheet.lua`](web/examples/factsheet.lua) works out returns, swings and the worst fall from monthly prices.
+- **A check before you send it.** **Check layout** in the menu (`--check` on the command line, `check` over MCP) goes through the page, two phone widths and the PDF, and lists words that overlap, are hidden, cut off, tiny, faint or missing from the fonts.
+- **CSV as people have it.** `1 234,50 €`, `$1,234.50`, `(500)`, `24.12.2026` and `12/24/2026` become numbers and dates, column by column. Cells that disagree or could mean two things stay as they are, and a note says how each column was read.
+- **Drawings that grow.** End a Lua widget with `return height` and it takes that height, moves what is below and breaks across pages. `text{ w = 120, ... }` makes long names fit.
 - **Drill-down.** `filter.country` is the current filter, so `show = "filter.country"` reveals the next level after a chart is tapped. See [`explorer.lua`](web/examples/explorer.lua).
 - **Dates.** Written as `2026-12-24`. Helpers: `today days adddays addmonths datefmt min_date max_date`.
 

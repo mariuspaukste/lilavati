@@ -101,7 +101,7 @@ fn command<'e, const I: usize>(l: &mut Lua<Host<'e>>, a: &[Value]) -> Result<Val
 macro_rules! table { ($($i:literal)*) => { [$(command::<$i>),*] } }
 
 const PRELUDE: &str = "
-for _, k in ipairs{'rect','ellipse','line','path','text','image','chart','table','custom'} do
+for _, k in ipairs{'rect','ellipse','line','path','text','image','chart','table','custom','html','video'} do
   doc[k] = function(p) p = p or {} p.kind = k return doc.add(p) end
 end
 function doc.control(p) p.kind = 'input' return doc.add(p) end
@@ -114,7 +114,7 @@ pub fn run(ed: &mut Editor, src: &str) -> std::result::Result<String, String> {
     let (r, mut out) = {
         let mut l = Lua::new(Host(ed));
         let t: TableRef = l.table();
-        let all: [_; COMMANDS.len()] = table!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18);
+        let all: [_; COMMANDS.len()] = table!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19);
         for (c, f) in COMMANDS.iter().zip(all) {
             let v = l.native(f);
             t.borrow_mut().set_str(c.name, v);

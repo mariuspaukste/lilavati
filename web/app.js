@@ -783,15 +783,24 @@ async function addPicture(file, p) {
 /** A name Lua can use: "Mūsų komanda" becomes musu_komanda. */
 const slug = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^\d/, 'n$&').toLowerCase();
 const tableName = s => slug(s.replace(/\.(csv|tsv|json|txt)$/i, '')) || 'data';
+/** Text of a file, also from spreadsheets that don't write UTF-8. */
+async function textOf(f) {
+  const b = new Uint8Array(await f.arrayBuffer());
+  if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b);
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch {}
+  const by = { lt: 1257, lv: 1257, et: 1257, pl: 1250, cs: 1250, sk: 1250, hu: 1250, sl: 1250, hr: 1250, ro: 1250, ru: 1251, uk: 1251, bg: 1251, el: 1253, tr: 1254 };
+  return new TextDecoder('windows-' + ((navigator.languages ?? [navigator.language]).map(l => by[l.slice(0, 2)]).find(Boolean) ?? 1252)).decode(b);
+}
+const added = (name, r) => toast(`Added table "${name}" with ${r.rows} row${r.rows === 1 ? '' : 's'}.${r.notes ? ' ' + r.notes[0].toUpperCase() + r.notes.slice(1) + '.' : ''}`);
 async function takeFile(f, p = [scene.width / 2, scene.height / 2]) {
   if (/\.svg$/i.test(f.name)) return dropHtml((await f.text()).replace(/<\?xml[^>]*>|<!DOCTYPE[^>]*>/gi, ''), p);
   if (f.type.startsWith('image/')) return addPicture(f, p);
   if (/\.lila$/i.test(f.name)) return load(new Uint8Array(await f.arrayBuffer()), f.name);
-  const s = await f.text();
+  const s = await textOf(f);
   if (/\.lua$/i.test(f.name)) return load(s, f.name);
   if (/\.(csv|tsv|txt)$/i.test(f.name) || f.type.includes('csv')) {
     const name = tableName(f.name), r = cmd('data', { name, csv: s });
-    if (r) toast(`Added table "${name}" with ${r.rows} rows.`);
+    if (r) added(name, r);
     return;
   }
   if (/\.json$/i.test(f.name)) {
@@ -882,7 +891,7 @@ function dataSheet() {
     el('div', { className: 'fields' }, el('label', {}, 'Table name', name), el('label', {}, 'Source', kind), often), el('label', {}, what, csv),
     el('div', { className: 'row' }, el('button', { onclick: done }, 'Close'),
       el('button', { onclick: () => pick('.csv,.tsv,.json,text/csv', async f => { await takeFile(f); dataSheet(); }) }, 'Choose file'),
-      el('button', { className: 'main', onclick: () => { if (!csv.value.trim()) return csv.focus(); const v = csv.value, k = kind.value, a = { name: k === 'lua' ? name.value || 'computed' : tableName(name.value || 'data') }; a[k] = k === 'url' ? v.trim() : v; if (k === 'url') a.every = +every.value; const r = attempt(() => { E.call('data', a); return true; }); changed(); if (r) { dataSheet(); if (k === 'url') watchData(true); } } }, 'Add table')));
+      el('button', { className: 'main', onclick: () => { if (!csv.value.trim()) return csv.focus(); const v = csv.value, k = kind.value, a = { name: k === 'lua' ? name.value || 'computed' : tableName(name.value || 'data') }; a[k] = k === 'url' ? v.trim() : v; if (k === 'url') a.every = +every.value; const r = attempt(() => E.call('data', a) ?? {}); changed(); if (r) { if (r.notes) added(a.name, r); dataSheet(); if (k === 'url') watchData(true); } } }, 'Add table')));
 }
 let script = `-- Every command is doc.<name>{...}. One run is one undo step.
 for i = 0, 11 do
@@ -972,7 +981,7 @@ $('menu').onclick = () => {
   const r = $('menu').getBoundingClientRect();
   if (limited) return pop([r.right, r.bottom], [['Fit to screen', fit], ['Export PDF', () => exportPdf()], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua']], true);
   pop([r.right, r.bottom], [
-    ['Layers', () => { tab = 'layers'; propsOpen = true; propsKey = ''; changed(); }], ['Settings and components', () => { tab = 'settings'; propsOpen = true; propsKey = ''; changed(); }], ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''], ['Lua script', luaSheet], ['Pages', pageSheet], ['Fit to screen', fit], '-',
+    ['Layers', () => { tab = 'layers'; propsOpen = true; propsKey = ''; changed(); }], ['Settings and components', () => { tab = 'settings'; propsOpen = true; propsKey = ''; changed(); }], ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''], ['Lua script', luaSheet], ['Check layout', checkSheet], ['Pages', pageSheet], ['Fit to screen', fit], '-',
     ['Export PDF', () => exportPdf()], ['Export PDF for each…', eachSheet], ['Export web page', () => download(E.text('@html'), fileName('.html'), 'text/html'), null, 'HTML'], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua, readable'], ['Save packed', () => download(E.bytes('@pack').slice(), fileName('.lila'), 'application/octet-stream'), null, '.lila, small'], ['Open', () => pick('.lua,.lila,.csv,.tsv,.json,.html', f => /\.(lua|lila)$/i.test(f.name) ? replaceDoc('Open ' + f.name, () => takeFile(f)) : takeFile(f))], '-',
     ['New document', () => replaceDoc('New document', () => load('return { nodes = {} }', 'the blank document'))], ['Examples', examplesSheet], ['Share or publish', shareSheet],
   ], true);
@@ -982,6 +991,27 @@ const EXAMPLES = [['sample.lua', 'Sales report', 'Filters, live text, a goal sli
   ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator'], ['examples/template.lua', 'Price sheet template', 'Branding settings, reusable cards'], ['examples/project.lua', 'Project plan', 'Gantt chart, dates, tabs'], ['examples/explorer.lua', 'Café explorer', 'Tap to drill down'], ['examples/loan.lua', 'Loan calculator', 'Sliders and a full schedule'], ['examples/certificate.lua', 'Certificates', 'One page for each person'], ['examples/shop.lua', 'Bookshop website', 'Loops, menu, categories'], ['examples/letters.lua', 'Letters', 'Text with loops and conditions'], ['examples/inspection.lua', 'Inspection report', 'Grows on to new pages'], ['examples/branches.lua', 'Library branches', 'A panel for each branch'], ['examples/slides.lua', 'Talk with slides', 'Live charts, Present mode'], ['examples/lesson.lua', 'Lesson', 'HTML, a live experiment, a video'], ['examples/assessment.lua', 'Assessment report', 'Competencies, tests, interview questions'], ['examples/feedback360.lua', '360° feedback', 'Radar, gaps, comments'], ['examples/factsheet.lua', 'Fund factsheet', 'Returns and risk from monthly prices']];
 function examplesSheet() {
   sheet('Examples', 'Open one to see how it is made. All data in them is made up.', el('div', { className: 'cards' }, ...EXAMPLES.map(([f, n, d]) => el('button', { onclick: () => { done(); replaceDoc('Open ' + n, async () => load(await (await fetch(f)).text(), n)); } }, el('b', {}, n), el('small', {}, d)))),
+    el('div', { className: 'row' }, el('button', { onclick: done }, 'Close')));
+}
+const PROBLEMS = { overlap: 'Words overlap', covered: 'Hidden behind something', 'cut off': 'Runs off the page', tiny: 'Too small to read', faint: 'Hard to tell from its background', 'missing letter': 'The PDF font lacks a letter', error: 'Error' };
+/** What a reader would stumble over, on the page, on a phone and on paper. */
+function checkSheet() {
+  const found = cmd('check') ?? [];
+  const show = p => {
+    done();
+    setMode('edit');
+    requestAnimationFrame(() => {
+      // Copies on a phone or on later sheets go by numbers of their own.
+      const own = p.id && attempt(() => E.call('get', { id: p.id }));
+      if (!own) return;
+      cmd('select', { ids: [p.id] });
+      send(9, Math.max(0, Math.floor(own.y / (state.page.h + 40))), 10 * dpr, 1);
+      changed();
+    });
+  };
+  sheet('Check layout', found.length ? 'What a reader could stumble over. Tap one to go there.' : 'All good: no words overlap, are cut off, hidden or too small, on the page, on a phone or in the PDF.',
+    el('div', { className: 'cards' }, ...found.map(p => el('button', { onclick: () => show(p) },
+      el('b', {}, PROBLEMS[p.problem] ?? p.problem), el('small', {}, `${p.in === 'phone' ? 'On a phone' : (p.in === 'paper' ? 'PDF page ' : 'Page ') + p.page}: ${p.text.slice(0, 120)}`)))),
     el('div', { className: 'row' }, el('button', { onclick: done }, 'Close')));
 }
 function eachSheet() {

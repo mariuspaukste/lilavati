@@ -23,6 +23,35 @@ fn wrapping() {
     assert!("ąčęėįšųūžĄČĘĖĮŠŲŪŽ€„“–".chars().all(|c| f.font().glyph(c) != 0));
 }
 #[test]
+fn csv_as_people_have_it() {
+    let get = |src: &str| {
+        let (t, notes) = lilavati_core::csv::read("t", src).unwrap();
+        let all: Vec<String> = t.columns.iter().map(|c| (0..t.len).map(|i| match c.get(i) { Cell::Num(n) => format!("{n}"), Cell::Str(s) => format!("'{s}'"), c => c.to_string() }).collect::<Vec<_>>().join(" ")).collect();
+        (t.cols.join("|"), all, notes.join("; "))
+    };
+    // Europe, with a semicolon, a decimal comma and the day first.
+    let (_, c, n) = get("a;b;c;d\r\n1\u{a0}234,50;24.12.2026;12,5 %;1.234.567,8 €\r\n-99,9;01.01.2027 10:30;-;(5 €)\r\n");
+    assert_eq!(c, ["1234.5 -99.9", "'2026-12-24' '2027-01-01 10:30'", "12.5 ''", "1234567.8 -5"], "{n}");
+    assert!(n.contains("a: read with a decimal comma") && n.contains("b: dates read as day.month.year"));
+    // The United States.
+    let (_, c, n) = get("a,b\n\"$1,234.50\",12/24/2026\n($500),1/2/2027\n\"$1,000\",\n");
+    assert_eq!(c, ["1234.5 -500 1000", "'2026-12-24' '2027-01-02' ''"]);
+    assert!(n.contains("month/day/year"));
+    // What could mean two things, or mixes two, stays as it is.
+    for s in ["04/05/2026\n06/07/2026", "5 €\n5 $", "+370 612 34567\n8 612 34567", "007\n1,5", "13/01/2026\n01/13/2026", "1.2.3\n1.2.4", "31.02.2026", "24.12.2026\n31.02.2026", "10-12", "12:30", "1 23 456"] {
+        let (_, c, _) = get(&format!("a\tb\n{}", s.replace('\n', "\tx\n") + "\tx"));
+        assert_eq!(c[0], s.split('\n').map(|x| format!("'{x}'")).collect::<Vec<_>>().join(" "));
+    }
+    // One comma: decimals where cells are parted by something else, else thousands.
+    assert_eq!(get("a;b\n1,234;x\n").1[0], "1.234");
+    assert_eq!(get("a,b\n\"1,234\",x\n").1[0], "1234");
+    // Headings, line ends, separators.
+    assert_eq!(get("a,a,,b\r1,2,3,4\r5,6,7,8").0, "a|a 2|column 3|b");
+    assert_eq!(get("sep=|\na|b;c\n1|2\n").0, "a|b;c");
+    assert_eq!(get("\"a,b,c\";d\n1;2\n").0, "a,b,c|d");
+    assert!(get("a,b\n1,2,3\n").2.contains("1 row has more cells"));
+}
+#[test]
 fn csv() {
     let t = Table::from_csv("t", "\u{feff}a;b;c\r\n1;\"x;\"\"y\"\"\";007\r\n-2.5;;1e3\r\n\r\n").unwrap();
     assert_eq!(t.cols, ["a", "b", "c"]);

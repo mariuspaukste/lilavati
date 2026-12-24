@@ -210,7 +210,9 @@ impl Editor {
     /// Replace a node, refreshing whatever is derived from it.
     pub(crate) fn update(&mut self, mut n: Node) {
         let Some(old) = self.doc.node(n.id) else { return };
-        if !old.same_art(&n) {
+        // What is linked keeps following its link, also when it was moved.
+        let held = old != &n && n.bind.iter().any(|(k, _)| matches!(&**k, "x" | "y" | "rot" | "opacity"));
+        if held || !old.same_art(&n) {
             self.draw(&mut n);
         }
         if self.doc.node(n.id) != Some(&n) {

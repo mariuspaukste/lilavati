@@ -185,6 +185,9 @@ fn examples_have_no_errors() {
             assert!(!["line ", "attempt", "No table", "has no column"].iter().any(|b| w.contains(b)), "{f}: {w}");
         }
         let s = save(&e);
+        let found: Vec<String> = e.check().iter().map(|p| format!("{} {} {}: {}", p.layout, p.page, p.what, p.text)).collect();
+        assert!(found.is_empty(), "{f}: {found:?}");
+        assert_eq!(s, save(&e), "checking {f} changed it");
         let mut g = editor();
         load(&mut g, &s).unwrap_or_else(|x| panic!("{f}: {x}"));
         assert_eq!(s, save(&g), "{f}");
@@ -578,4 +581,85 @@ fn phones_keep_sections_whole_and_stack_components() {
     let tops: Vec<f32> = n.art.iter().filter_map(|m| if let Prim::Text { x, y, .. } = &m.prim { assert!(*x < n.w); Some(*y) } else { None }).collect();
     assert!(tops.last().unwrap() > tops.first().unwrap());
     assert!(n.art.iter().any(|m| matches!(&m.prim, Prim::Rect { w, h, .. } if *w == 6.0 && (*h - n.h).abs() < 1.0)), "the strip reaches the bottom");
+}
+
+#[test]
+fn the_checker_finds_what_readers_would() {
+    let mut e = editor();
+    let mut add = |s: &str| ex(&mut e, "add", s).num().unwrap() as u32;
+    let a = add(r#"{"kind":"text","x":40,"y":40,"w":300,"text":"one line of words"}"#);
+    add(r#"{"kind":"text","x":60,"y":44,"w":300,"text":"another on top"}"#);
+    let out = add(r#"{"kind":"text","x":700,"y":200,"w":300,"text":"this leaves the page on the right"}"#);
+    let faint = add(r##"{"kind":"text","x":40,"y":300,"w":300,"text":"pale","fill":"#eeeeee"}"##);
+    let hidden = add(r#"{"kind":"text","x":40,"y":400,"w":300,"text":"under a box"}"#);
+    add(r##"{"kind":"rect","x":30,"y":390,"w":300,"h":60,"fill":"#ff0000"}"##);
+    let tiny = add(r#"{"kind":"text","x":40,"y":500,"w":300,"size":5,"text":"small print"}"#);
+    let odd = add(r#"{"kind":"text","x":40,"y":560,"w":300,"text":"字"}"#);
+    let bad = add(r#"{"kind":"text","x":40,"y":620,"w":600,"text":"{{ nothing.here }}"}"#);
+    // White on dark is fine, and so is a word on a see-through box.
+    add(r##"{"kind":"rect","x":30,"y":700,"w":300,"h":60,"fill":"#102030"}"##);
+    add(r##"{"kind":"text","x":40,"y":710,"w":200,"text":"white","fill":"#ffffff"}"##);
+    let found = e.check();
+    let has = |id: u32, what: &str| found.iter().any(|p| p.id == id && p.what == what);
+    for (id, what) in [(a, "overlap"), (out, "cut off"), (faint, "faint"), (hidden, "covered"), (tiny, "tiny"), (odd, "missing letter"), (bad, "error")] {
+        assert!(has(id, what), "{what}: {:?}", found.iter().map(|p| (p.id, p.what, &p.text)).collect::<Vec<_>>());
+    }
+    assert!(!found.iter().any(|p| p.text == "white"));
+}
+#[test]
+fn nothing_to_show_reads_as_a_dash() {
+    let mut e = editor();
+    e.exec("data", &Json::obj().with("name", "t").with("csv", "k,v,d\na,1,2026-01-02\nb,,")).unwrap();
+    ex(&mut e, "data", r#"{"name":"none","lua":"return where(rows(t), function() return false end)"}"#);
+    ex(&mut e, "data", r#"{"name":"broken","lua":"if #t.k > 2 then error('too many') end return { { v = 1 } }"}"#);
+    let mut show = |s: &str| {
+        let id = e.exec("add", &Json::obj().with("kind", "text").with("w", 700.0).with("text", s)).unwrap().num().unwrap() as u32;
+        words(&e, id)
+    };
+    assert_eq!(show("{{ fmt(t.v[2], 1) }} {{ datefmt(t.d[2]) }} {{ fmt(t.v[9]) }}"), "– – –");
+    assert_eq!(show("{{ fmt(avg(none.v), 1) }} {{ avg(none.v) }} {{ #none.v }} {{ sum(none.v) }}"), "– – 0 0");
+    e.exec("data", &Json::obj().with("name", "t").with("csv", "k,v,d\na,1,\nb,2,\nc,3,")).unwrap();
+    let id = ex(&mut e, "add", r#"{"kind":"text","w":700,"text":"{{ #broken.v }}"}"#).num().unwrap() as u32;
+    assert!(words(&e, id).contains("the table broken has an error"));
+    // An axis over nothing but empty cells has plain numbers.
+    e.exec("data", &Json::obj().with("name", "z").with("csv", "k,v\na,\nb,")).unwrap();
+    let id = ex(&mut e, "add", r#"{"kind":"chart","data":"z","xcol":"k","ycols":["v"],"w":300,"h":200}"#).num().unwrap() as u32;
+    assert!(!words(&e, id).contains("0.00"), "{}", words(&e, id));
+}
+#[test]
+fn drawings_set_their_own_height() {
+    let mut e = editor();
+    ex(&mut e, "page", r#"{"flow":"pages"}"#);
+    e.exec("data", &Json::obj().with("name", "t").with("csv", "k\na\nb")).unwrap();
+    let id = ex(&mut e, "add", r#"{"kind":"custom","x":40,"y":40,"w":300,"h":50,"code":"for i, k in ipairs(t.k) do text{ x = 0, y = i * 30, w = 60, text = k .. ' and many more words' } end\nreturn #t.k * 30 + 10"}"#).num().unwrap() as u32;
+    let below = ex(&mut e, "add", r#"{"kind":"text","x":40,"y":130,"w":300,"text":"below"}"#).num().unwrap() as u32;
+    assert_eq!(e.doc.node(id).unwrap().h, 70.0);
+    assert!(words(&e, id).contains('…'));
+    let rows: Vec<String> = (0..60).map(|i| i.to_string()).collect();
+    e.exec("data", &Json::obj().with("name", "t").with("csv", format!("k\n{}", rows.join("\n")))).unwrap();
+    assert_eq!(e.doc.node(id).unwrap().h, 1810.0);
+    e.set_viewing(true);
+    assert!(e.doc.page.count >= 2 && e.doc.node(below).unwrap().y > 1800.0);
+    e.set_viewing(false);
+    assert!(e.check().is_empty());
+}
+#[test]
+fn lists_with_a_small_note_still_break() {
+    let mut e = editor();
+    ex(&mut e, "page", r#"{"flow":"pages"}"#);
+    let items = "<div style='border-left:4px solid #888888;padding:4px 10px;margin-bottom:10px;font-size:14px'>a quote</div>".repeat(90);
+    e.exec("add", &Json::obj().with("kind", "html").with("x", 40.0).with("y", 40.0).with("w", 500.0).with("html", format!("{items}<p style='font-size:11px'>a note</p>"))).unwrap();
+    ex(&mut e, "add", r#"{"kind":"text","x":40,"y":300,"w":300,"text":"after it"}"#);
+    let found: Vec<_> = e.check().iter().map(|p| (p.layout, p.page, p.what, p.text.clone())).collect();
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn linked_positions_hold() {
+    let mut e = editor();
+    ex(&mut e, "setting", r#"{"name":"left","type":"number","value":60}"#);
+    let id = ex(&mut e, "add", r#"{"kind":"rect","x":10,"y":10,"w":50,"h":50,"bind":{"x":"setting.left"}}"#).num().unwrap() as u32;
+    ex(&mut e, "set", &format!(r#"{{"ids":[{id}],"x":300,"y":90}}"#));
+    let n = e.doc.node(id).unwrap();
+    assert_eq!((n.x, n.y), (60.0, 90.0));
 }

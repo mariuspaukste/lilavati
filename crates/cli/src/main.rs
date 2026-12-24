@@ -13,6 +13,7 @@ OUT ends in .pdf, .html, .lua or .lila. Give -o more than once for several.
   --filter COLUMN=VAL  show only the rows with this value
   --each COLUMN        repeat the PDF for every value of a column
   --today 2026-12-24   pretend it is another day
+  --check              look for overlapping, cut off or tiny words
   --settings           list what the template lets you change
 ";
 
@@ -32,7 +33,13 @@ fn read(f: &str) -> Result<Vec<u8>, String> {
     std::fs::read(f).map_err(|e| format!("{f}: {e}"))
 }
 fn text(f: &str) -> Result<String, String> {
-    String::from_utf8(read(f)?).map_err(|_| format!("{f} isn't UTF-8 text"))
+    let b = read(f)?;
+    // What Excel calls Unicode text.
+    if let Some(b) = b.strip_prefix(b"\xff\xfe") {
+        let u: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        return Ok(String::from_utf16_lossy(&u));
+    }
+    String::from_utf8(b).map_err(|_| format!("{f} isn't UTF-8 text. In a spreadsheet, save it as \"CSV UTF-8\""))
 }
 /// "12" is a number and "012" is a word, as in a CSV file.
 fn value(s: &str) -> Json {
@@ -49,7 +56,7 @@ fn value(s: &str) -> Json {
 fn run(args: Vec<String>) -> Result<(), String> {
     let mut ed = lilavati_script::editor();
     ed.set_today(lilavati_script::today());
-    let (mut from, mut outs, mut steps, mut each, mut list) = (None, vec![], vec![], None, false);
+    let (mut from, mut outs, mut steps, mut each, mut list, mut check) = (None, vec![], vec![], None, false, false);
     let mut a = args.into_iter();
     while let Some(arg) = a.next() {
         let mut next = || a.next().ok_or_else(|| format!("{arg} needs a value"));
@@ -61,6 +68,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             "-o" => outs.push(next()?),
             "--each" => each = Some(next()?),
             "--settings" => list = true,
+            "--check" => check = true,
             "--today" => {
                 let d = next()?;
                 ed.set_today(lilavati_core::date::parse(&d).ok_or_else(|| format!("{d} is not a date"))?);
@@ -100,7 +108,10 @@ fn run(args: Vec<String>) -> Result<(), String> {
             "--input" => ("input", Json::obj().with("name", &**k).with("value", value(v))),
             _ => ("filter", Json::obj().with("column", &**k).with("value", value(v))),
         };
-        ed.exec(cmd, &a).map_err(|e| format!("{kind} {k}: {e}"))?;
+        let r = ed.exec(cmd, &a).map_err(|e| format!("{kind} {k}: {e}"))?;
+        if let Some(n) = r.get("notes").and_then(Json::str) {
+            eprintln!("lilavati: {k}: {n}");
+        }
     }
     for t in ed.doc.data.tables.iter().filter(|t| !t.error.is_empty()) {
         return Err(format!("table {}: {}", t.name, t.error));
@@ -110,7 +121,16 @@ fn run(args: Vec<String>) -> Result<(), String> {
             println!("{}={}\t{}", s.name, s.value.to_string().replace('\n', "\\n"), s.label);
         }
     }
-    if outs.is_empty() && !list {
+    if check {
+        let found = ed.check();
+        for p in &found {
+            println!("{} {}, {}: {}", p.layout, p.page, p.what, p.text.replace('\n', " "));
+        }
+        if !found.is_empty() {
+            return Err(format!("{} to look at", found.len()));
+        }
+    }
+    if outs.is_empty() && !list && !check {
         return Err(format!("nothing to write. Add -o\n\n{HELP}"));
     }
     for to in outs {

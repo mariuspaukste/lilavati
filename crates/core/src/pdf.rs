@@ -181,13 +181,13 @@ impl Ctx {
 
 impl Editor {
     /// Draw everything as it should be on paper. Returns what to go back to.
-    fn to_paper(&mut self) -> (Vec<Node>, Rect) {
+    pub(crate) fn to_paper(&mut self) -> (Vec<Node>, Rect) {
         let was = (self.doc.nodes.clone(), self.dirty);
         self.doc.data.paper = true;
         self.refresh();
         was
     }
-    fn to_screen(&mut self, (nodes, dirty): (Vec<Node>, Rect)) {
+    pub(crate) fn to_screen(&mut self, (nodes, dirty): (Vec<Node>, Rect)) {
         self.doc.data.paper = false;
         self.refresh();
         // Some elements take the size of their stand-in on paper.

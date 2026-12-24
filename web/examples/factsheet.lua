@@ -38,8 +38,8 @@ for i = 1, 7 do
   rect{ x = (i - 1) * cw + 2, y = on and 0 or 5, w = cw - 4, h = on and 40 or 30, r = 4, fill = on and setting.color or "#e8ecf3" }
   text{ x = (i - 0.5) * cw, y = 25, text = i, size = on and 18 or 14, bold = true, align = "center", fill = on and "#ffffff" or "#667085" }
 end
-text{ x = 2, y = 62, text = "Lower risk, usually lower return", size = 11.5, fill = "#667085" }
-text{ x = w - 2, y = 62, text = "Higher risk, usually higher return", size = 11.5, align = "right", fill = "#667085" }]] }
+text{ x = 2, y = 62, w = w / 2 - 6, text = "Lower risk, usually lower return", size = 11.5, fill = "#667085" }
+text{ x = w - 2, y = 62, w = w / 2 - 6, text = "Higher risk, usually higher return", size = 11.5, align = "right", fill = "#667085" }]] }
 
 head(48, 462, 698, "Growth of 100 €")
 add{ kind = "custom", x = 48, y = 496, w = 698, h = 270, name = "Growth", code = [[
@@ -55,7 +55,9 @@ for v = lo, top, 20 do
   path{ points = { { left, Yv(v) }, { right, Yv(v) } }, stroke = v == 100 and "#9aa5b8" or "#e6eaf0" }
   text{ x = left - 8, y = Yv(v) + 4, text = v, size = 11, align = "right", fill = "#667085" }
 end
-for i = 1, count do if names[i]:sub(6, 7) == "12" and not (w < 500 and i > 1 and i < 14) then
+local last = -100
+for i = 1, count do if names[i]:sub(6, 7) == "12" and X(i) - last > 34 then
+  last = X(i) + (i == 1 and 34 or 0)
   text{ x = X(i), y = h - 6, text = i == 1 and datefmt(names[i], "MMM YYYY") or datefmt(names[i], "YYYY"), size = 11, align = i == 1 and "left" or "center", fill = "#667085" }
 end end
 for s, t in ipairs{ b, a } do
@@ -123,7 +125,7 @@ return {
     { name = "count", label = "Number of companies", type = "number", value = 48, group = "Fund" },
     { name = "risk", label = "Risk level, 1 to 7", type = "number", value = 4, group = "Fund" },
     { name = "about", label = "What the fund does", type = "long", group = "Words", value = "The fund buys shares of about fifty companies around the Baltic and the North Sea and keeps them for years. It looks for firms that earn more than they need, owe little and are led by people who own shares themselves. It compares itself with an index of the region, but doesn't copy it. It suits people who can leave their money alone for at least seven years." },
-    { name = "comment", label = "Comment", type = "long", group = "Words", value = "**Ships and wind helped.** Vėtrungė Marine reported full order books until 2029, and Havblå Energi connected its second wind park earlier than planned.\n\n**Shops didn't.** Christmas trade started slowly, and Torgkompaniet lowered its forecast. We kept our shares, because the company has no debt and its web shop is growing.\n\nWe sold the last shares of a software company that had become too expensive for us, and started to buy a maker of heat pumps." },
+    { name = "comment", label = "Comment", type = "long", group = "Words", value = "**Ships and wind helped.** Vėtrungė Marine reported full order books until 2029, and Havblå Energi connected its second wind park earlier than planned.\n\n**Shops didn't.** Christmas trade started slowly, and Torgkompaniet lowered its forecast. We kept our shares, because the company has no debt and its web shop is growing.\n\nWe sold the last shares of a software company that had become too expensive for us, and began buying a maker of heat pumps." },
   },
   data = {
     { name = "facts", cols = { "fact", "value" }, rows = { { "Started", "December 2020" }, { "Size", "312 million €" }, { "Yearly fee", "1.15 %" }, { "Entry fee", "none" }, { "Trading", "every working day" }, { "Based in", "Vilnius" }, { "Managers", "L. Pavyzdė, O. Prøve" } } },

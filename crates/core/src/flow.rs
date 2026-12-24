@@ -74,13 +74,14 @@ pub(crate) fn drawn(n: &Node) -> f32 {
         Kind::Text(t) if n.is_live() => n.h.min(t.size * t.leading),
         Kind::Html(_) if n.is_drawn() => n.h.min(20.0),
         Kind::Component(c) if !c.each.is_empty() => n.h.min(8.0),
+        Kind::Custom { code } if crate::art::sizes_itself(code) => n.h.min(20.0),
         _ => n.h,
     }
 }
 
 /// Tops of the lines in a text's marks, leaving out places where a cut would
 /// strand a heading.
-fn line_tops(art: &[Mark]) -> Vec<f32> {
+fn line_tops(art: &[Mark], any: bool) -> Vec<f32> {
     let mut lines: Vec<(f32, f32)> = vec![];
     for m in art {
         if let Prim::Text { y, size, .. } = &m.prim {
@@ -90,8 +91,9 @@ fn line_tops(art: &[Mark]) -> Vec<f32> {
             }
         }
     }
-    let body = lines.iter().map(|l| l.1).fold(f32::MAX, f32::min);
-    let mut tops: Vec<f32> = lines.windows(2).filter(|w| w[0].1 <= body * 1.05).map(|w| w[1].0 - w[1].1).collect();
+    // The size most lines have. A small note doesn't make the rest headings.
+    let body = lines.iter().map(|l| l.1).max_by_key(|s| (lines.iter().filter(|l| l.1 == *s).count(), -(s * 100.0) as i64)).unwrap_or(0.0);
+    let mut tops: Vec<f32> = lines.windows(2).filter(|w| any || w[0].1 <= body * 1.05).map(|w| w[1].0 - w[1].1).collect();
     // Columns side by side need a place where all of them can be cut.
     let solid: Vec<(f32, f32)> = art
         .iter()
@@ -153,9 +155,10 @@ impl Strip<'_> {
         while k < items.len() {
             // Things that start together or share a middle line stay level.
             let a = &self.from[items[k]];
+            // A tall strip along the side has no say in that.
             let same = |i: &usize| {
                 let b = &self.from[*i];
-                b.y - a.y <= 12.0 || (b.y < a.y + drawn(a) && (b.y + drawn(b) / 2.0 - a.y - drawn(a) / 2.0).abs() <= 8.0)
+                b.y - a.y <= 12.0 || drawn(a) < drawn(b) * 3.0 && (b.y < a.y + drawn(a) && (b.y + drawn(b) / 2.0 - a.y - drawn(a) / 2.0).abs() <= 8.0)
             };
             let row: Vec<usize> = items[k..].iter().copied().take_while(same).collect();
             k += row.len();
@@ -233,6 +236,7 @@ impl Strip<'_> {
             Kind::Component(c) if !c.each.is_empty() => Cut::Blocks(0),
             Kind::Text(_) => Cut::Lines,
             Kind::Html(_) if n.is_drawn() => Cut::Lines,
+            Kind::Custom { code } if n.h > room && crate::art::sizes_itself(code) => Cut::Lines,
             Kind::Rect { .. } if kids.is_empty() && n.h > room => Cut::Box,
             _ => Cut::No,
         };
@@ -507,7 +511,7 @@ fn can_cut(q: &Piece, room: f32, env: &mut Env) -> bool {
     match (&q.made, q.cut) {
         (Kind::Table(t), Cut::Rows(_)) => room >= t.row() * 3.0,
         (Kind::Component(c), Cut::Blocks(from)) => repeat(c, n.w, 0.0, env, from).is_ok_and(|r| r.1 <= room),
-        (_, Cut::Lines) => line_tops(&n.art).iter().filter(|y| **y <= room).count() >= 2,
+        (_, Cut::Lines) => line_tops(&n.art, false).iter().filter(|y| **y <= room).count() >= 2,
         (_, Cut::Box) => room >= 24.0,
         _ => false,
     }
@@ -566,7 +570,9 @@ fn cut(q: &mut Piece, room: f32, data: &crate::data::Data, env: &mut Env) -> Opt
             Cut::Blocks(next)
         }
         (_, Cut::Lines) => {
-            let at = line_tops(&n.art).into_iter().filter(|y| *y <= room && *y > 1.0).next_back()?;
+            // Better after a heading than not at all.
+            let last = |any| line_tops(&n.art, any).into_iter().filter(|y| *y <= room && *y > 1.0).next_back();
+            let at = last(false).or_else(|| last(true))?;
             let (a, b) = split(&n.art, at);
             n.art = a.into();
             n.kind = done;

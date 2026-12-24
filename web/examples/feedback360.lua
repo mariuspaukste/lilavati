@@ -142,20 +142,19 @@ end
 local slim = w < 500
 local left = slim and 0 or 330
 local function at(v) return left + (slim and 9 or 0) + (v - 1) / 4 * (w - left - (slim and 18 or 14)) end
+local mine = where(rows(items), function(r) return r.name == prop.name end)
+local low = #mine * 40 + 2
 for v = 1, 5 do
-  path{ points = { { at(v), 6 }, { at(v), 122 } }, stroke = "#d5dedb" }
-  text{ x = at(v), y = 138, text = v, size = 11.5, align = "center", fill = "#5f6e69" }
+  path{ points = { { at(v), 6 }, { at(v), low } }, stroke = "#d5dedb" }
+  text{ x = at(v), y = low + 16, text = v, size = 11.5, align = "center", fill = "#5f6e69" }
 end
-local i = 0
-for _, r in ipairs(rows(items)) do
-  if r.name == prop.name then
-    local y = (slim and 29 or 24) + i * 40
-    text{ x = 0, y = slim and y - 13 or y + 4, text = r.item, size = 13, fill = "#1f2d2a" }
+for i, r in ipairs(mine) do
+    local y = (slim and -11 or -16) + i * 40
+    text{ x = 0, w = slim and w or left - 10, y = slim and y - 13 or y + 4, text = r.item, size = 13, fill = "#1f2d2a" }
     rect{ x = at(r.least) - 6, y = y - 9, w = at(r.most) - at(r.least) + 12, h = 18, r = 9, fill = "#e9efed", tip = "Answers from " .. r.least .. " to " .. r.most }
-    for k, g in ipairs{ "team", "colleagues", "manager", "self" } do mark(at(r[g]), y, 5 - k, r.item .. ": " .. g .. " " .. fmt(r[g], 1)) end
-    i = i + 1
-  end
-end]] },
+    for k, g in ipairs{ "team", "colleagues", "manager", "self" } do if r[g] then mark(at(r[g]), y, 5 - k, r.item .. ": " .. g .. " " .. fmt(r[g], 1)) end end
+end
+return low + 20]] },
   } } },
   data = {
     { name = "asked", cols = { "group", "asked", "answered" }, rows = { { "Self", 1, 1 }, { "Manager", 1, 1 }, { "Colleagues", 6, 5 }, { "Team", 8, 6 } } },

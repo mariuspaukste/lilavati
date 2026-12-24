@@ -113,49 +113,7 @@ impl Table {
     }
 
     pub fn from_csv(name: &str, src: &str) -> Result<Table, String> {
-        let first = src.lines().next().unwrap_or("");
-        let sep = [',', ';', '\t'].into_iter().max_by_key(|s| (first.matches(*s).count(), *s == ',')).unwrap();
-        let mut cols: Vec<String> = vec![];
-        let mut build: Vec<Builder> = vec![];
-        let mut end = |row: &mut Vec<String>| {
-            if row.iter().all(|c| c.trim().is_empty()) {
-            } else if cols.is_empty() {
-                cols = row.iter().map(|c| c.trim().to_string()).collect();
-                build = cols.iter().map(|_| Builder::default()).collect();
-            } else {
-                for (i, b) in build.iter_mut().enumerate() {
-                    b.push(row.get(i).map_or(Cell::Str("".into()), |c| Cell::parse(c)));
-                }
-            }
-            row.clear();
-        };
-        let (mut row, mut cur, mut quoted) = (vec![], String::new(), false);
-        let mut it = src.trim_start_matches('\u{feff}').chars().peekable();
-        while let Some(c) = it.next() {
-            match c {
-                '"' if quoted && it.peek() == Some(&'"') => {
-                    it.next();
-                    cur.push('"');
-                }
-                '"' if quoted || cur.is_empty() => quoted = !quoted,
-                c if quoted => cur.push(c),
-                c if c == sep => row.push(std::mem::take(&mut cur)),
-                '\r' => {}
-                '\n' => {
-                    row.push(std::mem::take(&mut cur));
-                    end(&mut row);
-                }
-                c => cur.push(c),
-            }
-        }
-        if !cur.is_empty() || !row.is_empty() {
-            row.push(cur);
-            end(&mut row);
-        }
-        if cols.is_empty() {
-            return Err("the CSV is empty".into());
-        }
-        Ok(Table::from_columns(name, cols, build.into_iter().map(Builder::finish).collect()))
+        crate::csv::read(name, src).map(|r| r.0)
     }
 
     /// Rows as arrays (with `cols`) or as objects.

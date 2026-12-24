@@ -114,15 +114,16 @@ impl Script for Live {
             // Reads as "no" in a condition and as nothing in text.
             Value::Nil => Cell::Str("".into()),
             Value::Bool(b) => Cell::Bool(b),
+            Value::Num(n) if !n.is_finite() => Cell::Str("–".into()),
             v @ (Value::Int(_) | Value::Num(_)) => Cell::Num(v.num().unwrap()),
             v => Cell::Str(v.show().into()),
         })
     }
-    fn draw(&mut self, code: &str, w: f32, h: f32, data: &Data) -> std::result::Result<Vec<Mark>, String> {
+    fn draw(&mut self, code: &str, w: f32, h: f32, data: &Data) -> std::result::Result<(Vec<Mark>, Option<f32>), String> {
         let s = self.state(data);
         s.lua.host.marks.clear();
-        s.run(code, false, &[("w", Value::from(w as f64)), ("h", Value::from(h as f64))], BUDGET)?;
-        Ok(std::mem::take(&mut s.lua.host.marks))
+        let tall = s.run(code, false, &[("w", Value::from(w as f64)), ("h", Value::from(h as f64))], BUDGET)?;
+        Ok((std::mem::take(&mut s.lua.host.marks), tall.num().map(|h| h as f32).filter(|h| h.is_finite())))
     }
     fn table(&mut self, name: &str, code: &str, data: &Data) -> std::result::Result<Table, String> {
         let v = self.state(data).run(code, false, &[], 50_000_000)?;
@@ -171,6 +172,9 @@ fn setup(l: &mut Lua<Host>) {
     let find = l.native(|l, a| {
         let Some(name) = a.get(1).and_then(Value::text) else { return Ok(Value::Nil.into()) };
         let Some(t) = l.host.tables.iter().find(|t| *t.name == *name).cloned() else { return Ok(Value::Nil.into()) };
+        if !t.error.is_empty() {
+            return Err(format!("the table {name} has an error").into());
+        }
         let d = Data { filters: l.host.filters.clone(), ..Data::default() };
         let out = l.table();
         let rows = d.rows(&t, "");
@@ -187,6 +191,13 @@ fn setup(l: &mut Lua<Host>) {
             };
             out.borrow_mut().set_str(name, Value::Table(v));
         }
+        // A computed table without rows can't say which columns it would have.
+        if t.cols.is_empty() && t.error.is_empty() {
+            let any = l.native(|l, _| Ok(Value::Table(l.table()).into()));
+            let m = l.table();
+            m.borrow_mut().set_str("__index", any);
+            out.borrow_mut().meta = Some(m);
+        }
         if let Value::Table(own) = &a[0] {
             own.borrow_mut().set_str(&name, Value::Table(out.clone()));
         }
@@ -202,13 +213,14 @@ fn setup(l: &mut Lua<Host>) {
     l.set_native("sum", |_, a| Ok(Value::from(nums(a)?.iter().sum::<f64>()).into()));
     l.set_native("avg", |_, a| {
         let n = nums(a)?;
-        Ok(Value::from(if n.is_empty() { 0.0 } else { n.iter().sum::<f64>() / n.len() as f64 }).into())
+        Ok(Value::from(n.iter().sum::<f64>() / n.len() as f64).into())
     });
     l.set_native("min", |_, a| Ok(nums(a)?.into_iter().reduce(f64::min).map_or(Value::Nil, Value::from).into()));
     l.set_native("max", |_, a| Ok(nums(a)?.into_iter().reduce(f64::max).map_or(Value::Nil, Value::from).into()));
     l.set_native("count", |_, a| Ok(Value::Int(list(a)?.borrow().arr.iter().filter(|v| v.text().as_deref() != Some("")).count() as i64).into()));
     l.set_native("_show", |_, a| Ok(match a.first() {
         None | Some(Value::Nil) => Value::from(""),
+        Some(Value::Num(n)) if !n.is_finite() => Value::from("–"),
         Some(v) => v.num().filter(|_| !matches!(v, Value::Str(_))).map_or_else(|| Value::from(v.show()), |n| Value::from(lilavati_core::data::number(n))),
     }.into()));
     l.set_native("_esc", |_, a| Ok(match a.first() {
@@ -227,10 +239,16 @@ fn setup(l: &mut Lua<Host>) {
     l.set_native("adddays", |_, a| Ok(Value::from(date::iso(day(a, 0)? + whole(a, 1)?)).into()));
     l.set_native("addmonths", |_, a| Ok(Value::from(date::iso(date::add_months(day(a, 0)?, whole(a, 1)?))).into()));
     l.set_native("datefmt", |_, a| {
+        if blank(a) {
+            return Ok(Value::from("–").into());
+        }
         let f = a.get(1).and_then(Value::text).unwrap_or("D MMMM YYYY".into());
         Ok(Value::from(date::format(day(a, 0)?, &f)).into())
     });
     l.set_native("fmt", |_, a| {
+        if blank(a) {
+            return Ok(Value::from("–").into());
+        }
         let v = a.first().and_then(Value::num).ok_or("fmt needs a number")?;
         let Some(d) = a.get(1).and_then(Value::int) else { return Ok(Value::from(number(v)).into()) };
         let s = format!("{:.*}", d.clamp(0, 12) as usize, v.abs());
@@ -326,10 +344,26 @@ fn setup(l: &mut Lua<Host>) {
         let face = Face { font: pick("font", &FONTS)?, bold: t.get_str("bold").truthy(), italic: t.get_str("italic").truthy() };
         let align = pick("align", &["left", "center", "right"])?;
         let color = g.color("fill")?.unwrap_or(Color(0x1919_19ff));
-        let p = Prim::Text { x: g.num("x", 0.0)?, y: g.num("y", 0.0)?, s: s.replace('\n', " ").into(), size: g.num("size", 14.0)?.clamp(1.0, 2000.0), face, color, align };
+        let (mut s, mut size) = (s.replace('\n', " "), g.num("size", 14.0)?.clamp(1.0, 2000.0));
+        // With a width, long words get a little smaller and then end in "…".
+        let room = g.num("w", 0.0)?;
+        if room > 0.0 {
+            size *= (room / face.width(&s, size).max(1.0)).clamp(0.8, 1.0);
+            s = lilavati_core::font::fit(&s, face, size, room + 0.5);
+        }
+        let p = Prim::Text { x: g.num("x", 0.0)?, y: g.num("y", 0.0)?, s: s.into(), size, face, color, align };
         drop(t);
         push(l, &g, p)
     });
+}
+
+/// Nothing to write: an empty cell, a missing row, or an average of nothing.
+fn blank(a: &[Value]) -> bool {
+    match a.first() {
+        Some(Value::Nil) | None => true,
+        Some(Value::Str(_)) => a[0].text().is_some_and(|s| s.trim().is_empty()),
+        Some(v) => v.num().is_some_and(|n| !n.is_finite()),
+    }
 }
 
 /// A date argument: text such as 2026-12-24, or a day number.

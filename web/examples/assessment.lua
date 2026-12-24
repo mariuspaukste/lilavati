@@ -97,7 +97,7 @@ for i = 1, 5 do
   local y = slim and (i - 1) * 19 - 4 or 0
   for k = 1, 5 do rect{ x = x + (k - 1) * 21, y = y + 8, w = 19, h = 13, r = 2, fill = k <= i and mix("#ffffff", setting.color, 0.1 + 0.18 * i) or "#ece8f1" } end
   text{ x = slim and 116 or x, y = slim and y + 19 or 42, text = words[i], size = 12.5, bold = true, fill = "#2b2435" }
-  text{ x = slim and w or x, y = slim and y + 19 or 60, align = slim and "right" or "left", text = ({ "stens 1 and 2", "stens 3 and 4", "stens 5 and 6", "stens 7 and 8", "stens 9 and 10" })[i], size = 11.5, fill = "#6d6479" }
+  text{ x = slim and w or x, y = slim and y + 19 or 60, align = slim and "right" or "left", text = ({ "stens 1 and 2", "stens 3 and 4", "stens 5 and 6", "stens 7 and 8", "stens 9 and 10" })[i], size = slim and 10.5 or 11.5, fill = "#6d6479" }
 end]] }
 add{ kind = "html", x = 56, y = Y(862), w = 682, html = [[<p style="font-size:12.5px;line-height:1.5;color:#6d6479;margin:0">A <b>sten</b> places an answer on a ten-step scale made from the comparison group. About two people in three fall between 4 and 7, so 5 and 6 are the middle.</p>]] }
 
@@ -149,7 +149,8 @@ path{ points = dots, stroke = setting.accent, stroke_w = 2 }
 for i, d in ipairs(dots) do
   ellipse{ x = d[1] - 9.5, y = d[2] - 9.5, w = 19, h = 19, fill = setting.color, tip = results.name[i] .. ": sten " .. fmt(results.score[i], 1) }
   text{ x = d[1], y = d[2] + 4, text = fmt(results.score[i], 0), size = 11, bold = true, align = "center", fill = "#ffffff" }
-end]] }
+end
+return head + rh * #dots + 26]] }
 add{ x = 56, y = Y(934), w = 682, size = 12.5, leading = 1.45, fill = soft, text = "The shaded columns hold about two people in three. Points outside them are where {{ people.short[1] }} differs most from the comparison group: {% local out = {} for _, r in ipairs(rows(results)) do if r.score < 3.5 or r.score > 7.5 then out[#out + 1] = r.name:lower() end end %}{{ #out > 0 and table.concat(out, ', ') or 'none this time' }}." }
 
 -- -------------------------------------------------------------- ability
@@ -205,17 +206,19 @@ local components = {
     { kind = "text", x = 18, y = 15, w = 206, size = 16, bold = true, fill = ink, text = "{{ prop.area }}" },
     { kind = "text", x = 18, y = 40, w = 200, size = 12, fill = soft, leading = 1.35, text = "{{ prop.about }}" },
     { kind = "custom", x = 240, y = 12, w = 424, h = 70, code = [[
-path{ points = { { 0, 0 }, { 0, h } }, stroke = "#ddd6e6" }
 local i = 0
 for _, r in ipairs(rows(results)) do
   if r.area == prop.area then
     local y = i * 24
-    text{ x = 20, y = y + 15, text = r.name, size = 13, fill = "#2b2435" }
+    text{ x = 20, y = y + 15, w = w - 185, text = r.name, size = 13, fill = "#2b2435" }
     text{ x = w - 128, y = y + 15, text = fmt(r.score, 1), size = 12, align = "right", fill = "#6d6479" }
     for k = 1, 5 do rect{ x = w - 115 + (k - 1) * 23, y = y + 4, w = 21, h = 13, r = 2, fill = k <= r.level and mix("#ffffff", setting.color, 0.1 + 0.18 * r.level) or "#ece8f1", tip = r.name .. ": " .. r.word } end
     i = i + 1
   end
-end]] },
+end
+local tall = math.max(3, i) * 24 - 2
+path{ points = { { 0, 0 }, { 0, tall } }, stroke = "#ddd6e6" }
+return tall]] },
   } },
   { name = "Competency", w = 682, h = 154, settings = { { name = "name", type = "text", value = "Name" }, { name = "area", type = "text", value = "Area" }, { name = "define", type = "text", value = "" }, { name = "level", type = "number", value = 3 }, { name = "notes", type = "text", value = "" } }, nodes = {
     { kind = "rect", x = 0, y = 0, w = 682, h = 154, fill = "#ffffff", stroke = line, stroke_w = 1, radius = 4 },

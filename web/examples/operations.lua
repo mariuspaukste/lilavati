@@ -53,7 +53,7 @@ local cw, ch = (w - 70) / 4, math.min(40, (h - 50) / math.max(1, #seen))
 local shades = { "#e6effa", "#b6d5f8", "#84b9f3", "#519ced", "#2370cd", "#0f4a96" }
 for r, d in ipairs(seen) do
   local y = 48 + (r - 1) * ch
-  text{ x=0, y=y + ch/2 + 4, text=d, size=12, fill="#666666" }
+  text{ x=0, y=y + ch/2 + 4, w=64, text=d, size=12, fill="#666666" }
   for wk = 1, 4 do
     local v = 100 * late[d .. wk] / math.max(1, sent[d .. wk])
     local s = math.max(1, math.min(6, math.floor(v / 3) + 1))

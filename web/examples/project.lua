@@ -21,7 +21,7 @@ local first, last = min_date(tasks.start), max_date(tasks.finish)
 first = adddays(first, -((days(first) + 3) % 7))
 local span = days(first, last) + 3
 local left, top = math.min(210, w * 0.36), 44
-local dx, rh = (w - left) / span, math.min(38, (h - top) / #tasks.task)
+local dx, rh = (w - left) / span, 38
 local bottom = top + rh * #tasks.task
 for d = 0, span - 1 do
   local day = adddays(first, d)
@@ -29,7 +29,7 @@ for d = 0, span - 1 do
   if wd >= 5 then rect{ x = left + d * dx, y = top, w = dx + 0.5, h = bottom - top, fill = "#f6f6fa" } end
   if wd == 0 then
     path{ points = { { left + d * dx, top }, { left + d * dx, bottom } }, stroke = "#e3e5ec" }
-    if d // 7 % math.ceil(46 / (7 * dx)) == 0 then text{ x = left + d * dx + 3, y = 36, text = datefmt(day, "D MMM"), size = 11, fill = "#6b7080" } end
+    if d // 7 % math.ceil(46 / (7 * dx)) == 0 and left + d * dx < w - 40 then text{ x = left + d * dx + 3, y = 36, text = datefmt(day, "D MMM"), size = 11, fill = "#6b7080" } end
   end
 end
 local colors = { Design = "#6a4ce2", Build = "#257de0", Test = "#00b894", Launch = "#f47230" }
@@ -39,7 +39,7 @@ for i, name in ipairs(tasks.task) do
   local a, b = left + days(first, tasks.start[i]) * dx, left + (days(first, tasks.finish[i]) + 1) * dx
   at[name] = { b, y + rh / 2 }
   path{ points = { { 0, y + rh }, { w, y + rh } }, stroke = "#eceef4" }
-  text{ x = 0, y = y + rh / 2 + 5, text = name, size = 13 }
+  text{ x = 0, y = y + rh / 2 + 5, w = left - 10, text = name, size = 13 }
   local c = colors[tasks.team[i] ] or "#888888"
   rect{ x = a, y = y + 7, w = b - a, h = rh - 14, r = 5, fill = c .. "44" }
   rect{ x = a, y = y + 7, w = math.max(4, (b - a) * tasks.done[i] / 100), h = rh - 14, r = 5, fill = c,
@@ -55,7 +55,8 @@ if now and days(first, now) >= 0 and days(first, now) < span then
   local x = left + (days(first, now) + 0.5) * dx
   path{ points = { { x, top - 4 }, { x, bottom } }, stroke = "#dc3c3d", stroke_w = 2 }
   text{ x = x, y = 18, text = "Today", size = 12, bold = true, align = "center", fill = "#dc3c3d" }
-end]] })
+end
+return bottom + 8]] })
 
 add("table", { name = "Tasks", x = 40, y = 172, w = 1200, h = 500, data = "status", size = 14, show = "input.tab == 'list'",
   cols = { "task", "team", "start", "finish", "done", "state" }, heads = { "Task", "Team", "Starts", "Ends", "Done", "State" }, style = [[
@@ -67,7 +68,7 @@ add("chart", { x = 650, y = 172, w = 590, h = 480, type = "pie", data = "status"
 
 return {
   title = "Project plan",
-  page = { w = 1280, h = 720 },
+  page = { flow = "taller", w = 1280, h = 720 },
   settings = {
     { name = "project", label = "Project name", type = "text", value = "New shop website" },
     { name = "today", label = "Pretend today is (empty for the real date)", type = "text", value = "2027-02-10" },

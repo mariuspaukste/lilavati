@@ -79,7 +79,7 @@ impl From<Prim> for Mark {
 /// of its own; the `lilavati-script` crate plugs Lua in here.
 pub trait Script {
     fn eval(&mut self, expr: &str, data: &Data) -> Result<Cell, String>;
-    fn draw(&mut self, code: &str, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String>;
+    fn draw(&mut self, code: &str, w: f32, h: f32, data: &Data) -> Result<(Vec<Mark>, Option<f32>), String>;
     /// Compute the rows of a table.
     fn table(&mut self, name: &str, code: &str, data: &Data) -> Result<crate::data::Table, String>;
     /// Style one cell of a table.
@@ -101,7 +101,7 @@ impl Script for NoScript {
     fn eval(&mut self, _: &str, _: &Data) -> Result<Cell, String> {
         Err("no script engine".into())
     }
-    fn draw(&mut self, _: &str, _: f32, _: f32, _: &Data) -> Result<Vec<Mark>, String> {
+    fn draw(&mut self, _: &str, _: f32, _: f32, _: &Data) -> Result<(Vec<Mark>, Option<f32>), String> {
         Err("no script engine".into())
     }
     fn table(&mut self, _: &str, _: &str, _: &Data) -> Result<Table2, String> {
@@ -221,7 +221,12 @@ pub fn build(n: &mut Node, env: &mut Env) {
             Err(e) => notice(&e, w, h),
         },
         Kind::Custom { code } => match script.draw(code, w, h, data) {
-            Ok(m) => m,
+            Ok((m, tall)) => {
+                if let (Some(t), true) = (tall, sizes_itself(code)) {
+                    n.h = t.clamp(4.0, 50_000.0);
+                }
+                m
+            }
             Err(e) => notice(&e, w, h),
         },
         Kind::Input(i) => control(i, w, h, data),
@@ -546,6 +551,29 @@ fn group(c: &Chart, t: &Table2, data: &Data) -> Result<Groups, String> {
 use crate::data::Table as Table2;
 
 /// Round step so that about `n` of them span `range`.
+/// Whether a drawing says how tall it came out, by ending with `return`.
+pub(crate) fn sizes_itself(code: &str) -> bool {
+    code.trim_end().lines().next_back().is_some_and(|l| l.trim_start().starts_with("return "))
+}
+
+/// A row of colored names, on as many lines as it takes. Returns its bottom.
+fn legend(m: &mut Vec<Mark>, c: &Chart, names: &[impl AsRef<str>], mut top: f32, w: f32, r: f32) -> f32 {
+    let (fs, lh) = (c.size, c.size * LINE_HEIGHT);
+    let mut x = 0.0;
+    for (s, name) in names.iter().enumerate() {
+        let name = fit(name.as_ref(), SANS, fs, (w - fs * 1.2).max(fs * 2.0));
+        let nw = SANS.width(&name, fs);
+        if x > 0.0 && x + nw + fs * 1.2 > w {
+            x = 0.0;
+            top += lh;
+        }
+        m.push(bar(x, top + lh / 2.0 - fs * 0.4, fs * 0.8, fs * 0.8, r, c.color(s)));
+        m.push(label(x + fs * 1.2, top + SANS.baseline(fs), name, fs, SANS, INK2, 0));
+        x += nw + fs * 2.4;
+    }
+    top + lh + fs * 0.5
+}
+
 fn step(range: f64, n: f64) -> f64 {
     let raw = (range / n).max(1e-12);
     let mag = 10f64.powf(raw.log10().floor());
@@ -615,18 +643,7 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
     }
 
     if series.len() > 1 {
-        let mut x = 0.0;
-        for (s, name) in series.iter().enumerate() {
-            let nw = SANS.width(name, fs);
-            if x > 0.0 && x + nw + fs * 1.4 > w {
-                x = 0.0;
-                top += lh;
-            }
-            m.push(bar(x, top + lh / 2.0 - fs * 0.4, fs * 0.8, fs * 0.8, 2.0, c.color(s)));
-            m.push(label(x + fs * 1.2, top + SANS.baseline(fs), &**name, fs, SANS, INK2, 0));
-            x += nw + fs * 2.4;
-        }
-        top += lh + fs * 0.5;
+        top = legend(&mut m, c, &series, top, w, 2.0);
     }
 
     if CHARTS[c.ty as usize] == "radar" {
@@ -645,6 +662,10 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
             lo = row.iter().copied().fold(lo, f64::min);
             hi = row.iter().copied().fold(hi, f64::max);
         }
+    }
+    // Nothing but zeros still gets an axis with sensible numbers.
+    if hi - lo < 1e-9 {
+        hi = lo + 1.0;
     }
     // Only short units fit beside every tick; the hover text has them all.
     let unit = if c.unit.chars().count() <= 2 { &*c.unit } else { "" };
@@ -825,14 +846,8 @@ fn scatter(c: &Chart, t: &Table2, w: f32, h: f32, data: &Data) -> Result<Vec<Mar
         m.push(label(0.0, BOLD.baseline(fs * 1.2), fit(&c.title, BOLD, fs * 1.2, w), fs * 1.2, BOLD, INK, 0));
         top = lh * 1.2 + fs * 0.6;
     }
-    let mut x = 0.0;
-    for (s, n) in names.iter().enumerate() {
-        m.push(bar(x, top + lh / 2.0 - fs * 0.4, fs * 0.8, fs * 0.8, fs * 0.4, c.color(s)));
-        m.push(label(x + fs * 1.2, top + SANS.baseline(fs), &**n, fs, SANS, INK2, 0));
-        x += SANS.width(n, fs) + fs * 2.4;
-    }
     if !names.is_empty() {
-        top += lh + fs * 0.5;
+        top = legend(&mut m, c, &names, top, w, fs * 0.4);
     }
     if pts.is_empty() {
         m.push(label(0.0, top + fs, "No numbers to plot", fs, SANS, INK2, 0));
