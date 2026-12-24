@@ -1083,3 +1083,85 @@ fn texts_come_together_line_by_line() {
         }
     }
 }
+
+#[test]
+fn scripts_make_documents() {
+    use lilavati_script::Desk;
+    let mut d = Desk::default();
+    let src = "local c = setting('color', '#112233')\nlocal many = setting('many', 2)\npage{ lang = 'lt', title = 'T' }\ndata('sales', 'city,amount\\nVilnius,1200.5\\nKaunas,800')\nsample{ who = 'Ona' }\n\
+        heading('A')\nfor i = 1, many do text('n' .. i, { color = c }) end\ntext(payload.who .. ' ' .. fmt(sum(sales.amount), 2))\nif input.more then note('more') end\ninput{ name = 'more', type = 'toggle' }\n";
+    d.open(src).unwrap();
+    let texts = |d: &Desk| d.ed.doc.nodes().iter().filter_map(|n| n.to_json(&[]).get("text").and_then(Json::str).map(String::from)).collect::<Vec<_>>();
+    assert_eq!(texts(&d), ["A", "n1", "n2", "Ona 2000,50"]);
+    // Things stand below each other, and don't touch.
+    let n = d.ed.doc.nodes();
+    assert!(n.windows(2).all(|w| w[1].y >= w[0].y + w[0].h), "{n:?}");
+    // Lines are known, also inside a loop.
+    let line = |d: &Desk, i: usize| d.lines.iter().find(|l| l.0 == d.ed.doc.nodes()[i].id).unwrap().1;
+    assert_eq!((line(&d, 0), line(&d, 1), line(&d, 3)), (6, 7, 8));
+    // A mistake keeps what was there, names the line, and keeps the text.
+    assert!(!d.write(&src.replace("heading('A')", "headin('A')")));
+    assert_eq!((d.mistake.as_ref().unwrap().line, texts(&d).len()), (6, 4));
+    assert!(d.text().contains("headin("));
+    for (bad, line, words) in [("text('a', 3)", 1, "{ }"), ("\nrow(5)", 2, "row"), ("x = = 1", 1, ""), ("\n\ndata('text', 'a')", 3, "text"), ("chart{ 'a' ", 1, ""), ("page{ size = 'B9' }", 1, "A4"), ("theme{ colour = 1 }", 1, "colour")] {
+        assert!(!d.write(bad), "{bad}");
+        let m = d.mistake.as_ref().unwrap();
+        assert!(m.line == line && m.what.contains(words) && !m.what.contains('\u{1}'), "{bad}: {} {}", m.line, m.what);
+    }
+    assert!(d.write(src));
+    // The limited view changes settings in a line of its own.
+    d.customize("many", &Json::Num(3.0)).unwrap();
+    d.customize("color", &Json::from("#abcdef")).unwrap();
+    assert_eq!(d.text().lines().next(), Some("customized{ many = 3, color = \"#abcdef\" }"));
+    assert_eq!(texts(&d).len(), 5);
+    assert!(d.customize("nope", &Json::Num(1.0)).is_err());
+    d.customize("many", &Json::Null).unwrap();
+    d.customize("color", &Json::Null).unwrap();
+    assert_eq!(d.text(), src);
+    // Inputs, payloads and tables from outside run the script again.
+    d.choose("input", &Json::obj().with("name", "more").with("value", true)).unwrap();
+    assert!(texts(&d).contains(&"more".to_string()));
+    d.send(Json::obj().with("who", "Jonas")).unwrap();
+    d.give(lilavati_core::data::Table::from_csv("sales", "city,amount\nRiga,5\nTallinn,2").unwrap()).unwrap();
+    assert!(texts(&d).contains(&"Jonas 7,00".to_string()), "{:?}", texts(&d));
+    assert_eq!(d.ed.doc.data.table("sales").unwrap().len, 2);
+    assert!(d.write(&src.replace("'A'", "'B'")));
+    assert!(texts(&d).contains(&"Jonas 7,00".to_string()), "typing goes on with the same data");
+}
+#[test]
+fn scripts_fill_pages() {
+    use lilavati_script::Desk;
+    let mut d = Desk::default();
+    d.open("page{ margin = 50 }\nfor i = 1, 60 do card{ text('Card ' .. i), pad = 10 } end\nfooter('{page}')").unwrap();
+    let p = d.ed.doc.page;
+    assert!(p.count > 2);
+    for n in d.ed.doc.nodes().iter().filter(|n| !n.every) {
+        let i = p.at(n.y);
+        let r = p.rect(i);
+        assert!(n.y >= r.y0 + 49.9 && n.y + n.h <= r.y1 - 49.9, "{} {} on page {i}", n.y, n.h);
+    }
+    // The same in a row: cards end on one line.
+    d.open("row{ card{ text('a') }, card{ text('b\\nb\\nb') }, gap = 10 }").unwrap();
+    let r: Vec<_> = d.ed.doc.nodes().iter().filter(|n| n.kind.name() == "rect").map(|n| (n.y, n.h, n.w)).collect();
+    assert!(r.len() == 2 && r[0] == r[1], "{r:?}");
+    // Tall pages for the web.
+    d.open("page{ size = 'web' }\nfor i = 1, 60 do text('Line ' .. i) end").unwrap();
+    assert!(d.ed.doc.page.count == 1 && d.ed.doc.page.h > 1500.0);
+}
+
+#[test]
+fn inputs_start_where_the_script_says() {
+    use lilavati_script::Desk;
+    let mut d = Desk::default();
+    let src = "text('n = ' .. (input.n or 0))\ninput{ name = 'n', min = 1, max = 9, value = 5 }";
+    let first = |d: &Desk| d.ed.doc.nodes()[0].to_json(&[]).get("text").and_then(Json::str).unwrap().to_string();
+    d.open(src).unwrap();
+    assert_eq!(first(&d), "n = 5");
+    d.choose("input", &Json::obj().with("name", "n").with("value", 7.0)).unwrap();
+    assert_eq!(first(&d), "n = 7");
+    // Typing elsewhere leaves the reader's choice. Another start begins anew.
+    d.write(&format!("{src}\ntext('x')"));
+    assert_eq!(first(&d), "n = 7");
+    d.write(&src.replace("value = 5", "value = 3"));
+    assert_eq!(first(&d), "n = 3");
+}

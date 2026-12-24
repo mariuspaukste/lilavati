@@ -42,6 +42,7 @@ impl App {
             9 => e.fit(a as u32, b, c != 0.0),
             10 => e.set_editing(a as u32),
             12 => e.go_to(a as u32, b, c != 0.0),
+            13 => e.set_whole(a != 0.0),
             11 => e.set_view(View { x: a, y: b, zoom: c, ..e.view() }),
             _ => {}
         }
@@ -174,7 +175,7 @@ impl App {
                     (_, Some(r)) => Table::from_json(name, None, r)?,
                     _ => return Err("no rows".into()),
                 };
-                self.desk.ed.reload(name, t).map(|_| vec![])
+                self.desk.give(t).map(|_| vec![])
             }
             "@pdf" => {
                 let p = if arg.is_empty() { self.desk.ed.pdf() } else { self.desk.ed.pdf_each(arg)? };

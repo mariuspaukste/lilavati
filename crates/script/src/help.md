@@ -33,7 +33,7 @@ table{ "table", cols = { "a", "b" }, heads = { "A", "B" }, total = true, cell = 
 image("https://… or data:", { w = 200 }), video("https://…"), line(), box{ h = 8, color = "#…" }
 html([[<p>Everyday HTML and CSS is drawn and is the same in the PDF. With <script> it runs as a web page</p>]], { h = 200, paper = "HTML for the PDF" })
 draw([[ rect{ x=, y=, w=, h=, r=, fill=, tip= } ellipse{…} path{ points = {{0,0},{10,10}}, stroke=, stroke_w=, fill=, closed= } text{ x=, y=, text=, size=, fill=, align= } qr{ text=, x=, y=, w= } return height ]]) with w for the width.
-input{ name = "region", label = "Region", options = { "North", "South" } } or column = "region" (filters tables with it), or max = 100 (slider), or type = "toggle" | "text". Read it as input.region: the script runs again when it changes. Give a value to start with: (input.region or "North").
+input{ name = "region", label = "Region", options = { "North", "South" } } or column = "region" (filters tables with it), or max = 100 (slider), or type = "toggle" | "text". Read it as input.region: the script runs again when it changes. value = "North" is what it starts with. Without one a list starts with its first choice, and a slider with min.
 Any element: w = 200 with place = "center" | "right"; link = "https://…", "#2" or "input.tab=costs"; on = "screen" | "paper"; show = "Lua condition as text"; x and y together place it freely, out of the flow.
 
 ## Groups
@@ -45,11 +45,11 @@ Loops, if and functions of your own work as in any Lua: for _, r in ipairs(rows(
 setting("name", value, { label, group, type = "color" | "text" | "long" | "number" | "toggle" | "choice" | "image", options = { … } }) gives its present value. Expose brand color, logo, company name, texts and switches. A line customized{ … } at the top holds what they chose. Keep that line.
 
 ## Data
-data("name", [[CSV]]) or data("name", { { a = 1 }, … }), also data{ name=, url = "https://….csv", every = 60 }. Then name.column is a list, rows(name) are the rows.
+data("name", [[CSV]]) or data("name", { { a = 1 }, … }), also data{ name=, url = "https://….csv", every = 60 }. Then name.column is a list, rows(name) are the rows. The name can't be a word that scripts use, such as days or text.
 sample{ customer = { name = "…" } } is an example of what a program will send. Read payload.customer.name. The real one replaces it.
 Live text: {{ sum(sales.amount) }} inside a text is worked out again when someone filters by tapping a chart. Plain Lua (..) is worked out when the script runs.
 
 ## Helpers
 sum avg min max count(list), unique(list), groupby(keys, values) → map, sortby(rows, "key", true for descending), top(rows, 3, "key"), bottom(rows, 5, "key"), without(list, other), where(rows, function), pivot(table, "row", "col", "value")
 fmt(n, 2), money(n, "EUR", 0), datefmt("2026-12-24", "long" | "short" | "month" | "D MMM"), today(), days(a, b), adddays(d, n), addmonths(d, n), plural(n, "diena", "dienos", "dienų"), tr{ en = "Total", lt = "Iš viso" }
-page{ lang = "lt" } sets numbers, dates and sorting. lang = "payload.language or en" follows the reader.
+page{ lang = "lt" } sets numbers, dates, tr{ } and sorting for what comes after it, so put page{ } near the top. lang = "payload.language or en" follows the reader.

@@ -1,6 +1,6 @@
 -- What a document script can say. Everything lands on the page from top to
 -- bottom, unless it is given an x and a y.
-local doc = { page = { w = 794, h = 1123, flow = "pages" }, data = {}, settings = {} }
+local doc = { page = { w = 794, h = 1123, flow = "pages" }, data = {}, settings = {}, starts = {} }
 local margin, gap = 56, 14
 local look = { size = 14, color = "#1f2430", soft = "#667085", accent = "#257de0" }
 local given, count, flow = {}, 0, {}
@@ -51,6 +51,7 @@ function page(a, b)
   if t.gap then gap = t.gap t.gap = nil end
   for _, k in ipairs{ "title", "lang", "languages" } do if t[k] ~= nil then doc[k] = t[k] t[k] = nil end end
   for k, v in pairs(t) do doc.page[k] = v end
+  if doc.lang or doc.languages then lang = _language(doc.lang or "en", doc.languages or {}) end
 end
 function title(s) doc.title = tostring(s) end
 function theme(t) for k, v in pairs(args("theme", nil, t)) do if look[k] == nil and k ~= "font" and k ~= "colors" then fail("theme has size, color, soft, accent, colors and font, but no " .. tostring(k)) end look[k] = v end end
@@ -78,6 +79,7 @@ end })
 getmetatable(data).__call = function(_, a, b, c)
   local t = type(a) == "table" and merge(a) or merge(c or {}, { name = a })
   if type(t.name) ~= "string" then fail('data needs a name first, such as data("sales", [[month,amount\nJan,120]])') end
+  if taken[t.name] then fail('data can\'t be named "' .. t.name .. '", because a script says something else with that word') end
   if type(b) == "string" then t.csv = b elseif type(b) == "table" then t.rows = b end
   if not (t.csv or t.rows or t.lua or t.url) then fail("data " .. t.name .. " needs CSV text or rows") end
   local e = _table(t)
@@ -125,6 +127,7 @@ function control(a, b)
   local t = args("input", "input", a, b)
   if t.name then t.input = t.name t.name = nil end
   if t.type then t.control = t.type t.type = nil end
+  if t.value ~= nil then doc.starts[#doc.starts + 1] = { t.input, t.value } t.value = nil end
   if not t.control then t.control = (t.options or t.column) and "select" or t.max and "slider" or "text" end
   return put(t, "input")
 end
@@ -219,3 +222,8 @@ function _finish(result)
   doc.nodes = nodes
   return doc
 end
+
+-- Words that data can't take for its name.
+taken = {}
+for _, w in ipairs{ "page", "title", "theme", "customized", "setting", "data", "sample", "text", "heading", "note", "html", "image", "video", "draw", "line", "box", "chart", "table", "control", "input", "filter", "row", "column", "card", "kpi", "space", "newpage", "footer", "header",
+  "sum", "avg", "min", "max", "count", "unique", "groupby", "sortby", "top", "bottom", "without", "where", "pivot", "rows", "fmt", "money", "datefmt", "today", "days", "adddays", "addmonths", "plural", "tr", "lang", "paper", "payload", "string", "math" } do taken[w] = true end

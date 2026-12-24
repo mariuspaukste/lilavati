@@ -3,7 +3,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import module from './lilavati.wasm';
 import { fromWasm } from './engine.js';
-import { Space, addresses, keys } from './space.js';
+import { Space, keyring } from './space.js';
 
 const say = (body, status = 200) => new Response(body, { status, headers: { 'content-type': 'text/plain; charset=utf-8' } });
 
@@ -14,7 +14,10 @@ export default {
     if (what) return say(`Lilavati runs, but ${what}. In Cloudflare open this Worker, then Settings, Variables and Secrets, and set a Secret named KEY: 20 or more letters and digits that nobody can guess.`, 503);
     if (url.pathname === '/') return say('Lilavati runs. In Claude, add a custom connector with this address, followed by /your key/mcp');
     const [, key, ...rest] = url.pathname.split('/');
-    const role = (await keys(env.KEY))[key];
+    // The secret itself is for Claude. Other keys fit one document.
+    let name = '';
+    try { name = decodeURIComponent(rest[0] === 'live' ? rest.slice(1).join('/') : (rest[0] ?? '').replace(/\.\w+$/, '')); } catch { /* no name */ }
+    const role = key === env.KEY ? 'claude' : await (await keyring(env.KEY)).role(key, name);
     if (!role) return say('Not found', 404);
     const inner = new Request(`https://space/${role}/${rest.join('/')}`, request);
     inner.headers.set('x-origin', url.origin);
@@ -49,14 +52,14 @@ function shelf(sql) {
 export class SpaceObject extends DurableObject {
   async space(origin) {
     if (!this.ready) {
-      const all = await keys(this.env.KEY), store = shelf(this.ctx.storage.sql);
+      const ring = await keyring(this.env.KEY), store = shelf(this.ctx.storage.sql);
       // Asleep and awake again, a socket still needs to know where this is.
       if (origin) store.put('origin', origin);
       const send = (n, m) => {
         const s = JSON.stringify(m);
         for (const ws of this.ctx.getWebSockets()) if (ws.deserializeAttachment()?.name === n) try { ws.send(s); } catch { /* it left */ }
       };
-      this.ready = new Space(await fromWasm(module), store, send, addresses(origin ?? store.get('origin'), this.env.PAGE, all));
+      this.ready = new Space(await fromWasm(module), store, send, n => ring.links(origin ?? store.get('origin'), this.env.PAGE, n));
     }
     const d = new Date().toLocaleDateString('sv', { timeZone: this.env.TIMEZONE || 'UTC' });
     if (d !== this.day) this.ready.E.text('@today', this.day = d);
@@ -70,7 +73,7 @@ export class SpaceObject extends DurableObject {
       let m;
       try { m = await request.json(); } catch { return say('not JSON', 400); }
       const session = request.headers.get('mcp-session-id') ?? (m.method === 'initialize' ? crypto.randomUUID() : null);
-      const r = space.mcp(m, session);
+      const r = await space.mcp(m, session);
       return r ? Response.json(r, { headers: session ? { 'mcp-session-id': session } : {} }) : new Response(null, { status: 202 });
     }
     if (role === 'claude') return say('Not found', 404);

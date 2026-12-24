@@ -64,14 +64,14 @@ fn value(s: &str) -> Json {
 }
 
 /// Open a document, and the data files beside it.
-fn open(ed: &mut lilavati_core::editor::Editor, from: &str, given: &[String]) -> Result<(), String> {
+fn open(desk: &mut lilavati_script::Desk, from: &str, given: &[String]) -> Result<(), String> {
     let doc = read(from)?;
     if is_packed(&doc) {
-        ed.unpack(&doc)?;
+        desk.unpack(&doc)?;
     } else {
-        lilavati_script::load(ed, &String::from_utf8(doc).map_err(|_| format!("{from} isn't a document"))?)?;
+        desk.open(&String::from_utf8(doc).map_err(|_| format!("{from} isn't a document"))?)?;
     }
-    let far: Vec<(String, String, bool, usize)> = ed.doc.data.tables.iter().filter(|t| !t.url.is_empty() && !given.iter().any(|g| **g == *t.name)).map(|t| (t.name.to_string(), t.url.to_string(), t.beside(), t.len)).collect();
+    let far: Vec<(String, String, bool, usize)> = desk.ed.doc.data.tables.iter().filter(|t| !t.url.is_empty() && !given.iter().any(|g| **g == *t.name)).map(|t| (t.name.to_string(), t.url.to_string(), t.beside(), t.len)).collect();
     for (name, url, beside, len) in far {
         if !beside {
             if len == 0 {
@@ -92,7 +92,7 @@ fn open(ed: &mut lilavati_core::editor::Editor, from: &str, given: &[String]) ->
         } else {
             lilavati_core::data::Table::from_csv(&name, &s)
         };
-        ed.reload(&name, t.map_err(|e| format!("{url}: {e}"))?)?;
+        desk.give(t.map_err(|e| format!("{url}: {e}"))?)?;
     }
     Ok(())
 }
@@ -112,10 +112,19 @@ fn values(f: &str) -> Result<Json, String> {
 }
 fn merge(a: &[String]) -> Result<(), String> {
     let [base, ours, theirs, ..] = a else { return Err("merge needs BASE OURS THEIRS".into()) };
-    let (j, clash) = lilavati_core::merge::merge(&values(base)?, &values(ours)?, &values(theirs)?);
-    let mut ed = lilavati_script::editor();
-    ed.load(&j).map_err(|e| format!("the result doesn't open: {e}"))?;
-    let out = if is_packed(&read(ours)?) { ed.pack() } else { lilavati_script::save(&ed).into_bytes() };
+    let raw = [read(base)?, read(ours)?, read(theirs)?];
+    let (out, clash) = if raw.iter().any(|r| is_packed(r)) {
+        let (j, clash) = lilavati_core::merge::merge(&values(base)?, &values(ours)?, &values(theirs)?);
+        let mut ed = lilavati_script::editor();
+        ed.load(&j).map_err(|e| format!("the result doesn't open: {e}"))?;
+        (if is_packed(&raw[1]) { ed.pack() } else { lilavati_script::save(&ed).into_bytes() }, clash)
+    } else {
+        // Scripts stay scripts, and come together line by line.
+        let t = raw.map(|r| String::from_utf8_lossy(&r).into_owned());
+        let (t, clash) = lilavati_script::join_texts(&t[0], &t[1], &t[2])?;
+        lilavati_script::Desk::default().open(&t).map_err(|e| format!("the result doesn't open: {e}"))?;
+        (t.into_bytes(), clash)
+    };
     std::fs::write(ours, out).map_err(|e| format!("{ours}: {e}"))?;
     if clash.is_empty() {
         return Ok(());
@@ -142,8 +151,8 @@ fn run(args: Vec<String>) -> Result<(), String> {
         }
         _ => {}
     }
-    let mut ed = lilavati_script::editor();
-    ed.set_today(lilavati_script::today());
+    let mut desk = lilavati_script::Desk::default();
+    desk.ed.set_today(lilavati_script::today());
     let (mut from, mut outs, mut steps, mut each, mut list, mut check) = (None, vec![], vec![], None, false, false);
     let (mut payload, mut split) = (None, false);
     let mut a = args.into_iter();
@@ -162,7 +171,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             "--check" => check = true,
             "--today" => {
                 let d = next()?;
-                ed.set_today(lilavati_core::date::parse(&d).ok_or_else(|| format!("{d} is not a date"))?);
+                desk.ed.set_today(lilavati_core::date::parse(&d).ok_or_else(|| format!("{d} is not a date"))?);
             }
             "--data" | "--set" | "--input" | "--filter" => {
                 let v = next()?;
@@ -174,32 +183,36 @@ fn run(args: Vec<String>) -> Result<(), String> {
         }
     }
     let from = from.ok_or(HELP)?;
-    open(&mut ed, &from, &steps.iter().filter(|s| s.0 == "--data").map(|s| s.1.clone()).collect::<Vec<_>>())?;
-    for n in &ed.notes {
+    open(&mut desk, &from, &steps.iter().filter(|s| s.0 == "--data").map(|s| s.1.clone()).collect::<Vec<_>>())?;
+    for n in &desk.ed.notes {
         eprintln!("lilavati: {n}. It is kept in the file but not used");
     }
     for (kind, k, v) in &steps {
-        let (cmd, a) = match &**kind {
+        let say = |e: String| format!("{kind} {k}: {e}");
+        match &**kind {
             "--data" => {
                 let s = text(v)?;
-                let a = Json::obj().with("name", &**k);
                 let json = v.ends_with(".json") || s.trim_start().starts_with(['[', '{']);
-                ("data", if json { a.with("rows", Json::parse(&s).map_err(|e| format!("{v}: {e}"))?) } else { a.with("csv", s) })
+                let t = if json {
+                    let j = Json::parse(&s).map_err(|e| format!("{v}: {e}"))?;
+                    lilavati_core::data::Table::from_json(k, j.get("cols"), j.get("rows").unwrap_or(&j)).map_err(say)?
+                } else {
+                    let (t, notes) = lilavati_core::csv::read(k, &s).map_err(say)?;
+                    notes.iter().for_each(|n| eprintln!("lilavati: {k}: {n}"));
+                    t
+                };
+                desk.give(t).map_err(say)?;
             }
             "--set" => {
                 // A mistyped name would otherwise go unnoticed.
-                if !ed.doc.data.settings.iter().any(|s| *s.name == **k) {
-                    let all: Vec<&str> = ed.doc.data.settings.iter().map(|s| &*s.name).collect();
+                if !desk.ed.doc.data.settings.iter().any(|s| *s.name == **k) {
+                    let all: Vec<&str> = desk.ed.doc.data.settings.iter().map(|s| &*s.name).collect();
                     return Err(format!("the template has no setting \"{k}\". It has: {}", all.join(", ")));
                 }
-                ("setting", Json::obj().with("name", &**k).with("value", value(v)))
+                desk.customize(k, &value(v)).map_err(say)?;
             }
-            "--input" => ("input", Json::obj().with("name", &**k).with("value", value(v))),
-            _ => ("filter", Json::obj().with("column", &**k).with("value", value(v))),
-        };
-        let r = ed.exec(cmd, &a).map_err(|e| format!("{kind} {k}: {e}"))?;
-        if let Some(n) = r.get("notes").and_then(Json::str) {
-            eprintln!("lilavati: {k}: {n}");
+            "--input" => desk.choose("input", &Json::obj().with("name", &**k).with("value", value(v))).map_err(say)?,
+            _ => desk.choose("filter", &Json::obj().with("column", &**k).with("value", value(v))).map_err(say)?,
         }
     }
     // One document, or one for each entry of a list.
@@ -224,9 +237,9 @@ fn run(args: Vec<String>) -> Result<(), String> {
     }
     for ((n, job), outs) in jobs.iter().enumerate().zip(names) {
         if let Some(j) = job {
-            ed.exec("payload", &Json::obj().with("value", j.clone())).map_err(|e| format!("payload {}: {e}", n + 1))?;
+            desk.send(j.clone()).map_err(|e| format!("payload {}: {e}", n + 1))?;
         }
-        write(&mut ed, outs, &each, list && n == 0, check, split)?;
+        write(&mut desk, outs, &each, list && n == 0, check, split)?;
     }
     Ok(())
 }
@@ -280,7 +293,8 @@ fn named(o: &str, n: usize, j: Option<&Json>) -> Result<String, String> {
     Ok(out + rest)
 }
 
-fn write(ed: &mut lilavati_core::editor::Editor, outs: Vec<String>, each: &Option<String>, list: bool, check: bool, split: bool) -> Result<(), String> {
+fn write(desk: &mut lilavati_script::Desk, outs: Vec<String>, each: &Option<String>, list: bool, check: bool, split: bool) -> Result<(), String> {
+    let ed = &mut desk.ed;
     for t in ed.doc.data.tables.iter().filter(|t| !t.error.is_empty()) {
         return Err(format!("table {}: {}", t.name, t.error));
     }
@@ -316,7 +330,7 @@ fn write(ed: &mut lilavati_core::editor::Editor, outs: Vec<String>, each: &Optio
             Some("html") => ed.html().into_bytes(),
             Some("json") => lilavati_script::json_text(&ed.save()).into_bytes(),
             Some("lua") if split => apart(ed, &to)?.into_bytes(),
-            Some("lua") => lilavati_script::save(&ed).into_bytes(),
+            Some("lua") => lilavati_script::save(ed).into_bytes(),
             Some("lila") => ed.pack(),
             _ => return Err(format!("{to}: end the name in .pdf, .html, .lua, .lila or .json")),
         };

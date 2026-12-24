@@ -19,7 +19,10 @@ pub(crate) struct Host {
     filters: Vec<(String, Cell)>,
     marks: Vec<Mark>,
     today: i64,
-    lang: Rc<Lang>,
+    pub lang: Rc<Lang>,
+    /// Tables that came from outside, by name.
+    pub given: Vec<String>,
+    pub inputs: Vec<(Rc<str>, Cell)>,
     pub payload: Rc<Json>,
     /// The script read an input or a filter, so it has to run again with them.
     pub asked: bool,
@@ -69,7 +72,7 @@ impl Live {
             // What ran out before is likely to do so again.
             let pool = if self.0.as_ref().is_some_and(|s| s.pool == 0) { POOL / 10 } else { POOL };
             let compiled = self.0.take().map(|s| s.compiled).filter(|c| c.len() < 2000).unwrap_or_default();
-            let mut lua = Lua::new(Host { tables: data.tables.clone(), filters: data.filters.clone(), marks: vec![], today: data.today, lang: data.lang(), payload: data.payload.clone(), asked: false, missed, untranslated });
+            let mut lua = Lua::new(Host { tables: data.tables.clone(), filters: data.filters.clone(), marks: vec![], today: data.today, lang: data.lang(), given: data.tables.iter().map(|t| t.name.to_string()).collect(), inputs: data.inputs.clone(), payload: data.payload.clone(), asked: false, missed, untranslated });
             lua.lenient = *data.payload != Json::Null;
             setup(&mut lua);
             let input = lua.table();

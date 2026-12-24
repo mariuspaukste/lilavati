@@ -10,9 +10,11 @@ pub fn load(ed: &mut Editor, src: &str) -> Result<(), String> {
         ed.by_hand = false;
         return Ok(());
     }
-    let b = crate::build(src, &ed.doc.data).map_err(|m| crate::said(&m))?;
-    ed.load(&b.ed.save())?;
-    ed.notes = b.ed.notes.clone();
+    let mut desk = crate::Desk::default();
+    desk.ed.set_today(ed.doc.data.today);
+    desk.open(src)?;
+    ed.load(&desk.ed.save())?;
+    ed.notes = desk.ed.notes.clone();
     ed.by_hand = true;
     Ok(())
 }

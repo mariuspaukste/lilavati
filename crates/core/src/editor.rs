@@ -77,6 +77,8 @@ pub struct Editor {
     pub(crate) scale: f32,
     /// The real document while a phone layout stands in for it.
     pub(crate) wide: Option<Doc>,
+    /// Never rearrange for a narrow view.
+    pub(crate) whole: bool,
     /// Height of each page of the phone layout.
     pub(crate) heights: Vec<f32>,
     /// Where each page begins in the phone layout.
@@ -119,6 +121,7 @@ impl Editor {
             ask_edit: false,
             scale: 1.0,
             wide: None,
+            whole: false,
             heights: vec![],
             starts: vec![],
             current: 0,

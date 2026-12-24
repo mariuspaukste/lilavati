@@ -984,6 +984,10 @@ $('title').onchange = () => cmd('page', { title: $('title').value.trim() || 'Unt
 $('title').onkeydown = e => { if (e.key === 'Enter') $('title').blur(); };
 /** The script and its result side by side. Typing shows at once. */
 let typing = false;
+/** Beside the script the page is shown whole, and above it as on a phone, until someone chooses. */
+let phone = null;
+const beside = () => $('code').offsetLeft + $('code').offsetWidth < innerWidth - 10, small = () => phone ?? !beside();
+const shapeUp = () => { send(13, mode === 'script' && !small() ? 1 : 0); code.shape(small()); changed(); fit(); };
 const code = editor($('code'), {
   el, pop,
   tables: () => state.tables.map(t => ({ ...t, number: t.numbers?.[0], text: t.cols.find(c => !t.numbers?.includes(c)) })),
@@ -996,10 +1000,11 @@ const code = editor($('code'), {
     typing = false;
     return m;
   },
+  look() { phone = !small(); shapeUp(); },
   // Move the line between the two. Without a place, it was let go.
   moved(x, y) {
     if (x == null) { try { localStorage.setItem('lilavati.split', document.body.style.getPropertyValue('--split')); } catch { /* storage is off */ } return; }
-    const beside = $('code').offsetLeft + $('code').offsetWidth < innerWidth - 10, f = beside ? x / innerWidth : 1 - y / innerHeight;
+    const f = beside() ? x / innerWidth : 1 - y / innerHeight;
     document.body.style.setProperty('--split', Math.max(18, Math.min(82, f * 100)).toFixed(1) + '%');
   },
 });
@@ -1022,7 +1027,7 @@ function setMode(m) {
   overlay.style.cursor = '';
   send(8, v ? 1 : 0);
   changed();
-  requestAnimationFrame(() => { resize(); fit(); });
+  requestAnimationFrame(() => { resize(); shapeUp(); });
 }
 /** One page fills the screen, with nothing around it. Arrow keys and the pager turn pages. */
 async function present() {
@@ -1060,7 +1065,7 @@ $('menu').onclick = () => {
 };
 const example = async () => load(await (await fetch('examples/script.lua')).text(), 'the example');
 const BLANK = 'page{ size = "A4", title = "Untitled" }\n\nheading("Hello")\ntext("Write here. **Insert** has pieces to start with.")\n';
-const EXAMPLES = [['examples/script.lua', 'Sales, as a script', 'Start here: settings, cards, loops'], ['sample.lua', 'Sales report', 'Filters, live text, a goal slider'], ['examples/finance.lua', 'Annual results', 'Four pages, pivot table, contents'], ['examples/operations.lua', 'Deliveries dashboard', 'Heat map, targets, worst days'],
+const EXAMPLES = [['examples/script.lua', 'Sales, as a script', 'Start here: settings, cards, loops'], ['examples/offer.lua', 'Offer from a payload', 'Totals, two languages, a discount rule'], ['examples/studio.lua', 'Dance studio website', 'Cards from data, a filter, one tall page'], ['examples/pulse.lua', 'Support dashboard', 'The script follows a slider'], ['sample.lua', 'Sales report', 'Filters, live text, a goal slider'], ['examples/finance.lua', 'Annual results', 'Four pages, pivot table, contents'], ['examples/operations.lua', 'Deliveries dashboard', 'Heat map, targets, worst days'],
   ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/languages.lua', 'Invoice in six languages', 'Words, dates and money follow the customer'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator'], ['examples/template.lua', 'Price sheet template', 'Branding settings, reusable cards'], ['examples/project.lua', 'Project plan', 'Gantt chart, dates, tabs'], ['examples/explorer.lua', 'Café explorer', 'Tap to drill down'], ['examples/loan.lua', 'Loan calculator', 'Sliders and a full schedule'], ['examples/certificate.lua', 'Certificates', 'One page for each person'], ['examples/shop.lua', 'Bookshop website', 'Loops, menu, categories'], ['examples/letters.lua', 'Letters', 'Text with loops and conditions'], ['examples/inspection.lua', 'Inspection report', 'Grows on to new pages'], ['examples/branches.lua', 'Library branches', 'A panel for each branch'], ['examples/slides.lua', 'Talk with slides', 'Live charts, Present mode'], ['examples/lesson.lua', 'Lesson', 'HTML, a live experiment, a video'], ['examples/assessment.lua', 'Assessment report', 'Competencies, tests, interview questions'], ['examples/feedback360.lua', '360° feedback', 'Radar, gaps, comments'], ['examples/motivation.lua', 'Motivation report', 'Top 3 and lowest 5 from a payload'], ['examples/leadership.lua', 'Leadership style', 'Nine-square map from a payload'], ['examples/workstyle.lua', 'Work style summary', 'Statements chosen by score'], ['examples/factsheet.lua', 'Fund factsheet', 'Returns and risk from monthly prices']];
 function examplesSheet() {
   sheet('Examples', 'Open one to see how it is made. All data in them is made up.', el('div', { className: 'cards' }, ...EXAMPLES.map(([f, n, d]) => el('button', { onclick: () => { done(); replaceDoc('Open ' + n, async () => load(await (await fetch(f)).text(), n)); } }, el('b', {}, n), el('small', {}, d)))),

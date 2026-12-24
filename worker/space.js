@@ -101,13 +101,13 @@ export class Space {
   }
 
   /** One message of the Model Context Protocol. `session` tells chats apart. */
-  mcp(m, session) {
-    if (Array.isArray(m)) { const all = m.map(x => this.mcp(x, session)).filter(Boolean); return all.length ? all : null; }
+  async mcp(m, session) {
+    if (Array.isArray(m)) { const all = []; for (const x of m) { const r = await this.mcp(x, session); if (r) all.push(r); } return all.length ? all : null; }
     const answer = result => ({ jsonrpc: '2.0', id: m.id, result });
     if (m?.method === 'tools/call') {
       const { name: n, arguments: a = {} } = m.params ?? {};
       try {
-        if (OWN.some(t => t.name === n)) return answer(text(this.own(n, a, session)));
+        if (OWN.some(t => t.name === n)) return answer(text(await this.own(n, a, session)));
         const at = this.current(session);
         if (this.info(at)) this.load(at); else this.create(at);
         const r = JSON.parse(this.E.text('@mcp', JSON.stringify(m)));
@@ -126,7 +126,7 @@ export class Space {
     return j;
   }
   current(session) { return (session && this.store.get('session:' + session)) || this.store.get('last') || 'Untitled'; }
-  own(n, a, session) {
+  async own(n, a, session) {
     const names = () => this.store.list('doc:').map(k => k.slice(4));
     const at = this.current(session);
     switch (n) {
@@ -140,7 +140,7 @@ export class Space {
         const o = this.open;
         this.store.put('last', want);
         if (session) this.store.put('session:' + session, want);
-        return { open: want, ...this.address(want), script_lines: o.text.split('\n').length };
+        return { open: want, ...await this.address(want), script_lines: o.text.split('\n').length };
       }
       case 'links': if (!this.info(at)) throw new Error('nothing is open yet'); return this.address(at);
       case 'earlier': {
@@ -163,14 +163,18 @@ export class Space {
   }
 }
 
-/** Keys for each kind of link from one secret: whoever has the address to look can't work out the one to edit. */
-export async function keys(secret) {
+const KINDS = ['edit', 'fill', 'view'];
+/** Keys made from the one secret. Each opens one document in one way, and says nothing about the others. */
+export async function keyring(secret) {
   const enc = new TextEncoder(), k = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const of = async s => [...new Uint8Array(await crypto.subtle.sign('HMAC', k, enc.encode(s)))].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 40);
-  return { [secret]: 'claude', [await of('edit')]: 'edit', [await of('fill')]: 'fill', [await of('view')]: 'view' };
+  const of = async (kind, name) => [...new Uint8Array(await crypto.subtle.sign('HMAC', k, enc.encode(`${kind}\n${name}`)))].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 40);
+  return {
+    /** What this key may do with this document, or null. */
+    async role(key, name) { for (const kind of KINDS) if (key === await of(kind, name)) return kind; return null; },
+    /** Addresses to pass on. The page reads its part after the #, which browsers don't send to its server. */
+    async links(origin, page, name) {
+      const n = encodeURIComponent(name), to = async kind => `${page}#live=${encodeURIComponent(`${origin}/${await of(kind, name)}/live/${n}`)}`, view = await of('view', name);
+      return { edit: await to('edit'), customize: await to('fill'), look: await to('view'), ...Object.fromEntries(['pdf', 'html', 'lua'].map(x => [x, `${origin}/${view}/${n}.${x}`])) };
+    },
+  };
 }
-/** Addresses to pass on. The page reads its part after the #, which browsers don't send to its server. */
-export const addresses = (origin, page, all) => {
-  const of = kind => Object.keys(all).find(k => all[k] === kind), view = of('view'), to = (k, n) => `${page}#live=${encodeURIComponent(`${origin}/${k}/live/${encodeURIComponent(n)}`)}`;
-  return n => ({ edit: to(of('edit'), n), customize: to(of('fill'), n), look: to(view, n), ...Object.fromEntries(['pdf', 'html', 'lua'].map(x => [x, `${origin}/${view}/${encodeURIComponent(n)}.${x}`])) });
-};

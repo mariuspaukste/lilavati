@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { fromWasm } from '../web/engine.js';
 import { together } from '../web/together.js';
-import { Space, addresses, keys } from './space.js';
+import { Space } from './space.js';
 
 const bytes = await readFile(process.argv[2]), engine = () => fromWasm(bytes);
 globalThis.Response ??= class {};
@@ -20,8 +20,8 @@ globalThis.setTimeout = (f, ms = 0, ...a) => realTimeout(f, ms / 20, ...a);
 for (let round = 0; round < +(process.argv[3] ?? 12); round++) {
   const kept = new Map(), sockets = new Set();
   const store = { get: k => kept.get(k) ?? null, put: (k, v) => kept.set(k, v), delete: k => kept.delete(k), list: p => [...kept.keys()].filter(k => k.startsWith(p)) };
-  const all = await keys('a-secret-of-some-length'), server = await engine();
-  const fresh = () => new Space(server, store, (n, m) => { for (const s of sockets) s.down(m); }, addresses('https://x', 'https://y/', all));
+  const server = await engine();
+  const fresh = () => new Space(server, store, (n, m) => { for (const s of sockets) s.down(m); }, async () => ({}));
   let space = fresh();
   globalThis.WebSocket = class {
     readyState = 0;
@@ -35,9 +35,9 @@ for (let round = 0; round < +(process.argv[3] ?? 12); round++) {
     send(s) { const d = dice(12); this.up = this.up.then(() => new Promise(r => realTimeout(r, d))).then(() => { if (this.readyState !== 1) return; const r = space.edit('Plan', JSON.parse(s)); if (r) this.down(r); }); }
     close() { if (this.readyState === 3) return; this.readyState = 3; sockets.delete(this); realTimeout(() => this.onclose?.(), 1); }
   };
-  const claude = (name, args) => space.mcp({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, 's').result;
-  claude('open', { name: 'Plan' });
-  claude('write_script', { script: 'text("start")\ntext("middle")\ntext("end")\n' });
+  const claude = async (name, args) => (await space.mcp({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, 's')).result;
+  await claude('open', { name: 'Plan' });
+  await claude('write_script', { script: 'text("start")\ntext("middle")\ntext("end")\n' });
   const people = [];
   for (let i = 0; i < 3; i++) {
     const E = await engine(), p = { E, said: [], ws: null };
@@ -53,7 +53,7 @@ for (let round = 0; round < +(process.argv[3] ?? 12); round++) {
     if (who === 3) {
       if (dice(5) === 0) space = fresh();
       const lines = space.store.get('version:Plan:' + space.info('Plan').rev).split('\n'), near = lines[dice(lines.length - 1)];
-      assert.ok(!claude('edit_script', { edits: [{ old: near + '\n', new: `${near}\ntext("${t}")\n` }] }).isError);
+      assert.ok(!(await claude('edit_script', { edits: [{ old: near + '\n', new: `${near}\ntext("${t}")\n` }] })).isError);
       texts.push(t);
     } else {
       const p = people[who], lines = p.E.text('@save').split('\n');

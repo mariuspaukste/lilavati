@@ -2,7 +2,7 @@
 //! bottom, and which settings others may change. `prelude.lua` has the words.
 use crate::hook::Live;
 use lilavati_core::art;
-use lilavati_core::data::{Data, Table};
+use lilavati_core::data::{Cell, Data, Table};
 use lilavati_core::editor::Editor;
 use lilavati_core::json::Json;
 use lilavati_core::model::Kind;
@@ -20,6 +20,8 @@ pub struct Built {
     pub lines: Vec<(u32, u32)>,
     /// It reads inputs or filters, and wants to run again when they change.
     pub asked: bool,
+    /// Inputs and the values that the script wants them to start with.
+    pub starts: Vec<(Rc<str>, Cell)>,
 }
 pub struct Mistake {
     /// 0 when no line can be named.
@@ -35,16 +37,55 @@ fn mistake(e: String, at: u32) -> Mistake {
     n.map_or(Mistake { line: 0, what: e.clone() }, |(line, what)| Mistake { line, what })
 }
 
-/// `data` brings the day, the payload, inputs and filters of the moment.
+/// Like `build`, and once more if inputs start with other values than the ones
+/// they had. `begun` remembers those, so that a reader's choice stays.
+pub fn begin(src: &str, data: &mut Data, begun: &mut Vec<(Rc<str>, Cell)>) -> Result<Built, Mistake> {
+    let mut b = build(src, data)?;
+    let new: Vec<_> = b.starts.iter().filter(|s| !begun.contains(s)).cloned().collect();
+    if new.is_empty() {
+        b.starts.clear();
+        return Ok(b);
+    }
+    for (n, v) in &new {
+        for list in [&mut data.inputs, &mut *begun] {
+            list.retain(|(k, _)| k != n);
+            list.push((n.clone(), v.clone()));
+        }
+    }
+    if b.asked {
+        b = build(src, data)?;
+    }
+    b.starts = new;
+    Ok(b)
+}
+
+/// `data` brings the day, the payload, inputs and filters of the moment, and
+/// tables from outside, which take the place of the script's own by that name.
 pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     let mut live = Live::default();
-    let given = Data { payload: data.payload.clone(), filters: data.filters.clone(), inputs: data.inputs.clone(), today: data.today, lang: data.lang.clone(), languages: data.languages.clone(), ..Data::default() };
+    let outside = data.tables.clone();
+    let given = Data { tables: data.tables.clone(), payload: data.payload.clone(), filters: data.filters.clone(), inputs: data.inputs.clone(), today: data.today, lang: data.lang.clone(), languages: data.languages.clone(), ..Data::default() };
     let s = live.state(&given);
     let l = &mut s.lua;
     l.set_native("_line", |l, _| Ok(Value::Int(l.at as i64).into()));
     l.set_native("_asked", |l, _| {
         l.host.asked = true;
         Ok(Value::Nil.into())
+    });
+    // From here on, helpers write in the language of the document.
+    l.set_native("_language", |l, a| {
+        let of = |i: usize| a.get(i).map_or(Ok(Json::Null), |v| crate::to_json(v, 0));
+        let (lang, own) = (of(0)?, of(1)?);
+        let mut d = Data { payload: l.host.payload.clone(), inputs: l.host.inputs.clone(), ..Data::default() };
+        d.lang = lang.str().unwrap_or("").into();
+        let mut known = lilavati_core::lang::built_in().to_vec();
+        for o in own.arr().unwrap_or(&[]) {
+            let n = Rc::new(lilavati_core::lang::Lang::new(o, &known)?);
+            known.insert(1, n.clone());
+            d.languages = d.languages.iter().cloned().chain([n]).collect();
+        }
+        l.host.lang = d.lang();
+        Ok(Value::from(&*l.host.lang.code).into())
     });
     l.set_native("_payload", |l, a| {
         let none = *l.host.payload == Json::Null;
@@ -59,6 +100,9 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     l.set_native("_table", |l, a| {
         let j = crate::to_json(a.first().unwrap_or(&Value::Nil), 0)?;
         let name = j.get("name").and_then(Json::str).unwrap_or("").to_string();
+        if l.host.given.contains(&name) {
+            return Ok(Value::Nil.into());
+        }
         let t = match (j.get("csv").and_then(Json::str), j.get("lua").and_then(Json::str), j.get("rows")) {
             (Some(c), _, _) => Table::from_csv(&name, c),
             (_, Some(code), _) => (|| {
@@ -90,6 +134,16 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     let mut j = crate::to_json(out.first().unwrap_or(&Value::Nil), 0).map_err(|what| Mistake { line: 0, what })?;
     let asked = s.lua.host.asked;
     let mut lines = vec![];
+    let mut starts = vec![];
+    if let Json::Obj(o) = &mut j {
+        if let Some(i) = o.iter().position(|(k, _)| k == "starts") {
+            for s in o.remove(i).1.arr().unwrap_or(&[]) {
+                if let Some([n, v]) = s.arr() {
+                    starts.push((n.str().unwrap_or("").into(), Cell::from_json(v)));
+                }
+            }
+        }
+    }
     let tree = if let Json::Obj(o) = &mut j {
         let t = o.iter().position(|(k, _)| k == "tree").map(|i| o.remove(i).1);
         if t.is_some() {
@@ -110,7 +164,17 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     let mut ed = crate::editor();
     ed.doc.data.lang = data.lang.clone();
     ed.set_today(data.today);
-    let load = |ed: &mut Editor, j: &Json| ed.load(j).map_err(|what| Mistake { line: 0, what });
+    let load = |ed: &mut Editor, j: &Json| -> Result<(), Mistake> {
+        let wrong = |what| Mistake { line: 0, what };
+        ed.load(j).map_err(wrong)?;
+        for t in outside.iter() {
+            if ed.doc.data.table(&t.name).is_none() {
+                ed.exec("data", &Json::obj().with("name", &*t.name).with("cols", vec![Json::from("a")]).with("rows", Json::Arr(vec![]))).map_err(wrong)?;
+            }
+            ed.reload(&t.name, (**t).clone()).map_err(wrong)?;
+        }
+        Ok(())
+    };
     load(&mut ed, &j)?;
     if let Some(t) = tree {
         // Heights are known once everything has been drawn.
@@ -142,7 +206,7 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
         }
         load(&mut ed, &j)?;
     }
-    Ok(Built { ed, lines, asked })
+    Ok(Built { ed, lines, asked, starts })
 }
 
 struct Place<'a> {

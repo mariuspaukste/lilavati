@@ -20,14 +20,15 @@ const PIECES = [
   ['HTML', 'html([[\n<p>Any <b>HTML</b> with <span style="color:#c5352b">styles</span></p>\n]])'], ['New page', 'newpage()'], ['Page number', 'footer("Page {page} of {pages}")'],
 ];
 
-export function editor(box, { el, pop, write, moved, tables }) {
+export function editor(box, { el, pop, write, moved, tables, look }) {
   const area = el('textarea', { spellcheck: false, autocapitalize: 'off', autocomplete: 'off' }), back = el('pre', {}), nums = el('pre', { className: 'nums' });
   area.setAttribute('aria-label', 'Script');
   back.setAttribute('aria-hidden', 'true');
   nums.setAttribute('aria-hidden', 'true');
   const said = el('button', { className: 'said', onclick: () => { if (wrong) go(wrong); } }), add = el('button', { onclick: () => insert() }, '+ Insert');
   const page = el('div', { className: 'sheet' }, nums, back, area), view = el('div', { className: 'scroll' }, page), grip = el('div', { className: 'grip' });
-  box.append(grip, view, el('div', { className: 'bar' }, add, said));
+  const shape = el('button', { onclick: () => look() });
+  box.append(grip, view, el('div', { className: 'bar' }, add, said, shape));
   let timer = 0, wrong = 0, marked = 0, last = null;
 
   function show() {
@@ -94,6 +95,8 @@ export function editor(box, { el, pop, write, moved, tables }) {
   grip.onpointerdown = e => { grip.setPointerCapture(e.pointerId); grip.onpointermove = m => moved(m.clientX, m.clientY); };
   grip.onpointerup = grip.onpointercancel = () => { grip.onpointermove = null; moved(); };
   return {
+    /** Whether the result is shown as pages or as on a phone. */
+    shape(phone) { shape.textContent = phone ? 'Phone' : 'Page'; shape.title = phone ? 'Shown as on a phone. Press for the page' : 'Shown as pages. Press for the phone layout'; },
     flush, go, undo: () => { area.focus({ preventScroll: true }); document.execCommand('undo'); }, redo: () => { area.focus({ preventScroll: true }); document.execCommand('redo'); },
     get focused() { return document.activeElement === area; },
     /** Show the text as it is now, with the cursor at the same words. */

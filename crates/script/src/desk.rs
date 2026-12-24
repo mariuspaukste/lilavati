@@ -1,9 +1,9 @@
 //! A document as people work on it: its text, and what the text makes. The
 //! text is what is kept. Files that are plain data can be changed by hand in
 //! the page as well, and then the text follows.
-use crate::build::{build, Mistake};
+use crate::build::{begin, Mistake};
 use crate::format::{ident, plain};
-use lilavati_core::data::Cell;
+use lilavati_core::data::{Cell, Table};
 use lilavati_core::editor::Editor;
 use lilavati_core::json::Json;
 use std::rc::Rc;
@@ -14,16 +14,19 @@ pub struct Desk {
     script: Option<String>,
     /// What a program sent, instead of the script's own example.
     payload: Rc<Json>,
+    /// Tables that came from outside, instead of the script's own.
+    tables: Vec<Rc<Table>>,
     /// Which line made each element.
     pub lines: Vec<(u32, u32)>,
     asked: bool,
+    begun: Vec<(Rc<str>, Cell)>,
     seen: (Vec<(String, Cell)>, Vec<(Rc<str>, Cell)>),
     pub mistake: Option<Mistake>,
 }
 
 impl Default for Desk {
     fn default() -> Desk {
-        Desk { ed: crate::editor(), script: None, payload: Rc::new(Json::Null), lines: vec![], asked: false, seen: (vec![], vec![]), mistake: None }
+        Desk { ed: crate::editor(), script: None, payload: Rc::new(Json::Null), tables: vec![], lines: vec![], asked: false, begun: vec![], seen: (vec![], vec![]), mistake: None }
     }
 }
 
@@ -41,14 +44,18 @@ impl Desk {
             self.ed.load(&j)?;
             self.script = None;
         } else {
-            let data = lilavati_core::data::Data { today: self.ed.doc.data.today, ..Default::default() };
-            let b = build(src, &data).map_err(|m| said(&m))?;
+            let mut data = lilavati_core::data::Data { today: self.ed.doc.data.today, ..Default::default() };
+            let mut begun = vec![];
+            let b = begin(src, &mut data, &mut begun).map_err(|m| said(&m))?;
             self.ed.load(&b.ed.save())?;
+            self.begun = begun;
+            self.start(&b.starts);
             self.ed.notes = b.ed.notes.clone();
             (self.lines, self.asked) = (b.lines, b.asked);
             self.script = Some(src.into());
         }
         self.payload = Rc::new(Json::Null);
+        self.tables.clear();
         self.mistake = None;
         self.seen = self.now();
         Ok(())
@@ -86,15 +93,22 @@ impl Desk {
     fn now(&self) -> (Vec<(String, Cell)>, Vec<(Rc<str>, Cell)>) {
         (self.ed.doc.data.filters.clone(), self.ed.doc.data.inputs.clone())
     }
+    fn start(&mut self, with: &[(Rc<str>, Cell)]) {
+        for (n, v) in with {
+            let _ = self.ed.exec("input", &Json::obj().with("name", &**n).with("value", v.to_json()));
+        }
+    }
     fn run(&mut self) -> bool {
         let Some(src) = &self.script else { return true };
         let mut data = self.ed.doc.data.clone();
         data.payload = self.payload.clone();
-        match build(src, &data) {
+        data.tables = self.tables.clone().into();
+        match begin(src, &mut data, &mut self.begun) {
             Ok(b) => {
                 let title = b.ed.doc.title.clone();
                 self.ed.notes = b.ed.notes.clone();
                 self.ed.adopt(b.ed);
+                self.start(&b.starts);
                 self.ed.doc.title = title;
                 // The text has its own way back.
                 self.ed.forget();
@@ -116,6 +130,21 @@ impl Desk {
     /// The script looked at inputs that have changed since.
     pub fn behind(&self) -> bool {
         self.script.is_some() && self.asked && (self.seen.0 != self.ed.doc.data.filters || self.seen.1 != self.ed.doc.data.inputs)
+    }
+    /// Rows from outside, such as a file or an address, for the table of that name.
+    pub fn give(&mut self, t: Table) -> Result<(), String> {
+        if self.script.is_none() {
+            return if self.ed.doc.data.table(&t.name).is_some() { self.ed.reload(&t.name.clone(), t) } else { self.ed.exec("data", &t.to_json()).map(|_| ()) };
+        }
+        self.tables.retain(|o| o.name != t.name);
+        self.tables.push(Rc::new(t));
+        if self.run() { Ok(()) } else { Err(self.mistake.as_ref().map_or(String::new(), said)) }
+    }
+    /// An input or a filter, the way a reader sets it.
+    pub fn choose(&mut self, what: &str, a: &Json) -> Result<(), String> {
+        self.ed.exec(what, a)?;
+        self.follow();
+        Ok(())
     }
     pub fn send(&mut self, payload: Json) -> Result<(), String> {
         if self.script.is_none() {
@@ -177,7 +206,7 @@ impl Desk {
 /// data, and otherwise line by line.
 pub fn join(base: &str, ours: &str, theirs: &str) -> Result<(String, Vec<String>), String> {
     use lilavati_core::merge::merge;
-    if let (Ok(Some(b)), Ok(Some(o)), Ok(Some(t))) = (plain(base), plain(ours), plain(theirs)) {
+    if let (Ok(Some(b)), Ok(Some(o)), Ok(Some(t))) = (if base.trim().is_empty() { Ok(Some(Json::obj())) } else { plain(base) }, plain(ours), plain(theirs)) {
         let (j, c) = merge(&b, &o, &t);
         return Ok((crate::text(&j), c));
     }

@@ -80,9 +80,18 @@ pub(crate) fn nest(from: &[Node], page: &Page, holds: fn(&Node) -> bool, skip: i
 
 impl Editor {
     /// Switch to the phone layout if the screen calls for it.
+    /// Show pages as they are, also where a phone's layout would fit better.
+    pub fn set_whole(&mut self, on: bool) {
+        if self.whole != on {
+            self.whole = on;
+            self.unflow();
+            self.reflow();
+            self.mark(FULL);
+        }
+    }
     pub fn reflow(&mut self) {
         let w = (self.view.w / self.scale).floor();
-        if self.viewing && self.wide.is_none() && (page_fits(&self.doc.page, w) || self.doc.page.fixed) {
+        if self.viewing && self.wide.is_none() && (self.whole || page_fits(&self.doc.page, w) || self.doc.page.fixed) {
             self.spread(300);
             return;
         }
