@@ -211,7 +211,11 @@ function language(t)
   -- What the menu starts with: the language there would be without it.
   local own = _language((doc.lang:gsub("input%.language or ", "")), doc.languages or {})
   lang = _language(doc.lang, doc.languages or {})
-  return control(merge({ name = "language", label = "", h = not t.label and 36 or nil, options = names, value = _langname(own), on = "screen" }, t))
+  -- A reader with en-US gets the en that there is.
+  local start = names[1]
+  for i, code in ipairs(langs) do if code:match("^%a+") == own:match("^%a+") then start = names[i] break end end
+  for i, code in ipairs(langs) do if code == own then start = names[i] end end
+  return control(merge({ name = "language", label = "", h = not t.label and 36 or nil, options = names, value = start, on = "screen" }, t))
 end
 
 local function group(kind, t)

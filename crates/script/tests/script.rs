@@ -1301,6 +1301,11 @@ fn languages_of_a_script() {
     assert_eq!(texts_of(&d), ["Labas, <Ieva>", "1 diena", "2 dienos", "10 dienų", "21 diena", "5 dienos 1,5"]);
     d.choose("input", &Json::obj().with("name", "language").with("value", "English")).unwrap();
     assert_eq!(texts_of(&d)[1], "1 day");
+    // Someone with en-US finds the menu on English.
+    let mut d = lilavati_script::Desk::default();
+    d.read_by("en-US");
+    d.open(src).unwrap();
+    assert_eq!(d.ed.doc.data.input("language").map(|c| c.to_string()).as_deref(), Some("English"));
     // A language that isn't there falls back to the first.
     let mut d = lilavati_script::Desk::default();
     d.read_by("fr");
