@@ -72,13 +72,14 @@ fn changes<'a>(a: &[&str], b: &'a [&'a str]) -> Vec<Change<'a>> {
     out
 }
 
-/// How much of the shorter line is in both, from its ends inwards. 0 to 1.
+/// How much of the shorter line is in both, from its ends inwards. 0 to 1,
+/// and a little less if one has more to it.
 fn alike(a: &str, b: &str) -> f32 {
     let (x, y): (Vec<char>, Vec<char>) = (a.trim().chars().collect(), b.trim().chars().collect());
     let n = x.len().min(y.len());
     let head = x.iter().zip(&y).take_while(|(a, b)| a == b).count();
     let tail = x[head..].iter().rev().zip(y[head..].iter().rev()).take_while(|(a, b)| a == b).count();
-    if n == 0 { 0.0 } else { (head + tail) as f32 / x.len().max(y.len()) as f32 }
+    if n == 0 { 0.0 } else { (head + tail) as f32 / n as f32 - 0.05 * (1.0 - n as f32 / x.len().max(y.len()) as f32) }
 }
 
 #[derive(Clone, PartialEq)]
