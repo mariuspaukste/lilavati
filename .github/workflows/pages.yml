@@ -27,12 +27,20 @@ jobs:
           ls -l dist
       - name: Check the WASM build
         run: node web/smoke.mjs dist/lilavati.wasm
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: dist
       - uses: actions/upload-artifact@v4
         with:
           name: site
+          path: dist
+      # Browsers keep files for ten minutes. Versioned addresses make sure that
+      # nobody runs a mix of old and new ones.
+      - name: Stamp the files with their version
+        run: |
+          v=${GITHUB_SHA::8}
+          sed -i -E "s#from '\./([a-z-]+)\.js'#from './\1.js?v=$v'#; s#'(lilavati\.wasm|frame\.html)'#'\1?v=$v'#" dist/*.js
+          sed -i -E "s#(src|href)=\"(app\.js|style\.css)\"#\1=\"\2?v=$v\"#" dist/index.html
+          grep -c "v=$v" dist/index.html dist/app.js dist/live.js dist/claude.js || true
+      - uses: actions/upload-pages-artifact@v3
+        with:
           path: dist
   # The finished files, for embedding the editor in other sites.
   dist:
