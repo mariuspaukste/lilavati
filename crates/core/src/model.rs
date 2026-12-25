@@ -602,6 +602,10 @@ impl Page {
         let y = i as f32 * (self.h + PAGE_GAP);
         Rect { x0: 0.0, y0: y, x1: self.w, y1: y + self.h }
     }
+    /// Whether page `i` shows an element that is on every page from its own on.
+    pub fn runs(&self, n: &Node, i: u32) -> bool {
+        n.every && i >= self.at(n.center()[1])
+    }
     /// From the top of one page to the next.
     pub fn stride(&self) -> f32 {
         self.h + PAGE_GAP

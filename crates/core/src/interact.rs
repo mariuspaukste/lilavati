@@ -112,11 +112,11 @@ impl Editor {
         [p[0], p[1] - by * page.stride()]
     }
     fn under(&self, n: &Node, p: [f32; 2]) -> bool {
-        n.shown && self.on_show(n) && n.hit(if n.every { self.on_own_page(n, p) } else { p }, 0.0)
+        n.shown && self.on_show(n) && (!n.every || self.doc.page.runs(n, self.doc.page.at(p[1]))) && n.hit(if n.every { self.on_own_page(n, p) } else { p }, 0.0)
     }
     /// Whether a node belongs to what's on show.
     pub(crate) fn on_show(&self, n: &Node) -> bool {
-        n.every || !self.viewing || !self.doc.page.single || self.doc.page.at(n.center()[1]) == self.current
+        !self.viewing || !self.doc.page.single || if n.every { self.doc.page.runs(n, self.current) } else { self.doc.page.at(n.center()[1]) == self.current }
     }
     /// Show a page: go to it, or switch to it when pages are shown one at a time.
     /// `whole` fits all of the page on the screen instead of its width.

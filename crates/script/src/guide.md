@@ -102,6 +102,7 @@ Empty space of so many pixels. It is dropped where a page ends.
 ## footer
 > footer("Page {page} of {pages}|")
 Small words at the bottom of every page. `{page}` and `{pages}` are numbers of pages.
+With `from = 2` it begins on the second page, below a cover for instance. `html` takes HTML instead of words, and `y` and `x` move it.
 + writing
 
 ## header

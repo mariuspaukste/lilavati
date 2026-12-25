@@ -103,6 +103,12 @@ impl<'a> Page<'a> {
                     }
                     continue;
                 }
+                // A width for several columns is for those that have none of their own.
+                let free: Vec<usize> = own.clone().filter(|k| set[*k] == 0.0).collect();
+                let left = much - own.clone().map(|k| set[k].max(if set[k] > 0.0 { least[k] } else { 0.0 })).sum::<f32>();
+                if b.width.is_some() && left > 0.0 {
+                    free.iter().for_each(|k| set[*k] = left / free.len() as f32);
+                }
                 for (to, need) in [(&mut least, low), (&mut most, much)] {
                     let have: f32 = to[own.clone()].iter().sum();
                     if need > have {

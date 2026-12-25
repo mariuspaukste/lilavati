@@ -515,7 +515,7 @@ impl Editor {
                 .nodes
                 .iter()
                 .zip(&self.doc.bounds)
-                .filter(|(n, b)| n.shown && (n.every || b.hits(&area)))
+                .filter(|(n, b)| n.shown && (page.runs(n, i) || !n.every && b.hits(&area)))
                 .map(|(n, _)| {
                     let mut n = n.clone();
                     if n.every {

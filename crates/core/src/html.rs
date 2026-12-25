@@ -144,7 +144,7 @@ impl Editor {
                 let _ = writeln!(o, "<rect width=\"100%\" height=\"100%\" fill=\"{}\"/>", page.color.css());
             }
             for (node, b) in self.doc.nodes.iter().zip(&self.doc.bounds) {
-                if !node.shown || !(node.every || b.hits(&r)) {
+                if !node.shown || !(page.runs(node, i) || !node.every && b.hits(&r)) {
                     continue;
                 }
                 let top = if node.every { page.rect(page.at(node.center()[1])).y0 } else { r.y0 };

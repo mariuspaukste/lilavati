@@ -316,7 +316,7 @@ impl Editor {
             let body_low = items.iter().filter(|i| s.out[**i].shown).map(|i| s.out[*i].y + s.out[*i].h - top).fold(0.0, f32::max);
             let edge = |up: bool| {
                 from.iter()
-                    .filter(|n| n.shown && (n.every || (n.repeat && page.at(n.center()[1]) as usize == p)) && n.h < page.h * 0.5)
+                    .filter(|n| n.shown && (page.runs(n, p as u32) || (n.repeat && page.at(n.center()[1]) as usize == p)) && n.h < page.h * 0.5)
                     .map(|n| (n.y - page.rect(page.at(n.center()[1])).y0, n.h))
                     .filter(|(y, h)| (y + h / 2.0 < page.h / 2.0) == up)
                     .fold(if up { 0.0f32 } else { page.h }, |e, (y, h)| if up { e.max(y + h) } else { e.min(y) })
@@ -330,7 +330,7 @@ impl Editor {
                 let spare = if (tail - was).abs() < 1.0 { 0.0 } else { (tail - was).clamp(GAP, MARGIN) };
                 let extra = (body_low + spare - tail).max(0.0);
                 let mut sheet = vec![];
-                for (i, n) in running.iter().copied().chain(all.iter().filter(|(_, n)| n.every && n.shown).copied()) {
+                for (i, n) in running.iter().copied().chain(all.iter().filter(|(_, n)| page.runs(n, p as u32) && n.shown).copied()) {
                     let y = n.y - page.rect(page.at(n.center()[1])).y0;
                     let mut c = place(n, if !backdrop(n) && y + n.h / 2.0 > page.h / 2.0 { y + extra } else { y });
                     if backdrop(n) {
@@ -415,7 +415,7 @@ impl Editor {
         let mut spare: Id = 1 << 30;
         let mut nodes: Vec<(usize, Node)> = vec![];
         if !taller {
-            nodes.extend(from.iter().enumerate().filter(|(_, n)| n.every).map(|(i, n)| (i, Node { y: n.y - page.rect(page.at(n.center()[1])).y0, ..n.clone() })));
+            nodes.extend(from.iter().enumerate().filter(|(_, n)| n.every).map(|(i, n)| { let own = page.at(n.center()[1]); (i, Node { y: n.y - page.rect(own).y0 + wide.page.rect(begins[own as usize] as u32).y0, ..n.clone() }) }));
         }
         for (k, sheet) in sheets.into_iter().enumerate() {
             let y = wide.page.rect(k as u32).y0;

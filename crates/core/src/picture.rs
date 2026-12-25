@@ -378,7 +378,7 @@ impl Editor {
         let back = if p.color.visible() { p.color.0 } else { 0xFFFF_FFFF };
         let mut c = Canvas { w, h, rgb: [24, 16, 8].map(|s| (back >> s) as u8).repeat(w * h), cover: vec![0.0; w + 1], glyphs: HashMap::new() };
         let mut web = false;
-        let nodes = self.doc.nodes.iter().zip(&self.doc.bounds).filter(|(n, b)| n.shown && (n.every || b.hits(&Rect { y1: r.y0 + tall, ..r })));
+        let nodes = self.doc.nodes.iter().zip(&self.doc.bounds).filter(|(n, b)| n.shown && (p.runs(n, page) || !n.every && b.hits(&Rect { y1: r.y0 + tall, ..r })));
         for (n, _) in nodes {
             web |= matches!(&n.kind, Kind::Html(t) if t.live == 1 || t.live == 3 || !t.run.is_empty());
             let y0 = if n.every { p.rect(p.at(n.center()[1])).y0 } else { r.y0 };

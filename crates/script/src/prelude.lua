@@ -274,7 +274,11 @@ function kpi(label, value, more)
   return card(merge(parts, o))
 end
 function space(n) return put({ h = n or 20 }, "space") end
-function newpage(side) return put({ side = side or true }, "break") end
+function newpage(side)
+  -- A cover may be made only of things that have a place of their own.
+  if #flow == 0 then for _, e in ipairs(loose) do if not e.every then space(0) break end end end
+  return put({ side = side or true }, "break")
+end
 -- A list of the headings that come after it, with their pages. Filled in at the end.
 function contents(a, b)
   local t = args("contents", "title", a, b)
@@ -285,6 +289,9 @@ end
 local function always(what, a, b, y)
   local t = args(what, "text", a, b)
   t = merge({ size = 11, color = look.soft, x = margin, y = y, w = doc.page.w - 2 * margin }, t) t.every = true
+  -- It runs from the page that it stands on.
+  if t.from then t.y, t.from = t.y + (t.from - 1) * (doc.page.h + 40), nil end
+  if t.html then t.size, t.color = nil, nil return html(t) end
   return text(t)
 end
 function footer(a, b) return always("footer", a, b, doc.page.h - 40) end

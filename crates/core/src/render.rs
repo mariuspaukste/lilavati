@@ -146,7 +146,7 @@ impl Editor {
         for (n, b) in self.doc.nodes.iter().zip(&self.doc.bounds) {
             if n.every && page.count > 1 && n.id != self.editing && (n.shown || !self.viewing) {
                 let own = page.at(n.center()[1]);
-                for i in (0..page.count).filter(|i| !self.viewing || !page.single || *i == self.current) {
+                for i in (own..page.count).filter(|i| !self.viewing || !page.single || *i == self.current) {
                     let dy = (i as f32 - own as f32) * page.stride();
                     if (Rect { y0: b.y0 + dy, y1: b.y1 + dy, ..*b }).hits(&area) {
                         out.node(n, v.zoom, v.x, v.y + dy * v.zoom, n.opacity * if n.shown { 1.0 } else { 0.25 }, (i + 1, page.count));
@@ -224,7 +224,7 @@ impl Editor {
         out.op(PAGE, &[0.0, 0.0, self.doc.page.w * scale, self.doc.page.h * scale]);
         out.words.push(self.doc.page.color.0);
         for (n, b) in self.doc.nodes.iter().zip(&self.doc.bounds) {
-            if n.shown && (n.every || b.hits(&r)) {
+            if n.shown && (self.doc.page.runs(n, page) || !n.every && b.hits(&r)) {
                 let own = if n.every { self.doc.page.rect(self.doc.page.at(n.center()[1])).y0 } else { r.y0 };
                 out.node(n, scale, 0.0, -own * scale, n.opacity, (page + 1, self.doc.page.count));
             }
