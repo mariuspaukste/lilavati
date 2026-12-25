@@ -184,9 +184,19 @@ struct Word {
     new: bool,
 }
 
+/// Words that are cut and measured. Lines of any width can be made of them by
+/// adding up numbers, so this is done once, however often the width changes.
+pub(crate) struct Ready {
+    units: Vec<Unit>,
+    /// Line breaks at the very end.
+    after: u32,
+}
 /// Break what is in a column into lines, from `y` down. A line is as tall as
 /// what stands in it, and as a line of `base` at least.
 pub(crate) fn set_lines(bits: Vec<Bit>, base: &Look, at: &Column, y: f32, bullet: Option<&str>, out: &mut Vec<Mark>) -> Lines {
+    ready(bits).set(base, at, y, bullet, out)
+}
+fn ready(bits: Vec<Bit>) -> Ready {
     let mut words = vec![Word::default()];
     for bit in bits {
         match bit {
@@ -199,6 +209,8 @@ pub(crate) fn set_lines(bits: Vec<Bit>, base: &Look, at: &Column, y: f32, bullet
                         words.push(Word { gap: Some((look.clone(), 1)), ..Word::default() });
                     }
                     if let (false, Some(w)) = (part.is_empty(), words.last_mut()) {
+                        // Most words are one piece: room for four would cost more than the word.
+                        w.bits.reserve_exact(1);
                         w.bits.push(Bit::Text(part.into(), look.clone()));
                     }
                 }
@@ -214,12 +226,6 @@ pub(crate) fn set_lines(bits: Vec<Bit>, base: &Look, at: &Column, y: f32, bullet
             room => words.last_mut().unwrap().bits.push(room),
         }
     }
-    let mut set = Setter { base, at, y, right: at.x, line: vec![], used: 0.0, more: 0.0, out };
-    if let Some(b) = bullet {
-        let look = Look { link: "".into(), skin: None, ..base.clone() };
-        let w = look.width(b);
-        set.line.push((Bit::Text(b.into(), look), -(w + base.size * 0.5).max(base.size * 0.85)));
-    }
     let mut units: Vec<Unit> = vec![];
     let (mut gap, mut new): (Option<(Look, usize)>, u32) = (None, 0);
     for word in words {
@@ -231,45 +237,55 @@ pub(crate) fn set_lines(bits: Vec<Bit>, base: &Look, at: &Column, y: f32, bullet
             continue;
         }
         let mut space = gap.take();
-        for (bits, soft) in pieces(word.bits, at.width) {
+        for (bits, soft) in pieces(word.bits) {
             let dash = bits.last().filter(|_| soft).and_then(Bit::look).map_or(0.0, |l| l.width("-"));
             let w = bits.iter().map(Bit::width).sum();
             units.push(Unit { w, dash, room: space.as_ref().map_or(0.0, |(l, n)| l.width(" ") * *n as f32), space: space.take(), bits, new: std::mem::take(&mut new) });
         }
     }
-    // The first of each line.
-    let first = if at.align == JUSTIFY { evenly(&units, at.width) } else { greedy(&units, at.width) };
-    let count = units.len();
-    let mut units: Vec<Option<Unit>> = units.into_iter().map(Some).collect();
-    let mut from = 0;
-    for (l, end) in first.iter().skip(1).copied().chain([count]).enumerate() {
-        let last = end == count || units[end].as_ref().is_some_and(|u| u.new > 0);
-        let line: Vec<Unit> = units[from..end].iter_mut().filter_map(Option::take).collect();
-        for _ in 0..line.first().map_or(0, |u| u.new) {
-            // Of breaks that come together, each is a line.
+    Ready { units, after: new }
+}
+impl Ready {
+    fn set(&self, base: &Look, at: &Column, y: f32, bullet: Option<&str>, out: &mut Vec<Mark>) -> Lines {
+        // What is wider than all of a line has to be cut.
+        let cut: Vec<Unit>;
+        let units = if self.units.iter().any(|u| u.w > at.width + 0.5) { cut = self.units.iter().flat_map(|u| u.cut(at.width)).collect(); &cut } else { &self.units };
+        let mut set = Setter { base, at, y, right: at.x, line: vec![], used: 0.0, more: 0.0, out };
+        if let Some(b) = bullet {
+            let look = Look { link: "".into(), skin: None, ..base.clone() };
+            let w = look.width(b);
+            set.line.push((Bit::Text(b.into(), look), -(w + base.size * 0.5).max(base.size * 0.85)));
+        }
+        // The first of each line.
+        let first = if at.align == JUSTIFY { evenly(units, at.width) } else { greedy(units, at.width) };
+        let mut from = 0;
+        for end in first.iter().skip(1).copied().chain([units.len()]) {
+            let line = &units[from..end];
+            let last = end == units.len() || units[end].new > 0;
+            for _ in 0..line.first().map_or(0, |u| u.new) {
+                // Of breaks that come together, each is a line.
+                set.flush();
+            }
+            let gaps = line.iter().skip(1).filter(|u| u.space.is_some()).count();
+            let used: f32 = line.iter().enumerate().map(|(i, u)| u.w + if i > 0 { u.room } else { 0.0 }).sum::<f32>() + if last { 0.0 } else { line.last().map_or(0.0, |u| u.dash) };
+            set.more = if at.align == JUSTIFY && !last && gaps > 0 { ((at.width - used) / gaps as f32).max(-0.05 * base.size) } else { 0.0 };
+            for (i, u) in line.iter().enumerate() {
+                set.add(u, i > 0);
+            }
+            if let (true, Some((Bit::Text(s, _), _))) = (!last && line.last().is_some_and(|u| u.dash > 0.0), set.line.last_mut()) {
+                s.push('-');
+            }
+            if !last {
+                set.flush();
+            }
+            from = end;
+        }
+        for _ in 0..self.after {
             set.flush();
         }
-        let gaps = line.iter().skip(1).filter(|u| u.space.is_some()).count();
-        let used: f32 = line.iter().enumerate().map(|(i, u)| u.w + if i > 0 { u.room } else { 0.0 }).sum::<f32>() + if last { 0.0 } else { line.last().map_or(0.0, |u| u.dash) };
-        set.more = if at.align == JUSTIFY && !last && gaps > 0 { ((at.width - used) / gaps as f32).max(-0.05 * base.size) } else { 0.0 };
-        let hyphen = !last && line.last().is_some_and(|u| u.dash > 0.0);
-        let _ = l;
-        for (i, u) in line.into_iter().enumerate() {
-            set.add(if i > 0 { u.space } else { None }, u.bits);
-        }
-        if let (true, Some((Bit::Text(s, _), _))) = (hyphen, set.line.last_mut()) {
-            s.push('-');
-        }
-        if !last {
-            set.flush();
-        }
-        from = end;
-    }
-    for _ in 0..new {
         set.flush();
+        Lines { end: set.y, right: set.right }
     }
-    set.flush();
-    Lines { end: set.y, right: set.right }
 }
 /// Both edges straight.
 pub(crate) const JUSTIFY: u8 = 3;
@@ -284,6 +300,21 @@ struct Unit {
     room: f32,
     /// Line breaks before it.
     new: u32,
+}
+impl Unit {
+    /// In parts that fit, if it is too wide for a line.
+    fn cut(&self, width: f32) -> Vec<Unit> {
+        let parts = if self.w > width + 0.5 { cut(self.bits.clone(), width) } else { vec![self.bits.clone()] };
+        let last = parts.len() - 1;
+        parts.into_iter().enumerate().map(|(i, bits)| Unit {
+            w: bits.iter().map(Bit::width).sum(),
+            bits,
+            dash: if i == last { self.dash } else { 0.0 },
+            space: self.space.clone().filter(|_| i == 0),
+            room: if i == 0 { self.room } else { 0.0 },
+            new: if i == 0 { self.new } else { 0 },
+        }).collect()
+    }
 }
 /// As much on each line as fits.
 fn greedy(units: &[Unit], width: f32) -> Vec<usize> {
@@ -365,23 +396,24 @@ struct Setter<'a> {
     out: &'a mut Vec<Mark>,
 }
 impl Setter<'_> {
-    fn add(&mut self, space: Option<(Look, usize)>, piece: Vec<Bit>) {
+    /// The next thing in a line, after its space unless the line begins with it.
+    fn add(&mut self, u: &Unit, spaced: bool) {
+        let space = u.space.as_ref().filter(|_| spaced);
         let glued = space.is_none() && self.used > 0.0;
-        let (space, n) = space.map_or((None, 0), |(l, n)| (Some(l), n));
-        if let Some(l) = &space {
-            self.used += l.width(" ") * n as f32 + self.more;
+        if space.is_some() {
+            self.used += u.room + self.more;
         }
-        for bit in piece {
-            let w = bit.width();
+        for bit in &u.bits {
+            let w = if u.bits.len() == 1 { u.w } else { bit.width() };
             // Join pieces of the same look, so PDF text selects as whole lines.
-            match (self.line.last_mut(), &bit) {
-                (Some((Bit::Text(had, look), x)), Bit::Text(s, l)) if look == l && *x >= 0.0 && (glued || space.as_ref() == Some(l) && self.more == 0.0) => {
-                    if !glued {
-                        had.extend(std::iter::repeat_n(' ', n));
+            match (self.line.last_mut(), bit) {
+                (Some((Bit::Text(had, look), x)), Bit::Text(s, l)) if look == l && *x >= 0.0 && (glued || space.is_some_and(|s| s.0 == *l) && self.more == 0.0) => {
+                    if let Some((_, n)) = space {
+                        had.extend(std::iter::repeat_n(' ', *n));
                     }
                     had.push_str(s);
                 }
-                _ => self.line.push((bit, self.used)),
+                _ => self.line.push((bit.clone(), self.used)),
             }
             self.used += w;
         }
@@ -460,12 +492,12 @@ impl Setter<'_> {
 }
 
 /// The parts of a word that may stand on lines of their own, and which of them
-/// get a hyphen then. A part too long for any line is cut where it has to be.
-fn pieces(word: Vec<Bit>, width: f32) -> Vec<(Vec<Bit>, bool)> {
-    let push = |part: &mut Vec<Bit>, c: char, look: &Look| match part.last_mut() {
-        Some(Bit::Text(s, l)) if l == look => s.push(c),
-        _ => part.push(Bit::Text(c.into(), look.clone())),
-    };
+/// get a hyphen then.
+fn pieces(word: Vec<Bit>) -> Vec<(Vec<Bit>, bool)> {
+    // Most words have only letters, and stay whole.
+    if word.iter().all(|b| matches!(b, Bit::Text(s, _) if s.chars().all(|c| c < '\u{2000}' && !matches!(c, '-' | '/' | '|' | '\u{ad}')))) {
+        return vec![(word, false)];
+    }
     let mut out: Vec<(Vec<Bit>, bool)> = vec![(vec![], false)];
     let (mut before, mut last) = (None, None);
     for bit in word {
@@ -478,37 +510,69 @@ fn pieces(word: Vec<Bit>, width: f32) -> Vec<(Vec<Bit>, bool)> {
                 }
                 (before, last) = (last, Some(c));
                 if !matches!(c, '\u{ad}' | '\u{200b}') {
-                    push(&mut out.last_mut().unwrap().0, c, &look);
+                    grow(&mut out.last_mut().unwrap().0, c, &look);
                 }
             },
             bit => out.last_mut().unwrap().0.push(bit),
         }
     }
-    let wide = |p: &[Bit]| p.iter().map(Bit::width).sum::<f32>();
-    let mut cut = vec![];
-    for (part, soft) in out {
-        // Where only the widest word is wanted, words stay whole.
-        let whole = |b: &Bit| match b { Bit::Text(s, l) => l.solid || s.contains("{page") || width < l.size * 3.0, Bit::Room(..) => false, Bit::Thing(_) | Bit::Glued(_) => true };
-        if wide(&part) <= width + 0.5 || part.iter().any(whole) {
-            cut.push((part, soft));
-            continue;
-        }
-        let (mut now, mut used): (Vec<Bit>, f32) = (vec![], 0.0);
-        for bit in part {
-            let Bit::Text(s, look) = bit else { used += bit.width(); now.push(bit); continue };
-            for c in s.chars() {
-                let w = look.width(c.encode_utf8(&mut [0; 4]));
-                if used + w > width && used > 0.0 {
-                    cut.push((std::mem::take(&mut now), false));
-                    used = 0.0;
-                }
-                used += w;
-                push(&mut now, c, &look);
-            }
-        }
-        cut.push((now, soft));
+    out
+}
+/// Something too long for any line, cut where it has to be.
+fn cut(part: Vec<Bit>, width: f32) -> Vec<Vec<Bit>> {
+    // Where only the widest word is wanted, words stay whole.
+    let whole = |b: &Bit| match b { Bit::Text(s, l) => l.solid || s.contains("{page") || width < l.size * 3.0, Bit::Room(..) => false, Bit::Thing(_) | Bit::Glued(_) => true };
+    if part.iter().any(whole) {
+        return vec![part];
     }
-    cut
+    let mut out = vec![];
+    let (mut now, mut used): (Vec<Bit>, f32) = (vec![], 0.0);
+    for bit in part {
+        let Bit::Text(s, look) = bit else { used += bit.width(); now.push(bit); continue };
+        for c in s.chars() {
+            let w = look.width(c.encode_utf8(&mut [0; 4]));
+            if used + w > width && used > 0.0 {
+                out.push(std::mem::take(&mut now));
+                used = 0.0;
+            }
+            used += w;
+            grow(&mut now, c, &look);
+        }
+    }
+    out.push(now);
+    out
+}
+fn grow(part: &mut Vec<Bit>, c: char, look: &Look) {
+    match part.last_mut() {
+        Some(Bit::Text(s, l)) if l == look => s.push(c),
+        _ => part.push(Bit::Text(c.into(), look.clone())),
+    }
+}
+
+/// Paragraphs that were cut and measured lately, by their words and looks.
+/// When there are many, those not asked for since the last clearing go.
+#[derive(Default)]
+struct Lately { now: Kept, before: Kept }
+type Kept = std::collections::HashMap<(String, Face, [u32; 2], bool, String), Rc<Ready>>;
+thread_local!(static LATELY: std::cell::RefCell<Lately> = Default::default());
+
+fn paragraph(body: &str, base: &Look, justify: bool, lang: &str) -> Rc<Ready> {
+    let key = (body.to_string(), base.face, [base.size.to_bits(), base.color.0], justify, if justify { lang.to_string() } else { String::new() });
+    LATELY.with_borrow_mut(|k| {
+        if let Some(r) = k.now.get(&key) { return r.clone(); }
+        let r = k.before.remove(&key).unwrap_or_else(|| {
+            let mut bits = spans(body, base);
+            if justify {
+                for b in &mut bits {
+                    if let Bit::Text(s, l) = b { if l.face.font != 2 { *s = crate::hyphen::soft(s, lang); } }
+                }
+            }
+            Rc::new(ready(bits))
+        });
+        if k.now.len() >= 2000 { k.before = std::mem::take(&mut k.now); }
+        k.now.insert(key, r.clone());
+        r
+    })
 }
 
 /// Text with light markup: **bold**, *italic*, `code`, [link](address),
@@ -563,17 +627,7 @@ pub(crate) fn rich(s: &str, t: &Text, color: Color, width: f32, lang: &str) -> (
         };
         let indent = if bullet.is_some() { indent + size * 1.1 * (deep / 2) as f32 } else { 0.0 };
         let at = Column { x: indent, width: width - indent, align: t.align, tall: Tall::Times(t.leading) };
-        let mut bits = spans(body, &base);
-        if t.align == JUSTIFY {
-            for b in &mut bits {
-                if let Bit::Text(s, l) = b {
-                    if l.face.font != 2 {
-                        *s = crate::hyphen::soft(s, lang);
-                    }
-                }
-            }
-        }
-        y = set_lines(bits, &base, &at, y, bullet, &mut out).end;
+        y = paragraph(body, &base, t.align == JUSTIFY, lang).set(&base, &at, y, bullet, &mut out).end;
         if scale > 1.0 {
             y += size * 0.15;
         }
@@ -625,6 +679,13 @@ fn spans(s: &str, base: &Look) -> Vec<Bit> {
     let mut rest = s;
     let look = |bold: bool, italic: bool| Look { face: Face { bold: base.face.bold || bold, italic: base.face.italic || italic, ..base.face }, ..base.clone() };
     while let Some(c) = rest.chars().next() {
+        // Up to the next sign that could mean something.
+        let n = rest.find(['$', '\\', '*', '`', '[']).unwrap_or(rest.len());
+        if n > 0 {
+            cur.push_str(&rest[..n]);
+            rest = &rest[n..];
+            continue;
+        }
         // Formulas stand between dollar signs. So that prices don't become some,
         // there is no space inside of them and no digit after the second.
         if let Some(tex) = rest.strip_prefix('$').filter(|r| !r.starts_with(|c: char| c.is_whitespace() || c == '$')) {
@@ -676,4 +737,32 @@ fn spans(s: &str, base: &Look) -> Vec<Bit> {
     }
     out.push(Bit::Text(cur, look(bold, italic)));
     out
+}
+
+#[cfg(test)]
+mod speed {
+    /// cargo test --release -p lilavati-core speed -- --ignored --nocapture
+    #[test]
+    #[ignore = "it only measures"]
+    fn five_hundred_texts() {
+        let words = "Most people who work together well agree early on what matters, and say plainly when it changes. Šiandien oras **gražus**, bet rytoj *lis*; see [the plan](https://example.com/a) for 2026-12-25. ";
+        let all: Vec<String> = (0..500).map(|i| format!("{i} {}", words.repeat(1 + i % 3))).collect();
+        let letters: usize = all.iter().map(|s| s.chars().count()).sum();
+        for (name, align) in [("left", 0), ("justified", super::JUSTIFY)] {
+            let t = super::Text { text: "".into(), size: 14.0, face: super::Face::default(), align, md: true, leading: 1.4, cut: [0.0; 2] };
+            let run = |what: &str, widths: &[f32]| {
+                let at = std::time::Instant::now();
+                let mut n = 0;
+                for w in widths { for s in &all { n += super::rich(s, &t, super::Color(0x000000ff), *w, "en").0.len(); } }
+                println!("{name:<10}{what:<22}{:>8.2} ms for 500 texts, {letters} letters ({n})", at.elapsed().as_secs_f64() * 1e3 / widths.len() as f64);
+            };
+            run("the first time", &[400.0]);
+            run("at another width", &[300.0, 320.0, 340.0, 360.0, 380.0, 410.0, 450.0, 500.0]);
+        }
+        let f = super::Face::default();
+        let at = std::time::Instant::now();
+        let mut w = 0.0;
+        for _ in 0..20 { for s in &all { w += f.width(s, 14.0); } }
+        println!("widths alone: {:.2} ns a letter ({w})", at.elapsed().as_secs_f64() * 1e9 / 20.0 / letters as f64);
+    }
 }

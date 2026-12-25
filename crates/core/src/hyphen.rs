@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 struct Known {
     /// Letters of a pattern, and how much each place between them counts.
     patterns: HashMap<Vec<char>, Vec<u8>>,
-    whole: HashMap<&'static str, &'static str>,
+    whole: HashMap<String, &'static str>,
     longest: usize,
 }
 const EN: &str = include_str!("../patterns/hyph-en-us.pat.txt");
@@ -30,7 +30,7 @@ fn read(src: &'static str, except: &[&'static str]) -> Known {
         patterns.insert(letters, weights);
     }
     let longest = patterns.keys().map(Vec::len).max().unwrap_or(0);
-    let whole = except.iter().map(|w| (*w, *w)).collect();
+    let whole = except.iter().map(|w| (w.replace('-', ""), *w)).collect();
     Known { patterns, whole, longest }
 }
 
@@ -69,9 +69,9 @@ fn divide(word: &str, known: &Known, out: &mut String) {
         return out.push_str(word);
     }
     let mut weights = vec![0u8; n + 3];
-    if let Some(w) = known.whole.iter().find(|w| w.0.replace('-', "") == small) {
+    if let Some(w) = known.whole.get(&small) {
         let mut at = 0;
-        for c in w.1.chars() {
+        for c in w.chars() {
             if c == '-' { weights[at + 1] = 1 } else { at += 1 }
         }
     } else {
