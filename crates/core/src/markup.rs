@@ -126,6 +126,21 @@ fn laid_out(html: &str, w: f32, ink: Color, paper: Option<Rc<Lang>>, assets: &mu
     Still { art, height: took.h, foreign: p.foreign, paging: Rc::new(p.paging) }
 }
 
+/// The text of an SVG that stands in an address.
+fn drawing(src: &str) -> Option<String> {
+    let (kind, data) = src.strip_prefix("data:image/svg+xml")?.split_once(',')?;
+    if kind.contains("base64") {
+        return String::from_utf8(base64(data)).ok();
+    }
+    let (b, mut out, mut i) = (data.as_bytes(), vec![], 0);
+    while i < b.len() {
+        match data.get(i + 1..i + 3).filter(|_| b[i] == b'%').and_then(|h| u8::from_str_radix(h, 16).ok()) {
+            Some(c) => { out.push(c); i += 3; }
+            None => { out.push(b[i]); i += 1; }
+        }
+    }
+    String::from_utf8(out).ok()
+}
 pub(crate) fn shift(m: &mut [Mark], dx: f32, dy: f32) {
     if dx != 0.0 || dy != 0.0 {
         let mut n = crate::props::blank("rect").unwrap();
@@ -538,6 +553,19 @@ impl<'a> Page<'a> {
                     let h = if aw.is_some_and(|a| a > most) { w * k } else { ah.unwrap_or(w * k) };
                     out.push(Prim::Image { x: 0.0, y: 0.0, w, h, asset: asset(self.assets, src) }.into());
                     return [w, h];
+                }
+                if let Some(s) = drawing(src) {
+                    let page = parse(&s);
+                    let v = page.els().find(|e| e.tag == "svg");
+                    if let Some(v) = v {
+                        let own = |k: &str| v.get(k).filter(|v| !v.ends_with('%')).and_then(|v| length(v, 16.0, room));
+                        let b: Vec<f32> = v.get("viewbox").unwrap_or("").split([' ', ',']).filter_map(|v| v.parse().ok()).collect();
+                        let k = match (own("width"), own("height"), &b[..]) { (_, _, [_, _, w, h]) if *w > 0.0 => h / w, (Some(w), Some(h), _) if w > 0.0 => h / w, _ => 0.5 };
+                        let w = aw.or(ah.map(|h| h / k)).or(own("width")).unwrap_or(300.0).min(most);
+                        let h = if aw.is_some_and(|a| a > most) { w * k } else { ah.unwrap_or(w * k) };
+                        self.foreign |= !crate::svg::draw(v, 0.0, 0.0, w, h, Color(0xff), out);
+                        return [w, h];
+                    }
                 }
                 // The address isn't fetched here, so say what the picture shows.
                 self.foreign = true;

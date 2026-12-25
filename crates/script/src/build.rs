@@ -46,7 +46,7 @@ fn mistake(e: String, at: u32) -> Mistake {
 }
 
 fn fill(to: &str, s: &str) -> Result<Option<String>, String> {
-    let html = matches!(to, "html" | "web");
+    let html = matches!(to, "html" | "web" | "svg");
     if !(html || matches!(to, "text" | "heading" | "note" | "kpi" | "footer" | "header" | "title")) || !(s.contains("{{") || s.contains("{%")) {
         return Ok(None);
     }

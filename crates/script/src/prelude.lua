@@ -153,6 +153,22 @@ end
 function note(a, b) return text(a, merge({ size = look.size - 2, color = look.soft }, b or {})) end
 function html(a, b) return put(args("html", "html", a, b), "html") end
 -- HTML that the browser shows as it is, with everything it can do.
+-- A drawing with values in it: svg([[<svg viewBox="0 0 100 20"><rect width="{{ payload.done }}" height="20"/></svg>]]).
+function svg(a, b)
+  local t = args("svg", "svg", a, b)
+  local s = tostring(t.svg or ""):gsub("^%s*<%?xml.-%?>", ""):gsub("^%s*<!DOCTYPE.->", ""):gsub("^%s*<!%-%-.-%-%->", "")
+  local tag = s:match("^%s*(<svg[^>]*>)")
+  if not tag then fail("svg needs a drawing that begins with <svg, such as svg([[<svg viewBox=\"0 0 10 10\"><circle cx=\"5\" cy=\"5\" r=\"4\"/></svg>]])") end
+  -- It is as wide as the place it gets, unless it says otherwise.
+  local w, h = tag:match('%swidth="([%d.]+)'), tag:match('%sheight="([%d.]+)')
+  local new = tag:gsub('%swidth="[^"]*"', ""):gsub('%sheight="[^"]*"', "")
+  if not tag:lower():find("viewbox", 1, true) and w and h then new = new:gsub("^<svg", '<svg viewBox="0 0 ' .. w .. " " .. h .. '"') end
+  new = new:gsub('%sstyle="[^"]*"', ""):gsub("^<svg", '<svg style="display:block;width:100%%"')
+  t.svg, t.html = nil, new .. s:sub(#(s:match("^%s*")) + #tag + 1)
+  if t.fit == nil and not t.w and w and tonumber(w) then t.w = tonumber(w) end
+  t.fit = nil
+  return put(t, "html")
+end
 function web(a, b) local t = args("web", "html", a, b) t.live = t.h and "always" or "fit" return put(t, "html") end
 -- In {{ }} of HTML, values are only words. raw(s) puts in tags, json(v) data for scripts.
 function raw(s) return { _raw = tostring(s) } end
@@ -543,5 +559,5 @@ end
 
 -- Words that data can't take for its name.
 taken = {}
-for _, w in ipairs{ "page", "title", "theme", "customized", "setting", "panel", "slot", "data", "sample", "text", "heading", "note", "words", "language", "component", "library", "use", "html", "web", "raw", "json", "image", "video", "draw", "line", "box", "chart", "table", "control", "input", "filter", "row", "column", "card", "kpi", "space", "newpage", "footer", "header", "contents", "mix", "scales", "gauge", "bell", "heatmap", "grid", "funnel", "spread", "waterfall", "treemap", "facts", "formula", "figure", "ref", "cite", "sources", "code", "quote",
+for _, w in ipairs{ "page", "title", "theme", "customized", "setting", "panel", "slot", "data", "sample", "text", "heading", "note", "words", "language", "component", "library", "use", "html", "web", "svg", "raw", "json", "image", "video", "draw", "line", "box", "chart", "table", "control", "input", "filter", "row", "column", "card", "kpi", "space", "newpage", "footer", "header", "contents", "mix", "scales", "gauge", "bell", "heatmap", "grid", "funnel", "spread", "waterfall", "treemap", "facts", "formula", "figure", "ref", "cite", "sources", "code", "quote",
   "sum", "avg", "min", "max", "count", "unique", "groupby", "sortby", "top", "bottom", "without", "where", "map", "grouped", "pivot", "rows", "fmt", "money", "datefmt", "today", "days", "adddays", "addmonths", "plural", "tr", "lang", "paper", "payload", "string", "math" } do taken[w] = true end

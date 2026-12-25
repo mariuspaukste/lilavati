@@ -1,5 +1,6 @@
 // Small helpers for building the page, and its icons.
 import { t } from './i18n.js';
+import { dots } from './theme.js';
 export const $ = id => document.getElementById(id);
 export const el = (tag, props = {}, ...kids) => {
   const e = document.createElement(tag);
@@ -12,7 +13,7 @@ export const el = (tag, props = {}, ...kids) => {
   if (tag === 'option' && !('value' in props) && kids.length) e.value = kids[0];
   return e;
 };
-export const icon = d => { const s = el('span'); s.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`; return s.firstChild; };
+export const icon = d => { const s = el('span'); s.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${dots(d)}"/></svg>`; return s.firstChild; };
 export const ICONS = {
   undo: 'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3', redo: 'm15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3', menu: 'M12 5v.01M12 12v.01M12 19v.01',
   ask: 'M4 5h16v11H9l-5 4zM8 10h.01M12 10h.01M16 10h.01', select: 'M5 3l14 8-6 2-3 6z', hand: 'M8 13V6a1.5 1.5 0 0 1 3 0v5V4.5a1.5 1.5 0 0 1 3 0V11 6a1.5 1.5 0 0 1 3 0v8c0 4-2 7-6 7-3 0-4-1-6-4l-2-3.500a1.500 1.500 0 0 1 2.500-1.500z',

@@ -20,7 +20,7 @@ jobs:
       - name: Assemble the site
         run: |
           mkdir dist
-          cp web/*.html web/*.css web/*.js web/sample.lua crates/core/fonts/OFL.txt dist/
+          cp web/*.html web/*.css web/*.js web/*.ttf web/sample.lua crates/core/fonts/OFL.txt dist/
           cp -r web/examples web/i18n dist/
           rm dist/engine-native.js
           cp target/wasm32-unknown-unknown/release/lilavati_web.wasm dist/lilavati.wasm

@@ -36,7 +36,7 @@ export function forms({ E, pick, picture, sheet, done, toast, say }) {
       else if (Number.isFinite(d.tall)) f.style.height = Math.min(1200, Math.max(20, d.tall)) + 'px';
       else if (Array.isArray(d.set) && Object.hasOwn(now, d.set[0]) && ['string', 'number', 'boolean'].includes(typeof d.set[1])) set(...d.set);
     });
-    f.update = v => { now = v; if (up) tell({ values: v }); };
+    f.update = v => { now = v; if (up) tell({ values: v, look: look() }); };
     return f;
   }
   /** A control for a setting, or for one value of an element. `update` shows another value in it. */

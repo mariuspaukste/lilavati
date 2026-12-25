@@ -8,6 +8,7 @@ import { together } from './together.js';
 import { editor, statement } from './code.js';
 import { read as readGuide } from './guide.js';
 import { forms } from './form.js';
+import { theme, THEMES } from './theme.js';
 
 // ---- start the engine
 
@@ -17,11 +18,11 @@ await Promise.all(FAMILY.map(async (_, i) => document.fonts.add(await new FontFa
 
 const scene = $('scene'), overlay = $('overlay'), stage = $('stage');
 const sc = scene.getContext('2d'), oc = overlay.getContext('2d');
-const wide = matchMedia('(min-width: 900px)'), dark = matchMedia('(prefers-color-scheme: dark)');
+const wide = matchMedia('(min-width: 900px)');
 let presenting = false;
 let mode = 'edit', tab = 'style', picked = null, dpr = 1, viewing = false, state, frame = 0, propsOpen = false, editing = null, savedRev = -1;
 let look;
-const theme = () => { look = { shadow: dark.matches ? '#00000030' : '#1c234010', accent: '#2b6cf0', dpr }; };
+const looks = () => { look = { shadow: theme.dark ? '#00000030' : '#1c234010', accent: '#2b6cf0', dpr }; };
 
 const NAMES = { rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', path: 'Drawing', text: 'Text', image: 'Picture', chart: 'Chart', table: 'Table', custom: 'Lua widget', html: 'Web content', video: 'Video', input: 'Input', component: 'Component' };
 
@@ -62,7 +63,7 @@ function send(...a) {
 function resize() {
   const old = dpr;
   dpr = Math.min(devicePixelRatio || 1, 3);
-  theme();
+  looks();
   const w = Math.round(stage.clientWidth * dpr), h = Math.round(stage.clientHeight * dpr);
   if (!w || !h || (scene.width === w && scene.height === h && old === dpr)) return;
   const first = scene.width === 300;
@@ -1127,7 +1128,7 @@ $('menu').onclick = () => {
   const r = $('menu').getBoundingClientRect();
   if (limited) return pop([r.right, r.bottom], [['Fit to screen', fit], ['Export PDF', () => exportPdf()], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua']], true);
   pop([r.right, r.bottom], [
-    ['Layers', () => { tab = 'layers'; propsOpen = true; propsKey = ''; changed(); }], ['Settings and components', () => { tab = 'settings'; propsOpen = true; propsKey = ''; changed(); }], ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''], ...(state.script ? [] : [['Run a command script', luaSheet]]), ['Check layout', checkSheet], ['Pages', pageSheet], ['Fit to screen', fit], '-',
+    ['Look of the tool', () => pop([r.right, r.bottom], THEMES.map(([k, l]) => [l, () => theme.choose(k), theme.chosen === k]), true), null, THEMES.find(t => t[0] === theme.chosen)[1]], ['Layers', () => { tab = 'layers'; propsOpen = true; propsKey = ''; changed(); }], ['Settings and components', () => { tab = 'settings'; propsOpen = true; propsKey = ''; changed(); }], ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''], ...(state.script ? [] : [['Run a command script', luaSheet]]), ['Check layout', checkSheet], ['Pages', pageSheet], ['Fit to screen', fit], '-',
     ['Export PDF', () => exportPdf()], ['Export PDF for each…', eachSheet], ['Export web page', async () => { await layer.measure().catch(() => {}); download(E.text('@html'), fileName('.html'), 'text/html'); }, null, 'HTML'], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua, readable'], ...(state.script ? [] : [['Save packed', () => download(E.bytes('@pack').slice(), fileName('.lila'), 'application/octet-stream'), null, '.lila, small']]), ['Import', () => pick('.md,.markdown,.qmd,.ipynb,.tex,.bib,.html,.htm,.css,.png,.jpg,.jpeg,.svg', takeForeign, true), null, 'Markdown, notebook, LaTeX, HTML'], ['Open', () => pick('.lua,.lila,.csv,.tsv,.json,.html', f => /\.(lua|lila)$/i.test(f.name) ? replaceDoc('Open ' + f.name, () => takeFile(f)) : takeFile(f))], '-',
     ['New document', () => replaceDoc('New document', () => load(BLANK, 'the blank document'))], ['Examples', examplesSheet], ...(Object.keys(LANGS).length > 1 ? [['Language of this app', () => pop([innerWidth - 220, 60], Object.entries(LANGS).map(([c, n]) => [n, () => choose(c), c === ui])), null, LANGS[ui]]] : []), ['Share or publish', shareSheet],
   ], true);
@@ -1265,8 +1266,8 @@ const tellDate = () => { const d = new Date(), p = n => ('' + n).padStart(2, '0'
 tellDate();
 setInterval(tellDate, 600000);
 
-theme();
-dark.addEventListener('change', () => { theme(); full(); });
+looks();
+theme.follow(() => { looks(); full(); if (mode === 'fill') { propsKey = ''; changed(); } });
 wide.addEventListener('change', () => changed());
 new ResizeObserver(resize).observe(stage);
 // Browsers scroll to whatever gets the focus. Move the document there instead.

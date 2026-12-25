@@ -106,7 +106,7 @@ if (self.origin === 'null' && parent !== self) {
   addEventListener('message', async e => {
     if (e.source !== parent || !e.data) return;
     const d = e.data;
-    if (d.values && values) bind(d.values);
+    if (d.values && values) { document.documentElement.style.cssText = d.look; bind(d.values); }
     if (d.inputs) { inputs = d.inputs; heard.forEach(f => f(inputs)); }
     if (d.still) { let r = null; try { r = await picture(d.back); } catch { /* a canvas with pictures from elsewhere can't be read */ } tell({ still: d.still, src: r }); }
     if (d.html == null || window.filled) return;

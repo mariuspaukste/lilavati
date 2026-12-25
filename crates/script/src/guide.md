@@ -526,6 +526,21 @@ A real web page inside the document, with everything browsers can do: grid, vari
 - `paper` (text) Simpler HTML for the PDF, with words that can be selected.
 + anywhere
 
+## svg
+> svg([[<svg viewBox="0 0 200 40">\n  |\n</svg>]])
+A drawing of your own as SVG, with values in it from data, settings and the payload: `{{ }}` stands for any value, also inside attributes, and `{% for %}` repeats. It stays sharp at any size, on screen and in the PDF. Shapes, words, gradients, styles, copies with `use` and simple clips are drawn as they are. What only a browser can draw, such as filters and masks, goes into the PDF as a picture that the page takes of it. Make a `component` of a drawing to use it with other values.
+- `w` (number) How wide it is. Otherwise as wide as the place it stands in, or as its own `width` says.
+```lua
+component("Thermometer", { value = 0.5, label = "" }, function(p)
+  return svg([[<svg viewBox="0 0 220 44"><defs><linearGradient id="heat"><stop offset="0" stop-color="#2f7fc1"/><stop offset="1" stop-color="#d9483b"/></linearGradient></defs>
+    <rect y="22" width="220" height="16" rx="8" fill="#e8ebf1"/>
+    <rect y="22" width="{{ 16 + p.value * 204 }}" height="16" rx="8" fill="url(#heat)"/>
+    <text y="13" font-size="12" fill="#333333">{{ p.label }}</text>
+    <text x="220" y="13" font-size="12" font-weight="bold" text-anchor="end">{{ fmt(p.value * 100) }} %</text></svg>]])
+end)
+row{ Thermometer{ label = "Vilnius", value = 0.8 }, Thermometer{ label = "Alytus", value = 0.35 } }
+```
+
 ## raw
 > raw(|)
 Inside `{{ }}` of HTML, values are only words. `raw(text)` lets the tags in it work.

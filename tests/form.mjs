@@ -36,8 +36,9 @@ const field = async (label, words) => {
 const add = async (slot, find, name) => {
   await page.click(await page.run(n => { const b = [...document.querySelectorAll('.slot')][n].querySelector('.add'); b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, slot));
   await page.click('#sheet input[type=search]');
+  await sleep(300);
   await page.type(find);
-  await sleep(200);
+  await sleep(500);
   const found = await page.run(() => [...document.querySelectorAll('#sheet .part b')].map(b => b.textContent));
   await press(name, '#sheet');
   return found;
