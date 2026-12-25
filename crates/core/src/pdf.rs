@@ -36,20 +36,33 @@ impl Out {
         self.buf.extend(format!("{id} 0 obj\n{body}\nendobj\n").bytes());
     }
     fn stream(&mut self, id: usize, dict: &str, body: &[u8]) {
-        self.at[id - 1] = self.buf.len();
         let small = if dict.contains("/Filter") || body.len() < 60 { vec![] } else { zlib(body) };
-        let (body, how) = if small.is_empty() || small.len() >= body.len() { (body, "") } else { (&small[..], "/Filter/FlateDecode") };
-        self.buf.extend(format!("{id} 0 obj\n<<{dict}{how}/Length {}>>\nstream\n", body.len()).bytes());
+        if small.is_empty() || small.len() >= body.len() {
+            return self.plain(id, dict, body);
+        }
+        self.plain(id, &format!("{dict}/Filter/FlateDecode"), &small);
+    }
+    /// As it is: other programs look for the description without unpacking anything.
+    fn plain(&mut self, id: usize, dict: &str, body: &[u8]) {
+        self.at[id - 1] = self.buf.len();
+        self.buf.extend(format!("{id} 0 obj\n<<{dict}/Length {}>>\nstream\n", body.len()).bytes());
         self.buf.extend_from_slice(body);
         self.buf.extend_from_slice(b"\nendstream\nendobj\n");
     }
 }
 
-/// Content of a finished page, its links with their areas, and its height.
-type Sheet = (String, Vec<([f32; 4], String)>, f32);
+/// An area that leads somewhere, and what stands there.
+struct Link {
+    at: [f32; 4],
+    to: String,
+    says: String,
+}
+/// Content of a finished page, its links, and its height.
+type Sheet = (String, Vec<Link>, f32);
 
 /// A part of the document for those who have it read to them, and where on
 /// which page it is drawn.
+#[derive(Default)]
 struct Tag {
     role: &'static str,
     alt: String,
@@ -58,6 +71,24 @@ struct Tag {
     kids: Vec<Tag>,
     /// How many columns and rows a cell covers, and what a heading is for.
     cell: [usize; 2],
+    /// Where a cell is within its table.
+    at: [f32; 4],
+    /// One of the page's links.
+    link: Option<usize>,
+}
+impl Tag {
+    fn new(role: &'static str, page: usize, marks: Vec<u32>) -> Tag {
+        Tag { role, page, marks, ..Tag::default() }
+    }
+    /// Put a link into this, or into the cell at a point.
+    fn link(&mut self, n: usize, page: usize, at: [f32; 2], whole: bool) {
+        let own = |t: &Tag| at[0] >= t.at[0] && at[0] < t.at[0] + t.at[2] && at[1] >= t.at[1] && at[1] < t.at[1] + t.at[3];
+        if let Some(c) = self.kids.iter_mut().flat_map(|r| &mut r.kids).find(|c| own(c)) {
+            return c.link(n, page, at, whole);
+        }
+        let marks = if whole { std::mem::take(&mut self.marks) } else { vec![] };
+        self.kids.push(Tag { link: Some(n), ..Tag::new("Link", page, marks) });
+    }
 }
 /// A heading, for the list of contents beside the pages.
 struct Head {
@@ -73,6 +104,8 @@ struct Ctx {
     heads: Vec<Head>,
     /// Marked parts on the page that is being drawn.
     marked: u32,
+    /// How deep the last heading was.
+    level: u8,
     /// Glyphs used per font file, with the character each stands for.
     used: [BTreeMap<u16, char>; 6],
     missing: Vec<char>,
@@ -182,16 +215,30 @@ impl Ctx {
                 let [r, g, b] = rgb(*color);
                 self.alpha(o, (color.0 & 255) as f32 / 255.0 * opacity);
                 let f = face.font();
+                // A character that no font has is drawn as a box and says what it is.
+                let gone = s.chars().any(|c| f.glyph(c) == 0);
+                let mut boxes = vec![];
+                if gone {
+                    let _ = writeln!(o, "/Span <</ActualText{}>> BDC", text_string(s));
+                }
                 let _ = write!(o, "BT {r:.3} {g:.3} {b:.3} rg /F{} {size:.3} Tf 1 0 {:.3} -1 {x:.3} {y:.3} Tm [<", face.file(), if face.italic { SLANT } else { 0.0 });
+                let mut done = 0.0;
                 for c in s.chars() {
                     let g = f.glyph(c);
-                    if g == 0 && !self.missing.contains(&c) {
-                        self.missing.push(c);
+                    let wide = f.advance(c);
+                    done += wide;
+                    if g == 0 {
+                        if !self.missing.contains(&c) {
+                            self.missing.push(c);
+                        }
+                        boxes.push((done - wide, wide));
+                        let _ = write!(o, "> {:.0} <", -wide * 1000.0);
+                        continue;
                     }
                     self.used[face.file()].entry(g).or_insert(c);
                     let _ = write!(o, "{g:04X}");
                     // Line widths were computed with a guess for missing glyphs. Keep to it.
-                    let gap = (f.glyph_width(g) - f.advance(c)) * 1000.0;
+                    let gap = (f.glyph_width(g) - wide) * 1000.0;
                     if gap.abs() > 0.5 {
                         let _ = write!(o, "> {gap:.0} <");
                     }
@@ -202,6 +249,12 @@ impl Ctx {
                     let _ = write!(o, "{g:04X}");
                 }
                 o.push_str(">] TJ ET\n");
+                for (at, wide) in boxes {
+                    let _ = writeln!(o, "{r:.3} {g:.3} {b:.3} RG {:.3} w {:.3} {:.3} {:.3} {:.3} re S", size * 0.05, x + (at + wide * 0.12) * size, y - size * 0.68, wide * size * 0.76, size * 0.68);
+                }
+                if gone {
+                    o.push_str("EMC\n");
+                }
             }
             Prim::Image { x, y, w, h, asset } => {
                 if !self.images.contains(asset) {
@@ -251,7 +304,7 @@ impl Ctx {
             order.sort_by_key(|c| (c.row, c.col));
             for c in order {
                 while rows.len() <= c.row {
-                    rows.push(Tag { role: "TR", alt: String::new(), page, marks: vec![], kids: vec![], cell: [0; 2] });
+                    rows.push(Tag::new("TR", page, vec![]));
                 }
                 let role = if c.head { "TH" } else { "TD" };
                 let [x, y, w, h] = c.at;
@@ -266,7 +319,7 @@ impl Ctx {
                     }
                     o.push_str("EMC\n");
                 }
-                rows[c.row].kids.push(Tag { role, alt: String::new(), page, marks, kids: vec![], cell: [c.cols, c.rows] });
+                rows[c.row].kids.push(Tag { cell: [c.cols, c.rows], at: c.at, ..Tag::new(role, page, marks) });
             }
             // Such as how many rows there are more.
             let rest: Vec<&Prim> = said.iter().filter(|s| !s.1).map(|s| s.0).collect();
@@ -274,12 +327,12 @@ impl Ctx {
                 let id = self.tag(o, "P");
                 rest.iter().for_each(|p| self.prim(o, p, n.opacity));
                 o.push_str("EMC\n");
-                self.tags.push(Tag { role: "P", alt: String::new(), page, marks: vec![id], kids: vec![], cell: [0; 2] });
+                self.tags.push(Tag::new("P", page, vec![id]));
             }
             if rows.is_empty() {
                 return;
             }
-            self.tags.push(Tag { role: "Table", alt: String::new(), page, marks: vec![], kids: rows, cell: [0; 2] });
+            self.tags.push(Tag { kids: rows, ..Tag::new("Table", page, vec![]) });
             return;
         }
         let (role, alt) = match &n.kind {
@@ -287,7 +340,7 @@ impl Ctx {
             Kind::Chart(c) => ("Figure", format!("{} chart. {text}", CHARTS[c.ty as usize])),
             Kind::Html(_) if !text.is_empty() => ("P", String::new()),
             _ if !n.name.is_empty() => ("Figure", format!("{} {text}", n.name)),
-            _ => ("Figure", text),
+            _ => ("Figure", if text.is_empty() { "Picture".into() } else { text }),
         };
         let id = self.tag(o, role);
         let ends = |p: &Prim| if let Prim::Text { x, y, s, size, face, align, .. } = p { let w = face.width(s, *size); let a = x - [0.0, w / 2.0, w][*align as usize]; Some((a, a + w, *y, *size)) } else { None };
@@ -299,33 +352,51 @@ impl Ctx {
             self.prim(o, p, n.opacity);
         }
         o.push_str("EMC\n");
-        self.tags.push(Tag { role, alt: alt.trim().chars().take(1500).collect(), page, marks: vec![id], kids: vec![], cell: [0; 2] });
+        self.tags.push(Tag { alt: alt.trim().chars().take(1500).collect(), ..Tag::new(role, page, vec![id]) });
     }
 }
 
-/// Write a tag and what is in it. Gives its object.
-fn write_tag(out: &mut Out, t: &Tag, parent: usize, pages: &[usize], owner: &mut [Vec<usize>]) -> usize {
-    let id = out.id();
-    let mut kids = String::new();
-    for m in &t.marks {
-        let _ = write!(kids, "{m} ");
-        // Marks count up on each page, so they come in order.
-        owner[t.page].push(id);
-    }
-    for k in &t.kids {
-        let k = write_tag(out, k, id, pages, owner);
-        let _ = write!(kids, "{k} 0 R ");
-    }
-    let mut alt = if t.alt.is_empty() { String::new() } else { format!("/Alt{}", text_string(&t.alt)) };
-    if t.cell[0] > 0 {
-        let of = |k: &str, n: usize| if n > 1 { format!("/{k} {n}") } else { String::new() };
-        let all = format!("{}{}{}", if t.role == "TH" { "/Scope/Column" } else { "" }, of("ColSpan", t.cell[0]), of("RowSpan", t.cell[1]));
-        if !all.is_empty() {
-            let _ = write!(alt, "/A<</O/Table{all}>>");
+/// What tags refer to: pages and links by their objects.
+struct Places<'a> {
+    pages: &'a [usize],
+    links: &'a [Vec<usize>],
+    /// The tags of each page's marks, and of each link.
+    owner: Vec<Vec<usize>>,
+    linked: BTreeMap<usize, usize>,
+}
+impl Places<'_> {
+    /// Write a tag and what is in it. Gives its object.
+    fn write(&mut self, out: &mut Out, t: &Tag, parent: usize) -> usize {
+        let id = out.id();
+        let mut kids = String::new();
+        for m in &t.marks {
+            let _ = write!(kids, "{m} ");
+            // Marks count up on each page, and that is where they are looked up.
+            let all = &mut self.owner[t.page];
+            all.resize(all.len().max(*m as usize + 1), id);
+            all[*m as usize] = id;
         }
+        for k in &t.kids {
+            let k = self.write(out, k, id);
+            let _ = write!(kids, "{k} 0 R ");
+        }
+        let page = self.pages[t.page];
+        if let Some(n) = t.link {
+            let note = self.links[t.page][n];
+            let _ = write!(kids, "<</Type/OBJR/Obj {note} 0 R/Pg {page} 0 R>>");
+            self.linked.insert(note, id);
+        }
+        let mut alt = if t.alt.is_empty() { String::new() } else { format!("/Alt{}", text_string(&t.alt)) };
+        if t.cell[0] > 0 {
+            let of = |k: &str, n: usize| if n > 1 { format!("/{k} {n}") } else { String::new() };
+            let all = format!("{}{}{}", if t.role == "TH" { "/Scope/Column" } else { "" }, of("ColSpan", t.cell[0]), of("RowSpan", t.cell[1]));
+            if !all.is_empty() {
+                let _ = write!(alt, "/A<</O/Table{all}>>");
+            }
+        }
+        out.obj(id, &format!("<</S/{}/P {parent} 0 R/Pg {page} 0 R/K[{kids}]{alt}>>", t.role));
+        id
     }
-    out.obj(id, &format!("<</S/{}/P {parent} 0 R/Pg {} 0 R/K[{kids}]{alt}>>", t.role, pages[t.page]));
-    id
 }
 
 impl Editor {
@@ -519,7 +590,9 @@ impl Editor {
                     );
                     let now = pages.len();
                     let art: Vec<Prim> = part.as_deref().unwrap_or(&n.art[..]).iter().map(|m| number_pages(&m.prim, (now - start) as u32 + 1, total).unwrap_or_else(|| m.prim.clone())).collect();
-                    let head = heads.iter().find(|h| h.0 == n.id).map(|h| h.1);
+                    // Readers go by levels, so none may be left out.
+                    let head = heads.iter().find(|h| h.0 == n.id).filter(|_| !n.every && !n.repeat && !words(&art).is_empty()).map(|h| h.1.min(cx.level + 1));
+                    cx.level = head.unwrap_or(cx.level);
                     if let (Some(level), true) = (head, first) {
                         let text = words(&art);
                         if !text.is_empty() {
@@ -531,18 +604,26 @@ impl Editor {
                         Kind::Table(t) => crate::grid::cells(t, n.w, n.h, &self.doc.data, &mut *self.script, from.unwrap_or(0)),
                         _ => vec![],
                     };
+                    let before = cx.tags.len();
                     cx.node(&mut o, &n, &art, head, now, &cells);
                     o.push_str("Q\n");
-                    let mut link = |f: Rect, to: &str| {
+                    let says = words(&art);
+                    let mut link = |f: Rect, to: &str, whole: bool| {
                         if !to.is_empty() && input_link(to).is_none() {
+                            // What is on every page isn't read out, but where it leads is.
+                            if cx.tags.len() == before {
+                                cx.tags.push(Tag::new("P", now, vec![]));
+                            }
+                            let home = cx.tags.last_mut().unwrap();
+                            home.link(links.len(), now, [(f.x0 + f.x1) / 2.0 - n.x, (f.y0 + f.y1) / 2.0 - n.y], whole && home.role != "Figure");
                             let y = |v: f32| (page.h - (v - area.y0)) * PT;
-                            links.push(([f.x0 * PT, y(f.y1), f.x1 * PT, y(f.y0)], to.to_string()));
+                            links.push(Link { at: [f.x0 * PT, y(f.y1), f.x1 * PT, y(f.y0)], to: to.to_string(), says: says.chars().take(200).collect() });
                         }
                     };
-                    link(n.frame(), &n.href);
+                    link(n.frame(), &n.href, true);
                     for t in part.as_deref().unwrap_or(&n.art).iter().filter_map(|m| m.tip.as_ref()) {
                         let a = t.area;
-                        link(Rect { x0: a.x0 + n.x, y0: a.y0 + n.y, x1: a.x1 + n.x, y1: a.y1 + n.y }, &t.link);
+                        link(Rect { x0: a.x0 + n.x, y0: a.y0 + n.y, x1: a.x1 + n.x, y1: a.y1 + n.y }, &t.link, false);
                     }
                 }
                 pages.push((o, links, page.h));
@@ -554,12 +635,12 @@ impl Editor {
             }
         }
         for l in pages[start..].iter_mut().flat_map(|p| &mut p.1) {
-            if let Some(n) = page_link(&l.1) {
-                if let Some(s) = element_link(&l.1).and_then(|id| spots.iter().find(|s| s.0 == id)) {
-                    l.1 = format!("#{}@{:.1}", s.1, s.2);
+            if let Some(n) = page_link(&l.to) {
+                if let Some(s) = element_link(&l.to).and_then(|id| spots.iter().find(|s| s.0 == id)) {
+                    l.to = format!("#{}@{:.1}", s.1, s.2);
                     continue;
                 }
-                l.1 = format!("#{}", begins.get(n as usize).unwrap_or(&start));
+                l.to = format!("#{}", begins.get(n as usize).unwrap_or(&start));
             }
         }
     }
@@ -575,6 +656,8 @@ impl Editor {
             let _ = write!(fonts, "/F{i} {id} 0 R ");
         }
         let mut images = String::new();
+        // Colors for four inks look different on every press, so such a file isn't for archives.
+        let mut lasting = true;
         for a in &cx.images {
             let src = self.doc.assets.get(*a as usize).map_or("", |s| &**s);
             let pic = decode(&base64(src.split_once(',').map_or("", |s| s.1)));
@@ -585,7 +668,10 @@ impl Editor {
                 Some(Picture::Jpeg { w, h, channels, data }) => {
                     let cs = match channels {
                         1 => "DeviceGray",
-                        4 => "DeviceCMYK",
+                        4 => {
+                            lasting = false;
+                            "DeviceCMYK"
+                        }
                         _ => "DeviceRGB",
                     };
                     out.stream(id, &format!("{}/Filter/DCTDecode", head(w, h, cs)), &data);
@@ -606,53 +692,65 @@ impl Editor {
         out.obj(res, &format!("<</Font<<{fonts}>>/XObject<<{images}>>/ExtGState<<{gs}>>>>"));
         let mut kids = String::new();
         let ids: Vec<usize> = pages.iter().map(|_| out.id()).collect();
-        for ((body, links, h), &id) in pages.iter().zip(&ids) {
+        let notes: Vec<Vec<usize>> = pages.iter().map(|p| p.1.iter().map(|_| out.id()).collect()).collect();
+        // The tree of tags numbers pages first, then links.
+        let mut key = pages.len();
+        for (k, ((body, links, h), &id)) in pages.iter().zip(&ids).enumerate() {
             let content = out.id();
             let _ = write!(kids, "{id} 0 R ");
             out.stream(content, "", format!("1 j 1 J\n{body}").as_bytes());
-            let notes: String = links
-                .iter()
-                .map(|(r, u)| {
-                    let (n, y) = u.strip_prefix('#').map_or(("", None), |u| u.split_once('@').map_or((u, None), |(n, y)| (n, Some(y))));
-                    let to = match n.parse::<usize>().ok().and_then(|n| ids.get(n)) {
-                        Some(p) if y.is_some() => format!("/Dest[{p} 0 R/XYZ 0 {} null]", y.unwrap_or("0")),
-                        Some(p) => format!("/Dest[{p} 0 R/Fit]"),
-                        None => format!("/A<</S/URI/URI{}>>", uri_string(u)),
-                    };
-                    format!("<</Type/Annot/Subtype/Link/Border[0 0 0]/Rect[{:.2} {:.2} {:.2} {:.2}]{to}>>", r[0], r[1], r[2], r[3])
-                })
-                .collect();
-            let notes = if notes.is_empty() { notes } else { format!("/Annots[{notes}]") };
+            for (l, &note) in links.iter().zip(&notes[k]) {
+                let (n, y) = l.to.strip_prefix('#').map_or(("", None), |u| u.split_once('@').map_or((u, None), |(n, y)| (n, Some(y))));
+                let to = match n.parse::<usize>().ok().and_then(|n| ids.get(n)) {
+                    Some(p) if y.is_some() => format!("/Dest[{p} 0 R/XYZ 0 {} null]", y.unwrap_or("0")),
+                    Some(p) => format!("/Dest[{p} 0 R/Fit]"),
+                    None => format!("/A<</S/URI/URI{}>>", uri_string(&l.to)),
+                };
+                let [x0, y0, x1, y1] = l.at;
+                let says = text_string(if l.says.is_empty() { &l.to } else { &l.says });
+                out.obj(note, &format!("<</Type/Annot/Subtype/Link/F 4/Border[0 0 0]/Rect[{x0:.2} {y0:.2} {x1:.2} {y1:.2}]/Contents{says}/StructParent {key}{to}>>"));
+                key += 1;
+            }
+            let notes = if links.is_empty() { String::new() } else { format!("/Annots[{}]", notes[k].iter().map(|n| format!("{n} 0 R ")).collect::<String>()) };
             // A4 isn't a whole number of pixels.
             let (w, h) = match (page.w, *h) { (794.0, 1123.0) => (595.28, 841.89), (1123.0, 794.0) => (841.89, 595.28), (w, h) => (w * PT, h * PT) };
-            let k = ids.iter().position(|i| *i == id).unwrap_or(0);
             out.obj(id, &format!("<</Type/Page/Parent {tree} 0 R/MediaBox[0 0 {w:.2} {h:.2}]/Resources {res} 0 R/Contents {content} 0 R/StructParents {k}/Tabs/S{notes}>>"));
         }
         out.obj(tree, &format!("<</Type/Pages/Kids[{kids}]/Count {}>>", pages.len()));
-        let day = if self.doc.data.today > 0 { format!("/CreationDate(D:{})", crate::date::iso(self.doc.data.today).replace('-', "")) } else { String::new() };
-        out.obj(info, &format!("<</Title{}/Producer(Lilavati){day}>>", text_string(&self.doc.title)));
+        // Said twice: the old way and as XML.
+        let title = if self.doc.title.trim().is_empty() { "Untitled" } else { &self.doc.title };
+        let day = Some(crate::date::iso(self.doc.data.today)).filter(|_| self.doc.data.today > 0);
+        let made = day.as_ref().map_or(String::new(), |d| format!("/CreationDate(D:{}000000Z)", d.replace('-', "")));
+        out.obj(info, &format!("<</Title{}/Producer(Lilavati){made}>>", text_string(title)));
+        let (about, colors) = (out.id(), out.id());
+        out.plain(about, "/Type/Metadata/Subtype/XML", crate::archive::describe(title, "Lilavati", day.as_deref(), lasting).as_bytes());
+        out.stream(colors, "/N 3", &crate::archive::srgb());
 
         // What is what, for screen readers and for copying text in order.
         let (root, doc) = (out.id(), out.id());
-        let mut owner = vec![vec![]; ids.len()];
-        let mut kids = String::new();
-        for t in &cx.tags {
-            let k = write_tag(&mut out, t, doc, &ids, &mut owner);
-            let _ = write!(kids, "{k} 0 R ");
-        }
+        let mut places = Places { pages: &ids, links: &notes, owner: vec![vec![]; ids.len()], linked: BTreeMap::new() };
+        let kids: String = cx.tags.iter().map(|t| format!("{} 0 R ", places.write(&mut out, t, doc))).collect();
         out.obj(doc, &format!("<</S/Document/P {root} 0 R/K[{kids}]>>"));
-        let nums: String = owner.iter().enumerate().map(|(i, o)| format!("{i} [{}] ", o.iter().map(|k| format!("{k} 0 R ")).collect::<String>())).collect();
-        out.obj(root, &format!("<</Type/StructTreeRoot/K {doc} 0 R/ParentTree<</Nums[{nums}]>>/ParentTreeNextKey {}>>", ids.len()));
+        let mut nums: String = places.owner.iter().enumerate().map(|(i, o)| format!("{i} [{}] ", o.iter().map(|k| format!("{k} 0 R ")).collect::<String>())).collect();
+        for (i, note) in notes.iter().flatten().enumerate() {
+            if let Some(tag) = places.linked.get(note) {
+                let _ = write!(nums, "{} {tag} 0 R ", pages.len() + i);
+            }
+        }
+        out.obj(root, &format!("<</Type/StructTreeRoot/K {doc} 0 R/ParentTree<</Nums[{nums}]>>/ParentTreeNextKey {key}>>"));
 
         let marks = if cx.heads.len() > 1 { bookmarks(&mut out, &cx.heads, &ids) } else { None };
         let marks = marks.map_or(String::new(), |b| format!("/Outlines {b} 0 R{}", if pages.len() > 2 { "/PageMode/UseOutlines" } else { "" }));
-        out.obj(cat, &format!("<</Type/Catalog/Pages {tree} 0 R/Lang({})/ViewerPreferences<</DisplayDocTitle true>>/MarkInfo<</Marked true>>/StructTreeRoot {root} 0 R{marks}>>", self.doc.data.lang().code));
+        out.obj(cat, &format!("<</Type/Catalog/Pages {tree} 0 R/Lang({})/ViewerPreferences<</DisplayDocTitle true>>/MarkInfo<</Marked true>>/StructTreeRoot {root} 0 R/Metadata {about} 0 R/OutputIntents[<</Type/OutputIntent/S/GTS_PDFA1/OutputConditionIdentifier(sRGB)/Info(sRGB)/DestOutputProfile {colors} 0 R>>]{marks}>>", self.doc.data.lang().code));
+        // The same content always gets the same name.
+        let name = [0xcbf2_9ce4_8422_2325u64, 0x9e37_79b9_7f4a_7c15].map(|s| out.buf.iter().fold(s, |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01b3)));
+        let name = format!("<{:016X}{:016X}>", name[0], name[1]);
         let xref = out.buf.len();
         let mut t = format!("xref\n0 {}\n0000000000 65535 f \n", out.at.len() + 1);
         for a in &out.at {
             let _ = write!(t, "{a:010} 00000 n \n");
         }
-        let _ = write!(t, "trailer\n<</Size {}/Root {cat} 0 R/Info {info} 0 R>>\nstartxref\n{xref}\n%%EOF\n", out.at.len() + 1);
+        let _ = write!(t, "trailer\n<</Size {}/Root {cat} 0 R/Info {info} 0 R/ID[{name}{name}]>>\nstartxref\n{xref}\n%%EOF\n", out.at.len() + 1);
         out.buf.extend(t.bytes());
         Pdf { bytes: out.buf, pages: pages.len(), missing: cx.missing }
     }

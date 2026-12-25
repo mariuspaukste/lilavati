@@ -61,7 +61,7 @@ pub(crate) fn open<H>(l: &mut Lua<H>) {
         Ok(Vals::Many(vec![n, a[0].clone(), Value::Nil]))
     });
     let step = l.native(|l, a| {
-        let i = int(a, 1)? + 1;
+        let i = int(a, 1)?.wrapping_add(1);
         let v = l.index(arg(a, 0), &Value::Int(i))?;
         Ok(if v.is_nil() { Value::Nil.into() } else { Vals::Many(vec![Value::Int(i), v]) })
     });
@@ -90,11 +90,15 @@ pub(crate) fn open<H>(l: &mut Lua<H>) {
     l.set_native("rawlen", |_, a| Ok(Value::Int(match arg(a, 0) { Value::Str(s) => s.len(), _ => tab(a, 0)?.borrow().len() } as i64).into()));
     l.set_native("setmetatable", |_, a| {
         let t = tab(a, 0)?;
+        if t.borrow().meta.as_ref().is_some_and(|m| !m.borrow().get_str("__metatable").is_nil()) { return Err("this metatable is protected".into()); }
         let m = if arg(a, 1).is_nil() { None } else { Some(tab(a, 1)?) };
         t.borrow_mut().meta = m;
         Ok(a[0].clone().into())
     });
-    l.set_native("getmetatable", |_, a| Ok(match arg(a, 0) { Value::Table(t) => t.borrow().meta.clone().map_or(Value::Nil, Value::Table), _ => Value::Nil }.into()));
+    l.set_native("getmetatable", |_, a| Ok(match arg(a, 0) { Value::Table(t) => t.borrow().meta.clone().map_or(Value::Nil, |m| {
+        let own = m.borrow().get_str("__metatable");
+        if own.is_nil() { Value::Table(m) } else { own }
+    }), _ => Value::Nil }.into()));
     l.set_native("select", |_, a| {
         if arg(a, 0).text().as_deref() == Some("#") { return Ok(Value::Int(a.len() as i64 - 1).into()); }
         let i = int(a, 0)?;
@@ -118,6 +122,41 @@ pub(crate) fn open<H>(l: &mut Lua<H>) {
         }
     });
 
+    // Like pcall, with a function that gets the mistake.
+    l.set_native("xpcall", |l, a| {
+        let (depth, top) = (l.depth, l.stack.len());
+        match l.call(arg(a, 0), a.get(2..).unwrap_or(&[])) {
+            Ok(mut v) => { v.insert(0, Value::Bool(true)); Ok(Vals::Many(v)) }
+            Err(e) if l.steps == 0 || l.mem > MAX_MEM => Err(e),
+            Err(e) => {
+                l.depth = depth;
+                l.stack.truncate(top);
+                let mut v = l.call(arg(a, 1), &[e.0])?;
+                v.insert(0, Value::Bool(false));
+                Ok(Vals::Many(v))
+            }
+        }
+    });
+    // A script made from text, or nothing and why.
+    l.set_native("load", |l, a| {
+        let mut src = vec![];
+        match arg(a, 0) {
+            Value::Str(s) => src.extend_from_slice(s),
+            f => while let Some(Value::Str(s)) = l.call(f, &[])?.into_iter().next().filter(|v| !matches!(v, Value::Str(s) if s.is_empty())) {
+                l.alloc(s.len())?;
+                src.extend_from_slice(&s);
+            },
+        }
+        if a.len() > 3 { return Err("load: a script can't be given globals of its own here".into()); }
+        l.alloc(src.len())?;
+        Ok(match l.load(&String::from_utf8_lossy(&src)) {
+            Ok(f) => f.into(),
+            Err(e) => Vals::Many(vec![Value::Nil, e.0]),
+        })
+    });
+    let all = Value::Table(l.globals.clone());
+    l.globals.borrow_mut().set_str("_G", all);
+
     let t = module(l, "math", &[
         ("floor", |_, a| whole(a, f64::floor)),
         ("ceil", |_, a| whole(a, f64::ceil)),
@@ -131,8 +170,19 @@ pub(crate) fn open<H>(l: &mut Lua<H>) {
         ("atan", |_, a| Ok(Value::Num(num(a, 0)?.atan2(if arg(a, 1).is_nil() { 1.0 } else { num(a, 1)? })).into())),
         ("exp", |_, a| Ok(Value::Num(num(a, 0)?.exp()).into())),
         ("log", |_, a| { let x = num(a, 0)?; Ok(Value::Num(if arg(a, 1).is_nil() { x.ln() } else { x.ln() / num(a, 1)?.ln() }).into()) }),
-        ("fmod", |_, a| Ok(Value::Num(num(a, 0)? % num(a, 1)?).into())),
-        ("modf", |_, a| { let x = num(a, 0)?; Ok(Vals::Many(vec![Value::from(x.trunc()), Value::Num(x.fract())])) }),
+        ("fmod", |_, a| Ok(match (arg(a, 0), arg(a, 1)) {
+            (Value::Int(_), Value::Int(0)) => return Err("fmod: can't divide by zero".into()),
+            (Value::Int(x), Value::Int(y)) => Value::Int(x.wrapping_rem(*y)),
+            _ => Value::Num(num(a, 0)? % num(a, 1)?),
+        }.into())),
+        ("modf", |_, a| {
+            let x = num(a, 0)?;
+            let whole = if let Value::Int(i) = arg(a, 0) { Value::Int(*i) } else { Value::from(x.trunc()) };
+            Ok(Vals::Many(vec![whole, Value::Num(if x.is_infinite() { 0.0 } else { x.fract() })]))
+        }),
+        ("ult", |_, a| Ok(Value::Bool((int(a, 0)? as u64) < int(a, 1)? as u64).into())),
+        ("deg", |_, a| Ok(Value::Num(num(a, 0)? * (180.0 / std::f64::consts::PI)).into())),
+        ("rad", |_, a| Ok(Value::Num(num(a, 0)? * (std::f64::consts::PI / 180.0)).into())),
         ("tointeger", |_, a| Ok(match arg(a, 0) { Value::Str(_) => Value::Nil, v => v.int().map_or(Value::Nil, Value::Int) }.into())),
         ("type", |_, a| Ok(match arg(a, 0) { Value::Int(_) => "integer".into(), Value::Num(_) => "float".into(), _ => Value::Nil }.into())),
         ("max", |l, a| best(l, a, true)),
@@ -238,6 +288,7 @@ pub(crate) fn open<H>(l: &mut Lua<H>) {
             Ok(Vals::Zero)
         }),
     ]);
+    crate::lib_utf8::open(l);
     let s = crate::lib_string::open(l);
     l.strings = Value::Table(s);
 }

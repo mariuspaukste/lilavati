@@ -216,7 +216,7 @@ pub fn build(n: &mut Node, env: &mut Env) {
                 .filter(|(_, l)| !l.is_empty())
                 .map(|(i, l)| {
                     let y = i as f32 * lh + base;
-                    Prim::Text { x, y, s: (*l).into(), size: t.size, face: t.face, color: n.fill, align: t.align }.into()
+                    Prim::Text { x, y, s: crate::font::hyphens(l).into(), size: t.size, face: t.face, color: n.fill, align: t.align }.into()
                 })
                 .collect()
         }

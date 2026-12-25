@@ -8,6 +8,7 @@
 //! `load`, `require`, `io` and `os`.
 mod ast;
 mod lib_string;
+mod lib_utf8;
 mod parse;
 mod stdlib;
 mod value;
@@ -46,7 +47,7 @@ impl<T: Into<Value>> From<T> for Vals { fn from(v: T) -> Vals { Vals::One(v.into
 
 pub type Native<H> = fn(&mut Lua<H>, &[Value]) -> Result<Vals>;
 
-enum Ctl { Go, Break, Return(Vals) }
+enum Ctl { Go, Break, Goto(u32), Return(Vals) }
 
 struct Frame<'a> { base: usize, clo: &'a Closure, extra: &'a [Value] }
 
@@ -230,8 +231,9 @@ impl<H> Lua<H> {
         for _ in 0..50 {
             let next = match &o {
                 Value::Table(t) => {
+                    // A table can be its own metatable, so this comes before it is taken for writing.
+                    let h = match &t.borrow().meta { Some(m) => m.borrow().get_str("__newindex"), None => Value::Nil };
                     let mut b = t.borrow_mut();
-                    let h = match &b.meta { Some(m) => m.borrow().get_str("__newindex"), None => Value::Nil };
                     if h.is_nil() || !b.get(k).is_nil() {
                         match k { Value::Nil => return Err("table index is nil".into()), Value::Num(n) if n.is_nan() => return Err("table index is NaN".into()), _ => {} }
                         let grew = b.set(k, v);
@@ -260,8 +262,14 @@ impl<H> Lua<H> {
     // ---- statements
 
     fn block(&mut self, b: &[Stmt], f: &Frame) -> Result<Ctl> {
-        for s in b {
-            match self.stmt(s, f)? { Ctl::Go => {} c => return Ok(c) }
+        let mut i = 0;
+        while let Some(s) = b.get(i) {
+            i += 1;
+            match self.stmt(s, f)? {
+                Ctl::Go => {}
+                Ctl::Goto(to) => match b.iter().position(|s| matches!(s, Stmt::Label(l) if *l == to)) { Some(p) => i = p + 1, None => return Ok(Ctl::Goto(to)) },
+                c => return Ok(c),
+            }
         }
         Ok(Ctl::Go)
     }
@@ -359,6 +367,8 @@ impl<H> Lua<H> {
             }
             Stmt::Return(e) => return Ok(Ctl::Return(match &e[..] { [] => Vals::Zero, [e] => self.multi(e, f)?, e => Vals::Many(self.list(e, f)?) })),
             Stmt::Break => return Ok(Ctl::Break),
+            Stmt::Goto(l) => return Ok(Ctl::Goto(*l)),
+            Stmt::Label(_) => {}
         }
         Ok(Ctl::Go)
     }
@@ -515,7 +525,9 @@ impl<H> Lua<H> {
     pub(crate) fn less(&mut self, a: &Value, b: &Value, eq: bool) -> Result<bool> {
         Ok(match (a, b) {
             (Value::Int(a), Value::Int(b)) => if eq { a <= b } else { a < b },
-            (Value::Int(_) | Value::Num(_), Value::Int(_) | Value::Num(_)) => { let (a, b) = (a.num().unwrap(), b.num().unwrap()); if eq { a <= b } else { a < b } }
+            (Value::Num(a), Value::Num(b)) => if eq { a <= b } else { a < b },
+            (Value::Int(a), Value::Num(b)) => value::order(*a, *b).is_some_and(|o| if eq { o.is_le() } else { o.is_lt() }),
+            (Value::Num(a), Value::Int(b)) => value::order(*b, *a).is_some_and(|o| if eq { o.is_ge() } else { o.is_gt() }),
             (Value::Str(a), Value::Str(b)) => if eq { a <= b } else { a < b },
             _ => {
                 let ev = if eq { "__le" } else { "__lt" };

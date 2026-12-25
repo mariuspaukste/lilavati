@@ -17,3 +17,7 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Quick enough for the published test files, and still minding overflows.
+[profile.test]
+opt-level = 1

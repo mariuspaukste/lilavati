@@ -207,10 +207,19 @@ impl Parser<'_> {
             }),
             Some(b'-' | b'0'..=b'9') => {
                 let st = self.i;
-                while matches!(self.b.get(self.i), Some(b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9')) {
-                    self.i += 1;
+                self.eat(b'-');
+                // Digits after the point and the e, and no zero in front.
+                let whole = self.digits();
+                let mut ok = whole == 1 || (whole > 1 && self.b[self.i - whole] != b'0');
+                if self.eat(b'.') {
+                    ok &= self.digits() > 0;
                 }
-                self.s[st..self.i].parse().map(Json::Num).map_err(|_| self.err("bad number"))
+                if self.eat(b'e') || self.eat(b'E') {
+                    let _ = self.eat(b'+') || self.eat(b'-');
+                    ok &= self.digits() > 0;
+                }
+                let n = if ok { self.s[st..self.i].parse().ok() } else { None };
+                n.map(Json::Num).ok_or_else(|| self.err("bad number"))
             }
             _ => Err(self.err("unexpected character")),
         }
@@ -224,6 +233,11 @@ impl Parser<'_> {
         let r = f(self);
         self.depth -= 1;
         r
+    }
+    fn digits(&mut self) -> usize {
+        let n = self.b[self.i..].iter().take_while(|c| c.is_ascii_digit()).count();
+        self.i += n;
+        n
     }
     fn eat(&mut self, c: u8) -> bool {
         let hit = self.b.get(self.i) == Some(&c);
@@ -244,12 +258,13 @@ impl Parser<'_> {
         let mut out = String::new();
         loop {
             let st = self.i;
-            while !matches!(self.b.get(self.i), None | Some(b'"' | b'\\')) {
+            while !matches!(self.b.get(self.i), None | Some(b'"' | b'\\' | 0..0x20)) {
                 self.i += 1;
             }
             out.push_str(&self.s[st..self.i]);
             match self.b.get(self.i) {
                 None => return Err(self.err("unterminated string")),
+                Some(0..0x20) => return Err(self.err("a line break or other control character inside a string")),
                 Some(b'"') => {
                     self.i += 1;
                     return Ok(out);

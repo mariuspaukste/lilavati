@@ -35,7 +35,8 @@ assert.throws(() => E.text('@unpack', packed), /damaged/);
 
 // Runaway and deeply nested scripts must fail cleanly, not break the engine.
 for (const bad of ['while true do end', 'local function f() return f() + 1 end f()', 'return ' + '('.repeat(5000), 'local t = {} t.t = t doc.rect(t)', 'x = ("a"):rep(1e12)', 'x = ("a"):rep(4294967298)',
-  'local f = function(x) return x end for i = 1, 90 do local g = f f = function(x) return g(x) end end local function r(n) return f(n) + r(n + 1) end r(1)'])
+  'local f = function(x) return x end for i = 1, 90 do local g = f f = function(x) return g(x) end end local function r(n) return f(n) + r(n + 1) end r(1)',
+  'local function f() return xpcall(f, f) end while true do f() end', 'local s = "return load(...)(...)" while true do load(s)(s) end', 'local function f() return load(f) end while true do f() end', 'local t = setmetatable({}, {}) getmetatable(t).__newindex = t while true do t.x = 1 end'])
   assert.throws(() => E.text('@lua', bad), Error, bad);
 assert.equal(E.text('@save'), saved);
 

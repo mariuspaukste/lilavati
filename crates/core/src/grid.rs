@@ -191,7 +191,7 @@ fn face(look: &CellStyle) -> Face {
 }
 /// Width of the longest word.
 fn word(s: &str, f: Face, size: f32) -> f32 {
-    s.split([' ', '\n']).map(|w| f.width(w, size)).fold(0.0, f32::max)
+    s.split([' ', '\n', '\u{ad}', '\u{200b}']).map(|w| f.width(w, size)).fold(0.0, f32::max)
 }
 
 impl Shape {

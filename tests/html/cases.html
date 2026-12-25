@@ -1,0 +1,156 @@
+<!-- css2 8.3.1 margins of neighbours -->
+<p style="margin:10px 0">One</p><p style="margin:25px 0">Two</p><p style="margin:5px 0">Three</p>
+
+<!-- css2 8.3.1 margins through a parent -->
+<div><p style="margin-top:20px">First</p></div><div style="margin-top:12px"><p style="margin:30px 0">Inside</p></div><p>After</p>
+
+<!-- css2 8.3.1 margins stopped by padding -->
+<div style="padding:1px;background:#eee"><p style="margin:20px 0">Inside</p></div><p>After</p>
+
+<!-- css2 8.3.1 margins stopped by a border -->
+<div style="border:2px solid #333"><p style="margin:20px 0">Inside</p></div><p>After</p>
+
+<!-- css2 8.3.1 empty blocks -->
+<p>One</p><div style="margin:30px 0"></div><p>Two</p>
+
+<!-- css2 8.3.1 below zero -->
+<p style="margin:0 0 30px">One</p><p style="margin:-10px 0 0">Two</p>
+
+<!-- css2 8.4 padding -->
+<div style="padding:10px 20px 30px 40px;background:#def">Four sides</div><div style="padding:5%">Of the width</div>
+
+<!-- css2 8.5 borders -->
+<div style="border-top:4px solid red;border-left:10px solid blue;padding:3px">Two sides</div><div style="border:1px solid #000;border-width:1px 8px">Two widths</div>
+
+<!-- css2 10.2 width -->
+<div style="width:200px;padding:10px;border:5px solid #888;background:#eee">Content is two hundred wide and wraps like that</div>
+
+<!-- css2 10.2 width in percent -->
+<div style="width:50%;background:#eee">Half of the room there is for these words</div>
+
+<!-- box sizing -->
+<div style="box-sizing:border-box;width:200px;padding:10px;border:5px solid #888">All of it is two hundred wide and wraps like that</div>
+
+<!-- css2 10.3.3 auto margins -->
+<div style="width:240px;margin:0 auto;background:#eee">In the middle</div><div style="width:240px;margin-left:auto">At the right</div>
+
+<!-- css2 10.4 max and min width -->
+<div style="max-width:220px;background:#eee">Not wider than two hundred and twenty</div><div style="width:100px;min-width:180px;background:#ddd">At least one eighty</div>
+
+<!-- css2 10.5 height -->
+<div style="height:60px;background:#eee">Sixty tall</div><p>After</p><div style="min-height:50px;background:#ddd">At least fifty</div><p>After</p>
+
+<!-- css2 10.8 line height -->
+<div style="line-height:2">Twice as tall and long enough to need a second line in this narrow room for words</div><div style="line-height:30px">Thirty</div><div style="line-height:150%">Percent</div>
+
+<!-- css2 10.8.1 sizes in a line -->
+<p>Small and <span style="font-size:28px">large</span> in one line, and then words that go on to the next line of this paragraph</p><p>After</p>
+
+<!-- css2 16.2 alignment -->
+<p style="text-align:right">Right</p><p style="text-align:center">Center of the line</p><div style="text-align:center"><p>Inherited</p></div>
+
+<!-- css2 16.6 spaces -->
+<p>  Many     spaces
+ and	lines </p><p><b>Bold </b> <i> slanted</i> , <u>under</u></p>
+
+<!-- css2 16.6 pre -->
+<pre>one  two
+  three
+
+    four</pre><p>After</p>
+
+<!-- white-space nowrap -->
+<div style="width:160px"><p style="white-space:nowrap">Never breaks into two lines</p></div><p>After</p>
+
+<!-- css2 12.5 lists -->
+<ul><li>One</li><li>Two, with enough words that it needs a second line in this narrow room</li></ul><ol><li>First</li><li>Second</li></ol>
+
+<!-- lists in lists -->
+<ul><li>One<ul><li>Inside</li><li>Inside too</li></ul></li><li>Two</li></ul><p>After</p>
+
+<!-- headings -->
+<h1>One</h1><p>Text</p><h2>Two that is longer</h2><h3>Three</h3><p>Text</p>
+
+<!-- css2 17 a table -->
+<table><tr><th>Name</th><th>City</th></tr><tr><td>Ann</td><td>Vilnius</td></tr><tr><td>Bartholomew</td><td>Oslo</td></tr></table><p>After</p>
+
+<!-- css2 17.5.2.2 automatic columns -->
+<table style="width:100%"><tr><td>Short</td><td>This one has many more words than the other so it should be wider than it</td></tr><tr><td>A bit more</td><td>x</td></tr></table>
+
+<!-- css2 17.5.2 set widths -->
+<table style="width:400px"><tr><td style="width:100px">Set</td><td>Rest</td></tr><tr><td>a</td><td>b</td></tr></table>
+
+<!-- css2 17.2.1 merged cells -->
+<table style="width:360px"><tr><td colspan="2">Two columns</td><td>c</td></tr><tr><td rowspan="2">Two rows</td><td>b</td><td>c</td></tr><tr><td>b</td><td>c</td></tr></table>
+
+<!-- css2 17.5.3 vertical -->
+<table style="width:300px"><tr><td style="height:80px;vertical-align:top">Top</td><td style="vertical-align:middle">Middle</td><td style="vertical-align:bottom">Bottom</td></tr></table>
+
+<!-- flex 7 grow -->
+<div style="display:flex"><div style="flex:1;background:#eee">One</div><div style="flex:2;background:#ddd">Two</div><div style="flex:1;background:#ccc">Three</div></div>
+
+<!-- flex 7.1 one with a basis -->
+<div style="display:flex"><div style="flex:0 0 120px;background:#eee">Fixed</div><div style="flex:1;background:#ddd">The rest of the room with words that need more than one line in it</div></div>
+
+<!-- flex 9.5 between -->
+<div style="display:flex;justify-content:space-between"><span>Left</span><span>Middle</span><span>Right</span></div>
+
+<!-- flex 9.5 center and end -->
+<div style="display:flex;justify-content:center;gap:10px"><div>One</div><div>Two</div></div><div style="display:flex;justify-content:flex-end"><div>End</div></div><div style="display:flex;justify-content:space-around"><div>a</div><div>b</div></div>
+
+<!-- flex 9.6 cross axis -->
+<div style="display:flex;align-items:center;height:80px;background:#eee"><div>One</div><div style="font-size:30px">Two</div></div><div style="display:flex;align-items:flex-end"><div>Low</div><div style="padding:20px 0">Tall</div></div>
+
+<!-- flex 5.1 column -->
+<div style="display:flex;flex-direction:column;gap:8px"><div>One</div><div>Two</div><div>Three</div></div><p>After</p>
+
+<!-- flex 5.2 wrap -->
+<div style="display:flex;flex-wrap:wrap;gap:10px"><div style="width:200px;background:#eee">One</div><div style="width:200px;background:#ddd">Two</div><div style="width:200px;background:#ccc">Three</div></div><p>After</p>
+
+<!-- flex text -->
+<div style="display:flex;gap:16px"><div style="background:#eee">Long words that take a lot of the room which there is in this row</div><div style="background:#ddd">Short</div></div>
+
+<!-- flex auto margin -->
+<div style="display:flex"><b>Name</b><span style="margin-left:auto">Right</span></div>
+
+<!-- grid equal columns -->
+<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px"><div>a</div><div>b</div><div>c</div><div>d</div></div><p>After</p>
+
+<!-- grid mixed columns -->
+<div style="display:grid;grid-template-columns:100px 2fr 1fr;gap:12px 20px"><div>Fixed</div><div>Two parts with words that need a second line in here</div><div>One</div><div>Next</div></div>
+
+<!-- grid repeat -->
+<div style="display:grid;grid-template-columns:repeat(4, 1fr)"><div>1</div><div>2</div><div>3</div><div>4</div><div style="grid-column:span 2">wide</div><div>6</div></div>
+
+<!-- inline blocks -->
+<p><span style="display:inline-block;padding:4px 10px;background:#eee">Tag</span> <span style="display:inline-block;padding:4px 10px;background:#ddd">Other tag</span> and words</p><p>After</p>
+
+<!-- inline padding -->
+<p>Words <span style="padding:2px 12px;background:#fe8">with room</span> around</p>
+
+<!-- selectors -->
+<style>.a > p { margin-left:40px } .a p + p { font-weight:bold } p:first-child { font-style:italic } p:last-child { text-align:right } li:nth-child(2) { margin-left:30px } [data-x="1"] { margin-left:60px } p:not(.no) { line-height:2 }</style><div class="a"><p>One</p><p>Two</p><p class="no">Three</p></div><ul><li>a</li><li>b</li><li>c</li></ul><div data-x="1">x</div>
+
+<!-- cascade -->
+<style>#i { margin-left:50px } .c { margin-left:10px } p { margin-left:90px } .imp { margin-left:70px !important }</style><p id="i" class="c">By id</p><p class="c">By class</p><p>By name</p><p class="imp" style="margin-left:0">Important</p>
+
+<!-- variables -->
+<style>.v { --space: 30px; padding-left: var(--space); margin-top: calc(var(--space) - 10px) }</style><div class="v">Moved by thirty</div><div style="padding-left:var(--none, 12px)">By twelve</div>
+
+<!-- units -->
+<div style="font-size:20px"><div style="margin-left:2em">Two em</div><div style="margin-left:1rem">One rem</div><div style="margin-left:10pt">Ten pt</div></div>
+
+<!-- letter spacing -->
+<p style="letter-spacing:2px">Wide letters</p><p>Not wide</p>
+
+<!-- line breaks -->
+<p>Hyphen-ated-words-that-are-long-enough-to-need-several-lines-in-this-place-here, and/or slashes like/this/one/which/goes/on, 2026-12-24</p><p style="width:120px">An&shy;ti&shy;dis&shy;es&shy;tab&shy;lish&shy;ment is long</p>
+
+<!-- no break -->
+<p style="width:200px">Ten&nbsp;thousand&nbsp;euros stay in one piece here</p>
+
+<!-- br -->
+One<br>Two<br><br>Four<p>Next<br></p>After
+
+<!-- quotes and marks -->
+<blockquote>Said by someone, with enough words for two lines in the narrow room</blockquote><p>H<sub>2</sub>O and x<sup>2</sup></p><dl><dt>Term</dt><dd>What it means</dd></dl>

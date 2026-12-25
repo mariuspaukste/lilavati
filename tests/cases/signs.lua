@@ -1,0 +1,10 @@
+page{ w = 560, h = 794, margin = 40, title = "<Letters> & „signs“" }
+heading("Letters that fonts have, and some they don't")
+text("ąčęėįšųūž ĄČĘĖĮŠŲŪŽ €„“–… ÅØßñ")
+text("Not here: 漢字 🙂 שלום — and on with it.")
+text("Tabs\tand   spaces, soft\u{ad}hyphens, no\u{a0}break, ligatures: office, fjord.")
+text("**Bold**, *slanted* and `code` in one line, twice as **bold *and slanted***.")
+text("A word that doesn't fit anywhere: " .. ("Donaudampfschiff"):rep(12))
+text("Right.", { align = "right" })
+text("Turned.", { rot = 20 })
+text("Half gone.", { opacity = 0.5 })

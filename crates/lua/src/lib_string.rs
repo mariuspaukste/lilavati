@@ -42,18 +42,20 @@ pub(crate) fn open<H>(l: &mut Lua<H>) -> TableRef {
             // The walk's state lives in a callable table.
             let (s, p) = (bytes(l, a, 0)?, bytes(l, a, 1)?);
             let (t, m) = (l.table(), l.table());
-            for (i, v) in [Value::Str(s), Value::Str(p), Value::Int(0)].into_iter().enumerate() { t.borrow_mut().set(&Value::Int(i as i64 + 1), v); }
+            let from = opt(a, 2, 1)?;
+            let from = if from < 0 { (s.len() as i64 + from).max(0) } else { (from - 1).max(0) };
+            for (i, v) in [Value::Str(s), Value::Str(p), Value::Int(from), Value::Int(-1)].into_iter().enumerate() { t.borrow_mut().set(&Value::Int(i as i64 + 1), v); }
             let f = l.native_once("gmatch", |l, a| {
                 let t = tab(a, 0)?;
-                let (s, p, mut at) = { let t = t.borrow(); (t.arr[0].clone(), t.arr[1].clone(), t.arr[2].int().unwrap_or(0) as usize) };
+                let (s, p, mut at, last) = { let t = t.borrow(); (t.arr[0].clone(), t.arr[1].clone(), t.arr[2].int().unwrap_or(0) as usize, t.arr[3].int().unwrap_or(-1)) };
                 let (Value::Str(s), Value::Str(p)) = (s, p) else { return Ok(Value::Nil.into()) };
                 while at <= s.len() {
                     let mut m = M::new(&s, &p);
                     let e = m.run(at, 0)?;
                     l.step(1 + m.work / 16)?;
-                    if let Some(e) = e {
-                        // Step past empty matches so the walk always ends.
-                        t.borrow_mut().arr[2] = Value::Int(if e == at { e + 1 } else { e } as i64);
+                    // An empty match right after another one doesn't count, so the walk always ends.
+                    if let Some(e) = e.filter(|e| *e as i64 != last) {
+                        for i in [2, 3] { t.borrow_mut().arr[i] = Value::Int(e as i64); }
                         return Ok(Vals::Many(m.captures(at, e)));
                     }
                     at += 1;
@@ -70,12 +72,15 @@ pub(crate) fn open<H>(l: &mut Lua<H>) -> TableRef {
             let max = opt(a, 3, i64::MAX)?;
             let (anchor, pat) = match p.strip_prefix(b"^") { Some(r) => (true, r), None => (false, &p[..]) };
             let (mut out, mut at, mut n) = (vec![], 0, 0);
+            // An empty match right after another one doesn't count.
+            let mut last = None;
             while at <= s.len() && n < max {
                 let mut m = M::new(&s, pat);
                 let e = m.run(at, 0)?;
                 l.step(1 + m.work / 16)?;
-                if let Some(e) = e {
+                if let Some(e) = e.filter(|e| Some(*e) != last) {
                     n += 1;
+                    last = Some(e);
                     let caps = m.captures(at, e);
                     let v = match &r {
                         Value::Str(t) => {
@@ -101,7 +106,7 @@ pub(crate) fn open<H>(l: &mut Lua<H>) -> TableRef {
                         _ => return Err("gsub: the replacement must be a string, table or function".into()),
                     };
                     if v.truthy() { let v = l.tostr(&v)?; l.alloc(v.len())?; out.extend_from_slice(&v); } else { out.extend_from_slice(&s[at..e]); }
-                    if e > at { at = e; } else { if at < s.len() { out.push(s[at]); } at += 1; }
+                    at = e;
                 } else { if at < s.len() { out.push(s[at]); } at += 1; }
                 if anchor { break; }
             }
@@ -115,7 +120,7 @@ pub(crate) fn open<H>(l: &mut Lua<H>) -> TableRef {
 }
 
 impl<H> Lua<H> {
-    fn native_once(&mut self, key: &str, f: Native<H>) -> Value {
+    pub(crate) fn native_once(&mut self, key: &str, f: Native<H>) -> Value {
         let v = self.hidden.borrow().get_str(key);
         if !v.is_nil() { return v; }
         let v = self.native(f);
@@ -168,7 +173,7 @@ impl<'a> M<'a> {
         if c == b'[' {
             if self.p.get(p) == Some(&b'^') { p += 1; }
             loop {
-                match self.p.get(p) { None => return Err("pattern is missing ]".into()), Some(b'%') => p += 2, _ => p += 1 }
+                match self.p.get(p) { None => return Err("pattern is missing ]".into()), Some(b'%') if p + 1 < self.p.len() => p += 2, Some(b'%') => return Err("pattern is missing ]".into()), _ => p += 1 }
                 if self.p.get(p) == Some(&b']') { return Ok(p + 1); }
             }
         }
@@ -179,21 +184,22 @@ impl<'a> M<'a> {
         match self.p[p] {
             b'.' => true,
             b'%' => class(c, self.p[p + 1]),
-            b'[' => {
-                let mut i = p + 1;
-                let not = self.p[i] == b'^';
-                if not { i += 1; }
-                let end = ep - 1;
-                let mut hit = false;
-                while i < end {
-                    if self.p[i] == b'%' { hit |= class(c, self.p[i + 1]); i += 2; }
-                    else if i + 2 < end && self.p[i + 1] == b'-' { hit |= self.p[i] <= c && c <= self.p[i + 2]; i += 3; }
-                    else { hit |= self.p[i] == c; i += 1; }
-                }
-                hit != not
-            }
+            b'[' => self.in_set(c, p, ep),
             x => x == c,
         }
+    }
+    fn in_set(&self, c: u8, p: usize, ep: usize) -> bool {
+        let mut i = p + 1;
+        let not = self.p[i] == b'^';
+        if not { i += 1; }
+        let end = ep - 1;
+        let mut hit = false;
+        while i < end {
+            if self.p[i] == b'%' { hit |= class(c, self.p[i + 1]); i += 2; }
+            else if i + 2 < end && self.p[i + 1] == b'-' { hit |= self.p[i] <= c && c <= self.p[i + 2]; i += 3; }
+            else { hit |= self.p[i] == c; i += 1; }
+        }
+        hit != not
     }
     fn run(&mut self, mut s: usize, mut p: usize) -> Result<Option<usize>> {
         self.depth += 1;
@@ -226,6 +232,16 @@ impl<'a> M<'a> {
                     if n > 0 { break None; }
                     s = i;
                     p += 4;
+                    continue;
+                }
+                // Where a set begins: the character before isn't in it, the one here is.
+                b'%' if self.p.get(p + 1) == Some(&b'f') => {
+                    p += 2;
+                    if self.p.get(p) != Some(&b'[') { return Err("%f needs a set in [ ] after it".into()); }
+                    let ep = self.class_end(p)?;
+                    let before = if s == 0 { 0 } else { self.s[s - 1] };
+                    if self.in_set(before, p, ep) || !self.in_set(self.s.get(s).copied().unwrap_or(0), p, ep) { break None; }
+                    p = ep;
                     continue;
                 }
                 b'%' if self.p.get(p + 1).is_some_and(|c| c.is_ascii_digit()) => {
@@ -276,7 +292,7 @@ impl<'a> M<'a> {
 fn class(c: u8, k: u8) -> bool {
     let r = match k.to_ascii_lowercase() {
         b'a' => c.is_ascii_alphabetic(), b'd' => c.is_ascii_digit(), b'l' => c.is_ascii_lowercase(), b's' => c.is_ascii_whitespace() || c == 11, b'u' => c.is_ascii_uppercase(),
-        b'w' => c.is_ascii_alphanumeric(), b'x' => c.is_ascii_hexdigit(), b'p' => c.is_ascii_punctuation(), b'c' => c.is_ascii_control(), b'g' => c.is_ascii_graphic(),
+        b'w' => c.is_ascii_alphanumeric(), b'x' => c.is_ascii_hexdigit(), b'p' => c.is_ascii_punctuation(), b'c' => c.is_ascii_control(), b'g' => c.is_ascii_graphic(), b'z' => c == 0,
         _ => return c == k,
     };
     r != k.is_ascii_uppercase()
@@ -316,9 +332,9 @@ fn format<H>(l: &mut Lua<H>, a: &[Value]) -> Result<Vec<u8>> {
         let body: Vec<u8> = match c {
             b'd' | b'i' => { let v = int(a, n)?; let mut s = v.unsigned_abs().to_string(); if let Some(p) = prec { while s.len() < p { s.insert(0, '0'); } } sign(v < 0, s).into() }
             b'u' => (int(a, n)? as u64).to_string().into(),
-            b'x' => format!("{:x}", int(a, n)?).into(),
-            b'X' => format!("{:X}", int(a, n)?).into(),
-            b'o' => format!("{:o}", int(a, n)?).into(),
+            b'x' => format!("{}{:x}", if alt { "0x" } else { "" }, int(a, n)?).into(),
+            b'X' => format!("{}{:X}", if alt { "0X" } else { "" }, int(a, n)?).into(),
+            b'o' => format!("{}{:o}", if alt { "0" } else { "" }, int(a, n)?).into(),
             b'c' => { numeric = false; vec![int(a, n)? as u8] }
             b'f' | b'F' | b'e' | b'E' | b'g' | b'G' => {
                 let v = num(a, n)?;
@@ -335,10 +351,20 @@ fn format<H>(l: &mut Lua<H>, a: &[Value]) -> Result<Vec<u8>> {
                 if c.is_ascii_uppercase() { s.to_uppercase().into() } else { s.into() }
             }
             b's' => { numeric = false; let s = l.tostr(&a[n])?; s[..prec.unwrap_or(s.len()).min(s.len())].to_vec() }
+            b'q' if !matches!(a[n], Value::Str(_)) => {
+                numeric = false;
+                match &a[n] {
+                    Value::Table(_) | Value::Func(_) | Value::Native(_) => return Err("format: %q takes text, numbers, true, false and nil".into()),
+                    Value::Num(v) if v.is_nan() => b"(0/0)".to_vec(),
+                    Value::Num(v) if v.is_infinite() => if *v > 0.0 { b"1e9999".to_vec() } else { b"-1e9999".to_vec() },
+                    Value::Int(i64::MIN) => b"0x8000000000000000".to_vec(),
+                    v => l.tostr(v)?.to_vec(),
+                }
+            }
             b'q' => {
                 numeric = false;
                 let mut o = vec![b'"'];
-                for b in bytes(l, a, n)?.iter() { match b { b'"' | b'\\' => o.extend([b'\\', *b]), b'\n' => o.extend(b"\\n"), b'\r' => o.extend(b"\\r"), 0 => o.extend(b"\\0"), b => o.push(*b) } }
+                for b in bytes(l, a, n)?.iter() { match b { b'"' | b'\\' => o.extend([b'\\', *b]), b'\n' => o.extend(b"\\\n"), b'\r' => o.extend(b"\\13"), 0 => o.extend(b"\\000"), b => o.push(*b) } }
                 o.push(b'"');
                 o
             }

@@ -154,6 +154,34 @@ fn table(data: &'static [u8], tag: &[u8; 4]) -> &'static [u8] {
     &[]
 }
 
+/// Where a word may go on in the next line, after Unicode's rules (UAX #14):
+/// after hyphens, dashes and slashes, and around the signs of East Asia.
+/// `before` is what stands in front of `a`.
+pub fn may_break(before: Option<char>, a: char, b: char) -> bool {
+    let east = |c: char| matches!(c as u32, 0x2E80..=0x3000 | 0x3041..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF | 0x1F300..=0x1FAFF | 0x20000..=0x3FFFF);
+    let inside = before.is_some_and(|c| c.is_alphanumeric() || c == ')');
+    match a {
+        '\u{200b}' | '\u{ad}' => true,
+        // Nothing goes to the next line alone that closes or ends something.
+        _ if b.is_ascii_punctuation() && !matches!(b, '(' | '[' | '{' | '<' | '$' | '#' | '@') || "”’»›…–—“„".contains(b) || b == '\u{ad}' || b == '\u{200b}' => false,
+        '-' => inside && b.is_alphabetic(),
+        '/' => inside && b.is_alphabetic() && before.is_some_and(char::is_alphabetic),
+        '–' | '—' | '|' => true,
+        _ => east(a) && b.is_alphanumeric() && a.is_alphanumeric() || east(b) && b.is_alphanumeric() && a.is_alphanumeric(),
+    }
+}
+/// A text with its possible hyphens left out, all but one it ends with.
+pub fn hyphens(s: &str) -> std::borrow::Cow<'_, str> {
+    if !s.contains(['\u{ad}', '\u{200b}']) {
+        return s.into();
+    }
+    let mut o = s.replace(['\u{ad}', '\u{200b}'], "");
+    if s.ends_with('\u{ad}') {
+        o.push('-');
+    }
+    o.into()
+}
+
 /// Greedy line breaking at spaces, and inside words too long for a line.
 pub fn wrap(text: &str, face: Face, size: f32, width: f32) -> Vec<&str> {
     let f = face.font();
@@ -164,8 +192,15 @@ pub fn wrap(text: &str, face: Face, size: f32, width: f32) -> Vec<&str> {
         // Where the line could break: end of the kept part, start of the next, width up to there.
         let mut brk: Option<(usize, usize, f32)> = None;
         let mut space = false;
+        let mut last = (None, None);
         for (i, c) in para.char_indices() {
-            let a = f.advance(c);
+            let a = if matches!(c, '\u{ad}' | '\u{200b}') { 0.0 } else { f.advance(c) };
+            if let (before, Some(p)) = last {
+                if !space && c != ' ' && i > start && may_break(before, p, c) && (p != '\u{ad}' || w + f.advance('-') <= max) {
+                    brk = Some((i, i, w));
+                }
+            }
+            last = (last.1, Some(c));
             if c == ' ' {
                 if !space {
                     brk = Some((i, i + 1, w + a));

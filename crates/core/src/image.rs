@@ -84,25 +84,18 @@ fn jpeg(b: &[u8]) -> Option<Picture> {
 
 fn png(b: &[u8]) -> Option<Picture> {
     let be = |o: usize| Some(u32::from_be_bytes(b.get(o..o + 4)?.try_into().ok()?));
-    let (w, h) = (be(16)?, be(20)?);
-    let (depth, color, interlace) = (*b.get(24)?, *b.get(25)?, *b.get(28)?);
-    // Browsers write 8-bit, non-interlaced PNGs, which is where ours come from.
-    if depth != 8 || interlace != 0 || w == 0 || h == 0 || w as u64 * h as u64 > 1 << 26 {
-        return None;
-    }
-    let ch = match color {
-        0 | 3 => 1,
-        2 => 3,
-        4 => 2,
-        6 => 4,
-        _ => return None,
-    };
-    let (mut idat, mut pal, mut trns) = (vec![], &b[0..0], &b[0..0]);
+    let (mut idat, mut pal, mut trns, mut head) = (vec![], &b[0..0], &b[0..0], &b[0..0]);
     let mut i = 8;
     while let Some(len) = be(i) {
         let len = len as usize;
+        let name = b.get(i + 4..i + 8)?;
         let body = b.get(i + 8..(i + 8).checked_add(len)?)?;
-        match &b[i + 4..i + 8] {
+        // Parts with a capital letter first are needed, so they have to be whole.
+        if name[0].is_ascii_uppercase() && be(i + 8 + len)? != crate::pack::crc32(&b[i + 4..i + 8 + len]) {
+            return None;
+        }
+        match name {
+            b"IHDR" => head = body,
             b"IDAT" => idat.extend_from_slice(body),
             b"PLTE" => pal = body,
             b"tRNS" => trns = body,
@@ -111,18 +104,81 @@ fn png(b: &[u8]) -> Option<Picture> {
         }
         i += len + 12;
     }
-    let stride = w as usize * ch;
-    let mut px = inflate(idat.get(2..)?, (stride + 1) * h as usize)?;
-    if px.len() < (stride + 1) * h as usize {
+    if head.len() < 13 {
         return None;
     }
+    let side = |o: usize| u32::from_be_bytes([head[o], head[o + 1], head[o + 2], head[o + 3]]);
+    let (w, h, depth, color, interlace) = (side(0), side(4), head[8] as usize, head[9], head[12]);
+    if w == 0 || h == 0 || w as u64 * h as u64 > 1 << 26 || interlace > 1 {
+        return None;
+    }
+    let ch = match (color, depth) {
+        (0, 1 | 2 | 4 | 8 | 16) | (3, 1 | 2 | 4 | 8) => 1,
+        (2, 8 | 16) => 3,
+        (4, 8 | 16) => 2,
+        (6, 8 | 16) => 4,
+        _ => return None,
+    };
+    let (w, h, bits) = (w as usize, h as usize, ch * depth);
+    // An interlaced picture is seven smaller ones: where each starts and how far its dots are apart.
+    let passes: &[[usize; 4]] = if interlace == 1 {
+        &[[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]]
+    } else {
+        &[[0, 0, 1, 1]]
+    };
+    let sizes = passes.iter().map(|[x, y, dx, dy]| {
+        let (pw, ph) = (w.saturating_sub(*x).div_ceil(*dx), h.saturating_sub(*y).div_ceil(*dy));
+        if pw == 0 { (0, 0, 0) } else { (pw, ph, (pw * bits).div_ceil(8)) }
+    });
+    let total = sizes.clone().map(|(_, ph, stride)| (stride + 1) * ph).sum();
+    let mut px = inflate(idat.get(2..)?, total)?;
+    if px.len() < total {
+        return None;
+    }
+    let (mut rgb, mut al) = (vec![0; w * h * 3], vec![255; w * h]);
+    // One color may stand for "nothing here".
+    let two = |i: usize| trns.get(i * 2..i * 2 + 2).map(|b| u16::from_be_bytes([b[0], b[1]]));
+    let clear = match color { 0 => two(0).map(|v| [v; 3]), 2 => two(0).and_then(|r| Some([r, two(1)?, two(2)?])), _ => None };
+    let mut rest = &mut px[..];
+    for ([x0, y0, dx, dy], (pw, ph, stride)) in passes.iter().zip(sizes) {
+        let (now, later) = rest.split_at_mut(if pw == 0 { 0 } else { (stride + 1) * ph });
+        rest = later;
+        unfilter(now, stride, bits.div_ceil(8))?;
+        for (y, row) in now.chunks_exact(stride + 1).enumerate() {
+            let row = &row[1..];
+            let sample = |k: usize| match depth {
+                8 => row[k] as u16,
+                16 => u16::from_be_bytes([row[k * 2], row[k * 2 + 1]]),
+                d => (row[k * d / 8] >> (8 - d - k * d % 8)) as u16 & ((1 << d) - 1),
+            };
+            for x in 0..pw {
+                let s = |c: usize| sample(x * ch + c);
+                let eight = |v: u16| match depth { 8 => v as u8, 16 => (v >> 8) as u8, d => (v * (255 / ((1 << d) - 1))) as u8 };
+                let c = match color { 2 | 6 => [s(0), s(1), s(2)], _ => [s(0); 3] };
+                let at = (y0 + y * dy) * w + x0 + x * dx;
+                let own = if color == 3 { pal.get(c[0] as usize * 3..c[0] as usize * 3 + 3)?.try_into().ok()? } else { c.map(eight) };
+                rgb[at * 3..at * 3 + 3].copy_from_slice(&own);
+                al[at] = match color {
+                    3 => *trns.get(c[0] as usize).unwrap_or(&255),
+                    4 | 6 => eight(s(ch - 1)),
+                    _ => if clear == Some(c) { 0 } else { 255 },
+                };
+            }
+        }
+    }
+    let alpha = al.iter().any(|a| *a != 255).then_some(al);
+    Some(Picture::Raw { w: w as u32, h: h as u32, rgb, alpha })
+}
+
+/// Rows are written as differences from what is before and above them.
+fn unfilter(px: &mut [u8], stride: usize, back: usize) -> Option<()> {
     let mut prev = vec![0u8; stride];
-    for row in px.chunks_exact_mut(stride + 1).take(h as usize) {
+    for row in px.chunks_exact_mut(stride + 1) {
         let (f, row) = row.split_first_mut()?;
         for i in 0..stride {
-            let a = if i >= ch { row[i - ch] } else { 0 } as i32;
+            let a = if i >= back { row[i - back] } else { 0 } as i32;
             let u = prev[i] as i32;
-            let c = if i >= ch { prev[i - ch] } else { 0 } as i32;
+            let c = if i >= back { prev[i - back] } else { 0 } as i32;
             let add = match f {
                 0 => 0,
                 1 => a,
@@ -139,24 +195,7 @@ fn png(b: &[u8]) -> Option<Picture> {
         }
         prev.copy_from_slice(row);
     }
-    let n = (w * h) as usize;
-    let (mut rgb, mut al) = (Vec::with_capacity(n * 3), Vec::with_capacity(n));
-    for row in px.chunks_exact(stride + 1).take(h as usize) {
-        for p in row[1..].chunks_exact(ch) {
-            match color {
-                0 | 4 => rgb.extend([p[0]; 3]),
-                3 => rgb.extend(pal.get(p[0] as usize * 3..p[0] as usize * 3 + 3)?),
-                _ => rgb.extend(&p[..3]),
-            }
-            al.push(match color {
-                3 => *trns.get(p[0] as usize).unwrap_or(&255),
-                4 | 6 => p[ch - 1],
-                _ => 255,
-            });
-        }
-    }
-    let alpha = al.iter().any(|a| *a != 255).then_some(al);
-    Some(Picture::Raw { w, h, rgb, alpha })
+    Some(())
 }
 
 struct Bits<'a> {

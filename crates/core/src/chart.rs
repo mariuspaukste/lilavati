@@ -1,7 +1,7 @@
 //! Charts: rows of a table grouped, put in order, and drawn.
 use crate::art::{bar, dim, label, Ink, Mark, Prim, Script, Tip, AXIS, BOLD, GRID, INK, INK2, SANS, SERIES};
 use crate::data::{Cell, Data, Table};
-use crate::font::{fit, Face, LINE_HEIGHT};
+use crate::font::{fit, LINE_HEIGHT};
 use crate::lang::Lang;
 use crate::model::*;
 use crate::rich::expand;

@@ -77,7 +77,7 @@ impl Value {
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Int(a), Value::Int(b)) => a == b,
             (Value::Num(a), Value::Num(b)) => a == b,
-            (Value::Int(a), Value::Num(b)) | (Value::Num(b), Value::Int(a)) => *a as f64 == *b,
+            (Value::Int(a), Value::Num(b)) | (Value::Num(b), Value::Int(a)) => order(*a, *b) == Some(std::cmp::Ordering::Equal),
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::Table(a), Value::Table(b)) => Rc::ptr_eq(a, b),
             (Value::Func(a), Value::Func(b)) => Rc::ptr_eq(a, b),
@@ -108,13 +108,30 @@ fn show_num(n: f64) -> String {
     if s.contains(['.', 'e']) { s } else { s + ".0" }
 }
 
+/// A whole number against one with decimals, exactly: 2^53 + 1 is more than 2.0^53.
+pub(crate) fn order(a: i64, b: f64) -> Option<std::cmp::Ordering> {
+    use std::cmp::Ordering::{Greater, Less};
+    if b >= 9223372036854775808.0 { return Some(Less); }
+    if b < -9223372036854775808.0 { return Some(Greater); }
+    if b.is_nan() { return None; }
+    Some(a.cmp(&(b.floor() as i64)).then(if b.fract() == 0.0 { std::cmp::Ordering::Equal } else { Less }))
+}
+
 pub fn parse_number(s: &str) -> Option<Value> {
     let t = s.trim();
     let (neg, u) = match t.strip_prefix('-') { Some(r) => (true, r), None => (false, t.strip_prefix('+').unwrap_or(t)) };
     if let Some(h) = u.strip_prefix("0x").or_else(|| u.strip_prefix("0X")) {
-        if h.is_empty() || h.len() > 16 { return None; }
-        let v = u64::from_str_radix(h, 16).ok()? as i64;
-        return Some(Value::Int(if neg { v.wrapping_neg() } else { v }));
+        if !h.is_empty() && h.bytes().all(|c| c.is_ascii_hexdigit()) {
+            // What is too long wraps around.
+            let v = h.bytes().fold(0u64, |v, c| v << 4 | (c as char).to_digit(16).unwrap_or(0) as u64) as i64;
+            return Some(Value::Int(if neg { v.wrapping_neg() } else { v }));
+        }
+        let (m, e) = h.split_once(['p', 'P']).unwrap_or((h, "0"));
+        let (a, b) = m.split_once('.').unwrap_or((m, ""));
+        if a.len() + b.len() == 0 || !a.bytes().chain(b.bytes()).all(|c| c.is_ascii_hexdigit()) { return None; }
+        let digits = a.bytes().chain(b.bytes()).fold(0.0, |v, c| v * 16.0 + (c as char).to_digit(16).unwrap_or(0) as f64);
+        let v = digits * 2f64.powi(e.parse::<i32>().ok()?.saturating_sub(4 * b.len() as i32));
+        return Some(Value::Num(if neg { -v } else { v }));
     }
     // Rust also reads "inf" and "nan", which Lua doesn't.
     if !u.starts_with(|c: char| c.is_ascii_digit() || c == '.') { return None; }

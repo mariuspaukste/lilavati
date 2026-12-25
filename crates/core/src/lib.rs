@@ -6,6 +6,7 @@ mod css;
 mod dom;
 pub mod csv;
 mod adopt;
+mod archive;
 pub mod art;
 pub mod column;
 pub mod commands;

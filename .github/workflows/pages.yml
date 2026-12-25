@@ -53,6 +53,16 @@ jobs:
           path: dist
       - name: Several people and Claude at once
         run: node worker/test.mjs dist/lilavati.wasm
+  # Every example's PDF, seen by programs that aren't ours. veraPDF is the
+  # reference checker for PDF/A and PDF/UA.
+  pdf:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo build --locked --release -p lilavati-cli
+      - run: sudo apt-get install -qq poppler-utils qpdf && pip install -q --break-system-packages pikepdf numpy pillow && docker pull -q verapdf/cli
+      - run: python3 tests/pdf.py target/release/lilavati --keep /tmp/pdf --verapdf "docker run --rm -v /tmp/pdf:/tmp/pdf verapdf/cli"
   # The finished files, for embedding the editor in other sites.
   dist:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

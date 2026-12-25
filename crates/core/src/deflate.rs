@@ -1,4 +1,5 @@
 //! Compression for PDFs and PNG pictures (RFC 1950 and 1951).
+use crate::pack::crc32;
 
 const LEN: [(u16, u8); 29] = [(3, 0), (4, 0), (5, 0), (6, 0), (7, 0), (8, 0), (9, 0), (10, 0), (11, 1), (13, 1), (15, 1), (17, 1), (19, 2), (23, 2), (27, 2), (31, 2), (35, 3), (43, 3), (51, 3), (59, 3), (67, 4), (83, 4), (99, 4), (115, 4), (131, 5), (163, 5), (195, 5), (227, 5), (258, 0)];
 const DIST: [(u16, u8); 30] = [(1, 0), (2, 0), (3, 0), (4, 0), (5, 1), (7, 1), (9, 2), (13, 2), (17, 3), (25, 3), (33, 4), (49, 4), (65, 5), (97, 5), (129, 6), (193, 6), (257, 7), (385, 7), (513, 8), (769, 8), (1025, 9), (1537, 9), (2049, 10), (3073, 10), (4097, 11), (6145, 11), (8193, 12), (12289, 12), (16385, 13), (24577, 13)];
@@ -226,14 +227,13 @@ fn head_at(head: &mut [u32], prev: &mut [u32], len: usize, i: usize, hash: &impl
 
 /// A picture as a PNG file, from three bytes for each pixel.
 pub fn png(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
-    let crc = |b: &[u8]| !b.iter().fold(!0u32, |c, v| (0..8).fold(c ^ *v as u32, |c, _| if c & 1 == 1 { c >> 1 ^ 0xEDB8_8320 } else { c >> 1 }));
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
     let mut part = |tag: &[u8; 4], body: &[u8]| {
         out.extend((body.len() as u32).to_be_bytes());
         let mut t = tag.to_vec();
         t.extend_from_slice(body);
         out.extend_from_slice(&t);
-        out.extend(crc(&t).to_be_bytes());
+        out.extend(crc32(&t).to_be_bytes());
     };
     let mut head = vec![];
     head.extend((w as u32).to_be_bytes());

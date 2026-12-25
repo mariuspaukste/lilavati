@@ -37,6 +37,9 @@ pub enum Stmt {
     GenFor(Vec<u32>, Vec<Expr>, Vec<Stmt>, u32),
     Return(Vec<Expr>),
     Break,
+    /// Go on after the label with this number.
+    Goto(u32),
+    Label(u32),
 }
 
 pub enum UpSrc { Local(u32), Up(u32) }

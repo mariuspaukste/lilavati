@@ -1,7 +1,7 @@
 //! Text with styles inside it: templates, light markup and line breaking.
 use crate::art::{Ink, Mark, Prim, Script, Tip};
 use crate::data::Data;
-use crate::font::Face;
+use crate::font::{may_break, Face};
 use crate::model::*;
 use std::rc::Rc;
 
@@ -168,30 +168,100 @@ pub(crate) fn set_lines(runs: &[Run], base: &Look, at: &Column, y: f32, bullet: 
             used = 0.0;
             continue;
         };
-        let w: f32 = word.iter().map(|(s, f)| f.face.width(s, f.size)).sum();
         // A space is as wide as the letters before it make it.
-        let gap = line.last().filter(|_| used > 0.0).map_or(0.0, |l| l.1.face.width(" ", l.1.size));
-        if used > 0.0 && used + gap + w > at.width {
-            flush(&mut line, used, &mut y);
-            used = 0.0;
-        } else {
-            used += gap;
-        }
-        for (s, f) in word {
-            let w = f.face.width(&s, f.size);
-            // Join pieces of the same look, so PDF text selects as whole lines.
-            match line.last_mut() {
-                Some((prev, pf, x)) if *pf == f && *x >= 0.0 && (*x + f.face.width(prev, f.size) + f.face.width(" ", f.size) - used).abs() < 0.01 => {
-                    prev.push(' ');
-                    prev.push_str(&s);
+        let mut gap = line.last().filter(|_| used > 0.0).map_or(0.0, |l| l.1.face.width(" ", l.1.size));
+        let mut hyphen = false;
+        for (piece, soft) in pieces(word, at.width) {
+            let w = wide(&piece);
+            if used > 0.0 && used + gap + w + if soft { piece.last().map_or(0.0, |l| l.1.face.width("-", l.1.size)) } else { 0.0 } > at.width {
+                if let (true, Some(l)) = (hyphen, line.last_mut()) {
+                    l.0.push('-');
                 }
-                _ => line.push((s, f, used)),
+                flush(&mut line, used, &mut y);
+                used = 0.0;
+            } else {
+                used += gap;
             }
-            used += w;
+            let glued = gap == 0.0 && used > 0.0;
+            gap = 0.0;
+            hyphen = soft;
+            for (s, f) in piece {
+                let w = f.face.width(&s, f.size);
+                // Join pieces of the same look, so PDF text selects as whole lines.
+                match line.last_mut() {
+                    Some((prev, pf, x)) if glued && *pf == f && *x >= 0.0 => prev.push_str(&s),
+                    Some((prev, pf, x)) if *pf == f && *x >= 0.0 && (*x + f.face.width(prev, f.size) + f.face.width(" ", f.size) - used).abs() < 0.01 => {
+                        prev.push(' ');
+                        prev.push_str(&s);
+                    }
+                    _ => line.push((s, f, used)),
+                }
+                used += w;
+            }
         }
     }
     flush(&mut line, used, &mut y);
     y
+}
+
+fn wide(word: &[Run]) -> f32 {
+    word.iter().map(|(s, f)| f.face.width(s, f.size)).sum()
+}
+/// The parts of a word that may stand on lines of their own, and which of them
+/// get a hyphen then. A part too long for any line is cut where it has to be.
+fn pieces(word: Vec<Run>, width: f32) -> Vec<(Vec<Run>, bool)> {
+    let mut out: Vec<(Vec<Run>, bool)> = vec![(vec![], false)];
+    let (mut before, mut last) = (None, None);
+    for (s, look) in word {
+        // Page numbers are filled in later.
+        if s.contains("{page") {
+            out.last_mut().unwrap().0.push((s, look));
+            continue;
+        }
+        for c in s.chars() {
+            if last.is_some_and(|l| may_break(before, l, c)) {
+                out.last_mut().unwrap().1 = last == Some('\u{ad}');
+                out.push((vec![], false));
+            }
+            (before, last) = (last, Some(c));
+            if matches!(c, '\u{ad}' | '\u{200b}') {
+                continue;
+            }
+            let part = &mut out.last_mut().unwrap().0;
+            match part.last_mut() {
+                Some((s, l)) if *l == look => s.push(c),
+                _ => part.push((c.into(), look.clone())),
+            }
+        }
+    }
+    // Where only the widest word is wanted, words stay whole.
+    if out.iter().all(|p| wide(&p.0) <= width || p.0.first().is_none_or(|r| width < r.1.size * 3.0)) {
+        return out;
+    }
+    let mut cut = vec![];
+    for (part, soft) in out {
+        if wide(&part) <= width + 0.5 || part.iter().any(|r| r.0.contains("{page")) {
+            cut.push((part, soft));
+            continue;
+        }
+        let (mut now, mut used): (Vec<Run>, f32) = (vec![], 0.0);
+        for (s, look) in part {
+            for c in s.chars() {
+                let w = look.face.width(c.encode_utf8(&mut [0; 4]), look.size);
+                if used + w > width && used > 0.0 {
+                    cut.push((std::mem::take(&mut now), false));
+                    used = 0.0;
+                }
+                used += w;
+                match now.last_mut() {
+                    Some((s, l)) if *l == look => s.push(c),
+                    _ => now.push((c.into(), look.clone())),
+                }
+            }
+        }
+        cut.push((now, soft));
+    }
+    cut
 }
 
 /// Text with light markup: **bold**, *italic*, `code`, [link](address),

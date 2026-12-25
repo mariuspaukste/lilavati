@@ -97,3 +97,17 @@ fn cycles_are_freed() {
         run("local t={} t.t=t for i=1,1000 do t[i]={t} end local function f() return f end g=f").unwrap();
     }
 }
+
+#[test]
+fn goto_goes_to_its_label() {
+    let run = |s: &str| { let mut l = lilavati_lua::Lua::new(()); l.set_budget(100_000); l.run(s).map(|v| v.iter().map(|v| v.show()).collect::<Vec<_>>().join(" ")).map_err(|e| e.to_string()) };
+    assert_eq!(run("local t = {} for i = 1, 5 do if i % 2 == 0 then goto continue end t[#t+1] = i ::continue:: end return table.concat(t, ',')").unwrap(), "1,3,5");
+    assert_eq!(run("for i = 1, 3 do for j = 1, 3 do if i * j == 4 then goto out end end end ::out:: return 'done'").unwrap(), "done");
+    assert_eq!(run("local i = 0 ::top:: i = i + 1 if i < 10 then goto top end return i").unwrap(), "10");
+    // The nearest one counts, and one in another function doesn't.
+    assert_eq!(run("local n = 0 do goto a ::a:: n = n + 1 end ::b:: return n").unwrap(), "1");
+    assert!(run("goto nowhere").unwrap_err().contains("line 1: goto finds no label 'nowhere'"));
+    assert!(run("::a:: (function() goto a end)()").is_err());
+    assert!(run("do ::a:: end goto a").is_err());
+    assert!(run("::a:: ::a::").is_err());
+}

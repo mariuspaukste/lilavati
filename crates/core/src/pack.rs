@@ -76,7 +76,7 @@ pub fn unpack(b: &[u8]) -> Result<(Json, Vec<Table>), String> {
     read().ok_or_else(|| "the file can't be read".into())
 }
 
-fn crc32(b: &[u8]) -> u32 {
+pub(crate) fn crc32(b: &[u8]) -> u32 {
     let mut c = !0u32;
     for x in b {
         c ^= *x as u32;

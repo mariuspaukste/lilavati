@@ -66,7 +66,7 @@ fn lex(src: &str) -> R<Vec<(T, u32)>> {
         if c.is_ascii_digit() || (c == b'.' && b.get(i + 1).is_some_and(|c| c.is_ascii_digit())) {
             let st = i;
             let hex = b[i..].starts_with(b"0x") || b[i..].starts_with(b"0X");
-            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'.' || (!hex && matches!(b[i], b'+' | b'-') && matches!(b[i - 1], b'e' | b'E'))) { i += 1; }
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'.' || (matches!(b[i], b'+' | b'-') && if hex { matches!(b[i - 1], b'p' | b'P') } else { matches!(b[i - 1], b'e' | b'E') })) { i += 1; }
             out.push((T::Num(src[st..i].into()), line));
             continue;
         }
@@ -85,6 +85,14 @@ fn lex(src: &str) -> R<Vec<(T, u32)>> {
     }
     out.push((T::Eof, line));
     Ok(out)
+}
+
+/// UTF-8 of up to six bytes, as Lua writes it.
+pub(crate) fn put_char(v: &mut Vec<u8>, c: u32) {
+    if c < 0x80 { return v.push(c as u8); }
+    let more = (1..6).find(|n| c < 1 << (5 * n + 6)).unwrap_or(5);
+    v.push((0xFF00u32 >> (more + 1)) as u8 | (c >> (6 * more)) as u8);
+    for k in (0..more).rev() { v.push(0x80 | (c >> (6 * k) & 0x3F) as u8); }
 }
 
 fn string(b: &[u8], mut i: usize, mut line: u32) -> R<(Vec<u8>, usize, u32)> {
@@ -112,8 +120,8 @@ fn string(b: &[u8], mut i: usize, mut line: u32) -> R<(Vec<u8>, usize, u32)> {
                     },
                     b'u' => {
                         let e = b[i..].iter().position(|c| *c == b'}').map(|p| i + p);
-                        let ch = e.filter(|_| b[i] == b'{').and_then(|e| std::str::from_utf8(&b[i + 1..e]).ok()).and_then(|h| u32::from_str_radix(h, 16).ok()).and_then(char::from_u32);
-                        match ch { Some(ch) => { v.extend(ch.to_string().bytes()); i = e.unwrap() + 1; } None => return err("bad \\u escape") }
+                        let ch = e.filter(|_| b[i] == b'{').and_then(|e| std::str::from_utf8(&b[i + 1..e]).ok()).and_then(|h| u32::from_str_radix(h, 16).ok()).filter(|h| *h < 1 << 31);
+                        match ch { Some(ch) => { put_char(&mut v, ch); i = e.unwrap() + 1; } None => return err("bad \\u escape") }
                     }
                     b'0'..=b'9' => {
                         let mut n = (c - b'0') as u32;
@@ -137,6 +145,10 @@ struct Fs {
     up_names: Vec<String>,
     vararg: bool,
     loops: u32,
+    /// Labels by the number of their block's first statement, and jumps that found none yet.
+    labels: Vec<Vec<(String, u32)>>,
+    jumps: Vec<(String, u32, u32)>,
+    marks: u32,
 }
 
 /// Given the function that a text is passed to and the text, gives the code it
@@ -149,11 +161,26 @@ pub fn parse(src: &str, fill: Option<Fill>) -> R<Rc<Proto>> {
     let mut p = P { fill, to: None, t: lex(src)?, i: 0, fs: vec![Fs { vararg: true, ..Fs::default() }], depth: 0 };
     let body = p.block()?;
     if *p.peek() != T::Eof { return Err(p.near("unexpected")); }
+    p.landed()?;
     let f = p.fs.pop().unwrap();
     Ok(Rc::new(Proto { params: 0, vararg: true, slots: f.captured.len() as u32, captured: f.captured, ups: f.ups, body, name: "script".into() }))
 }
 
+/// Give a jump, wherever it is in these statements, the label it goes to.
+fn aim(b: &mut [Stmt], id: u32, to: u32) -> bool {
+    b.iter_mut().any(|s| match s {
+        Stmt::Goto(g) if *g == id => { *g = to; true }
+        Stmt::Do(b) | Stmt::While(_, b) | Stmt::Repeat(b, _) | Stmt::NumFor(_, _, b, _) | Stmt::GenFor(_, _, b, _) => aim(b, id, to),
+        Stmt::If(arms, other) => arms.iter_mut().any(|a| aim(&mut a.1, id, to)) || aim(other, id, to),
+        _ => false,
+    })
+}
+
 impl P {
+    /// Every jump of a function that ends here must have found its label.
+    fn landed(&mut self) -> R<()> {
+        match self.f().jumps.first() { Some((name, _, line)) => Err(format!("line {line}: goto finds no label '{name}' here")), None => Ok(()) }
+    }
     fn peek(&self) -> &T { &self.t[self.i].0 }
     fn line(&self) -> u32 { self.t[self.i].1 }
     fn next(&mut self) -> T { let t = self.t[self.i].0.clone(); if self.i + 1 < self.t.len() { self.i += 1; } t }
@@ -208,6 +235,8 @@ impl P {
     fn stmts(&mut self) -> R<Vec<Stmt>> {
         self.deeper()?;
         let mut out = vec![];
+        let from = self.f().jumps.len();
+        self.f().labels.push(vec![]);
         loop {
             if self.eat(";") { continue; }
             if ["end", "else", "elseif", "until"].iter().any(|s| self.is(s)) || *self.peek() == T::Eof { break; }
@@ -220,10 +249,19 @@ impl P {
             }
             out.push(self.stmt()?);
         }
+        // Jumps from here and from blocks inside find this block's labels; the others look further out.
+        let f = self.f();
+        let labels = f.labels.pop().unwrap_or_default();
+        let mut inner = f.jumps.split_off(from);
+        inner.retain(|(name, id, _)| match labels.iter().find(|l| l.0 == *name) {
+            Some(l) => { aim(&mut out, *id, l.1); false }
+            None => true,
+        });
+        f.jumps.extend(inner);
         self.depth -= 1;
         Ok(out)
     }
-    fn looped(&mut self) -> R<Vec<Stmt>> { self.f().loops += 1; let b = self.block(); self.f().loops -= 1; b }
+    fn looped(&mut self) -> R<Vec<Stmt>> { self.f().loops += 1; let b = self.block()?; self.f().loops -= 1; Ok(b) }
 
     fn stmt(&mut self) -> R<Stmt> {
         let line = self.line();
@@ -315,7 +353,23 @@ impl P {
             if self.f().loops == 0 { return Err(format!("line {line}: break outside a loop")); }
             return Ok(Stmt::Break);
         }
-        if self.is("goto") || self.is("::") { return Err(format!("line {line}: goto is not supported")); }
+        if self.eat("goto") {
+            let name = self.name()?;
+            let f = self.f();
+            f.marks += 1;
+            f.jumps.push((name, f.marks, line));
+            return Ok(Stmt::Goto(f.marks));
+        }
+        if self.eat("::") {
+            let name = self.name()?;
+            self.want("::")?;
+            let f = self.f();
+            if f.labels.iter().flatten().any(|l| l.0 == name) { return Err(format!("line {line}: there is a label '{name}' already")); }
+            f.marks += 1;
+            let id = f.marks;
+            f.labels.last_mut().unwrap().push((name, id));
+            return Ok(Stmt::Label(id));
+        }
         let e = self.suffixed()?;
         if self.is("=") || self.is(",") {
             let mut l = vec![e];
@@ -344,6 +398,7 @@ impl P {
         }
         let body = self.block()?;
         self.close("end", line)?;
+        self.landed()?;
         let f = self.fs.pop().unwrap();
         Ok(Rc::new(Proto { params: n, vararg: f.vararg, slots: f.captured.len() as u32, captured: f.captured, ups: f.ups, body, name }))
     }
@@ -452,7 +507,7 @@ impl P {
         let mut l = match un {
             Some(u) => {
                 self.i += 1;
-                match (u, self.expr(12)?) {
+                match (u, self.expr(21)?) {
                     (Un::Neg, Expr::Const(Value::Int(i))) => Expr::Const(Value::Int(i.wrapping_neg())),
                     (Un::Neg, Expr::Const(Value::Num(n))) => Expr::Const(Value::Num(-n)),
                     (u, e) => Expr::Un(u, Box::new(e), line),
@@ -466,9 +521,9 @@ impl P {
             let (op, lp, rp) = match *s {
                 "or" => (Op::Or, 1, 2), "and" => (Op::And, 3, 4),
                 "<" => (Op::Lt, 5, 6), ">" => (Op::Gt, 5, 6), "<=" => (Op::Le, 5, 6), ">=" => (Op::Ge, 5, 6), "~=" => (Op::Ne, 5, 6), "==" => (Op::Eq, 5, 6),
-                "|" => (Op::BOr, 7, 8), "~" => (Op::BXor, 7, 8), "&" => (Op::BAnd, 7, 8), "<<" => (Op::Shl, 7, 8), ">>" => (Op::Shr, 7, 8),
-                ".." => (Op::Concat, 9, 8), "+" => (Op::Add, 10, 11), "-" => (Op::Sub, 10, 11),
-                "*" => (Op::Mul, 11, 12), "/" => (Op::Div, 11, 12), "//" => (Op::IDiv, 11, 12), "%" => (Op::Mod, 11, 12), "^" => (Op::Pow, 14, 13),
+                "|" => (Op::BOr, 7, 8), "~" => (Op::BXor, 9, 10), "&" => (Op::BAnd, 11, 12), "<<" => (Op::Shl, 13, 14), ">>" => (Op::Shr, 13, 14),
+                ".." => (Op::Concat, 16, 15), "+" => (Op::Add, 17, 18), "-" => (Op::Sub, 17, 18),
+                "*" => (Op::Mul, 19, 20), "/" => (Op::Div, 19, 20), "//" => (Op::IDiv, 19, 20), "%" => (Op::Mod, 19, 20), "^" => (Op::Pow, 24, 23),
                 _ => break,
             };
             if lp < min { break; }
