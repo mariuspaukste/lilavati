@@ -38,6 +38,6 @@ lilavati import Offer.docx -o offer.lua
 lilavati offer.lua --payload ona.json -o ona.pdf
 ```
 
-Over MCP, `import` takes `name`, the file as base64 in `data`, and the library as CSV in `texts`.
+Over MCP, `import` takes `name`, the file in `text` (Word, Photoshop and Excel files as base64), and the library as CSV in `texts`.
 
 A label that leads nowhere becomes `??`, as in LaTeX. Pictures are looked for beside the file and become part of the script.

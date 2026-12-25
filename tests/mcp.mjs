@@ -106,7 +106,7 @@ const checks = {
     const b = Buffer.from(p.data, 'base64');
     assert.equal(b.subarray(1, 4).toString(), 'PNG');
     assert.ok(b.readUInt32BE(16) > 300 && b.readUInt32BE(16) <= 2000, 'its width');
-    r = await use('import', { ...http && at, name: 'feedback.docx', data: readFileSync(new URL('import/feedback.docx', import.meta.url)).toString('base64'), texts: 'part,score,en\nPlanning,0-5,Plan more\nPlanning,6-10,Plans well\n' });
+    r = await use('import', { ...http && at, name: 'feedback.docx', text: readFileSync(new URL('import/feedback.docx', import.meta.url)).toString('base64'), texts: 'part,score,en\nPlanning,0-5,Plan more\nPlanning,6-10,Plans well\n' });
     assert.ok(!r.isError && /The script has/.test(words(r)), words(r));
     r = await use('texts', { do: 'find', facts: { part: 'Planning', score: 8 } });
     assert.match(words(r), /Plans well/, words(r));

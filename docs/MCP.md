@@ -80,8 +80,7 @@ Turn a document of another tool into the script of the open document, all of it 
 | Argument | Type | |
 |---|---|---|
 | `name` (needed) | string | file name with its ending, such as paper.tex, notes.md, model.ipynb, page.html or sales.csv |
-| `text` | string | the whole file, if it is text |
-| `data` | string | a .docx, .psd or .xlsx file as base64 |
+| `text` | string | the whole file; a .docx, .psd or .xlsx as base64 |
 | `texts` | string | with Word: the narrative library as CSV, such as part,score,en,lt |
 
 ## texts
