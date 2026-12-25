@@ -92,7 +92,7 @@ impl<'a> Page<'a> {
                 path.push(c);
                 let low = self.fill(c, s, Spot { x: 0.0, y: 0.0, w: 1.0, h: None }, [false, false], &mut vec![], path).right + side + 0.02;
                 let much = match b.width {
-                    Some(w) => (if b.whole_box { w } else { w + side }).max(low),
+                    Some(w) => (if b.whole_box || b.part { w } else { w + side }).max(low),
                     None => (self.fill(c, s, Spot { x: 0.0, y: 0.0, w: ENDLESS, h: None }, [false, false], &mut vec![], path).right.min(ENDLESS / 2.0) + side + 0.02).max(low),
                 };
                 path.pop();

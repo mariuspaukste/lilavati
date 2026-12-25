@@ -7,7 +7,11 @@ use std::collections::HashSet;
 
 /// None when the file needs the interpreter, or has a mistake it should name.
 pub fn read(src: &str) -> Option<Json> {
-    let mut r = Reader { b: src.as_bytes(), s: src, i: 0 };
+    values(src, false)
+}
+/// `mixed` reads { "Quote", text = "…" } too: what has no name gets its number for one.
+pub fn values(src: &str, mixed: bool) -> Option<Json> {
+    let mut r = Reader { b: src.as_bytes(), s: src, i: 0, mixed };
     r.space()?;
     if !r.word("return") {
         return None;
@@ -24,6 +28,7 @@ struct Reader<'a> {
     b: &'a [u8],
     s: &'a str,
     i: usize,
+    mixed: bool,
 }
 
 impl Reader<'_> {
@@ -215,7 +220,10 @@ impl Reader<'_> {
             return Some(Json::Arr(list));
         }
         if !list.is_empty() {
-            return None;
+            if !self.mixed {
+                return None;
+            }
+            map.splice(0..0, list.into_iter().enumerate().map(|(i, v)| ((i + 1).to_string(), v)));
         }
         let few = map.len() < 12;
         let twice = if few { (1..map.len()).any(|i| map[..i].iter().any(|o| o.0 == map[i].0)) } else { map.iter().map(|m| &m.0).collect::<HashSet<_>>().len() < map.len() };

@@ -182,6 +182,11 @@ impl App {
                 Ok(vec![])
             }
             "@parts" => text(self.desk.parts.to_string()),
+            // A picture of a component by itself: { name, props }.
+            "@part" => {
+                let j = Json::parse(arg)?;
+                self.desk.sketch(j.get("name").and_then(Json::str).unwrap_or(""), j.get("props").unwrap_or(&Json::Null))
+            }
             "@reader" => {
                 self.desk.read_by(arg);
                 Ok(vec![])
@@ -341,6 +346,7 @@ impl App {
             .with("view", Json::obj().with("x", v.x).with("y", v.y).with("zoom", v.zoom))
             .with("byHand", false)
             .with("script", self.desk.scripted())
+            .with("placed", self.desk.placed.clone())
             .with("mistake", self.told())
             .with("lines", self.desk.lines.iter().map(|(i, l)| Json::from(vec![Json::from(*i), Json::from(*l)])).collect::<Vec<_>>())
             .with("notes", e.notes.iter().map(|n| Json::from(&**n)).collect::<Vec<_>>())

@@ -72,6 +72,10 @@ function theme(t) for k, v in pairs(args("theme", nil, t)) do if look[k] == nil 
 -- What people may change without the script. Gives the value it has now.
 function customized(t) for k, v in pairs(t) do given[k] = v end end
 local places = {}
+local function expose(t)
+  if not places[t.name] then doc.settings[#doc.settings + 1] = t places[t.name] = #doc.settings else doc.settings[places[t.name]] = t end
+end
+local HOW = { toggle = { box = 1, switch = 1, buttons = 1 }, choice = { list = 1, buttons = 1, swatches = 1 }, number = { box = 1, slider = 1 }, color = { box = 1, swatches = 1 } }
 setmetatable(setting, { __call = function(_, a, b, c)
   local t
   if type(a) == "table" then t = merge(a) else t = merge(c or {}, { name = a, value = b }) end
@@ -83,10 +87,23 @@ setmetatable(setting, { __call = function(_, a, b, c)
   end
   t.label = t.label or (t.name:gsub("_", " "):gsub("^%l", string.upper))
   if given[t.name] ~= nil then t.value = given[t.name] end
-  if not places[t.name] then doc.settings[#doc.settings + 1] = t places[t.name] = #doc.settings else doc.settings[places[t.name]] = t end
+  if t.as and not (HOW[t.type] or {})[t.as] then
+    local all = {} for k in pairs(HOW[t.type] or {}) do all[#all + 1] = k end table.sort(all)
+    fail("setting " .. t.name .. ": as = \"" .. tostring(t.as) .. "\" isn't a way to show a " .. t.type .. (#all > 0 and ". There is " .. table.concat(all, ", ") or ""))
+  end
+  if t.type == "number" and type(t.value) == "number" then t.value = math.max(t.min or t.value, math.min(t.max or t.value, t.value)) end
+  expose(t)
   setting[t.name] = t.value
   return t.value
 end })
+
+-- HTML of one's own in the form where people change the settings. An input
+-- with the name of a setting belongs to it.
+function panel(a, b)
+  local t = args("panel", "html", a, b)
+  if type(t.html) ~= "string" then fail("panel needs HTML, such as panel([[<label>Color <input type=\"color\" name=\"color\"></label>]])") end
+  expose{ name = t.name or "panel" .. #doc.settings + 1, type = "panel", label = "", group = t.group, html = t.html }
+end
 
 -- data("sales", [[csv]]), data("sales", { { month = "Jan", amount = 1 } }), data{ name = "sales", lua = "..." }
 getmetatable(data).__call = function(_, a, b, c)
@@ -299,10 +316,10 @@ function header(a, b) return always("header", a, b, 22) end
 
 -- Elements of one's own: component("Score", { title = "Skill", value = 5 }, function(p) return card{ … } end)
 -- and from then on Score{ title = "Listening", value = 8 }. What stands in { } without a name is p.inside.
-local home, made = nil, {}
+local home, made, makers = nil, {}, {}
 local PASS = { w = 1, place = 1, show = 1, on = 1, before = 1, grow = 1, least = 1, stick = 1, keep = 1, newpage = 1, after = 1 }
-function component(name, props, make)
-  if type(props) == "function" then props, make = {}, props end
+function component(name, props, make, about)
+  if type(props) == "function" then props, make, about = {}, props, make end
   if type(name) ~= "string" or not name:match("^%a[%w_]*$") then fail('component needs a name of letters, such as component("Score", { value = 5 }, function(p) … end)') end
   if type(props) ~= "table" or type(make) ~= "function" then fail("component " .. name .. " needs its options and a function that makes it") end
   if taken[name] and not made[name] then fail("component can't be named " .. name .. ", because a script says something else with that word") end
@@ -317,8 +334,10 @@ function component(name, props, make)
   end
   table.sort(list, function(a, b) return a.name < b.name end)
   local from = home
-  made[name] = { name = name, line = _line(), from = from, props = list }
-  _define(name, function(a, b)
+  about = type(about) == "string" and { about = about } or about or {}
+  if type(about) ~= "table" then fail("component " .. name .. ": what comes last tells about it, such as { about = \"A score with its bar\", tags = { \"score\" } }") end
+  made[name] = { name = name, line = _line(), from = from, props = list, title = about.title, about = about.about, tags = about.tags, group = about.group, sample = about.sample, html = about.html, w = about.w, hidden = about.hidden }
+  makers[name] = function(a, b)
     local t = args(name, nil, type(a) == "table" and a or { a }, b)
     if type(a) == "table" and a._id then t = merge({ a }, b or {}) end
     local p, own, start = {}, {}, #flow
@@ -358,7 +377,38 @@ function component(name, props, make)
     e = #new == 1 and new[1] or column(new)
     for k, v in pairs(own) do e[k] = v end
     return e
-  end)
+  end
+  _define(name, makers[name])
+end
+-- A place where people put elements themselves, from the components they may
+-- use: slot("notes", { accept = { "Quote", "Score" }, start = { { "Quote", text = "…" } } }).
+local slots = {}
+function slot(a, b)
+  local t = args("slot", "name", a, b)
+  if type(t.name) ~= "string" or not t.name:match("^%a[%w_]*$") then fail('slot needs a name of letters, such as slot("extras", { accept = { "Quote" } })') end
+  local accept, ok, all, items, here = t.accept, {}, {}, {}, {}
+  if not accept then accept = {} for n, m in pairs(made) do if not m.hidden then accept[#accept + 1] = n end end table.sort(accept) end
+  for _, n in ipairs(accept) do
+    if not made[n] then fail("slot " .. t.name .. ": there is no component " .. tostring(n) .. " above it") end
+    ok[n] = true
+  end
+  for _, it in ipairs(given[t.name] or t.start or {}) do
+    local n = type(it) == "table" and (it[1] or it["1"])
+    if t.most and #items >= t.most then break end
+    if ok[n] then
+      items[#items + 1] = it
+      local p = merge(it) p[1], p["1"] = nil, nil
+      local e = makers[n](p)
+      if e then here[#here + 1] = e slots[#slots + 1] = { e, t.name, #items } end
+    end
+  end
+  for i, it in ipairs(items) do all[i] = merge(it) all[i]["1"], all[i][1] = it[1] or it["1"], nil end
+  expose{ name = t.name, type = "slot", label = t.label or (t.name:gsub("_", " "):gsub("^%l", string.upper)), group = t.group, help = t.help, items = all, accept = accept, most = t.most }
+  doc.saved = given.saved
+  if #here == 0 then return nil end
+  here.gap, here.w, here.place = t.gap, t.w, t.place
+  if t.side then return row(here) end
+  return column(here)
 end
 -- Marks a document whose components others may use.
 function library(t) if not home then doc.library = true end end
@@ -484,6 +534,8 @@ function _finish(result)
   doc.nodes = nodes
   doc.library = nil
   doc.parts = {}
+  doc.placed = {}
+  for _, s in ipairs(slots) do each({ s[1] }, function(e) doc.placed[#doc.placed + 1] = { e._id, s[2], s[3] } end) end
   for _, m in pairs(made) do doc.parts[#doc.parts + 1] = m end
   table.sort(doc.parts, function(a, b) return a.name < b.name end)
   return doc
@@ -491,5 +543,5 @@ end
 
 -- Words that data can't take for its name.
 taken = {}
-for _, w in ipairs{ "page", "title", "theme", "customized", "setting", "data", "sample", "text", "heading", "note", "words", "language", "component", "library", "use", "html", "web", "raw", "json", "image", "video", "draw", "line", "box", "chart", "table", "control", "input", "filter", "row", "column", "card", "kpi", "space", "newpage", "footer", "header", "contents", "mix", "scales", "gauge", "bell", "heatmap", "grid", "funnel", "spread", "waterfall", "treemap", "facts", "formula", "figure", "ref", "cite", "sources", "code", "quote",
+for _, w in ipairs{ "page", "title", "theme", "customized", "setting", "panel", "slot", "data", "sample", "text", "heading", "note", "words", "language", "component", "library", "use", "html", "web", "raw", "json", "image", "video", "draw", "line", "box", "chart", "table", "control", "input", "filter", "row", "column", "card", "kpi", "space", "newpage", "footer", "header", "contents", "mix", "scales", "gauge", "bell", "heatmap", "grid", "funnel", "spread", "waterfall", "treemap", "facts", "formula", "figure", "ref", "cite", "sources", "code", "quote",
   "sum", "avg", "min", "max", "count", "unique", "groupby", "sortby", "top", "bottom", "without", "where", "map", "grouped", "pivot", "rows", "fmt", "money", "datefmt", "today", "days", "adddays", "addmonths", "plural", "tr", "lang", "paper", "payload", "string", "math" } do taken[w] = true end

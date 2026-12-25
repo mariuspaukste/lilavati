@@ -174,8 +174,13 @@ pub struct Setting {
     pub options: Vec<String>,
     /// Heading it is listed under.
     pub group: String,
+    /// How it is shown and what else the page needs to know of it, as given.
+    pub more: Vec<(String, Json)>,
 }
-pub const SETTINGS: [&str; 7] = ["text", "color", "number", "toggle", "choice", "image", "long"];
+/// The last two have no value of their own: HTML between the others, and
+/// elements that people put in themselves.
+pub const SETTINGS: [&str; 9] = ["text", "color", "number", "toggle", "choice", "image", "long", "panel", "slot"];
+const MORE: [&str; 10] = ["html", "as", "help", "min", "max", "step", "items", "accept", "most", "names"];
 
 impl Setting {
     pub fn to_json(&self) -> Json {
@@ -186,6 +191,9 @@ impl Setting {
         if !self.group.is_empty() {
             j = j.with("group", &*self.group);
         }
+        for (k, v) in &self.more {
+            j = j.with(k, v.clone());
+        }
         j
     }
     /// A setting from its description, on top of `old` if it exists already.
@@ -194,7 +202,7 @@ impl Setting {
         if name.is_empty() || name.as_bytes()[0].is_ascii_digit() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
             return Err("a setting name can use letters, digits and _".into());
         }
-        let mut s = old.cloned().unwrap_or(Setting { name: name.into(), label: name.replace('_', " "), ty: 0, value: Cell::Str("".into()), options: vec![], group: String::new() });
+        let mut s = old.cloned().unwrap_or(Setting { name: name.into(), label: name.replace('_', " "), ty: 0, value: Cell::Str("".into()), options: vec![], group: String::new(), more: vec![] });
         if let Some(t) = j.get("type").and_then(Json::str) {
             s.ty = SETTINGS.iter().position(|x| *x == t).ok_or_else(|| format!("type must be one of {}", SETTINGS.join(", ")))? as u8;
         }
@@ -206,6 +214,10 @@ impl Setting {
         }
         if let Some(o) = j.get("options").and_then(Json::arr) {
             s.options = o.iter().map(|o| Cell::from_json(o).to_string()).collect();
+        }
+        for (k, v) in MORE.iter().filter_map(|k| Some((*k, j.get(k)?))) {
+            s.more.retain(|m| m.0 != k);
+            s.more.push((k.into(), v.clone()));
         }
         if let Some(v) = j.get("value") {
             s.value = Cell::from_json(v);

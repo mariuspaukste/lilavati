@@ -1,12 +1,12 @@
 // Documents that Claude and people work on together. This part knows nothing
 // of Cloudflare: it gets the engine, a place to keep things and a way to send.
 const KEEP = 20;
-const HELP = 'Reports, dashboards and small websites, kept online. Each is one Lua script. Open one by name (this also starts a new one), read help once, then write_script or edit_script. Everyone who has the link sees each change at once and can edit too. Things that repeat go into component(…); a document that says library() shares its components, and others use("its name"). Expose what others may change, such as brand color, logo and names, as settings: the customize link shows only those. Look at the picture after a change, fix what the check finds, and give the person the edit link.';
+const HELP = 'Reports, dashboards and small websites, kept online. Each is one Lua script. Open one by name (this also starts a new one), read help once, then write_script or edit_script. Everyone who has the link sees each change at once and can edit too. Things that repeat go into component(…); a document that says library() shares its components, and others use("its name"). Expose what others may change, such as brand color, logo and names, as settings: the customize link shows only those, with controls you may draw in HTML. Where others should add things themselves, put a slot(…) and components they can search. Look at the picture after a change, fix what the check finds, and give the person the edit link.';
 const tool = (name, description, properties = {}, required = [], hints = {}) => ({ name, title: name[0].toUpperCase() + name.slice(1).replaceAll('_', ' '), description, inputSchema: { type: 'object', properties, required }, annotations: { readOnlyHint: false, ...hints } });
 const name = { type: 'string', description: 'name of the document' };
 const OWN = [
   tool('documents', 'The documents in this space, newest first, and which one is open.', {}, [], { readOnlyHint: true }),
-  tool('open', 'Open a document by name. Makes an empty one if there is none with this name, unless existing is true. Everything after this is about it.', { name, existing: { type: 'boolean' } }, ['name']),
+  tool('open', 'Open a document by name. Makes an empty one if there is none with this name, unless existing is true. Everything after this is about it. With from, a new document begins as a copy: of another document here, or of an example such as drivers, talent, insights, web, website, invoice, paper, slides or board.', { name, existing: { type: 'boolean' }, from: { type: 'string', description: 'name of a document or an example' } }, ['name']),
   tool('links', 'Addresses of the open document: edit (script and result side by side), customize (only the settings), look, PDF, web page, and the script as a file.', {}, [], { readOnlyHint: true }),
   tool('earlier', `Bring back the open document as it was some changes ago. The last ${KEEP} are kept, and this counts as a change too.`, { back: { type: 'integer', minimum: 1 } }, ['back'], { destructiveHint: true }),
   tool('remove_document', 'Delete a document for good. Ask the person first.', { name }, ['name'], { destructiveHint: true }),
@@ -18,7 +18,8 @@ const clean = n => String(n ?? '').trim().replace(/[\s/\\]+/g, ' ').slice(0, 80)
 
 export class Space {
   /** store: get(key), put(key, value), delete(key), list(prefix) with strings and bytes. send(name, message). */
-  constructor(engine, store, send, address) {
+  constructor(engine, store, send, address, example = async () => null) {
+    this.example = example;
     this.E = engine;
     this.store = store;
     this.send = send;
@@ -182,7 +183,12 @@ export class Space {
         if (!want) throw new Error('open needs a name');
         if (this.info(want)) this.load(want);
         else if (a.existing) throw new Error(`there is no document "${want}". There are: ${names().join(', ') || 'none yet'}`);
-        else this.create(want);
+        else {
+          const from = clean(a.from), text = from && (this.info(from) ? this.store.get(`version:${from}:${this.info(from).rev}`) : /^[\w-]+$/.test(from) ? await this.example(from) : null);
+          if (from && !text) throw new Error(`there is no document or example "${from}"`);
+          this.create(want);
+          if (text) { this.feed(text); this.E.text('@write', text); this.keep('Claude'); }
+        }
         const o = this.open;
         this.store.put('last', want);
         if (session) this.store.put('session:' + session, want);

@@ -70,6 +70,8 @@ pub(super) struct Shape {
     pub radius: f32,
     /// Whether sizes include padding and borders.
     pub whole_box: bool,
+    /// The width is a share of the room. For a cell that takes in its padding.
+    pub part: bool,
     pub width: Option<f32>,
     pub least: Option<f32>,
     pub most: Option<f32>,
@@ -105,7 +107,7 @@ pub(super) struct Shape {
 impl Shape {
     pub fn new(show: Show) -> Shape {
         Shape {
-            show, within: false, margin: [0.0; 4], auto: [false; 4], pad: [0.0; 4], border: [(0.0, Color(0)); 4], back: Color(0), radius: 0.0, whole_box: false,
+            show, within: false, margin: [0.0; 4], auto: [false; 4], pad: [0.0; 4], border: [(0.0, Color(0)); 4], back: Color(0), radius: 0.0, whole_box: false, part: false,
             width: None, least: None, most: None, height: None, low: 0.0, opacity: 1.0, grow: 0.0, shrink: 1.0, basis: None, gap: [0.0; 2], upright: false, wraps: false,
             justify: Fit::Start, items: Fit::Stretch, own: None, cols: vec![], rows: vec![], cell: [(0, 1); 2], fall: None, closed: false, clips: false, before: None, after: None, whole: false,
         }
@@ -417,7 +419,7 @@ impl<'a> Page<'a> {
             "border-style" => b.border.iter_mut().for_each(|e| e.0 = if v == "none" || v == "hidden" { 0.0 } else if e.0 > 0.0 { e.0 } else { 3.0 }),
             "border-color" => if let Some(f) = four(v) { (0..4).for_each(|i| b.border[i].1 = color(f[i]).unwrap_or(b.border[i].1)) },
             "border-radius" => b.radius = parts(v).first().and_then(|v| length(v, size, 100.0)).unwrap_or(0.0),
-            "width" => b.width = len(v),
+            "width" => { b.width = len(v); b.part = v.ends_with('%'); }
             "min-width" => b.least = len(v),
             "max-width" => b.most = len(v),
             "height" => b.height = length(v, size, 0.0).filter(|_| !v.contains('%')),

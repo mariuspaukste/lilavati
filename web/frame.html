@@ -8,6 +8,10 @@ html, body { margin: 0; }
 body { display: flow-root; }
 body { font: 16px/1.4 Arial, 'Liberation Sans', sans-serif; overflow-wrap: break-word; }
 table { border-collapse: collapse; } td, th { padding: 2px; } ul, ol { padding-left: 28px; } blockquote, figure { margin: 1em 28px; }
+.form body { font: 14px/1.4 system-ui, sans-serif; color: var(--ink); }
+.form :is(input:not([type=checkbox], [type=radio], [type=range], [type=color]), select, textarea) { box-sizing: border-box; width: 100%; min-height: 40px; padding: 6px 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; }
+.form :is(input[type=checkbox], input[type=radio], input[type=range]) { accent-color: var(--accent); } .form p { margin: 0 0 6px; } .form [hidden] { display: none !important; }
+.form :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 a { color: #1a56c4; } mark { background: #fff07a; } h1, h2, h3, h4 { line-height: 1.25; } body > :first-child { margin-top: 0; }
 </style>
 <body>
@@ -73,19 +77,54 @@ if (self.origin === 'null' && parent !== self) {
     }
     return x?.toDataURL ? x.toDataURL('image/png') : typeof x === 'string' ? x : null;
   };
+  // A form: inputs with the name of a setting belong to it, and a button with
+  // data-set="name=value" sets it. In the HTML of one setting its name can be left out.
+  let values = null, mine = '';
+  const names = x => { const [a, ...b] = (x.dataset.set ?? x.dataset.when ?? '').split('='); return b.length ? [a, b.join('=')] : [mine, a]; };
+  const typed = (n, v) => typeof values[n] === 'number' ? +v : typeof values[n] === 'boolean' ? v === true || v === 'true' : v;
+  const bind = v => {
+    values = v;
+    for (const x of document.querySelectorAll('input, select, textarea')) {
+      const n = x.name || mine;
+      if (!(n in v)) continue;
+      if (x.type === 'checkbox') x.checked = v[n] === true; else if (x.type === 'radio') x.checked = x.value === '' + v[n];
+      else if (x !== document.activeElement || !/^(text|number|textarea|search)$/.test(x.type)) x.value = v[n] ?? '';
+    }
+    for (const x of document.querySelectorAll('[data-set]')) { const [n, s] = names(x); x.setAttribute('aria-pressed', '' + v[n] === s); }
+    for (const x of document.querySelectorAll('[data-when]')) { const [n, s] = names(x); x.hidden = '' + v[n] !== s; }
+    for (const x of document.querySelectorAll('[data-value]')) x.textContent = v[x.dataset.value || mine] ?? '';
+    heard.forEach(f => f(v));
+  };
+  const change = e => {
+    const x = e.target, n = x.name || mine;
+    if (!values || !(n in values) || x.type === 'number' && x.value === '') return;
+    // Words are sent when they are finished, a slider only shows its number until then.
+    if (e.type === 'input') { for (const o of document.querySelectorAll('[data-value]')) if ((o.dataset.value || mine) === n) o.textContent = x.value; return; }
+    const v = x.type === 'checkbox' ? x.checked : typed(n, x.value);
+    if (!Number.isNaN(v)) window.lila.set(n, v);
+  };
   addEventListener('message', async e => {
     if (e.source !== parent || !e.data) return;
     const d = e.data;
+    if (d.values && values) bind(d.values);
     if (d.inputs) { inputs = d.inputs; heard.forEach(f => f(inputs)); }
     if (d.still) { let r = null; try { r = await picture(d.back); } catch { /* a canvas with pictures from elsewhere can't be read */ } tell({ still: d.still, src: r }); }
     if (d.html == null || window.filled) return;
     window.filled = true;
     const doc = new DOMParser().parseFromString(d.html, 'text/html');
-    document.body.style.color = d.color;
+    if (d.form) {
+      mine = d.form.own ?? '';
+      document.documentElement.style.cssText = d.form.look;
+      document.documentElement.classList.add('form');
+      addEventListener('input', change);
+      addEventListener('change', change);
+      addEventListener('click', e => { const x = e.target.closest('[data-set]'); if (x) { const [n, s] = names(x); if (n in values) window.lila.set(n, typed(n, s)); } });
+    } else document.body.style.color = d.color;
     for (const a of doc.body.attributes) document.body.setAttribute(a.name, a.value);
     document.head.append(...doc.head.childNodes);
     document.body.replaceChildren(...doc.body.childNodes);
     for (const a of document.querySelectorAll('a[href^="http"]:not([target])')) { a.target = '_blank'; a.rel = 'noopener'; }
+    if (d.form) bind(d.form.values);
     // Parsed scripts don't run. Fresh copies do, one after another.
     for (const old of [...document.querySelectorAll('script')]) {
       const s = document.createElement('script');

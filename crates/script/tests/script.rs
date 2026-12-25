@@ -1661,3 +1661,30 @@ fn nothing_left_after_filtering() {
     let d = laid("data(\"t\", {})\nchart{ \"t\", x = \"a\", y = \"b\", title = \"T\" }\nchart{ \"t\", x = \"a\", y = \"b\", type = \"scatter\" }\ntable{ \"t\", cols = { \"a\" }, merge = \"a\", total = true }\nspread{ \"t\", x = \"a\" }\nheatmap{ \"t\", x = \"a\", y = \"b\", value = \"c\" }\ntreemap{ \"t\", name = \"a\", value = \"b\" }\ngrid{ \"t\", x = \"a\", y = \"b\" }\nlocal f = facts(\"t\", { by = \"a\", value = \"b\" })\ntext(\"[\" .. f.best.name .. f.total .. \"]\")\ntext(\"end\")");
     assert_eq!(d.ed.doc.nodes().len(), 9);
 }
+
+/// People put elements into a slot. That is kept in one line, whatever they write.
+#[test]
+fn elements_of_others() {
+    let src = "component(\"Quote\", { text = \"…\", big = false }, function(p) return text(p.text) end, { about = \"Words\", sample = { text = \"Hi\" } })\nslot(\"notes\", { start = { { \"Quote\", text = \"first\" } }, most = 3 })\n";
+    let mut d = Desk::default();
+    assert!(d.write(src), "{}", said(d.mistake.as_ref().unwrap()));
+    let slot = |d: &Desk| d.ed.doc.data.settings.iter().find(|s| &*s.name == "notes").unwrap().to_json();
+    assert_eq!(slot(&d).get("items").unwrap().to_string(), r#"[{"text":"first","1":"Quote"}]"#);
+    let odd = "It's \"quoted\"\nand }, { \\ 'odd' ]] -- end";
+    let items = Json::Arr(vec![Json::obj().with("1", "Quote").with("text", odd).with("big", true), Json::obj().with("1", "Quote"), Json::obj().with("1", "Gone")]);
+    d.customize("notes", &items).unwrap();
+    d.customize("saved", &Json::Arr(vec![Json::obj().with("title", "Best").with("item", Json::obj().with("1", "Quote").with("text", odd))])).unwrap();
+    d.customize("notes", &items).unwrap();
+    assert!(d.text().starts_with("customized{ ") && d.text().ends_with(src));
+    assert_eq!(slot(&d).get("items").unwrap().arr().unwrap().len(), 2, "what the document doesn't know is left out");
+    let shown = words(&d.ed, d.ed.doc.nodes()[0].id);
+    assert!(shown.contains("It's") && shown.contains("odd"), "{shown}");
+    assert_eq!(d.placed.get("placed").and_then(Json::arr).unwrap().len(), 2);
+    assert_eq!(d.placed.get("saved").and_then(Json::arr).unwrap().len(), 1);
+    // Nothing that they write can become part of the script.
+    d.customize("notes", &Json::Arr(vec![Json::obj().with("1", "Quote").with("text = 1 } os", "x")])).unwrap_err();
+    assert_eq!(slot(&d).get("items").unwrap().arr().unwrap().len(), 2);
+    assert!(d.sketch("Quote", &Json::Null).unwrap().starts_with(b"\x89PNG"));
+    d.customize("notes", &Json::Arr(vec![])).unwrap();
+    assert!(d.ed.doc.nodes().is_empty());
+}

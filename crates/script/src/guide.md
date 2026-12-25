@@ -643,10 +643,45 @@ A value that others change without seeing the script, in the limited view called
 - `group` (text) Settings with the same group stand together.
 - `type` ("color" | "text" | "long" | "number" | "toggle" | "choice" | "image") Found out from the value if you leave it out.
 - `options` (list) Choices.
+- `as` ("box" | "switch" | "buttons" | "swatches" | "slider" | "list") How it is shown. Colors and choices may be swatches or buttons, a yes or no a switch, a number a slider.
+- `min` (number) The least it can be. With `max` a number gets a slider.
+- `max` (number) The most.
+- `step` (number) From one value to the next.
+- `help` (text) Small words below it.
+- `html` (text) A control of your own, instead of the usual one. A button with `data-set="calm"` chooses that value and has `aria-pressed="true"` while it is chosen. An `<input>` without a name shows and changes the value. More under `panel`.
 ```lua
 local color = setting("color", "#1d7a66", { label = "Brand color", group = "Branding" })
 local company = setting("company", "Upės krantas", { label = "Company", group = "Branding" })
 text("**" .. company .. "**", { color = color, size = 20 })
+```
+
+## panel
+> panel([[|]])
+HTML of your own in Customize, for one or more settings together. An input, a list or a text area with the `name` of a setting belongs to it, and that setting gets no other control. `data-set="name=value"` makes a button that sets it, `data-value="name"` shows what it is, and `data-when="name=value"` shows something only then. Scripts can use `lila.set(name, value)` and `lila.on(function (values) { … })`. The colors of the tool are `var(--accent)`, `var(--ink)`, `var(--soft)`, `var(--panel)` and `var(--edge)`. It runs in a frame of its own, so it can set these values and nothing else.
+- `group` (text) Stands with the settings of this group.
+```lua
+local wide = setting("wide", false)
+local tone = setting("tone", "warm", { options = { "warm", "cool" } })
+panel([[<label><input type="checkbox" name="wide"> Wide</label>
+<p>Tone <button data-set="tone=warm">Warm</button> <button data-set="tone=cool">Cool</button></p>]])
+text("The tone is " .. tone .. (wide and ", and it is wide." or "."))
+```
+
+## slot
+> slot("|", { accept = { "" } })
+A place where others put elements themselves, without the script. In Customize they search the components that you allow, add them, fill in their options, move them, and save filled ones for later. What they do is kept in the line `customized{ … }`, as values and never as script.
+- `accept` (list) Names of components that fit. All of the document's own if you leave it out.
+- `start` (list) What stands there at first: `{ { "Quote", text = "Hello" } }`.
+- `most` (number) No more than this many.
+- `label` (text) What the place is called.
+- `help` (text) Small words below the name.
+- `side` (true) They stand side by side.
+- `group` (text) Stands with the settings of this group.
+```lua
+component("Quote", { text = { value = "", type = "long" }, who = "" }, function(p)
+  return card{ text("“" .. p.text .. "”", { italic = true }), note(p.who) }
+end, { about = "What somebody said", tags = { "people" }, sample = { text = "I will come again.", who = "A visitor" } })
+slot("voices", { accept = { "Quote" }, start = { { "Quote", text = "Quiet and light.", who = "Rasa" } } })
 ```
 
 ## input
@@ -846,6 +881,8 @@ A menu to choose the language.
 ## component
 > component("|", { title = "" }, function(p)\n  return card{ text(p.title), p.inside }\nend)
 Makes an element of your own. The second value holds its options with what they are when left out. The function gets them as `p`, and `p.inside` is what stands in `{ }` without a name. An option can say more: `{ value = "small", options = { "small", "large" } }`, or `{ required = true }`.
+
+What comes last tells others about it when they search for elements to put into a `slot`: `{ title = "Score", about = "A skill with its bar", tags = { "skill" }, group = "Results", sample = { value = 7 }, html = [[…]] }`. `sample` fills it for its picture, and `html` is a form of your own for its options, written like a `panel`.
 
 Put what repeats into a component instead of copying it. In the editor, "Make reusable" turns a statement into one.
 ```lua

@@ -25,6 +25,8 @@ pub struct Built {
     pub starts: Vec<(Rc<str>, Cell)>,
     /// Components it can use: name, line, options.
     pub parts: Json,
+    /// Elements that people put in: which stands where, and what they saved for later.
+    pub placed: Json,
 }
 pub struct Mistake {
     /// 0 when no line can be named.
@@ -193,6 +195,7 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     let mut starts = vec![];
     let mut pull = |k: &str| if let Json::Obj(o) = &mut j { o.iter().position(|(n, _)| n == k).map(|i| o.remove(i).1) } else { None };
     let parts = pull("parts").unwrap_or(Json::Arr(vec![]));
+    let placed = Json::obj().with("placed", pull("placed").unwrap_or(Json::Arr(vec![]))).with("saved", pull("saved").unwrap_or(Json::Arr(vec![])));
     let heads: Option<Rc<[(u32, u8)]>> = pull("heads").as_ref().and_then(Json::arr).map(|a| a.iter().filter_map(|h| Some((h.arr()?.first()?.num()? as u32, h.arr()?.get(1)?.num()? as u8))).collect());
     let gaps: Vec<String> = pull("gaps").as_ref().and_then(Json::arr).unwrap_or(&[]).iter().filter_map(Json::str).map(String::from).collect();
     if let Json::Obj(o) = &mut j {
@@ -317,7 +320,7 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
         }
     }
     ed.doc.heads = heads;
-    Ok(Built { ed, lines, asked, starts, parts })
+    Ok(Built { ed, lines, asked, starts, parts, placed })
 }
 
 /// Give each part of a divided element its own copy of it.

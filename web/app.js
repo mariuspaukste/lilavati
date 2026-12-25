@@ -7,6 +7,7 @@ import { live } from './live.js';
 import { together } from './together.js';
 import { editor, statement } from './code.js';
 import { read as readGuide } from './guide.js';
+import { forms } from './form.js';
 
 // ---- start the engine
 
@@ -235,45 +236,29 @@ function layers() {
 
 const KINDS = { text: 'Text', long: 'Long text', color: 'Color', number: 'Number', toggle: 'Yes or no', choice: 'Choice', image: 'Picture' };
 const EMPTY = { text: '', long: '', color: '#257de0', number: 0, toggle: false, choice: '', image: '' };
-/** A form control for a setting. */
-function control(s, value, set) {
-  const id = 'set-' + s.name;
-  if (s.type === 'toggle') { const c = el('input', { type: 'checkbox', checked: value === true, onchange: () => set(c.checked) }); c.dataset.key = id; return el('label', { className: 'check full' }, c, s.label); }
-  if (s.type === 'choice') { const c = el('select', { onchange: () => set(c.value) }, ...(s.options ?? []).map(o => el('option', { selected: o === '' + value }, o))); c.dataset.key = id; return el('label', { className: 'full' }, s.label, c); }
-  if (s.type === 'long') { const c = el('textarea', { value, rows: 4, onchange: () => set(c.value) }); c.dataset.key = id; return el('label', { className: 'full' }, s.label, c); }
-  if (s.type === 'image') {
-    const b = el('div', { className: 'color' }, el('button', { onclick: () => pick('image/png,image/jpeg', async f => { const p = await picture(f); if (p) set(p.src); }) }, value ? 'Change' : 'Choose picture'), value ? el('button', { onclick: () => set('') }, 'Remove') : null);
-    if (/^data:image\//.test(value)) b.prepend(el('img', { src: value, alt: '' }));
-    return el('div', { className: 'full' }, el('label', {}, s.label), b);
-  }
-  const c = el('input', { type: s.type === 'color' ? 'color' : s.type === 'number' ? 'number' : 'text', step: 'any', value: s.type === 'color' ? ('' + value).slice(0, 7) : value ?? '', onchange: () => { if (s.type !== 'number') set(c.value); else if (c.value !== '') set(+c.value); } });
-  c.dataset.key = id;
-  return s.type === 'color' ? el('label', { className: 'color-row full' }, c, s.label) : el('label', { className: 'full' }, s.label, c);
-}
 const byGroup = (list, other) => { const g = new Map(); for (const s of list) { const k = s.group || other; g.set(k, [...(g.get(k) ?? []), s]); } return [...g]; };
+const { control, fill, show: showItem } = forms({ E, pick, picture, sheet, done: () => done(), toast: m => toast(m), say: (name, value) => cmd('setting', { name, value }) });
+let form = null;
 /** Customize: only what the author exposed. */
 function showForm() {
   const box = $('props'), n = picked && attempt(() => E.call('get', { id: picked })), comp = n && state.components.find(c => c.name === n.use);
-  const key = JSON.stringify(['fill', state.settings, n]);
+  const key = JSON.stringify(['fill', state.settings, state.placed, n]);
   if (key === propsKey && box.children.length) return;
   propsKey = key;
-  const focus = document.activeElement?.dataset?.key, top = box.scrollTop;
-  const parts = [];
-  if (comp?.settings.length) {
-    parts.push(el('h3', {}, 'This ' + comp.name.toLowerCase()), el('div', { className: 'fields' }, ...comp.settings.map(s => control(s, n.props?.[s.name] ?? s.value, v => cmd('set', { id: n.id, props: { [s.name]: v } })))));
+  if (!form?.isConnected) {
+    form = el('div', {});
+    form.copy = el('div', {});
+    form.none = el('p', { className: 'hint' }, 'The author has not exposed any settings yet. In the editor, press the link next to a property to make it one.');
+    const shut = el('button', { className: 'icon shut', onclick: () => { propsOpen = false; changed(); } }, icon(ICONS.close));
+    shut.setAttribute('aria-label', 'Close form');
+    box.replaceChildren(el('div', { className: 'title' }, el('h2', {}, 'Customize'), shut), form.copy, form, form.none, el('div', { className: 'row' }, el('button', { onclick: () => exportPdf() }, 'Export PDF'), el('button', { onclick: save }, 'Save')));
   }
-  for (const [g, list] of byGroup(state.settings, 'Settings')) parts.push(el('h3', {}, g), el('div', { className: 'fields' }, ...list.map(s => control(s, s.value, v => cmd('setting', { name: s.name, value: v })))));
-  if (!parts.length) parts.push(el('p', { className: 'hint' }, 'The author has not exposed any settings yet. In the editor, press the link next to a property to make it one.'));
-  else if (state.components.some(c => c.settings.length) && !comp) parts.push(el('p', { className: 'hint' }, 'Tap a block in the document to change it on its own.'));
-  const shut = el('button', { className: 'icon shut', onclick: () => { propsOpen = false; changed(); } }, icon(ICONS.close));
-  shut.setAttribute('aria-label', 'Close form');
-  box.replaceChildren(el('div', { className: 'title' }, el('h2', {}, 'Customize'), shut), ...parts, el('div', { className: 'row' }, el('button', { onclick: () => exportPdf() }, 'Export PDF'), el('button', { onclick: save }, 'Save')));
-  box.scrollTop = top;
-  if (focus) box.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+  form.copy.replaceChildren(...comp?.settings.length ? [el('h3', {}, 'This ' + comp.name.toLowerCase()), el('div', { className: 'fields' }, ...comp.settings.map(s => control(s, n.props?.[s.name] ?? s.value, v => cmd('set', { id: n.id, props: { [s.name]: v } }))))] : state.components.some(c => c.settings.length) ? [el('p', { className: 'hint' }, 'Tap a block in the document to change it on its own.')] : []);
+  form.none.hidden = fill(form, state.settings, state.placed) || form.copy.children.length > 0;
 }
 function settingsList() {
   const box = el('div', {}, el('p', { className: 'hint' }, 'What people can change in Customize, without this editor. Link a property to a setting with the chain next to it.'));
-  for (const [g, list] of byGroup(state.settings, 'Settings')) box.append(el('h3', {}, g), el('div', { className: 'fields' }, ...list.map(s => el('div', { className: 'setrow full' }, control(s, s.value, v => cmd('setting', { name: s.name, value: v })), el('button', { onclick: () => settingSheet(s) }, 'Edit')))));
+  for (const [g, list] of byGroup(state.settings.filter(s => s.type !== 'panel' && s.type !== 'slot'), 'Settings')) box.append(el('h3', {}, g), el('div', { className: 'fields' }, ...list.map(s => el('div', { className: 'setrow full' }, control(s, s.value, v => cmd('setting', { name: s.name, value: v })), el('button', { onclick: () => settingSheet(s) }, 'Edit')))));
   box.append(el('div', { className: 'row' }, el('button', { onclick: () => settingSheet() }, 'Add setting'), el('button', { onclick: () => setMode('fill') }, 'Try Customize')));
   box.append(el('h3', {}, 'Components'), state.components.length ? el('div', { className: 'tables' }, ...state.components.map(c => el('div', {}, el('span', {}, el('b', {}, c.name), el('p', { className: 'hint' }, c.settings.length ? 'Each copy sets: ' + c.settings.map(s => s.label).join(', ') : 'Same in every copy')),
     el('span', { className: 'row' }, el('button', { onclick: () => { const v = state.view, id = cmd('add', { kind: 'component', use: c.name, x: Math.round((scene.width / 2 - v.x) / v.zoom - c.w / 2), y: Math.round((scene.height / 2 - v.y) / v.zoom - c.h / 2) }); if (id != null) cmd('select', { id }); } }, 'Add'), el('button', { className: 'bad', onclick: () => cmd('component', { name: c.name, remove: true }) }, 'Delete')))))
@@ -656,6 +641,11 @@ function press(p) {
   if (mode === 'script') {
     if (h.line) { code.go(h.line, true); outline([h.on_id]); } else { code.go(0, true); outline([]); }
     if (!i && !h.column) return showTip(h.text, p);
+  }
+  if (mode === 'fill' && !i && !h.link && h.on_id) {
+    // An element that someone put in opens in the form.
+    const at = state.placed?.placed?.find(p => p[0] === h.on_id);
+    if (at) { showItem(at[1], at[2] - 1); propsOpen = true; propsKey = ''; changed(); requestAnimationFrame(() => $('props').querySelector('.item.on')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })); return; }
   }
   if (mode === 'fill' && !i && !h.link) { picked = h.component ?? null; if (picked && !wide.matches) propsOpen = true; }
   if (i) {
@@ -1145,7 +1135,7 @@ $('menu').onclick = () => {
 const example = async () => load(await (await fetch('examples/script.lua')).text(), 'the example');
 const BLANK = 'page{ size = "A4", title = "Untitled" }\n\nheading("Hello")\ntext("Write here. **Guide** has every word, with examples to put in.")\n';
 const EXAMPLES = [['examples/paper.lua', 'Annual programme on paper', 'Merged cells, and rules for where pages end'], ['examples/audiences.lua', 'One assessment, three reports', 'For the candidate, the manager and the interviewer, in two languages'], ['examples/trips.lua', 'Trips in three languages', 'Components and words from a shared brand kit'], ['examples/brand.lua', 'Brand kit', 'Components that other documents use'], ['examples/shortlist.lua', 'Shortlist', 'Weigh the skills, and the ranking follows'], ['examples/board.lua', 'Monthly review', 'Trends, steps to profit, sentences that write themselves'], ['examples/web.lua', 'Web page with your own CSS', 'HTML, CSS and scripts, filled in by Lua'], ['examples/script.lua', 'Sales, as a script', 'Start here: settings, cards, loops'], ['examples/talent.lua', 'Assessment report', 'Scores against a norm, strengths, interview questions'], ['examples/insights.lua', 'Assessment insights', 'Nine-box grid, heat map, funnel, by department'], ['examples/offer.lua', 'Offer from a payload', 'Totals, two languages, a discount rule'], ['examples/studio.lua', 'Dance studio website', 'Cards from data, a filter, one tall page'], ['examples/pulse.lua', 'Support dashboard', 'The script follows a slider'], ['sample.lua', 'Sales report', 'Filters, live text, a goal slider'], ['examples/finance.lua', 'Annual results', 'Four pages, pivot table, contents'], ['examples/operations.lua', 'Deliveries dashboard', 'Heat map, targets, worst days'],
-  ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/languages.lua', 'Invoice in six languages', 'Words, dates and money follow the customer'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator'], ['examples/template.lua', 'Price sheet template', 'Branding settings, reusable cards'], ['examples/project.lua', 'Project plan', 'Gantt chart, dates, tabs'], ['examples/explorer.lua', 'Café explorer', 'Tap to drill down'], ['examples/loan.lua', 'Loan calculator', 'Sliders and a full schedule'], ['examples/certificate.lua', 'Certificates', 'One page for each person'], ['examples/shop.lua', 'Bookshop website', 'Loops, menu, categories'], ['examples/letters.lua', 'Letters', 'Text with loops and conditions'], ['examples/inspection.lua', 'Inspection report', 'Grows on to new pages'], ['examples/branches.lua', 'Library branches', 'A panel for each branch'], ['examples/slides.lua', 'Talk with slides', 'Live charts, Present mode'], ['examples/lesson.lua', 'Lesson', 'HTML, a live experiment, a video'], ['examples/assessment.lua', 'Assessment report', 'Competencies, tests, interview questions'], ['examples/feedback360.lua', '360° feedback', 'Radar, gaps, comments'], ['examples/drivers.lua', 'Motivation report, 11 pages', 'Cover, summary, a ruled table for each driver'], ['examples/motivation.lua', 'Motivation report', 'Top 3 and lowest 5 from a payload'], ['examples/leadership.lua', 'Leadership style', 'Nine-square map from a payload'], ['examples/workstyle.lua', 'Work style summary', 'Statements chosen by score'], ['examples/factsheet.lua', 'Fund factsheet', 'Returns and risk from monthly prices']];
+  ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/languages.lua', 'Invoice in six languages', 'Words, dates and money follow the customer'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator'], ['examples/template.lua', 'Price sheet template', 'Branding settings, reusable cards'], ['examples/project.lua', 'Project plan', 'Gantt chart, dates, tabs'], ['examples/explorer.lua', 'Café explorer', 'Tap to drill down'], ['examples/loan.lua', 'Loan calculator', 'Sliders and a full schedule'], ['examples/certificate.lua', 'Certificates', 'One page for each person'], ['examples/shop.lua', 'Bookshop website', 'Loops, menu, categories'], ['examples/letters.lua', 'Letters', 'Text with loops and conditions'], ['examples/inspection.lua', 'Inspection report', 'Grows on to new pages'], ['examples/branches.lua', 'Library branches', 'A panel for each branch'], ['examples/slides.lua', 'Talk with slides', 'Live charts, Present mode'], ['examples/lesson.lua', 'Lesson', 'HTML, a live experiment, a video'], ['examples/assessment.lua', 'Assessment report', 'Competencies, tests, interview questions'], ['examples/feedback360.lua', '360° feedback', 'Radar, gaps, comments'], ['examples/newsletter.lua', 'Newsletter to assemble', 'Others search for elements and fill them in, in Customize'], ['examples/drivers.lua', 'Motivation report, 11 pages', 'Cover, summary, a ruled table for each driver'], ['examples/motivation.lua', 'Motivation report', 'Top 3 and lowest 5 from a payload'], ['examples/leadership.lua', 'Leadership style', 'Nine-square map from a payload'], ['examples/workstyle.lua', 'Work style summary', 'Statements chosen by score'], ['examples/factsheet.lua', 'Fund factsheet', 'Returns and risk from monthly prices']];
 function examplesSheet() {
   sheet('Examples', 'Open one to see how it is made. All data in them is made up.', el('div', { className: 'cards' }, ...EXAMPLES.map(([f, n, d]) => el('button', { onclick: () => { done(); replaceDoc('Open ' + n, async () => load(await (await fetch(f)).text(), n, new URL(f, location.href).href)); } }, el('b', {}, n), el('small', {}, d)))),
     el('div', { className: 'row' }, el('button', { onclick: done }, 'Close')));

@@ -3,7 +3,7 @@
 //! the page as well, and then the text follows.
 use crate::build::{begin, Mistake};
 use crate::format::{ident, plain};
-use lilavati_core::data::{Cell, Table};
+use lilavati_core::data::{Cell, Table, SETTINGS};
 use lilavati_core::editor::Editor;
 use lilavati_core::json::Json;
 use lilavati_core::model::{Kind, CONTROLS};
@@ -21,6 +21,8 @@ pub struct Desk {
     pub lines: Vec<(u32, u32)>,
     /// Components the script can use: name, line, options.
     pub parts: Json,
+    /// Elements that people put in themselves: [id, slot, which], and those they saved.
+    pub placed: Json,
     asked: bool,
     begun: Vec<(Rc<str>, Cell)>,
     seen: (Vec<(String, Cell)>, Vec<(Rc<str>, Cell)>),
@@ -29,7 +31,7 @@ pub struct Desk {
 
 impl Default for Desk {
     fn default() -> Desk {
-        Desk { ed: crate::editor(), script: None, payload: Rc::new(Json::Null), tables: vec![], lines: vec![], parts: Json::Arr(vec![]), asked: false, begun: vec![], seen: (vec![], vec![]), mistake: None }
+        Desk { ed: crate::editor(), script: None, payload: Rc::new(Json::Null), tables: vec![], lines: vec![], parts: Json::Arr(vec![]), placed: Json::Null, asked: false, begun: vec![], seen: (vec![], vec![]), mistake: None }
     }
 }
 
@@ -57,7 +59,7 @@ impl Desk {
             self.start(&b.starts);
             self.ed.notes = b.ed.notes.clone();
             self.ed.gaps = b.ed.gaps.clone();
-            (self.lines, self.asked, self.parts) = (b.lines, b.asked, b.parts);
+            (self.lines, self.asked, self.parts, self.placed) = (b.lines, b.asked, b.parts, b.placed);
             self.script = Some(src.into());
         }
         self.payload = Rc::new(Json::Null);
@@ -157,6 +159,7 @@ impl Desk {
                 self.ed.notes = b.ed.notes.clone();
                 self.ed.gaps = b.ed.gaps.clone();
                 self.parts = b.parts;
+                self.placed = b.placed;
                 self.ed.adopt(b.ed);
                 self.start(&b.starts);
                 self.settle(&before);
@@ -259,18 +262,41 @@ impl Desk {
         self.payload = Rc::new(lilavati_core::data::tidy(&payload, 0)?);
         if self.run() { Ok(()) } else { Err(self.mistake.as_ref().map_or(String::new(), said)) }
     }
+    /// A picture of a component by itself, with these values or its own sample ones.
+    pub fn sketch(&self, name: &str, props: &Json) -> Result<Vec<u8>, String> {
+        const THIS: &str = "this document";
+        let part = self.parts.arr().and_then(|a| a.iter().find(|p| p.get("name").and_then(Json::str) == Some(name))).ok_or_else(|| format!("there is no component {name}"))?;
+        let mut all: Vec<(String, Json)> = vec![];
+        for from in [part.get("sample").unwrap_or(&Json::Null), props] {
+            if let Json::Obj(o) = from {
+                for (k, v) in o {
+                    all.retain(|a| a.0 != *k);
+                    all.push((k.clone(), v.clone()));
+                }
+            }
+        }
+        let mut d = Desk { payload: if *self.payload == Json::Null { self.ed.doc.data.payload.clone() } else { self.payload.clone() }, ..Desk::default() };
+        d.ed.set_today(self.ed.doc.data.today);
+        d.ed.doc.data.library = self.ed.doc.data.library.clone();
+        d.share(THIS, Ok(self.script.clone().unwrap_or_default().into()));
+        let w = part.get("w").and_then(Json::num).unwrap_or(360.0).clamp(80.0, 1200.0);
+        if !d.write(&format!("page{{ w = {}, h = 40, margin = 12, flow = \"taller\" }}\nuse({})\n{name}({})\n", w + 24.0, quoted(THIS), literal(&Json::Obj(all)))) {
+            return Err(d.mistake.as_ref().map_or(String::new(), said));
+        }
+        Ok(d.ed.shot(lilavati_core::picture::View::Page, 0, 2.0 * (w as f32 + 24.0), 0.0, 1200.0).png)
+    }
     /// Change a setting, the way people do who don't see the script. It is
     /// noted in one line of its own at the top.
     pub fn customize(&mut self, name: &str, value: &Json) -> Result<(), String> {
         let Some(src) = self.script.clone() else {
             return self.ed.exec("setting", &Json::obj().with("name", name).with("value", value.clone())).map(|_| ());
         };
-        if !self.ed.doc.data.settings.iter().any(|s| &*s.name == name) {
+        if name != "saved" && !self.ed.doc.data.settings.iter().any(|s| &*s.name == name && SETTINGS[s.ty as usize] != "panel") {
             return Err(format!("there is no setting \"{name}\""));
         }
         const HEAD: &str = "customized{";
         let old = src.lines().find(|l| l.starts_with(HEAD));
-        let mut all = match old.map(|l| crate::literal::read(&format!("return {}", &l[HEAD.len() - 1..]))) {
+        let mut all = match old.map(|l| crate::literal::values(&format!("return {}", &l[HEAD.len() - 1..]), true)) {
             Some(Some(Json::Obj(o))) => o,
             Some(_) => return Err("the line customized{ } in the script isn't plain values any more".into()),
             None => vec![],
@@ -281,10 +307,7 @@ impl Desk {
             all.push((name.into(), value.clone()));
         }
         let line = if all.is_empty() { String::new() } else {
-            let parts: Vec<String> = all.iter().map(|(k, v)| format!("{} = {}", if ident(k) { k.clone() } else { format!("[{}]", quoted(k)) }, match v {
-                Json::Str(s) => quoted(s),
-                v => v.to_string(),
-            })).collect();
+            let parts: Vec<String> = all.iter().map(|(k, v)| format!("{} = {}", if ident(k) { k.clone() } else { format!("[{}]", quoted(k)) }, literal(v))).collect();
             format!("{HEAD} {} }}", parts.join(", "))
         };
         let new = match old {
@@ -323,6 +346,21 @@ pub fn said(m: &Mistake) -> String {
     if m.line > 0 { format!("line {}: {}", m.line, m.what) } else { m.what.clone() }
 }
 /// On one line, whatever is in it.
+/// A value as a script has it.
+fn literal(v: &Json) -> String {
+    match v {
+        Json::Str(s) => quoted(s),
+        Json::Null => "nil".into(),
+        Json::Arr(a) => format!("{{ {} }}", a.iter().map(literal).collect::<Vec<_>>().join(", ")),
+        Json::Obj(o) => {
+            // Numbered things come first, as people write them.
+            let one = |(k, v): &(String, Json)| if k == "1" { literal(v) } else { format!("{} = {}", if ident(k) { k.clone() } else { format!("[{}]", quoted(k)) }, literal(v)) };
+            let (first, rest): (Vec<_>, Vec<_>) = o.iter().partition(|(k, _)| k == "1");
+            format!("{{ {} }}", first.into_iter().chain(rest).map(one).collect::<Vec<_>>().join(", "))
+        }
+        v => v.to_string(),
+    }
+}
 fn quoted(s: &str) -> String {
     let mut o = String::from("\"");
     for c in s.chars() {

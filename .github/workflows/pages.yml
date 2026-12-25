@@ -57,6 +57,8 @@ jobs:
         run: node tests/html.mjs dist
       - name: The script editor in a browser
         run: node tests/editor.mjs dist
+      - name: Someone without the script fills in a form and adds elements
+        run: node tests/form.mjs dist
       - name: MCP over HTTP
         run: node tests/mcp.mjs dist/lilavati.wasm
   # Every example's PDF, seen by programs that aren't ours. veraPDF is the

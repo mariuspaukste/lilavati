@@ -291,3 +291,35 @@ body.present.script { grid-template: "stage" minmax(0, 1fr) / minmax(0, 1fr); }
 #code .jump small { min-width: 0; margin-left: 6px; }
 #code .find[hidden], #code .jump[hidden] { display: none; }
 @media (pointer: fine) { #code .find input { font-size: 13px; } }
+
+/* Settings as others see them, and elements that they put in. */
+.own { display: block; width: 100%; height: 40px; border: 0; }
+.name { display: block; margin-bottom: 4px; font-size: 13px; color: var(--soft); }
+.fields small.hint { display: block; margin: 4px 0 0; }
+.buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.buttons button { flex: 1; }
+.buttons button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+.swatches button { width: 40px; min-height: 40px; padding: 0; }
+.swatches button[aria-pressed=true] { outline: 3px solid var(--ink); outline-offset: 2px; }
+.slide span { display: flex; justify-content: space-between; }
+.slide input { width: 100%; padding: 0; accent-color: var(--accent); }
+label.check input.switch { appearance: none; width: 44px; height: 24px; border-radius: 12px; background: var(--edge); position: relative; cursor: pointer; }
+label.check input.switch::before { content: ''; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 9px; background: var(--panel); transition: left .12s; }
+label.check input.switch:checked { background: var(--accent); }
+label.check input.switch:checked::before { left: 23px; }
+.slot { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.slot .name { margin: 0; }
+.item { border: 1px solid var(--edge); border-radius: 8px; }
+.item.on { border-color: var(--accent); padding-bottom: 10px; }
+.item .head { display: block; width: 100%; padding: 8px 12px; border: 0; text-align: left; background: none; }
+.item .head small { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item .fields, .item .row { margin: 8px 12px 0; }
+.item .row { flex-wrap: wrap; justify-content: flex-start; }
+.item .icon { border: 1px solid var(--edge); }
+.slot .add { border-style: dashed; }
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin: 12px 0; }
+.gallery > div { display: grid; gap: 4px; align-content: start; }
+.part { display: grid; gap: 4px; align-content: start; justify-items: start; width: 100%; padding: 10px; text-align: left; }
+.part img { width: 100%; max-height: 180px; object-fit: contain; object-position: left top; border: 1px solid var(--edge); background: #fff; }
+.part small { margin: 0; }

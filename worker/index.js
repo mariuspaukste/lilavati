@@ -59,7 +59,7 @@ export class SpaceObject extends DurableObject {
         const s = JSON.stringify(m);
         for (const ws of this.ctx.getWebSockets()) if (ws.deserializeAttachment()?.name === n) try { ws.send(s); } catch { /* it left */ }
       };
-      this.ready = new Space(await fromWasm(module), store, send, n => ring.links(origin ?? store.get('origin'), this.env.PAGE, n));
+      this.ready = new Space(await fromWasm(module), store, send, n => ring.links(origin ?? store.get('origin'), this.env.PAGE, n), async n => { const r = await fetch(`${this.env.PAGE}examples/${n}.lua`); return r.ok ? r.text() : null; });
     }
     const d = new Date().toLocaleDateString('sv', { timeZone: this.env.TIMEZONE || 'UTC' });
     if (d !== this.day) this.ready.E.text('@today', this.day = d);
