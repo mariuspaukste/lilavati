@@ -108,8 +108,8 @@ const checks = {
     assert.ok(b.readUInt32BE(16) > 300 && b.readUInt32BE(16) <= 2000, 'its width');
     r = await use('import', { ...http && at, name: 'feedback.docx', data: readFileSync(new URL('import/feedback.docx', import.meta.url)).toString('base64'), texts: 'part,score,en\nPlanning,0-5,Plan more\nPlanning,6-10,Plans well\n' });
     assert.ok(!r.isError && /The script has/.test(words(r)), words(r));
-    r = await use('texts', { ...http && at, do: 'find', facts: { part: 'Planning', score: 8 } });
-    assert.match(words(r), /Plans well/, 'the library came with the Word file');
+    r = await use('texts', { do: 'find', facts: { part: 'Planning', score: 8 } });
+    assert.match(words(r), /Plans well/, words(r));
     r = await use('edit_script', { ...http && at, edits: [{ old: 'nowhere to be found', new: 'x' }] });
     assert.equal(r.isError, true, 'an edit that fits nowhere is a mistake');
     r = await use('write_script', { ...http && at, script: 'heading("A")\nnothing()\n' });
