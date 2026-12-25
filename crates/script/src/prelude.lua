@@ -111,6 +111,8 @@ getmetatable(data).__call = function(_, a, b, c)
   if type(t.name) ~= "string" then fail('data needs a name first, such as data("sales", [[month,amount\nJan,120]])') end
   if t.name == "words" and (type(b) == "string" or t.csv) then return words(b or t.csv) end
   if taken[t.name] then fail('data can\'t be named "' .. t.name .. '", because a script says something else with that word') end
+  -- data("sales", { url = "…" }): what it is made of, not rows.
+  if type(b) == "table" and b[1] == nil and (b.query or b.url or b.lua or b.csv) then t, b = merge(b, t), nil end
   -- A query that the owner of the server has written. Only its answer comes here.
   if t.query then t.csv, t.query = _answer(tostring(t.query)), nil end
   if type(b) == "string" then t.csv = b elseif type(b) == "table" then t.rows = b end
