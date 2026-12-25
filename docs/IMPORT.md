@@ -38,6 +38,8 @@ lilavati import Offer.docx -o offer.lua
 lilavati offer.lua --payload ona.json -o ona.pdf
 ```
 
+A large file is easier to drop on the page: open the document that Claude made (its edit link), drop the design and its library on it, and choose Replace it. Claude then goes on with the same document.
+
 Over MCP, `import` takes `name`, the file in `text` (Word, Photoshop and Excel files as base64), and the library as CSV in `texts`.
 
 A label that leads nowhere becomes `??`, as in LaTeX. Pictures are looked for beside the file and become part of the script.

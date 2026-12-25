@@ -8,7 +8,7 @@ A usual order: `open`, `help`, then `import` or `write_script`, `picture`, `edit
 
 ## documents
 
-The documents in this space, newest first, and which one is open.
+The documents in this space, newest first, and which one is open. templates_page is a link for the owner alone: it puts all of them on the list of templates in the page.
 
 ## open
 

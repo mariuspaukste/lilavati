@@ -5,7 +5,7 @@ const HELP = 'Reports, dashboards and small websites, kept online. Each is one L
 const tool = (name, description, properties = {}, required = [], hints = {}) => ({ name, title: name[0].toUpperCase() + name.slice(1).replaceAll('_', ' '), description, inputSchema: { type: 'object', properties, required }, annotations: { readOnlyHint: false, ...hints } });
 const name = { type: 'string', description: 'name of the document' };
 const OWN = [
-  tool('documents', 'The documents in this space, newest first, and which one is open.', {}, [], { readOnlyHint: true }),
+  tool('documents', 'The documents in this space, newest first, and which one is open. templates_page is a link for the owner alone: it puts all of them on the list of templates in the page.', {}, [], { readOnlyHint: true }),
   tool('open', 'Open a document by name. Makes an empty one if there is none with this name, unless existing is true. Everything after this is about it. With from, a new document begins as a copy: of another document here, or of an example such as drivers, talent, insights, web, website, invoice, paper, slides or board.', { name, existing: { type: 'boolean' }, from: { type: 'string', description: 'name of a document or an example' } }, ['name']),
   tool('links', 'Addresses of the open document: edit (script and result side by side), customize (only the settings), look, PDF, web page, and the script as a file.', {}, [], { readOnlyHint: true }),
   tool('earlier', `Bring back the open document as it was some changes ago. The last ${KEEP} are kept, and this counts as a change too.`, { back: { type: 'integer', minimum: 1 } }, ['back'], { destructiveHint: true }),
@@ -189,6 +189,26 @@ export class Space {
     if (m?.method === 'tools/list' && j.result) j.result.tools = [...OWN, ...j.result.tools];
     return j;
   }
+  remove(name) {
+    const n = clean(name);
+    if (!this.info(n)) throw new Error(`there is no document "${n}"`);
+    for (const k of this.store.list(`version:${n}:`)) this.store.delete(k);
+    this.store.delete('doc:' + n);
+    this.pass(n);
+    if (this.open?.name === n) this.open = null;
+    this.send(n, { type: 'gone' });
+    return 'removed';
+  }
+  /** The documents for the listing page: GET the list or a script, PUT one, DELETE one. */
+  async shelved(method, name, body) {
+    if (!name) return Promise.all(this.all().map(async d => ({ ...d, links: await this.address(d.name) })));
+    if (method === 'PUT') { this.save(name, body, () => {}); return { name: clean(name), links: await this.address(clean(name)) }; }
+    if (method === 'DELETE') return this.remove(name);
+    const i = this.info(name);
+    if (!i) throw new Error(`there is no document "${name}"`);
+    return { name, script: this.store.get(`version:${name}:${i.rev}`), libraries: this.libraries(this.store.get(`version:${name}:${i.rev}`)) };
+  }
+
   /** The tools that the engine has. */
   names() { return this.known ??= JSON.parse(this.E.text('@mcp', JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'tools/list' }))).result.tools.map(t => t.name); }
   current(session) { return (session && this.store.get('session:' + session)) || this.store.get('last') || 'Untitled'; }
@@ -196,7 +216,7 @@ export class Space {
     const names = () => this.store.list('doc:').map(k => k.slice(4));
     const at = this.current(session);
     switch (n) {
-      case 'documents': return { open: this.info(at) ? at : null, documents: this.all() };
+      case 'documents': return { open: this.info(at) ? at : null, documents: this.all(), templates_page: await this.address(null) };
       case 'open': {
         const want = clean(a.name);
         if (!want) throw new Error('open needs a name');
@@ -221,16 +241,7 @@ export class Space {
         this.keep('Claude');
         return 'brought back';
       }
-      case 'remove_document': {
-        const n = clean(a.name), i = this.info(n);
-        if (!i) throw new Error(`there is no document "${n}"`);
-        for (const k of this.store.list(`version:${n}:`)) this.store.delete(k);
-        this.store.delete('doc:' + n);
-        this.pass(n);
-        if (this.open?.name === n) this.open = null;
-        this.send(n, { type: 'gone' });
-        return 'removed';
-      }
+      case 'remove_document': return this.remove(a.name);
     }
   }
 }
@@ -242,7 +253,9 @@ export async function keyring(secret) {
   const of = async (kind, name) => [...new Uint8Array(await crypto.subtle.sign('HMAC', k, enc.encode(`${kind}\n${name}`)))].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 40);
   return {
     /** What this key may do with this document, or null. */
-    async role(key, name) { for (const kind of KINDS) if (key === await of(kind, name)) return kind; return null; },
+    async role(key, name) { if (name === 'shelf' && key === await of('shelf', '')) return 'shelf'; for (const kind of KINDS) if (key === await of(kind, name)) return kind; return null; },
+    /** The page with the documents of this server on its list, to open, change and delete all of them. */
+    async shelf(origin, page) { return `${page}#shelf=${encodeURIComponent(`${origin}/${await of('shelf', '')}/shelf`)}`; },
     /** Addresses to pass on. The page reads its part after the #, which browsers don't send to its server. */
     async links(origin, page, name) {
       const n = encodeURIComponent(name), to = async kind => `${page}#live=${encodeURIComponent(`${origin}/${await of(kind, name)}/live/${n}`)}`, view = await of('view', name);

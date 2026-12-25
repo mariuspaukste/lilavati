@@ -776,7 +776,15 @@ async function ported(files) {
 }
 async function takeForeign(files) {
   if (!files.some(f => FOREIGN.test(f.name) && (state.script || !/(html?|svg)$/i.test(f.name)) || /\.xlsx$/i.test(f.name))) return false;
-  try { const r = await ported(files); shelf.leave(); if (load(r.text, r.name)) { setMode('script'); toast(`Imported ${r.name}. It is an ordinary script now.`); } } catch (e) { toast(e.message); }
+  try {
+    const r = await ported(files);
+    // A document that others see too can become what the file is, or stay.
+    if (shared && !limited) {
+      const into = await new Promise(ok => sheet('Put it into this shared document?', 'Everyone who has it open, and Claude, get it instead of what is here now.', el('div', { className: 'row' }, el('button', { onclick: () => { done(); ok(null); } }, 'Cancel'), el('button', { onclick: () => { done(); ok(false); } }, 'Open as a new one'), el('button', { className: 'main', onclick: () => { done(); ok(true); } }, 'Replace it'))));
+      if (into === null) return true;
+      if (into) { E.text('@write', r.text); forgetPictures(); fit(); changed(); setMode('script'); return true; }
+    }
+    shelf.leave(); if (load(r.text, r.name)) { setMode('script'); toast(`Imported ${r.name}. It is an ordinary script now.`); } } catch (e) { toast(e.message); }
   return true;
 }
 function pick(accept, use, all) {
@@ -1129,7 +1137,7 @@ $('menu').onclick = () => {
   if (limited) return pop([r.right, r.bottom], [['Fit to screen', fit], ['Export PDF', () => exportPdf()], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua']], true);
   pop([r.right, r.bottom], [
     ['Look of the tool', () => pop([r.right, r.bottom], THEMES.map(([k, l]) => [l, () => theme.choose(k), theme.chosen === k]), true), null, THEMES.find(t => t[0] === theme.chosen)[1]], ['Layers', () => { tab = 'layers'; propsOpen = true; propsKey = ''; changed(); }], ['Settings and components', () => { tab = 'settings'; propsOpen = true; propsKey = ''; changed(); }], ['Texts', () => library.open(), null, state.texts.length ? '' + state.texts.length : ''], ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''], ...(state.script ? [] : [['Run a command script', luaSheet]]), ['Check layout', checkSheet], ['Pages', pageSheet], ['Fit to screen', fit], '-',
-    ['Export PDF', () => exportPdf()], ['Export PDF for each…', eachSheet], ['Export web page', async () => { await layer.measure().catch(() => {}); download(E.text('@html'), fileName('.html'), 'text/html'); }, null, 'HTML'], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua, readable'], ...(state.script ? [] : [['Save packed', () => download(E.bytes('@pack').slice(), fileName('.lila'), 'application/octet-stream'), null, '.lila, small']]), ['Import', () => pick('.md,.markdown,.qmd,.ipynb,.tex,.bib,.html,.htm,.css,.png,.jpg,.jpeg,.svg', takeForeign, true), null, 'Markdown, notebook, LaTeX, HTML'], ['Open', () => pick('.lua,.lila,.csv,.tsv,.json,.html', f => /\.(lua|lila)$/i.test(f.name) ? replaceDoc('Open ' + f.name, () => takeFile(f)) : takeFile(f))], '-',
+    ['Export PDF', () => exportPdf()], ['Export PDF for each…', eachSheet], ['Export web page', async () => { await layer.measure().catch(() => {}); download(E.text('@html'), fileName('.html'), 'text/html'); }, null, 'HTML'], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua, readable'], ...(state.script ? [] : [['Save packed', () => download(E.bytes('@pack').slice(), fileName('.lila'), 'application/octet-stream'), null, '.lila, small']]), ['Import', () => pick('.docx,.psd,.svg,.xlsx,.csv,.md,.markdown,.qmd,.ipynb,.tex,.bib,.html,.htm,.css,.png,.jpg,.jpeg', takeForeign, true), null, 'Word, Photoshop, SVG, LaTeX'], ['Open', () => pick('.lua,.lila,.csv,.tsv,.json,.html', f => /\.(lua|lila)$/i.test(f.name) ? replaceDoc('Open ' + f.name, () => takeFile(f)) : takeFile(f))], '-',
     ...(guest || shared ? [['Keep a copy here', async () => { const i = await shelf.add(state.title, state.script ? E.text('@save') : E.bytes('@pack').slice()); toast('It is among your templates now.'); if (!shared) { guest = false; shelf.adopt(i); } }]] : []), ['All templates', () => $('back').onclick()], ['New document', () => { shelf.leave(); load(BLANK, 'the blank document'); }], ['Examples', examplesSheet], ...(Object.keys(LANGS).length > 1 ? [['Language of this app', () => pop([innerWidth - 220, 60], Object.entries(LANGS).map(([c, n]) => [n, () => choose(c), c === ui])), null, LANGS[ui]]] : []), ['Share or publish', shareSheet],
   ], true);
 };
@@ -1140,7 +1148,7 @@ const EXAMPLES = [['examples/paper.lua', 'Annual programme on paper', 'Merged ce
 const library = texts({ E, sheet, done, toast, pick, download, changed: () => { forgetPictures(); changed(); if (mode === 'script') code.told(state.mistake); }, limited: () => limited });
 /** Templates and documents of this browser. */
 const shelf = listing({
-  E, sheet, done, toast, pop, pick, download,
+  E, sheet, done, toast, pop, pick, download, give: l => E.text('@share', JSON.stringify(l)),
   open: (body, name) => { if (!load(body, name)) return false; guest = false; limited = false; savedRev = state.rev; setMode(state.script ? 'script' : 'edit'); return true; },
   now: () => state.script ? E.text('@save') : E.bytes('@pack').slice(),
   title: () => state.title,
@@ -1313,7 +1321,9 @@ if (opens) {
 // The address of a shared document stands after the #, where servers don't see it.
 const met = () => new URLSearchParams(location.hash.slice(1)).get('live'), meet = met();
 // Another live link in the same tab changes only the part after #. That's another document.
-addEventListener('hashchange', () => { if (met() && met() !== meet) location.reload(); });
+addEventListener('hashchange', () => { if (met() && met() !== meet) location.reload(); else joins(); });
+// The address of a server whose documents belong on the list.
+const joins = () => { const a = new URLSearchParams(location.hash.slice(1)).get('shelf'); if (!a) return false; history.replaceState(null, '', location.pathname + location.search); shelf.show().then(() => shelf.join(a)); return true; };
 if (meet && !shown) {
   try {
     const u = new URL(meet);
@@ -1342,7 +1352,7 @@ if (shown && !shared) { limited = new URLSearchParams(location.search).has('cust
 else if (!shown) setMode('script');
 savedRev = state.rev;
 $('back').hidden = limited;
-if (listed) await shelf.show();
+if (!shown && !joins() && listed) await shelf.show();
 document.documentElement.dataset.ready = '1';
 /** A site that shows a document in a frame or window of its own may fill it in. Only a copy opened by a link takes part. */
 const around = parent !== window ? parent : opener;

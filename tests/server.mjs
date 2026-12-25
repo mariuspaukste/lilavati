@@ -1,0 +1,57 @@
+// The page and a server of one's own: its documents stand on the list, can be
+// opened together, taken over, put there and deleted.
+//   node tests/server.mjs dist dist/lilavati.wasm
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { chrome, site, sleep, suite } from './chrome.mjs';
+
+const [at = 'dist', wasm = 'dist/lilavati.wasm', ...only] = process.argv.slice(2);
+const KEY = 'a-test-key-of-many-letters', port = 22000 + process.pid % 2000, { url, stop } = await site(at), browser = await chrome();
+const child = spawn(process.execPath, ['worker/local.mjs', wasm], { env: { ...process.env, KEY, PORT: port, PAGE: url }, stdio: 'inherit' });
+for (let i = 0; ; i++) { try { await fetch(`http://127.0.0.1:${port}`); break; } catch { if (i > 100) throw new Error('the server does not start'); await sleep(50); } }
+const use = async (name, args = {}) => { const r = await (await fetch(`http://127.0.0.1:${port}/${KEY}/mcp`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }), headers: { 'content-type': 'application/json', 'mcp-session-id': 'one' } })).json(); assert.ok(!r.result?.isError, JSON.stringify(r)); return r.result.content[0].text; };
+const listed = async () => { const j = JSON.parse(await use('documents')); return { names: j.documents.map(d => d.name), page: j.templates_page }; };
+
+await use('open', { name: 'From Claude' });
+await use('write_script', { script: 'page{ size = "A4", title = "From Claude" }\nheading("Rivers")\n' });
+const { page: link } = await listed();
+const page = await browser.open(link, { width: 1100, height: 800 });
+const press = async (words, within) => { await page.click(await page.until((w, q) => { const b = [...document.querySelectorAll(q + ' button')].find(b => b.offsetParent && (b.getAttribute('aria-label') === w || b.innerText.trim().startsWith(w))); if (!b) return; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, words, within)); await sleep(300); };
+const far = () => page.until(() => { const s = document.querySelector('#home section'); return s && !s.hidden && s.querySelector('.doc') && [...s.querySelectorAll('.doc b')].map(b => b.textContent); });
+const files = (where, ...names) => page.run((where, all) => { const d = new DataTransfer(); for (const [n, b] of all) d.items.add(new File([Uint8Array.from(atob(b), c => c.charCodeAt(0))], n)); document.querySelector(where).dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })); }, where, names.map(n => [n, readFileSync(new URL('import/' + n, import.meta.url)).toString('base64')]));
+
+const checks = {
+  async 'the link asks before a server is on the list'() {
+    await page.until(() => document.documentElement.dataset.ready);
+    assert.match(await page.until(() => document.querySelector('#sheet').innerText), /127\.0\.0\.1/);
+    assert.equal(await page.run(() => location.hash), '', 'the key doesn’t stay in the address');
+    await press('Show them', '#sheet');
+    if (process.env.LOOK) { await sleep(1500); console.log(await page.run(() => document.querySelector('#home section')?.innerText + ' / ' + document.querySelector('#toast')?.textContent), page.errors); }
+    assert.deepEqual(await far(), ['From Claude']);
+  },
+  async 'a document of the server becomes a template here'() {
+    await press('From Claude: more', '#home section'); await press('Copy to this browser', '#pop');
+    assert.match(await page.run(() => document.querySelector('#code textarea').value), /Rivers/);
+  },
+  async 'a template goes to the server'() {
+    await page.click('#back'); await far();
+    await files('#home', 'badge.svg'); await sleep(600); await page.click('#back'); await far();
+    await press('badge: more', '#home .list'); await press('Put on my server', '#pop'); await sleep(400);
+    assert.ok((await listed()).names.includes('badge'));
+    assert.ok((await far()).includes('badge'));
+    await press('badge: more', '#home section'); await press('Delete', '#pop'); await press('Delete', '#sheet'); await sleep(300);
+    assert.deepEqual((await listed()).names, ['From Claude']);
+  },
+  async 'a Word file dropped on a shared document is there for Claude'() {
+    await page.run(() => sessionStorage.clear());
+    await press('From Claude: more', '#home section'); await press('Open together', '#pop');
+    await page.until(() => document.querySelector('#live-badge')?.dataset.on === 'edit' && document.documentElement.dataset.ready);
+    await files('body', 'feedback.docx', 'feedback.texts.xlsx'); await press('Replace it', '#sheet'); await sleep(1500);
+    await use('open', { name: 'From Claude', existing: true });
+    assert.match(await use('read_script'), /texts\("library"/);
+  },
+};
+await suite('The page and a server', checks, only);
+await browser.stop(); child.kill(); stop();
+process.exit(process.exitCode);

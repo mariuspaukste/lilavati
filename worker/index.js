@@ -68,7 +68,7 @@ export class SpaceObject extends DurableObject {
         const s = JSON.stringify(m);
         for (const ws of this.ctx.getWebSockets()) if (ws.deserializeAttachment()?.name === n) try { ws.send(s); } catch { /* it left */ }
       };
-      this.ready = new Space(await fromWasm(module), store, send, n => ring.links(origin ?? store.get('origin'), this.env.PAGE, n), async n => { const r = await fetch(`${this.env.PAGE}examples/${n}.lua`); return r.ok ? r.text() : null; });
+      this.ready = new Space(await fromWasm(module), store, send, n => n === null ? ring.shelf(origin ?? store.get('origin'), this.env.PAGE) : ring.links(origin ?? store.get('origin'), this.env.PAGE, n), async n => { const r = await fetch(`${this.env.PAGE}examples/${n}.lua`); return r.ok ? r.text() : null; });
     }
     const d = new Date().toLocaleDateString('sv', { timeZone: this.env.TIMEZONE || 'UTC' });
     if (d !== this.day) this.ready.E.text('@today', this.day = d);
@@ -92,6 +92,11 @@ export class SpaceObject extends DurableObject {
       return r ? Response.json(r, { headers: session ? { 'mcp-session-id': session } : {} }) : new Response(null, { status: 202 });
     }
     if (role === 'claude') return say('Not found', 404);
+    if (role === 'shelf') {
+      const open = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, PUT, DELETE', 'access-control-allow-headers': 'content-type', 'cache-control': 'no-store' };
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: open });
+      try { return Response.json(await space.shelved(request.method, decodeURIComponent(more.join('/')), request.method === 'PUT' ? await request.text() : ''), { headers: open }); } catch (e) { space.open = null; return Response.json({ error: e.message }, { status: 422, headers: open }); }
+    }
     try {
       if (what === 'live') {
         if (request.headers.get('upgrade') !== 'websocket') return say('Open this address in the Lilavati page.', 426);
