@@ -164,6 +164,7 @@ pub(crate) fn patch(n: &mut Node, a: &Json, assets: &mut Vec<Rc<str>>) -> Result
                 (Kind::Table(t), "merge") => t.merge = strings(v, k)?,
                 (Kind::Table(t), "groups") => t.groups = strings(v, k)?,
                 (Kind::Table(t), "wrap") => t.wrap = flag(v, k)?,
+                (Kind::Table(t), "sort") => t.sort = flag(v, k)?,
                 (Kind::Table(t), "borders") => t.borders = flag(v, k)?,
                 (Kind::Table(t), "repeat_head") => t.again = flag(v, k)?,
                 (Kind::Table(TableView { cut, .. }) | Kind::Text(Text { cut, .. }) | Kind::Html(Web { cut, .. }), "cut") => {
@@ -239,7 +240,7 @@ pub(crate) fn blank(kind: &str) -> Option<Node> {
             (Kind::Chart(c), 360.0, 240.0, none, none, 0.0)
         }
         "table" => {
-            let t = TableView { data: "".into(), cols: Rc::new([]), heads: Rc::new([]), size: 12.0, total: false, clip: false, style: "".into(), merge: Rc::new([]), groups: Rc::new([]), wrap: true, borders: false, again: true, cut: [0.0; 2] };
+            let t = TableView { data: "".into(), cols: Rc::new([]), heads: Rc::new([]), size: 12.0, total: false, clip: false, style: "".into(), merge: Rc::new([]), groups: Rc::new([]), wrap: true, sort: true, borders: false, again: true, cut: [0.0; 2] };
             (Kind::Table(t), 480.0, 300.0, none, none, 0.0)
         }
         "custom" => {

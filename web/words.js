@@ -10,7 +10,7 @@ export const OPTIONS = {
   setting: { label: 'text', group: 'text', type: ['color', 'text', 'long', 'number', 'toggle', 'choice', 'image'], options: 'list' },
   text: { ...WRITING, orphans: 'number', widows: 'number', ...ANY }, heading: { level: 'number', ...WRITING, ...ANY }, note: { ...WRITING, ...ANY }, footer: WRITING, header: WRITING,
   chart: { x: 'column', y: 'column', type: ['bar', 'hbar', 'stacked', 'line', 'area', 'pie', 'radar', 'scatter'], by: 'column', agg: ['sum', 'avg', 'count', 'min', 'max'], sort: ['none', 'value', 'label'], limit: 'number', goal: 'number', unit: 'text', title: 'text', names: 'list', colors: 'list', top: 'number', h: 'number', size: 'number', ...ANY },
-  table: { cols: 'list', heads: 'list', total: 'flag', cell: 'text', merge: 'column', groups: 'list', wrap: 'flag', borders: 'flag', repeat_head: 'flag', size: 'number', h: 'number', ...ANY },
+  table: { cols: 'list', heads: 'list', total: 'flag', cell: 'text', merge: 'column', groups: 'list', wrap: 'flag', sort: 'flag', borders: 'flag', repeat_head: 'flag', size: 'number', h: 'number', ...ANY },
   row: { widths: 'list', gap: 'number', align: ['top', 'center', 'bottom'], ...PAPER }, column: { gap: 'number', ...PAPER },
   card: { fill: 'color', stroke: 'color', pad: 'number', radius: 'number', gap: 'number', link: 'text', shadow: 'number', w: 'number', ...PAPER },
   image: { h: 'number', ...ANY }, video: { title: 'text', ...ANY }, html: { h: 'number', paper: 'text', ...ANY }, web: { h: 'number', paper: 'text', ...ANY }, line: { color: 'color' }, box: { h: 'number', color: 'color', radius: 'number', ...ANY },

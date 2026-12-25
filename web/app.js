@@ -96,7 +96,7 @@ function changed() {
   $('redo').disabled = mode !== 'script' && !state.redo;
   $('title').readOnly = state.script;
   for (const b of $('tools').children) b.setAttribute('aria-pressed', b.dataset.tool === '' + state.tool);
-  $('chips').replaceChildren(...(state.filters.map(f => {
+  $('chips').replaceChildren(...(state.filters.filter(f => !f.column.startsWith('sort ')).map(f => {
     const b = el('button', { onclick: () => cmd('filter', { column: f.column }) }, `${f.column}: ${f.value} ✕`);
     b.setAttribute('aria-label', `Clear filter ${f.column}`);
     return b;

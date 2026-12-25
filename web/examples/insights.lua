@@ -12,13 +12,20 @@ local teams = { "Sales", "Care", "Finance", "Product" }
 local skills = { "Listening", "Deciding", "Numbers", "Planning", "Teamwork", "Pressure" }
 local people, scores = {}, {}
 for i, n in ipairs(names) do
-  local all = 0
+  local all, best = 0, { score = 0 }
   for k, s in ipairs(skills) do
     local v = 35 + (i * 37 + k * k * 23 + i * k * 11) % 58
     all = all + v
+    if v > best.score then best = { score = v, skill = s } end
     scores[#scores + 1] = { person = n, team = teams[i % 4 + 1], skill = s, score = v }
   end
-  people[i] = { name = n, team = teams[i % 4 + 1], score = math.floor(all / #skills), performance = 20 + (i * 47) % 75, potential = 18 + (i * 61 + 13) % 78 }
+  people[i] = { name = n, team = teams[i % 4 + 1], score = math.floor(all / #skills), best = best.skill, trend = "", performance = 20 + (i * 47) % 75, potential = 18 + (i * 61 + 13) % 78 }
+end
+-- The four rounds before, ending with the score of today.
+for i, p in ipairs(people) do
+  local past = {}
+  for k = 1, 4 do past[k] = p.score - (4 - k) * ((i * 7) % 9 - 3) + (k < 4 and (i * k * 5) % 7 - 3 or 0) end
+  p.trend, p.change = table.concat(past, " "), p.score - past[1]
 end
 local team = input.team or "All"
 local function mine(r) return team == "All" or r.team == team end
@@ -50,4 +57,10 @@ row{
   chart{ "scores", x = "skill", y = "score", by = "team", agg = "avg", type = "radar", title = "Departments side by side", h = 320 },
   chart{ "scores", x = "skill", y = "score", agg = "avg", type = "hbar", sort = "value", goal = pass, title = "Skills, best first", h = 320 },
 }
+heading("Everyone")
+note("Tap a heading to sort.")
+table{ "people", cols = { "name", "team", "score", "trend", "change", "best" }, heads = { "Name", "Department", "Score", "Last four rounds", "Change", "Best at" }, cell = [[
+  if col == "score" then return { bar = value / 100, bold = true } end
+  if col == "trend" then return { trend = value, color = row.change < 0 and "#c26a2d" or nil } end
+  if col == "change" then return { text = (value > 0 and "+" or "") .. fmt(value), color = value < 0 and "#c26a2d" or value > 0 and "#2a8c6a" or nil } end ]] }
 note("An example. People and scores are made up.")

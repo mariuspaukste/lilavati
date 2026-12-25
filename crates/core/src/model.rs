@@ -163,6 +163,8 @@ pub struct TableView {
     pub groups: Rc<[String]>,
     /// Words too long for a cell go on in another line.
     pub wrap: bool,
+    /// Tapping a heading sorts by it.
+    pub sort: bool,
     /// Lines around every cell, not only between rows.
     pub borders: bool,
     /// Headings come again where the table goes on, on another page.
@@ -526,6 +528,7 @@ impl Node {
                 .with("merge", strs(&t.merge))
                 .with("groups", strs(&t.groups))
                 .with("wrap", t.wrap)
+                .with("sort", t.sort)
                 .with("borders", t.borders)
                 .with("repeat_head", t.again)
                 .with("cut", t.cut.map(Json::from).to_vec()),

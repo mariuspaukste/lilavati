@@ -1557,3 +1557,32 @@ fn long_columns_get_the_room() {
     assert!(n[0].h < 260.0, "{}", n[0].h);
     assert!(n[0].art.iter().all(|m| !matches!(&m.prim, lilavati_core::art::Prim::Text { s, .. } if s.contains('…'))));
 }
+
+#[test]
+fn sorting_by_a_heading() {
+    use lilavati_core::art::Prim;
+    let mut d = laid("data(\"t\", { { a = \"Šarūnas\", n = 2, b = \"\" }, { a = \"Ąžuolas\", n = 30, b = \"\" }, { a = \"Zita\", n = 10, b = \"\" } })\ntable{ \"t\", cols = { \"a\", \"n\", \"b\" }, cell = [[ if col == \"b\" then return { trend = \"3 1 2\" } end ]] }");
+    let names = |d: &lilavati_script::Desk| -> Vec<String> { d.ed.doc.nodes()[0].art.iter().filter_map(|m| if let Prim::Text { s, x, .. } = &m.prim { (*x < 60.0 && **s != *"a").then(|| s.to_string()) } else { None }).collect() };
+    let tap = |d: &mut lilavati_script::Desk, col: &str| {
+        let t = d.ed.doc.nodes()[0].art.iter().find(|m| matches!(&m.prim, Prim::Text { s, .. } if **s == *col)).unwrap().tip.clone().unwrap();
+        let (c, v) = t.pick.clone().unwrap();
+        let on = d.ed.doc.data.filter(&c) == Some(&v);
+        let mut a = Json::obj().with("column", &*c);
+        if !on {
+            a = a.with("value", v.to_json());
+        }
+        d.ed.exec("filter", &a).unwrap();
+    };
+    assert_eq!(names(&d), ["Šarūnas", "Ąžuolas", "Zita"]);
+    // Numbers from the greatest, then from the least.
+    tap(&mut d, "n");
+    assert_eq!(names(&d), ["Ąžuolas", "Zita", "Šarūnas"]);
+    tap(&mut d, "n");
+    assert_eq!(names(&d), ["Šarūnas", "Zita", "Ąžuolas"]);
+    // Words from A, with letters of other languages in their place.
+    tap(&mut d, "a");
+    assert_eq!(names(&d), ["Ąžuolas", "Šarūnas", "Zita"]);
+    // Not where cells or pages depend on the order.
+    let d = laid("data(\"t\", { { a = \"x\" }, { a = \"x\" } })\ntable{ \"t\", merge = \"a\" }\ntable{ \"t\", sort = false }");
+    assert!(d.ed.doc.nodes().iter().flat_map(|n| n.art.iter()).all(|m| m.tip.is_none()));
+}

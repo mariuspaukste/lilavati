@@ -1,6 +1,6 @@
 //! Tables: columns as wide as their content needs, cells that cover several
 //! columns or rows, and parts of long tables for one page after another.
-use crate::art::{label, CellStyle, Ink, Mark, Prim, Script, INK, INK2, SERIES};
+use crate::art::{label, CellStyle, Ink, Mark, Prim, Script, Tip, INK, INK2, SERIES};
 use crate::data::{Cell, Data, Table};
 use crate::font::{fit, wrap, Face};
 use crate::lang::Lang;
@@ -22,6 +22,16 @@ impl TableView {
     /// How many lines of headings a part that begins at `from` has.
     pub fn lead(&self, from: usize) -> usize {
         if from > 0 && !self.again { 0 } else { 1 + self.groups.iter().any(|g| !g.is_empty()) as usize }
+    }
+    /// Whether a reader may sort it: not when cells or pages depend on the order.
+    fn sorts(&self) -> bool {
+        self.sort && self.merge.is_empty() && self.cut == [0.0; 2] && !self.style.contains("rows")
+    }
+    /// The column a reader sorted it by, and whether from the greatest down.
+    fn order(&self, t: &Table, data: &Data) -> Option<(usize, bool)> {
+        let by = data.filter(&format!("sort {}", self.data)).filter(|_| self.sorts())?.to_string();
+        let (col, down) = by.strip_prefix('-').map_or((&*by, false), |c| (c, true));
+        Some((t.col(col)?, down))
     }
     fn first(&self, from: usize) -> usize {
         from.max(self.cut[0] as usize)
@@ -74,6 +84,9 @@ struct Laid {
     /// Whether numbers in a column line up on the right.
     right: Vec<bool>,
     left: Vec<f32>,
+    /// What tapping each heading does, and which one it is sorted by.
+    taps: Vec<Option<(Rc<str>, Cell)>>,
+    order: Option<(usize, bool)>,
 }
 /// A cell of the data on its way to a page.
 struct Placed {
@@ -211,8 +224,9 @@ impl Shape {
             let mut own = vec![];
             for r in all.iter().take(if styled { 40 } else { 200 }) {
                 let st = if styled { script.cell(&v.style, &t.cols[i], t, *r as usize, data).unwrap_or_default() } else { CellStyle::default() };
-                let s = st.text.clone().unwrap_or_else(|| raw(r));
-                let need = s.split('\n').map(|s| face(&st).width(s, v.size)).fold(0.0, f32::max);
+                let s = st.text.clone().unwrap_or_else(|| if st.trend.is_empty() { raw(r) } else { String::new() });
+                let line = if st.trend.len() > 1 { v.size * 5.5 } else { 0.0 };
+                let need = s.split('\n').map(|s| face(&st).width(s, v.size)).fold(0.0, f32::max) + line;
                 own.push(if st.cols > 1 || st.rows > 1 || merged[c] { 0.0 } else { need });
                 if st.cols > 1 {
                     spans.push((c, st.cols as usize, need / st.rows.max(1) as f32));
@@ -325,7 +339,21 @@ impl<'a> Frame<'a> {
         }
         let l = data.lang();
         // Widths come from all rows, so that every part has the same.
-        let all = data.rows(t, "").to_vec();
+        let mut all = data.rows(t, "").to_vec();
+        let order = v.order(t, data);
+        if let Some((i, down)) = order {
+            let (num, cell) = (|r: &u32| t.columns[i].num(*r as usize), |r: &u32| t.cell(*r as usize, i).to_string());
+            all.sort_by(|a, b| {
+                let o = match (num(a), num(b)) {
+                    (Some(a), Some(b)) => a.total_cmp(&b),
+                    // What is missing comes last, either way.
+                    (Some(_), None) => return std::cmp::Ordering::Less,
+                    (None, Some(_)) => return std::cmp::Ordering::Greater,
+                    _ => l.order(&cell(a), &cell(b)),
+                };
+                if down { o.reverse() } else { o }
+            });
+        }
         let mut rows = all.clone();
         if v.cut[1] > 0.0 {
             rows.truncate(v.cut[1] as usize);
@@ -414,6 +442,9 @@ impl<'a> Frame<'a> {
             })
         };
         let words = |r: usize, c: usize, st: &CellStyle| st.text.clone().unwrap_or_else(|| {
+            if !st.trend.is_empty() {
+                return String::new();
+            }
             let (r, i) = (self.rows[r] as usize, self.idx[c]);
             t.columns[i].num(r).map_or_else(|| t.cell(r, i).to_string(), |v| l.grouped(v, self.big[c]))
         });
@@ -476,7 +507,7 @@ fn lay(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script, from
     let f = Frame::new(v, w, data, script)?;
     let from = v.first(from);
     if f.gone(from) {
-        return Ok(Laid { boxes: vec![], next: None, ys: vec![0.0], lines: 0, size: f.size, pad: 0.0, right: vec![], left: vec![] });
+        return Ok(Laid { boxes: vec![], next: None, ys: vec![0.0], lines: 0, size: f.size, pad: 0.0, right: vec![], left: vec![], taps: vec![], order: None });
     }
     let (heads, wide) = (f.lead(from), f.idx.len());
     let lead = heads.len();
@@ -532,7 +563,15 @@ fn lay(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script, from
             boxes.push(make(lines, c, 1, 1, &s, bold(None), false));
         }
     }
-    Ok(Laid { boxes, next: (!last).then_some(from + shown), ys, lines, size: f.size, pad: f.pad, right: f.right.clone(), left: f.x.clone() })
+    // First the greatest numbers, but words from A; then the other way; then as it was.
+    let order = v.order(&f.t, data).and_then(|(i, down)| Some((f.idx.iter().position(|c| *c == i)?, down)));
+    let taps = (0..if v.sorts() && f.rows.len() > 1 { wide } else { 0 }).map(|c| {
+        let starts = f.right[c];
+        let down = order.filter(|o| o.0 == c).map_or(starts, |_| !starts);
+        let name = &f.t.cols[f.idx[c]];
+        Some((format!("sort {}", v.data).into(), Cell::Str(if down { format!("-{name}") } else { name.clone() }.into())))
+    }).collect();
+    Ok(Laid { taps, order, boxes, next: (!last).then_some(from + shown), ys, lines, size: f.size, pad: f.pad, right: f.right.clone(), left: f.x.clone() })
 }
 
 fn paint(v: &TableView, w: f32, l: &Laid) -> Vec<Mark> {
@@ -555,8 +594,34 @@ fn paint(v: &TableView, w: f32, l: &Laid) -> Vec<Mark> {
         // A heading stands right above its column.
         let top = if b.head { y + bh - rh - b.lines.len().saturating_sub(1) as f32 * fs * LEADING } else { y } + rh / 2.0 + fs * 0.35;
         let (face, color) = (if b.look.bold { BOLD } else { SANS }, b.look.color.map_or(INK, |c| c.0));
+        let tap = l.taps.get(b.col).cloned().flatten().filter(|_| b.head && b.cols == 1);
         for (i, s) in b.lines.iter().enumerate().filter(|(_, s)| !s.is_empty()) {
-            m.push(label(tx, top + i as f32 * fs * LEADING, s.clone(), fs, face, color, align));
+            let mut words = label(tx, top + i as f32 * fs * LEADING, s.clone(), fs, face, color, align);
+            words.tip = tap.as_ref().map(|t| Rc::new(Tip { text: "".into(), pick: Some(t.clone()), link: "".into(), area: Rect { x0: x, y0: y, x1: x + bw, y1: y + bh } }));
+            m.push(words);
+        }
+        if let Some((_, down)) = l.order.filter(|o| b.head && b.cols == 1 && o.0 == b.col) {
+            // A small arrow in the space beside the heading.
+            let (cx, cy, r) = (if align == 2 { x + pad * 0.45 } else { x + bw - pad * 0.45 }, y + bh - rh / 2.0, fs * 0.22);
+            let d = if down { r } else { -r };
+            m.push(Prim::Path { pts: [[cx - r * 1.2, cy - d], [cx + r * 1.2, cy - d], [cx, cy + d]].into(), closed: true, ink: Ink::fill(INK2) }.into());
+        }
+        if b.look.trend.len() > 1 {
+            let words = b.lines.iter().map(|s| face.width(s, fs)).fold(0.0, f32::max);
+            let gap = if words > 0.0 { words + pad } else { 0.0 };
+            let (x0, x1) = if align == 2 { (x + pad, x + bw - pad - gap) } else { (x + pad + gap, x + bw - pad) };
+            // Not longer than the eye can compare.
+            let wide = (x1 - x0).min(fs * 11.0);
+            let (x0, x1) = if align == 1 { ((x0 + x1 - wide) / 2.0, (x0 + x1 + wide) / 2.0) } else { (x0, x0 + wide) };
+            let (lo, hi) = b.look.trend.iter().fold((f32::MAX, f32::MIN), |a, v| (a.0.min(*v), a.1.max(*v)));
+            let (n, high) = (b.look.trend.len() as f32 - 1.0, rh * 0.52);
+            let at = |i: usize, v: f32| [x0 + (x1 - x0 - 3.0) * i as f32 / n, y + rh * 0.24 + high * if hi > lo { 1.0 - (v - lo) / (hi - lo) } else { 0.5 }];
+            if x1 - x0 > 8.0 {
+                let pts: Vec<[f32; 2]> = b.look.trend.iter().enumerate().map(|(i, v)| at(i, *v)).collect();
+                let (c, end) = (b.look.color.map_or(SERIES[0], |c| c.0), pts[pts.len() - 1]);
+                m.push(Prim::Path { pts: pts.into(), closed: false, ink: Ink::line(c, 1.5) }.into());
+                m.push(Prim::Ellipse { x: end[0] - 2.2, y: end[1] - 2.2, w: 4.4, h: 4.4, ink: Ink::fill(c) }.into());
+            }
         }
     }
     let mut line = |pts: [[f32; 2]; 2], c: u32| m.push(Prim::Path { pts: pts.into(), closed: false, ink: Ink::line(c, 1.0) }.into());

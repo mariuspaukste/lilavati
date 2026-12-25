@@ -222,6 +222,11 @@ impl Script for Live {
                     fill: color("fill")?,
                     bold: t.get_str("bold").truthy(),
                     bar: t.get_str("bar").num().map(|n| n as f32),
+                    trend: match t.get_str("trend") {
+                        Value::Table(l) => l.borrow().arr.iter().filter_map(|v| v.num()).map(|n| n as f32).collect(),
+                        Value::Nil => vec![],
+                        v => v.show().split([' ', ';', ',', '|']).filter_map(|n| n.trim().parse().ok()).collect(),
+                    },
                     align: match &*t.get_str("align").show() { "left" => Some(0), "center" => Some(1), "right" => Some(2), _ => None },
                     cols: t.get_str("cols").num().map_or(0, |n| n.clamp(0.0, 1000.0) as u32),
                     rows: t.get_str("rows").num().map_or(0, |n| n.clamp(0.0, 1000.0) as u32),

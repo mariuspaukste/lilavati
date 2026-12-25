@@ -107,6 +107,8 @@ pub struct CellStyle {
     pub bold: bool,
     /// Fraction of the cell to fill with a bar.
     pub bar: Option<f32>,
+    /// Numbers to show as a small line.
+    pub trend: Vec<f32>,
     pub align: Option<u8>,
     /// How many columns and rows it covers. 0 is one.
     pub cols: u32,
@@ -354,7 +356,7 @@ pub(crate) fn tint(marks: &mut [Mark], to: Color) {
         }
     };
     for m in marks {
-        if let Prim::Rect { ink, .. } | Prim::Ellipse { ink, .. } = &mut m.prim {
+        if let Prim::Rect { ink, .. } | Prim::Ellipse { ink, .. } | Prim::Path { ink, .. } = &mut m.prim {
             own(&mut ink.fill);
             own(&mut ink.stroke);
         }
