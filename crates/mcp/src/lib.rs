@@ -6,7 +6,9 @@ use lilavati_script::Desk;
 
 pub fn tool(name: &str, help: &str, props: &str, need: &str) -> Json {
     let schema = format!(r#"{{"type":"object","properties":{{{props}}},"required":[{need}]}}"#);
-    Json::obj().with("name", name).with("description", help).with("inputSchema", Json::parse(&schema).unwrap())
+    // "write_script" is shown as "Write script".
+    let title = name[..1].to_uppercase() + &name[1..].replace('_', " ");
+    Json::obj().with("name", name).with("title", title).with("description", help).with("inputSchema", Json::parse(&schema).unwrap())
 }
 
 /// What a tool gives back: words, and sometimes a picture.
@@ -88,12 +90,20 @@ fn answer(line: &str, instructions: &str, tools: &dyn Fn() -> Vec<Json>, call: C
         Ok(m) => m,
         Err(e) => return Some(error(Json::Null, -32700.0, e)),
     };
-    if let Json::Arr(all) = &m {
+    if let Some(all) = m.arr().filter(|a| !a.is_empty()) {
         let out: Vec<Json> = all.iter().filter_map(|m| answer(&m.to_string(), instructions, tools, call)).collect();
         return if out.is_empty() { None } else { Some(Json::Arr(out)) };
     }
-    let method = m.get("method").and_then(Json::str)?;
-    let id = m.get("id")?.clone();
+    let id = m.get("id").cloned();
+    let known = matches!(id, Some(Json::Str(_) | Json::Num(_)));
+    let method = match m.get("method").and_then(Json::str) {
+        Some(method) if known => method,
+        // Notifications, and answers to what we never ask.
+        Some(_) if id.is_none() => return None,
+        None if m.get("result").or(m.get("error")).is_some() => return None,
+        _ => return Some(error(id.filter(|_| known).unwrap_or_default(), -32600.0, "this is no request of JSON-RPC 2.0".into())),
+    };
+    let id = id.unwrap_or_default();
     let none = Json::obj();
     let p = m.get("params").unwrap_or(&none);
     let result = match method {
@@ -109,10 +119,11 @@ fn answer(line: &str, instructions: &str, tools: &dyn Fn() -> Vec<Json>, call: C
         "ping" => Json::obj(),
         "tools/list" => Json::obj().with("tools", tools()),
         "tools/call" => {
-            let r = match p.get("name").and_then(Json::str) {
-                Some(n) => call(n, p.get("arguments").unwrap_or(&none)),
-                None => return Some(error(id, -32602.0, "name is missing".into())),
-            };
+            let Some(n) = p.get("name").and_then(Json::str) else { return Some(error(id, -32602.0, "name is missing".into())) };
+            if !tools().iter().any(|t| t.get("name").and_then(Json::str) == Some(n)) {
+                return Some(error(id, -32602.0, format!("there is no tool {n}")));
+            }
+            let r = call(n, p.get("arguments").filter(|a| matches!(a, Json::Obj(_))).unwrap_or(&none));
             let bad = r.is_err();
             let a = r.unwrap_or_else(Into::into);
             let mut content = vec![];

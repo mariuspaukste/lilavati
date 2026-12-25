@@ -2,7 +2,7 @@
 // of Cloudflare: it gets the engine, a place to keep things and a way to send.
 const KEEP = 20;
 const HELP = 'Reports, dashboards and small websites, kept online. Each is one Lua script. Open one by name (this also starts a new one), read help once, then write_script or edit_script. Everyone who has the link sees each change at once and can edit too. Things that repeat go into component(…); a document that says library() shares its components, and others use("its name"). Expose what others may change, such as brand color, logo and names, as settings: the customize link shows only those. Look at the picture after a change, fix what the check finds, and give the person the edit link.';
-const tool = (name, description, properties = {}, required = [], hints = {}) => ({ name, description, inputSchema: { type: 'object', properties, required }, annotations: hints });
+const tool = (name, description, properties = {}, required = [], hints = {}) => ({ name, title: name[0].toUpperCase() + name.slice(1).replaceAll('_', ' '), description, inputSchema: { type: 'object', properties, required }, annotations: { readOnlyHint: false, ...hints } });
 const name = { type: 'string', description: 'name of the document' };
 const OWN = [
   tool('documents', 'The documents in this space, newest first, and which one is open.', {}, [], { readOnlyHint: true }),
@@ -143,10 +143,11 @@ export class Space {
 
   /** One message of the Model Context Protocol. `session` tells chats apart. */
   async mcp(m, session) {
-    if (Array.isArray(m)) { const all = []; for (const x of m) { const r = await this.mcp(x, session); if (r) all.push(r); } return all.length ? all : null; }
+    if (Array.isArray(m) && m.length) { const all = []; for (const x of m) { const r = await this.mcp(x, session); if (r) all.push(r); } return all.length ? all : null; }
     const answer = result => ({ jsonrpc: '2.0', id: m.id, result });
     if (m?.method === 'tools/call') {
-      const { name: n, arguments: a = {} } = m.params ?? {};
+      const { name: n, arguments: given } = m.params ?? {}, a = given && typeof given === 'object' && !Array.isArray(given) ? given : {};
+      if (!OWN.some(t => t.name === n) && !this.names().includes(n)) return { jsonrpc: '2.0', id: m.id, error: { code: -32602, message: `there is no tool ${n}` } };
       try {
         if (OWN.some(t => t.name === n)) return answer(text(await this.own(n, a, session)));
         const at = this.current(session);
@@ -164,10 +165,12 @@ export class Space {
     const r = this.E.text('@mcp', JSON.stringify(m));
     if (!r) return null;
     const j = JSON.parse(r);
-    if (m.method === 'initialize' && j.result) j.result.instructions = HELP;
-    if (m.method === 'tools/list') j.result.tools = [...OWN, ...j.result.tools];
+    if (m?.method === 'initialize' && j.result) j.result.instructions = HELP;
+    if (m?.method === 'tools/list' && j.result) j.result.tools = [...OWN, ...j.result.tools];
     return j;
   }
+  /** The tools that the engine has. */
+  names() { return this.known ??= JSON.parse(this.E.text('@mcp', JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'tools/list' }))).result.tools.map(t => t.name); }
   current(session) { return (session && this.store.get('session:' + session)) || this.store.get('last') || 'Untitled'; }
   async own(n, a, session) {
     const names = () => this.store.list('doc:').map(k => k.slice(4));

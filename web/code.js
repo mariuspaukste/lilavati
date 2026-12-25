@@ -129,6 +129,8 @@ export function editor(box, { el, write, moved, tables, look, at, picture }) {
       e.preventDefault();
       const end = t.indexOf('\n', b) < 0 ? t.length : t.indexOf('\n', b), part = t.slice(start, end), off = part.split('\n').every(l => /^\s*(--|$)/.test(l));
       put(start, end, part.split('\n').map(l => off ? l.replace(/^(\s*)-- ?/, '$1') : l.trim() ? '-- ' + l : l).join('\n'));
+      // Several lines stay chosen, to take it back at once.
+      if (a !== b) area.setSelectionRange(start, start + area.value.length - t.length + end - start);
     } else if (e.key === 'Escape') { if (offer) { offer = null; strip.hidden = true; } else area.blur(); }
   };
   /** Show a line, such as the one that made what was tapped. */

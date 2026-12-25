@@ -70,8 +70,13 @@ export class SpaceObject extends DurableObject {
     const space = await this.space(request.headers.get('x-origin'));
     if (role === 'claude' && what === 'mcp') {
       if (request.method !== 'POST') return say('This address is for Claude. Add it as a custom connector.', request.method === 'DELETE' ? 200 : 405);
+      // Pages of others may not use it through somebody's browser.
+      const from = request.headers.get('origin'), host = from && URL.canParse(from) ? new URL(from).hostname : '';
+      if (from && !/(^|\.)(claude\.ai|claude\.com|anthropic\.com)$|^(localhost|127\.0\.0\.1)$/.test(host) && from !== new URL(this.env.PAGE ?? 'https://mariuspaukste.github.io').origin) return say('Not from this page', 403);
+      const version = request.headers.get('mcp-protocol-version');
+      if (version && !/^(2024-11-05|2025-(03-26|06-18|11-25))$/.test(version)) return say(`This server doesn't speak version ${version}`, 400);
       let m;
-      try { m = await request.json(); } catch { return say('not JSON', 400); }
+      try { m = await request.json(); } catch { return Response.json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'this is not JSON' } }, { status: 400 }); }
       const session = request.headers.get('mcp-session-id') ?? (m.method === 'initialize' ? crypto.randomUUID() : null);
       const r = await space.mcp(m, session);
       return r ? Response.json(r, { headers: session ? { 'mcp-session-id': session } : {} }) : new Response(null, { status: 202 });

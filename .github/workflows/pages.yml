@@ -55,6 +55,10 @@ jobs:
         run: node worker/test.mjs dist/lilavati.wasm
       - name: Drawn HTML as Chrome shows it
         run: node tests/html.mjs dist
+      - name: The script editor in a browser
+        run: node tests/editor.mjs dist
+      - name: MCP over HTTP
+        run: node tests/mcp.mjs dist/lilavati.wasm
   # Every example's PDF, seen by programs that aren't ours. veraPDF is the
   # reference checker for PDF/A and PDF/UA.
   pdf:
@@ -62,7 +66,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - run: cargo build --locked --release -p lilavati-cli
+      - run: cargo build --locked --release -p lilavati-cli -p lilavati-mcp
+      - name: MCP over stdin and stdout
+        run: node tests/mcp.mjs target/release/lilavati-mcp
       - run: sudo apt-get install -qq poppler-utils qpdf && pip install -q --break-system-packages pikepdf numpy pillow && docker pull -q verapdf/cli
       - run: python3 tests/pdf.py target/release/lilavati --keep /tmp/pdf --verapdf "docker run --rm -v /tmp/pdf:/tmp/pdf verapdf/cli"
   # The finished files, for embedding the editor in other sites.
