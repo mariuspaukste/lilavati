@@ -644,9 +644,10 @@ fn spans(s: &str, base: &Look) -> Vec<Bit> {
                 continue;
             }
         }
-        if let Some(r) = rest.strip_prefix("\\$") {
-            cur.push('$');
-            rest = r;
+        // A sign after a backslash is only itself.
+        if let Some(sign) = rest.strip_prefix('\\').and_then(|r| r.chars().next()).filter(|c| "$*[`".contains(*c)) {
+            cur.push(sign);
+            rest = &rest[2..];
             continue;
         }
         // A marker opens before a letter and needs a partner further on.

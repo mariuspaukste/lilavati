@@ -65,6 +65,7 @@ The engine: documents, layout, drawing, PDF. It has no script language of its ow
 | [`svg.rs`](../crates/core/src/svg.rs) | Inline SVG as drawing marks, so icons stay sharp in a PDF. Shapes, paths, groups, transforms, gradients, words, styles, copies made with `use`, and clipping by a simple shape are drawn. Filters, masks, patterns and turned words are not: a browser shows those, and gives a picture of them for a PDF. |
 | [`weave.rs`](../crates/core/src/weave.rs) | Bringing two changed versions of one text together, line by line. |
 | [`xml.rs`](../crates/core/src/xml.rs) | XML as a tree: what Word, Excel and translation programs write. Names keep their prefix, such as w:p. No entities of its own are read, so a small file can't become a huge one. |
+| [`zip.rs`](../crates/core/src/zip.rs) | Reads ZIP files, which is what .docx and .xlsx are. |
 
 ## crates/lua
 
@@ -95,11 +96,13 @@ Scripts that make documents, on top of the two above.
 | [`lib.rs`](../crates/script/src/lib.rs) | Lua for Lilavati: live expressions, custom widgets, editing scripts and the document file format. |
 | [`literal.rs`](../crates/script/src/literal.rs) | Reads a document that is plain data: `return { ... }` with nothing but tables, text, numbers, true and false. That is what we save. Such a file is read straight into values, without running anything, which is quicker and leaves nothing to abuse. Everything else is left to the interpreter. |
 | [`paper.lua`](../crates/script/src/paper.lua) | Words for papers, books and reports: formulas, numbered figures, references to them, sources, notes at the foot of a page, code and quotes. |
-| [`port.rs`](../crates/script/src/port.rs) | Turns documents of other tools into scripts: Markdown, Jupyter notebooks, LaTeX, web pages and spreadsheets. What comes out is ordinary script, meant to be read and changed. |
+| [`port.rs`](../crates/script/src/port.rs) | Turns documents of other tools into scripts: Word, Photoshop, SVG, Excel, Markdown, Jupyter notebooks, LaTeX and web pages. What comes out is ordinary script, meant to be read and changed. |
 | [`port/markdown.rs`](../crates/script/src/port/markdown.rs) | Markdown: CommonMark, tables, footnotes, formulas, and the front matter of Quarto and others. |
 | [`port/notebook.rs`](../crates/script/src/port/notebook.rs) | Jupyter notebooks (nbformat 3 and 4): cells of Markdown, code, and what came out of it, the richest form that can be drawn. |
 | [`port/page.rs`](../crates/script/src/port/page.rs) | Web pages and spreadsheets. |
+| [`port/photoshop.rs`](../crates/script/src/port/photoshop.rs) | Photoshop files (.psd, .psb) as templates: words stay words, plain areas become boxes, and everything else is a picture at its place. A field in a text layer, such as {name}, is filled from the payload, and so is a picture whose layer is called {photo}. |
 | [`port/tex.rs`](../crates/script/src/port/tex.rs) | LaTeX: articles and reports with sections, lists, formulas, figures, tables, theorems, footnotes, references and a list of sources. Macros made with \newcommand are put in; packages that draw are not run. |
+| [`port/word.rs`](../crates/script/src/port/word.rs) | Word and Excel files. A Word file becomes a template: fields to fill in, written {name}, {{ name }} or as Word's own merge fields and content controls, are taken from the payload, and {#list} … {/list} repeats what stands between, also rows of a table. |
 | [`prelude.lua`](../crates/script/src/prelude.lua) | What a document script can say. Everything lands on the page from top to bottom, unless it is given an x and a y. |
 | [`texts.rs`](../crates/script/src/texts.rs) | Texts chosen by data: a table with one whole sentence a row, columns that say when it is used, and a column for each language. `texts` and `say` in a script read it, people look through it by score, and translators get it as CSV or XLIFF and give it back. |
 | [`tools.rs`](../crates/script/src/tools.rs) | What Claude can do with a document. It works on the script, like a person. |

@@ -62,3 +62,49 @@ fn cut_short() {
         }
     }
 }
+
+/// Files that aren't text, with what lies beside them.
+fn design(name: &str) -> (String, Desk) {
+    let b = std::fs::read(format!("{DIR}{name}")).unwrap();
+    let s = lilavati_script::port::port_bytes(name, &b, &|n| if n == "\u{0}" { Some(b"feedback.texts.xlsx".to_vec()) } else { beside(n) }).unwrap();
+    let mut d = Desk::default();
+    d.write(&s);
+    assert!(d.mistake.is_none(), "{name}: {:?}\n{s}", d.mistake.as_ref().map(said));
+    (s, d)
+}
+#[test]
+fn word_with_a_library() {
+    let (s, mut d) = design("feedback.docx");
+    for p in ["texts(\"library\"", "Planning,0-4,", "name = \"Planning\"", "for _, item in ipairs(each(payload.scores)) do", "Page {page} of {pages}", "\\*one\\*", "say(\"library\", with(item"] {
+        assert!(s.contains(p), "no {p}\n{s}");
+    }
+    assert!(!s.contains("{#scores") && !s.contains("scores = { { name = \"Planning\", score = 9, scores"), "{s}");
+    let v = lilavati_core::json::Json::parse(r#"{"person":{"name":"Ona"},"ready":false,"scores":[{"name":"Listening","score":2}]}"#).unwrap();
+    d.ed.exec("payload", &lilavati_core::json::Json::obj().with("value", v)).ok();
+}
+#[test]
+fn photoshop_and_drawings() {
+    let (s, _) = design("card.psd");
+    for p in ["w = 300, h = 180", "color = \"#0f5c5c\"", "payload.photo ~= \"\" and payload.photo or", "M20.00 150.00L120.00 150.00L70.00 110.00", "#c8283c", "opacity = 0.50", "Hello, {{ payload.guest.name }}", "bold = true", "guest = { name = \"guest name\" }"] {
+        assert!(s.contains(p), "no {p}\n{s}");
+    }
+    assert!(!s.contains("never seen"));
+    let (s, _) = design("badge.svg");
+    assert!(s.contains("{{ payload.person.name }}") && s.contains("{{ payload.role }}") && s.contains(".a{fill:#0f5c5c}"), "{s}");
+    let (s, _) = design("feedback.texts.xlsx");
+    assert!(s.contains("texts(\"library\""));
+}
+/// Damaged files say so, and never stop the program.
+#[test]
+fn designs_cut_short() {
+    for name in ["feedback.docx", "card.psd", "feedback.texts.xlsx"] {
+        let all = std::fs::read(format!("{DIR}{name}")).unwrap();
+        let step = all.len() / 60 + 1;
+        for n in (0..all.len()).step_by(step) {
+            let _ = lilavati_script::port::port_bytes(name, &all[..n], &|_| None);
+            let mut b = all.clone();
+            for k in 0..8 { let at = (n + k * 7919) % b.len(); b[at] ^= 0x5a; }
+            let _ = lilavati_script::port::port_bytes(name, &b, &|_| None);
+        }
+    }
+}

@@ -762,10 +762,11 @@ let saver = null;
 window.claude?.use?.('downloads').then(d => { saver = d; });
 
 window.pickFile = pick;
-const FOREIGN = /\.(md|markdown|qmd|ipynb|tex|html?|docx|psd)$/i, BINARY = /\.(docx|psd|xlsx)$/i;
+const FOREIGN = /\.(md|markdown|qmd|ipynb|tex|html?|docx|psd)$/i, BINARY = /\.(docx|psd|xlsx)$/i, LOOSE = /\.(xlsx|svg|csv|tsv)$/i;
 /** A document of another tool becomes a script. Files that come with it, such as pictures, are put in. */
 async function ported(files) {
-  const f = files.find(f => FOREIGN.test(f.name));
+  // A spreadsheet beside a document belongs to it, and is one itself only when alone.
+  const f = files.find(f => FOREIGN.test(f.name)) ?? files.find(f => LOOSE.test(f.name));
   if (!f) return null;
   const b64 = async o => { const b = new Uint8Array(await o.arrayBuffer()); let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return btoa(s); };
   const beside = {};
@@ -774,7 +775,7 @@ async function ported(files) {
   return { name: f.name.replace(/\.\w+$/, ''), text: E.text('@port', JSON.stringify({ name: f.name, ...whole, beside })) };
 }
 async function takeForeign(files) {
-  if (!files.some(f => FOREIGN.test(f.name) && (state.script || !/(html?|svg)$/i.test(f.name)))) return false;
+  if (!files.some(f => FOREIGN.test(f.name) && (state.script || !/(html?|svg)$/i.test(f.name)) || /\.xlsx$/i.test(f.name))) return false;
   try { const r = await ported(files); shelf.leave(); if (load(r.text, r.name)) { setMode('script'); toast(`Imported ${r.name}. It is an ordinary script now.`); } } catch (e) { toast(e.message); }
   return true;
 }

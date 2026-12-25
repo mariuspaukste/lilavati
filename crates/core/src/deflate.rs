@@ -227,6 +227,13 @@ fn head_at(head: &mut [u32], prev: &mut [u32], len: usize, i: usize, hash: &impl
 
 /// A picture as a PNG file, from three bytes for each pixel.
 pub fn png(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
+    painted(w, h, rgb, 3)
+}
+/// The same with four bytes for each dot, the last says how much it covers.
+pub fn png_see_through(w: usize, h: usize, rgba: &[u8]) -> Vec<u8> {
+    painted(w, h, rgba, 4)
+}
+fn painted(w: usize, h: usize, rgb: &[u8], n: usize) -> Vec<u8> {
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
     let mut part = |tag: &[u8; 4], body: &[u8]| {
         out.extend((body.len() as u32).to_be_bytes());
@@ -238,18 +245,18 @@ pub fn png(w: usize, h: usize, rgb: &[u8]) -> Vec<u8> {
     let mut head = vec![];
     head.extend((w as u32).to_be_bytes());
     head.extend((h as u32).to_be_bytes());
-    head.extend([8, 2, 0, 0, 0]);
+    head.extend([8, if n == 4 { 6 } else { 2 }, 0, 0, 0]);
     part(b"IHDR", &head);
     // Each row as what differs from the one above it.
-    let mut rows = Vec::with_capacity((w * 3 + 1) * h);
+    let mut rows = Vec::with_capacity((w * n + 1) * h);
     for y in 0..h {
-        let row = &rgb[y * w * 3..(y + 1) * w * 3];
+        let row = &rgb[y * w * n..(y + 1) * w * n];
         if y == 0 {
             rows.push(0);
             rows.extend_from_slice(row);
         } else {
             rows.push(2);
-            rows.extend(row.iter().zip(&rgb[(y - 1) * w * 3..]).map(|(a, b)| a.wrapping_sub(*b)));
+            rows.extend(row.iter().zip(&rgb[(y - 1) * w * n..]).map(|(a, b)| a.wrapping_sub(*b)));
         }
     }
     part(b"IDAT", &zlib(&rows));

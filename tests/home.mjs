@@ -2,6 +2,7 @@
 // from files, taken out and brought in again, all in the browser's own storage.
 //   node tests/home.mjs dist
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { chrome, site, sleep, suite } from './chrome.mjs';
 
 const [where = 'dist', ...only] = process.argv.slice(2);
@@ -22,6 +23,7 @@ const more = async name => { await press(name + ': more', '#home'); };
 const script = () => page.run(() => document.querySelector('#code textarea').value);
 const write = async s => { await page.run(s => { const a = document.querySelector('#code textarea'); a.focus(); a.value = s; a.dispatchEvent(new Event('input')); }, s); await sleep(500); };
 const give = files => page.run(files => { const d = new DataTransfer(); for (const [n, t] of files) d.items.add(new File([t], n)); document.querySelector('#home').dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })); }, files);
+const bytes = (...names) => page.run(all => { const d = new DataTransfer(); for (const [n, b] of all) d.items.add(new File([Uint8Array.from(atob(b), c => c.charCodeAt(0))], n)); document.querySelector('#home').dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })); }, names.map(n => [n, readFileSync(new URL('import/' + n, import.meta.url)).toString('base64')]));
 const doc = (title, words = 'Hello') => `page{ size = "A4", title = "${title}" }\nheading("${title}")\ntext("${words}")\n`;
 
 const checks = {
@@ -81,6 +83,16 @@ const checks = {
     assert.match(await script(), /From elsewhere/);
     await list(); await give([['x.exe', 'MZ']]); await sleep(200);
     assert.match(await page.run(() => document.querySelector('#toast').textContent), /x\.exe/);
+  },
+  async 'designs from Word, with a spreadsheet of texts, and from Photoshop become templates'() {
+    await fresh(); await list(); await bytes('feedback.docx', 'feedback.texts.xlsx'); await sleep(800);
+    assert.match(await script(), /texts\("library"/);
+    assert.match(await script(), /ipairs\(each\(payload\.scores\)\)/);
+    await list(); assert.ok((await names()).includes('feedback'), await names());
+    await bytes('card.psd'); await sleep(800);
+    assert.match(await script(), /payload\.guest\.name/);
+    await list(); await bytes('badge.svg'); await sleep(800);
+    assert.match(await script(), /payload\.person\.name/);
   },
   async 'all of them go out in one file and come back'() {
     await fresh(); await write(doc('Ąžuolas', 'one')); await list(); await more('Ąžuolas'); await press('Make a copy', '#pop');

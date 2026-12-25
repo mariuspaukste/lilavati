@@ -67,7 +67,7 @@ function page(a, b)
   if doc.lang or doc.languages then lang = _language(doc.lang or "en", doc.languages or {}) end
 end
 function title(s) doc.title = tostring(s) end
-function theme(t) for k, v in pairs(args("theme", nil, t)) do if look[k] == nil and k ~= "font" and k ~= "colors" then fail("theme has size, color, soft, accent, colors and font, but no " .. tostring(k)) end look[k] = v end end
+function theme(t) for k, v in pairs(args("theme", nil, t)) do if look[k] == nil and k ~= "font" and k ~= "colors" and k ~= "leading" then fail("theme has size, leading, color, soft, accent, colors and font, but no " .. tostring(k)) end look[k] = v end end
 
 -- What people may change without the script. Gives the value it has now.
 function customized(t) for k, v in pairs(t) do given[k] = v end end
@@ -123,7 +123,7 @@ function sample(t) if _payload(t) then doc.payload = t end return payload end
 
 local notes_of, name, resolve, list_sources, plain
 local marks = {}
-function text(a, b) local t = args("text", "text", a, b) t.text = tostring(t.text):gsub("[ \n]+$", "") t.size = t.size or look.size t.fill = t.fill or t.color or look.color t.color = nil t.font = t.font or look.font if t.md == nil then t.md = true end if t.md then notes_of(t) end return put(t, "text") end
+function text(a, b) local t = args("text", "text", a, b) t.text = tostring(t.text):gsub("[ \n]+$", "") t.size = t.size or look.size t.fill = t.fill or t.color or look.color t.color = nil t.font, t.leading = t.font or look.font, t.leading or look.leading if t.md == nil then t.md = true end if t.md then notes_of(t) end return put(t, "text") end
 local LEVEL, titled = { 30, 20, 15 }, false
 function heading(a, b)
   if type(b) == "number" then b = { level = b } end

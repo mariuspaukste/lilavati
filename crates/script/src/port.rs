@@ -1,15 +1,44 @@
-//! Turns documents of other tools into scripts: Markdown, Jupyter notebooks,
-//! LaTeX, web pages and spreadsheets. What comes out is ordinary script,
+//! Turns documents of other tools into scripts: Word, Photoshop, SVG, Excel,
+//! Markdown, Jupyter notebooks, LaTeX and web pages. What comes out is ordinary script,
 //! meant to be read and changed.
 mod markdown;
 mod notebook;
 mod page;
+mod photoshop;
 mod tex;
+pub mod word;
 
 /// Gives a file that stands beside the document, such as a picture.
 pub type Beside<'a> = &'a dyn Fn(&str) -> Option<Vec<u8>>;
 
-pub const KINDS: [&str; 10] = ["md", "markdown", "qmd", "ipynb", "tex", "html", "htm", "csv", "tsv", "txt"];
+pub const KINDS: [&str; 16] = ["svg", "docx", "docm", "psd", "psb", "xlsx", "md", "markdown", "qmd", "ipynb", "tex", "html", "htm", "csv", "tsv", "txt"];
+
+/// The same for files that aren't text. Those that are go to `port`.
+pub fn port_bytes(name: &str, bytes: &[u8], beside: Beside) -> Result<String, String> {
+    let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let stem = file.rsplit_once('.').map_or(file, |f| f.0).replace(['_', '-'], " ");
+    if bytes.starts_with(b"8BPS") {
+        return photoshop::photoshop(&stem, bytes);
+    }
+    if bytes.starts_with(b"PK") {
+        let zip = lilavati_core::zip::Zip::open(bytes)?;
+        if zip.names().any(|n| n.starts_with("xl/")) {
+            let mut out = top(&stem, "") + &format!("heading({})\n", lua(&stem));
+            for (n, csv) in word::sheets(bytes)? {
+                out += &word::sheet(&n, &csv);
+                if word::library(&csv).is_none() {
+                    out += &format!("table{{ {} }}\n", lua(&word::called(&n)));
+                }
+            }
+            return Ok(out);
+        }
+        return word::word(&stem, bytes, beside);
+    }
+    if bytes.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]) {
+        return Err("this is an old Word or Excel file. Save it as .docx or .xlsx".into());
+    }
+    port(name, &String::from_utf8_lossy(bytes), beside)
+}
 
 /// The script for a document. What kind it is, its name says, or else what is in it.
 pub fn port(name: &str, src: &str, beside: Beside) -> Result<String, String> {
@@ -21,7 +50,8 @@ pub fn port(name: &str, src: &str, beside: Beside) -> Result<String, String> {
     let kind = match &*ext {
         "markdown" | "qmd" | "rmd" | "md" | "txt" => "md",
         "htm" | "html" | "xhtml" => "html",
-        "ipynb" | "tex" | "csv" | "tsv" => &ext,
+        "ipynb" | "tex" | "csv" | "tsv" | "svg" => &ext,
+        _ if start.starts_with("<svg") || start.starts_with("<?xml") && src.contains("<svg") => "svg",
         _ if start.starts_with('{') && src.contains("\"cells\"") || src.contains("\"worksheets\"") => "ipynb",
         _ if src.contains("\\begin{document}") || src.contains("\\documentclass") => "tex",
         _ if start.starts_with("<!") || start.starts_with("<html") || start.starts_with("<div") => "html",
@@ -31,10 +61,34 @@ pub fn port(name: &str, src: &str, beside: Beside) -> Result<String, String> {
         "ipynb" => notebook::read(&stem, src, beside)?,
         "tex" => tex::read(&stem, src, beside),
         "html" => page::read(&stem, src, beside),
+        "svg" => drawing(&stem, src)?,
+        "csv" | "tsv" if word::library(src).is_some() => top(&stem, "") + &word::sheet("library", src) + &format!("heading({})\ntext(\"Open Texts to read, try and translate them.\")\n", lua(&stem)),
         "csv" | "tsv" => page::sheet(&stem, src)?,
         _ => markdown::read(&stem, src, beside),
     };
     if s.trim().is_empty() { Err("there is nothing in it".into()) } else { Ok(s) }
+}
+
+/// The fields of a design as a payload to start with.
+fn example(fields: &[(String, String)]) -> String {
+    if fields.is_empty() { return String::new(); }
+    let mut all = lilavati_core::json::Json::obj();
+    for (k, v) in fields { word::put(&mut all, &[], k, lilavati_core::json::Json::from(v.as_str())); }
+    format!("-- What a program sends. These are examples from the design.\nsample{}\n", word::literal(&all, 0))
+}
+/// A drawing from Figma, Illustrator, Inkscape or any other tool, as a page of
+/// its size. {name} in its words is a field of the payload.
+fn drawing(stem: &str, src: &str) -> Result<String, String> {
+    let i = src.find("<svg").ok_or("there is no drawing in this file")?;
+    let t = lilavati_core::xml::parse(&src[i..])?;
+    let size = |k: &str| t.get(k).filter(|v| !v.ends_with('%')).map(|v| (v.trim_end_matches(|c: char| c.is_ascii_alphabetic()), v)).and_then(|(n, v)| Some(n.trim().parse::<f32>().ok()? * if v.ends_with("mm") { 96.0 / 25.4 } else if v.ends_with("cm") { 96.0 / 2.54 } else if v.ends_with("in") { 96.0 } else if v.ends_with("pt") { 4.0 / 3.0 } else { 1.0 }));
+    let vb: Vec<f32> = t.get("viewBox").unwrap_or("").split([' ', ',']).filter_map(|v| v.parse().ok()).collect();
+    let w = size("width").or(vb.get(2).copied()).unwrap_or(800.0).clamp(16.0, 10_000.0);
+    let h = size("height").or(vb.get(2).zip(vb.get(3)).map(|v| w * v.1 / v.0)).unwrap_or(600.0).clamp(16.0, 10_000.0);
+    let mut fields = vec![];
+    let s = photoshop::filled(&src[i..], &mut fields);
+    let sample = example(&fields);
+    Ok(format!("page{{ w = {w}, h = {h}, margin = 0, flow = \"off\", title = {} }}\n{sample}\nsvg({}, {{ x = 0, y = 0, w = {w}, h = {h} }})\n", lua(stem), lua(&s)))
 }
 
 /// Words as Lua has them, in quotes if they are short.

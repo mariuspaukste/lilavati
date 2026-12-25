@@ -39,3 +39,4 @@ pub mod reflow;
 pub mod render;
 pub mod weave;
 pub mod xml;
+pub mod zip;

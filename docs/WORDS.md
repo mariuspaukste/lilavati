@@ -89,6 +89,7 @@ Colors and letters of everything after it. Usually fed by a `setting`, so that o
 - `color` (color) Words.
 - `soft` (color) Notes and other quiet words.
 - `size` (number) Size of ordinary text.
+- `leading` (number) Distance of its lines, such as 1.4.
 - `font` ("sans" | "serif" | "mono") Letters.
 - `colors` (list) Colors of chart series, in order. Without it they are made from the accent.
 ```lua
@@ -164,7 +165,7 @@ heading("A smaller part", { level = 3 })
 ### text
 `text("…")`
 
-Words, with simple marks: `**bold**`, `*italic*`, `[a link](https://example.com)`, `[to page 2](#2)`, `[colored]{#c5352b}`, and lists whose lines begin with `- ` or `1. `.
+Words, with simple marks: `**bold**`, `*italic*`, `[a link](https://example.com)`, `[to page 2](#2)`, `[colored]{#c5352b}`, and lists whose lines begin with `- ` or `1. `. A backslash before `*`, `[`, `` ` `` or `$` keeps the sign itself.
 - `orphans` (number) Least lines before the end of a page. 2 unless you say otherwise.
 - `widows` (number) Least lines on the next page.
 ```lua

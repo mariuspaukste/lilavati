@@ -93,6 +93,6 @@ pub fn sheet(stem: &str, src: &str) -> Result<String, String> {
     Ok(out + &format!("table{{ \"{name}\"{} }}\n", if y.is_some() { ", total = true" } else { "" }))
 }
 /// Names that mean something else in a script.
-fn reserved(n: &str) -> bool {
+pub(super) fn reserved(n: &str) -> bool {
     include_str!("../prelude.lua").split("ipairs{ \"page\"").nth(1).and_then(|s| s.split('}').next()).is_some_and(|s| s.contains(&format!("\"{n}\"")) || n == "page") || ["rows", "local", "function", "end", "for", "if", "then", "else", "nil", "and", "or", "not", "in", "do", "while", "repeat", "until", "return", "break", "goto", "true", "false"].contains(&n)
 }

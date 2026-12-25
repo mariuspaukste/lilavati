@@ -152,7 +152,12 @@ impl App {
                 let j = Json::parse(arg)?;
                 let of = |k: &str| j.get(k).and_then(Json::str).ok_or("name and text are missing");
                 let near = |n: &str| j.get("beside")?.get(n.rsplit('/').next()?)?.str().map(lilavati_core::image::base64);
-                text(lilavati_script::port::port(of("name")?, of("text")?, &near)?)
+                // The names of all files that came along, for one that looks for spreadsheets.
+                let near = |n: &str| if n == "\u{0}" { let Some(Json::Obj(o)) = j.get("beside") else { return None }; Some(o.iter().map(|o| &*o.0).collect::<Vec<_>>().join("\n").into_bytes()) } else { near(n) };
+                match j.get("data").and_then(Json::str) {
+                    Some(b) => text(lilavati_script::port::port_bytes(of("name")?, &lilavati_core::image::base64(b), &near)?),
+                    None => text(lilavati_script::port::port(of("name")?, of("text")?, &near)?),
+                }
             }
             "@write" => {
                 self.desk.write(arg);

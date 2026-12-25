@@ -75,12 +75,14 @@ Replace the whole script. For a new document, or when most of it changes.
 
 ## import
 
-Turn a document of another tool into the script of the open document, all of it at once: Markdown, a Jupyter notebook, LaTeX, a web page or CSV. Much quicker than writing it anew. Then change the script as you like.
+Turn a document of another tool into the script of the open document, all of it at once: Word, Photoshop, SVG from Figma or Illustrator, Excel, Markdown, a Jupyter notebook, LaTeX, a web page or CSV. In designs {name} is a field of the payload, {#list} … {/list} repeats, and {say library part={name} score={score}} takes a text from the narrative library. Much quicker than writing it anew. Then change the script as you like.
 
 | Argument | Type | |
 |---|---|---|
 | `name` (needed) | string | file name with its ending, such as paper.tex, notes.md, model.ipynb, page.html or sales.csv |
-| `text` (needed) | string | the whole file |
+| `text` | string | the whole file, if it is text |
+| `data` | string | a .docx, .psd or .xlsx file as base64 |
+| `texts` | string | with Word: the narrative library as CSV, such as part,score,en,lt |
 
 ## texts
 

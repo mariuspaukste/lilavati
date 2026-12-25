@@ -5,7 +5,8 @@ use lilavati_core::pack::is_packed;
 const HELP: &str = "\
 lilavati TEMPLATE -o OUT [options]
 
-TEMPLATE is a script, or a document of another tool: .md, .ipynb, .tex, .html or .csv.
+TEMPLATE is a script, or a document of another tool: .docx, .psd, .xlsx,
+.md, .ipynb, .tex, .html or .csv.
 OUT ends in .pdf, .html, .png, .lua, .lila or .json. Give -o more than once for several.
 
   --data NAME=FILE     fill the table NAME from a .csv or .json file (- is stdin)
@@ -23,7 +24,8 @@ OUT ends in .pdf, .html, .png, .lua, .lila or .json. Give -o more than once for 
                        files beside it, and have the document load them
 
 lilavati import FILE [-o OUT.lua]  make a script of a document of another tool:
-                                   .md, .ipynb, .tex, .html, .csv
+                                   .docx, .psd, .xlsx, .md, .ipynb, .tex,
+                                   .html, .csv
 lilavati texts FILE.lua [NAME]     look over texts chosen by data: gaps, languages.
                                    --xliff LANG or --csv with -o OUT for translators,
                                    --take FILE to put back what they send
@@ -81,9 +83,17 @@ fn near(folder: &std::path::Path, name: &str) -> Result<String, String> {
     std::fs::read_to_string(&f).map_err(|_| format!("there is no {} beside the document", f.file_name().map_or(name.into(), |n| n.to_string_lossy())))
 }
 /// A document of another tool as a script, with the pictures beside it.
-fn ported(from: &str, src: &str) -> Result<String, String> {
+fn ported(from: &str, src: &[u8]) -> Result<String, String> {
     let folder = std::path::Path::new(from).parent().unwrap_or(std::path::Path::new("")).to_path_buf();
-    lilavati_script::port::port(from, src, &|n| {
+    lilavati_script::port::port_bytes(from, src, &|n| {
+        // Spreadsheets beside a Word file with its name: Offer.docx, Offer.texts.xlsx
+        if n == "\u{0}" {
+            let stem = std::path::Path::new(from).file_stem()?.to_string_lossy().into_owned();
+            let all = std::fs::read_dir(if folder.as_os_str().is_empty() { std::path::Path::new(".") } else { &folder }).ok()?;
+            let mut f: Vec<String> = all.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|f| f.starts_with(&stem) && [".xlsx", ".csv"].iter().any(|e| f.ends_with(e))).collect();
+            f.sort();
+            return Some(f.join("\n").into_bytes());
+        }
         // A document from someone else must not pull in other files.
         let p = std::path::Path::new(n);
         let near = p.components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir));
@@ -96,10 +106,8 @@ fn open(desk: &mut lilavati_script::Desk, from: &str, given: &[String]) -> Resul
     if is_packed(&doc) {
         desk.unpack(&doc)?;
     } else {
-        let mut src = String::from_utf8(doc).map_err(|_| format!("{from} isn't a document"))?;
-        if from.rsplit_once('.').is_some_and(|(_, e)| lilavati_script::port::KINDS.contains(&&*e.to_ascii_lowercase())) {
-            src = ported(from, &src)?;
-        }
+        let foreign = from.rsplit_once('.').is_some_and(|(_, e)| lilavati_script::port::KINDS.contains(&&*e.to_ascii_lowercase()));
+        let src = if foreign { ported(from, &doc)? } else { String::from_utf8(doc).map_err(|_| format!("{from} isn't a document"))? };
         let beside = std::path::Path::new(from).parent().unwrap_or(std::path::Path::new(""));
         desk.gather(&src, |n| near(beside, n));
         desk.open(&src)?;
@@ -180,7 +188,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         }
         Some("import") => {
             let from = args.get(1).ok_or("import needs a FILE")?;
-            let s = ported(from, &text(from)?)?;
+            let s = ported(from, &read(from)?)?;
             match args.iter().position(|a| a == "-o").and_then(|i| args.get(i + 1)) {
                 Some(to) => std::fs::write(to, s).map_err(|e| format!("{to}: {e}"))?,
                 None => print!("{s}"),
