@@ -131,15 +131,34 @@ export class Space {
     return null;
   }
 
+  /** What is open, in one of its forms. */
+  made(ext) {
+    if (ext === 'html') return this.E.text('@html');
+    if (ext === 'lua') return this.E.text('@save');
+    const b = this.E.bytes('@pdf'), head = new DataView(b.buffer, b.byteOffset).getUint32(0, true);
+    return b.slice(4 + head);
+  }
   files(n, ext) {
+    const type = { pdf: 'application/pdf', html: 'text/html; charset=utf-8', lua: 'text/x-lua; charset=utf-8' }[ext];
+    if (!type) return null;
     this.load(n);
-    if (ext === 'pdf') {
-      const b = this.E.bytes('@pdf'), head = new DataView(b.buffer, b.byteOffset).getUint32(0, true);
-      return [b.slice(4 + head), 'application/pdf'];
-    }
-    if (ext === 'html') return [this.E.text('@html'), 'text/html; charset=utf-8'];
-    if (ext === 'lua') return [this.E.text('@save'), 'text/x-lua; charset=utf-8'];
-    return null;
+    return [this.made(ext), type];
+  }
+  /** Names and times, newest first. */
+  all() { return this.store.list('doc:').map(k => k.slice(4)).map(name => ({ name, time: this.info(name).time })).sort((a, b) => b.time - a.time).map(d => ({ name: d.name, changed: new Date(d.time).toISOString() })); }
+  /** Another script for a document, new or not, if `check` lets it pass. Gives its number of pages. */
+  save(name, script, check) {
+    const n = clean(name);
+    if (!n) throw new Error('a document needs a name');
+    this.feed(script);
+    this.open = null;
+    this.E.text('@load', 'return { nodes = {} }');
+    this.E.text('@write', script);
+    check();
+    if (this.info(n)) this.load(n); else this.create(n);
+    this.E.text('@write', script);
+    this.keep('program');
+    return this.E.call('@state').page.count;
   }
 
   /** One message of the Model Context Protocol. `session` tells chats apart. */
@@ -177,7 +196,7 @@ export class Space {
     const names = () => this.store.list('doc:').map(k => k.slice(4));
     const at = this.current(session);
     switch (n) {
-      case 'documents': return { open: this.info(at) ? at : null, documents: names().map(name => ({ name, time: this.info(name).time })).sort((a, b) => b.time - a.time).map(d => ({ name: d.name, changed: new Date(d.time).toISOString() })) };
+      case 'documents': return { open: this.info(at) ? at : null, documents: this.all() };
       case 'open': {
         const want = clean(a.name);
         if (!want) throw new Error('open needs a name');

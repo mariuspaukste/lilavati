@@ -1,3 +1,4 @@
+//! The basic functions, `table`, `math` and `os`, without files, network or processes.
 use crate::value::parse_number;
 use crate::*;
 

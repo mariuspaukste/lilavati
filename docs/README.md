@@ -1,0 +1,13 @@
+# Documentation
+
+| Read this | For |
+|---|---|
+| [WORDS.md](WORDS.md) | Every word that a script can say, with options and examples. The same guide opens beside the script in the page |
+| [FORMAT.md](FORMAT.md) | The files: scripts, plain documents, the packed form, how versions and merging work |
+| [IMPORT.md](IMPORT.md) | What becomes of Markdown, notebooks, LaTeX, web pages and CSV |
+| [FORM.md](FORM.md) | What people without the script can change: settings, controls in your own HTML, elements they add |
+| [MCP.md](MCP.md) | The tools that Claude has |
+| [HTTP.md](HTTP.md) | The same documents for other programs, with [openapi.json](../web/openapi.json) |
+| [MODULES.md](MODULES.md) | What each file of the code is for |
+
+`WORDS.md`, `MCP.md`, `MODULES.md` and `openapi.json` are written by `node docs/make.mjs lilavati.wasm` from the code. The tests refuse a push in which they are out of date.

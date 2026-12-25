@@ -1,0 +1,490 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "Lilavati",
+  "version": "1",
+  "summary": "Reports, dashboards and small websites from one Lua script and your data",
+  "description": "Documents are made by a script, in the page or by Claude. Programs fill them with a payload and get PDFs and web pages. Claude itself uses the Model Context Protocol at `/{key}/mcp` instead, which describes its own tools.",
+  "license": {
+   "name": "See the repository",
+   "url": "https://github.com/mariuspaukste/lilavati"
+  }
+ },
+ "servers": [
+  {
+   "url": "/"
+  }
+ ],
+ "security": [
+  {
+   "key": []
+  }
+ ],
+ "paths": {
+  "/api/documents": {
+   "get": {
+    "operationId": "listDocuments",
+    "summary": "All documents, newest first",
+    "responses": {
+     "200": {
+      "description": "Names and times",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/Document"
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "The key is missing or wrong",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/documents/{name}": {
+   "parameters": [
+    {
+     "name": "name",
+     "in": "path",
+     "required": true,
+     "description": "Name of the document, such as \"Motivation report\"",
+     "schema": {
+      "type": "string"
+     }
+    }
+   ],
+   "get": {
+    "operationId": "describeDocument",
+    "summary": "What a document asks for: its settings, and the sample payload it was made with",
+    "responses": {
+     "200": {
+      "description": "Settings and sample",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Details"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "There is no such document",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "operationId": "saveDocument",
+    "summary": "Make a document, or replace its script",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "text/x-lua": {
+       "schema": {
+        "type": "string"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Saved",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Saved"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "The script has a mistake. Nothing was saved",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/documents/{name}/{format}": {
+   "parameters": [
+    {
+     "name": "name",
+     "in": "path",
+     "required": true,
+     "description": "Name of the document, such as \"Motivation report\"",
+     "schema": {
+      "type": "string"
+     }
+    },
+    {
+     "name": "format",
+     "in": "path",
+     "required": true,
+     "description": "What comes out",
+     "schema": {
+      "type": "string",
+      "enum": [
+       "pdf",
+       "html",
+       "lua"
+      ]
+     }
+    }
+   ],
+   "get": {
+    "operationId": "getDocument",
+    "summary": "The document as it is",
+    "responses": {
+     "200": {
+      "description": "The finished document",
+      "content": {
+       "application/pdf": {
+        "schema": {
+         "type": "string",
+         "format": "binary",
+         "description": "The document as a PDF (PDF/A-2a, PDF/UA-1)"
+        }
+       },
+       "text/html": {
+        "schema": {
+         "type": "string",
+         "description": "One web page that needs nothing else"
+        }
+       },
+       "text/x-lua": {
+        "schema": {
+         "type": "string",
+         "description": "The script itself"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "There is no such document",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "operationId": "fillDocument",
+    "summary": "The document filled with your data. The document itself stays as it is",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Fill"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "The finished document",
+      "content": {
+       "application/pdf": {
+        "schema": {
+         "type": "string",
+         "format": "binary",
+         "description": "The document as a PDF (PDF/A-2a, PDF/UA-1)"
+        }
+       },
+       "text/html": {
+        "schema": {
+         "type": "string",
+         "description": "One web page that needs nothing else"
+        }
+       },
+       "text/x-lua": {
+        "schema": {
+         "type": "string",
+         "description": "The script itself"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "There is no such document",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "The script can’t work with this payload, and why",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/render/{format}": {
+   "parameters": [
+    {
+     "name": "format",
+     "in": "path",
+     "required": true,
+     "description": "What comes out",
+     "schema": {
+      "type": "string",
+      "enum": [
+       "pdf",
+       "html",
+       "lua"
+      ]
+     }
+    }
+   ],
+   "post": {
+    "operationId": "render",
+    "summary": "Make something from a script without keeping it",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "allOf": [
+         {
+          "$ref": "#/components/schemas/Fill"
+         },
+         {
+          "type": "object",
+          "required": [
+           "script"
+          ],
+          "properties": {
+           "script": {
+            "type": "string",
+            "description": "The Lua script"
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "The finished document",
+      "content": {
+       "application/pdf": {
+        "schema": {
+         "type": "string",
+         "format": "binary",
+         "description": "The document as a PDF (PDF/A-2a, PDF/UA-1)"
+        }
+       },
+       "text/html": {
+        "schema": {
+         "type": "string",
+         "description": "One web page that needs nothing else"
+        }
+       },
+       "text/x-lua": {
+        "schema": {
+         "type": "string",
+         "description": "The script itself"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "The script has a mistake, and where",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "key": {
+    "type": "http",
+    "scheme": "bearer",
+    "description": "The KEY of this server, as set in Cloudflare"
+   }
+  },
+  "schemas": {
+   "Problem": {
+    "type": "object",
+    "required": [
+     "error"
+    ],
+    "properties": {
+     "error": {
+      "type": "string",
+      "description": "What is wrong, in words"
+     },
+     "line": {
+      "type": "integer",
+      "description": "The line of the script, if it is there"
+     }
+    }
+   },
+   "Document": {
+    "type": "object",
+    "required": [
+     "name",
+     "changed"
+    ],
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "changed": {
+      "type": "string",
+      "format": "date-time"
+     }
+    }
+   },
+   "Saved": {
+    "type": "object",
+    "required": [
+     "name",
+     "pages"
+    ],
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "pages": {
+      "type": "integer"
+     }
+    }
+   },
+   "Setting": {
+    "type": "object",
+    "required": [
+     "name",
+     "type"
+    ],
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "label": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "text",
+       "color",
+       "number",
+       "toggle",
+       "choice",
+       "image",
+       "long",
+       "slot"
+      ]
+     },
+     "value": {
+      "type": [
+       "string",
+       "number",
+       "boolean"
+      ]
+     },
+     "options": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    }
+   },
+   "Details": {
+    "type": "object",
+    "required": [
+     "name",
+     "settings"
+    ],
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "pages": {
+      "type": "integer"
+     },
+     "settings": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Setting"
+      }
+     },
+     "payload": {
+      "description": "The sample payload, whose shape yours should have"
+     }
+    }
+   },
+   "Fill": {
+    "type": "object",
+    "properties": {
+     "payload": {
+      "description": "One JSON value of any shape. The script reads it as `payload`.",
+      "oneOf": [
+       {
+        "type": "object"
+       },
+       {
+        "type": "array"
+       }
+      ]
+     },
+     "settings": {
+      "type": "object",
+      "description": "Values for settings, such as { \"color\": \"#1d7a66\" }",
+      "additionalProperties": true
+     },
+     "language": {
+      "type": "string",
+      "description": "Who reads it, such as \"lt\""
+     }
+    }
+   }
+  }
+ }
+}

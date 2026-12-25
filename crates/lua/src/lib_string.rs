@@ -1,3 +1,4 @@
+//! The library `string`, with its patterns and `format`.
 use crate::stdlib::*;
 use crate::*;
 

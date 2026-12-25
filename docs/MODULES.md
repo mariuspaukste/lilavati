@@ -1,0 +1,159 @@
+# Modules
+
+Made by `docs/make.mjs` from the first lines of each file. Change them there.
+
+Arrows show who knows whom. Nothing below knows what stands above it.
+
+```text
+web page   worker   cli   mcp (program)
+      \      |      |     /
+     crates/web   crates/mcp
+            \     /
+         crates/script
+          /         \
+   crates/lua     crates/core
+```
+
+## crates/core
+
+The engine: documents, layout, drawing, PDF. It has no script language of its own, reads no files and opens no network.
+
+| File | What it is for |
+|---|---|
+| [`adopt.rs`](../crates/core/src/adopt.rs) | Taking over another state of the same document as one step that can be undone, such as what someone else, or Claude, made of it meanwhile. |
+| [`archive.rs`](../crates/core/src/archive.rs) | What archives and screen readers ask of a PDF beside its pages: a description in XML (XMP, ISO 16684-1) and what its colors mean (ICC.1). With them files keep to PDF/A-2a (ISO 19005-2) and PDF/UA-1 (ISO 14289-1). |
+| [`art.rs`](../crates/core/src/art.rs) | Turns nodes into drawing primitives. The screen and the PDF writer draw nothing but these, so every widget works in both. |
+| [`chart.rs`](../crates/core/src/chart.rs) | Charts: rows of a table grouped, put in order, and drawn. |
+| [`check.rs`](../crates/core/src/check.rs) | Looks a document over as a reader would meet it: on a page, on a phone and on paper. Finds words that overlap, are hidden, cut off, tiny, faint or missing from the fonts, so that nobody has to look through every page. |
+| [`column.rs`](../crates/core/src/column.rs) | Columns of a data table, stored by type. Numbers sit in plain arrays and repeated words are kept once, so large tables stay small and quick to scan. |
+| [`commands.rs`](../crates/core/src/commands.rs) | The commands that the page, Lua, MCP and Claude share. |
+| [`css.rs`](../crates/core/src/css.rs) | The part of CSS that is drawn: selectors, media, variables, and values. |
+| [`csv.rs`](../crates/core/src/csv.rs) | Reads CSV files the way people have them: with commas, semicolons or tabs, "1 234,50 €" or "$1,234.50", and dates such as 24.12.2026. How a column is written is decided from the whole column. If its cells disagree or could mean two things, they stay as they are. |
+| [`data.rs`](../crates/core/src/data.rs) | Tables, filters and input values that widgets read. |
+| [`date.rs`](../crates/core/src/date.rs) | Calendar dates as day numbers counted from 1 January 1970. |
+| [`deflate.rs`](../crates/core/src/deflate.rs) | Compression for PDFs and PNG pictures (RFC 1950 and 1951). |
+| [`dom.rs`](../crates/core/src/dom.rs) | HTML as a tree, read the way browsers do when something isn't closed. / Elements of one page that are read at most. |
+| [`editor.rs`](../crates/core/src/editor.rs) | The editor: its state, undo, and keeping derived parts up to date. |
+| [`file.rs`](../crates/core/src/file.rs) | Saving and opening documents. |
+| [`flow.rs`](../crates/core/src/flow.rs) | Growing content on wide pages. While viewing, printing and exporting, text, tables and repeated blocks push down what lies below them, hidden rows close up, and whatever no longer fits goes on to new pages or makes the page taller. The document itself keeps the layout its author drew. |
+| [`font.rs`](../crates/core/src/font.rs) | The built-in fonts. The same files are used to measure text, draw it on the page and embed it in PDFs, so line breaks agree everywhere. |
+| [`grid.rs`](../crates/core/src/grid.rs) | Tables: columns as wide as their content needs, cells that cover several columns or rows, and parts of long tables for one page after another. |
+| [`html.rs`](../crates/core/src/html.rs) | Export as one plain web page: text stays text, links stay links, and no script or WASM is needed. Holds the wide layout and the phone one, and the browser shows whichever fits. |
+| [`hyphen.rs`](../crates/core/src/hyphen.rs) | Where words may be divided, by Franklin Liang's patterns, as in TeX. They come from the hyph-utf8 collection (see patterns/README.md). |
+| [`image.rs`](../crates/core/src/image.rs) | Just enough image decoding to put PNG and JPEG files into a PDF. |
+| [`interact.rs`](../crates/core/src/interact.rs) | Pointer handling: select, move with snapping, resize, rotate, draw. |
+| [`json.rs`](../crates/core/src/json.rs) | Minimal JSON: one value type, a strict parser and a compact writer. |
+| [`lang.rs`](../crates/core/src/lang.rs) | How each language writes numbers, dates and the few words that Lilavati adds itself. All of it is configuration: `languages.json` comes along, and a document can change any part of it or add a language of its own. |
+| [`lib.rs`](../crates/core/src/lib.rs) | Lilavati's engine: documents, editing, widgets, display lists and PDF. It has no dependencies and does no I/O, so it can sit behind any interface. |
+| [`markup.rs`](../crates/core/src/markup.rs) | The still version of web content. Everyday HTML and CSS is laid out here, so it looks the same on the page and in a PDF. Anything else sets `foreign`: the web page then runs the real thing in a frame, and paper gets the best stand-in we can draw. `tests/html.mjs` holds it against Chrome. |
+| [`markup/boxes.rs`](../crates/core/src/markup/boxes.rs) | Boxes side by side: flexible rows and columns, and grids. |
+| [`markup/stand.rs`](../crates/core/src/markup/stand.rs) | Stand-ins for what doesn't run on a page: videos, pictures from elsewhere. |
+| [`markup/style.rs`](../crates/core/src/markup/style.rs) | How an element looks: what its tag says, then what the style sheets and its own style say, in the order CSS gives them. |
+| [`markup/table.rs`](../crates/core/src/markup/table.rs) | Tables: columns share the room by what is in them, cells may cover several. |
+| [`math.rs`](../crates/core/src/math.rs) | Formulas, written the way TeX has them and set by its rules (The TeXbook, appendix G, simplified): \frac{a}{b}, x_i^2, \sum_{k=1}^n, \sqrt{x}, matrices, cases and aligned lines. |
+| [`merge.rs`](../crates/core/src/merge.rs) | Comparing and merging documents by what they contain, not by lines: an element is the same element wherever it stands in the file, by its id, and a table, setting or component by its name. |
+| [`model.rs`](../crates/core/src/model.rs) | The document: pages, data and a z-ordered list of nodes. |
+| [`pack.rs`](../crates/core/src/pack.rs) | The packed document format, `.lila`: small, quick to read, one file. |
+| [`pdf.rs`](../crates/core/src/pdf.rs) | PDF export with embedded, subset fonts, selectable text and links. |
+| [`picture.rs`](../crates/core/src/picture.rs) | Pages as pixels, without a browser: so that Claude can see what it made, and tests can compare the page with the PDF. |
+| [`props.rs`](../crates/core/src/props.rs) | Element properties: reading, checking and default values. |
+| [`qr.rs`](../crates/core/src/qr.rs) | QR codes, so paper can lead to what only a screen can show. Bytes only, medium error correction, up to version 20 (about 660 bytes). |
+| [`reflow.rs`](../crates/core/src/reflow.rs) | Phone layout: while viewing on a narrow screen, a wide page is rearranged into one column. Wide components do the same inside. Boxes keep what lies on them, rows wrap, charts and text are laid out again at their new width instead of being shrunk. |
+| [`reflow/phone.rs`](../crates/core/src/reflow/phone.rs) | Phone layout for documents made by a script. The script said which things belong together, in rows, cards and columns, so nothing has to be guessed from where they ended up on the wide page. |
+| [`render.rs`](../crates/core/src/render.rs) | Display lists: flat arrays of 32-bit words that a page can draw without calling back. Numbers are f32 bits; counts, colors and codes are u32. |
+| [`rich.rs`](../crates/core/src/rich.rs) | Text with styles inside it: templates, light markup and line breaking. |
+| [`svg.rs`](../crates/core/src/svg.rs) | Inline SVG as drawing marks, so icons stay sharp in a PDF. Shapes, paths, groups, transforms, gradients, words, styles, copies made with `use`, and clipping by a simple shape are drawn. Filters, masks, patterns and turned words are not: a browser shows those, and gives a picture of them for a PDF. |
+| [`weave.rs`](../crates/core/src/weave.rs) | Bringing two changed versions of one text together, line by line. |
+
+## crates/lua
+
+A Lua interpreter with limits on time and memory. It can be used by itself.
+
+| File | What it is for |
+|---|---|
+| [`ast.rs`](../crates/lua/src/ast.rs) | The tree that the parser makes and the interpreter walks. |
+| [`lib.rs`](../crates/lua/src/lib.rs) | A small interpreter for a large part of Lua 5.4. |
+| [`lib_string.rs`](../crates/lua/src/lib_string.rs) | The library `string`, with its patterns and `format`. |
+| [`lib_utf8.rs`](../crates/lua/src/lib_utf8.rs) | The library `utf8`. |
+| [`parse.rs`](../crates/lua/src/parse.rs) | From text to a tree: words, precedence, scopes and `goto`. |
+| [`stdlib.rs`](../crates/lua/src/stdlib.rs) | The basic functions, `table`, `math` and `os`, without files, network or processes. |
+| [`value.rs`](../crates/lua/src/value.rs) | Values, tables and functions, and how numbers and strings turn into each other. |
+
+## crates/script
+
+Scripts that make documents, on top of the two above.
+
+| File | What it is for |
+|---|---|
+| [`build.rs`](../crates/script/src/build.rs) | Runs a document script: Lua that says what is in the document, from top to bottom, and which settings others may change. `prelude.lua` has the words. |
+| [`desk.rs`](../crates/script/src/desk.rs) | A document as people work on it: its text, and what the text makes. The text is what is kept. Files that are plain data can be changed by hand in the page as well, and then the text follows. |
+| [`format.rs`](../crates/script/src/format.rs) | Documents are Lua files that return a table. Saved ones are plain data; handwritten ones may use loops and functions. Loading runs the file with no access to the editor, files or network. |
+| [`guide.rs`](../crates/script/src/guide.rs) | The reference of scripts. Everything that explains the vocabulary reads it: Claude's help, the documentation in the editor, and its suggestions. |
+| [`hook.rs`](../crates/script/src/hook.rs) | Evaluates `{{ expressions }}`, `show` conditions and custom widgets. |
+| [`insights.lua`](../crates/script/src/insights.lua) | Pieces for assessments and insights: scores against a norm, places on a scale, people in a grid. Each is drawn by a few lines of Lua, so it is sharp on screen and in the PDF, and follows the width it gets. |
+| [`lib.rs`](../crates/script/src/lib.rs) | Lua for Lilavati: live expressions, custom widgets, editing scripts and the document file format. |
+| [`literal.rs`](../crates/script/src/literal.rs) | Reads a document that is plain data: `return { ... }` with nothing but tables, text, numbers, true and false. That is what we save. Such a file is read straight into values, without running anything, which is quicker and leaves nothing to abuse. Everything else is left to the interpreter. |
+| [`paper.lua`](../crates/script/src/paper.lua) | Words for papers, books and reports: formulas, numbered figures, references to them, sources, notes at the foot of a page, code and quotes. |
+| [`port.rs`](../crates/script/src/port.rs) | Turns documents of other tools into scripts: Markdown, Jupyter notebooks, LaTeX, web pages and spreadsheets. What comes out is ordinary script, meant to be read and changed. |
+| [`port/markdown.rs`](../crates/script/src/port/markdown.rs) | Markdown: CommonMark, tables, footnotes, formulas, and the front matter of Quarto and others. |
+| [`port/notebook.rs`](../crates/script/src/port/notebook.rs) | Jupyter notebooks (nbformat 3 and 4): cells of Markdown, code, and what came out of it, the richest form that can be drawn. |
+| [`port/page.rs`](../crates/script/src/port/page.rs) | Web pages and spreadsheets. |
+| [`port/tex.rs`](../crates/script/src/port/tex.rs) | LaTeX: articles and reports with sections, lists, formulas, figures, tables, theorems, footnotes, references and a list of sources. Macros made with \newcommand are put in; packages that draw are not run. |
+| [`prelude.lua`](../crates/script/src/prelude.lua) | What a document script can say. Everything lands on the page from top to bottom, unless it is given an x and a y. |
+| [`tools.rs`](../crates/script/src/tools.rs) | What Claude can do with a document. It works on the script, like a person. |
+
+## crates/mcp
+
+The Model Context Protocol.
+
+| File | What it is for |
+|---|---|
+| [`lib.rs`](../crates/mcp/src/lib.rs) | The Model Context Protocol, without saying how messages travel or where files are kept: the command line server and the one in the cloud add that. |
+| [`main.rs`](../crates/mcp/src/main.rs) | MCP server for Lilavati documents, over stdin and stdout. |
+
+## crates/cli
+
+The program `lilavati`.
+
+| File | What it is for |
+|---|---|
+| [`main.rs`](../crates/cli/src/main.rs) | Fill a template with data and write a PDF, a web page or a document. |
+
+## crates/web
+
+The engine for a browser or a server that runs WebAssembly.
+
+| File | What it is for |
+|---|---|
+| [`lib.rs`](../crates/web/src/lib.rs) | The editor behind a small C-style interface, so the page needs no generated glue: numbers in, bytes out through one shared buffer. |
+
+## web
+
+The page.
+
+| File | What it is for |
+|---|---|
+| [`app.js`](../web/app.js) | The page: starts the engine, passes it what hands and keys do, and shows the panels, menus and dialogs around the document. |
+| [`claude.js`](../web/claude.js) | Claude on the page, editing through the same commands as Lua and MCP. Inside claude.ai it asks as the signed-in viewer. Anywhere else it uses your own Claude API key, sent only to api.anthropic.com. |
+| [`code.js`](../web/code.js) | The script of the document, beside what it makes. |
+| [`dom.js`](../web/dom.js) | Small helpers for building the page, and its icons. |
+| [`draw.js`](../web/draw.js) | Draws the engine's display lists on a canvas. The codes match render.rs. |
+| [`engine-native.js`](../web/engine-native.js) | Talks to the native engine in `devserver`, for work without a WASM build. |
+| [`engine.js`](../web/engine.js) | The compiled editor. Numbers go in, bytes come out of one shared buffer. |
+| [`form.js`](../web/form.js) | The form for people who change a document without its script: settings, with controls that the author may draw in HTML, and elements that they look up, put in, fill in, move and save for later. |
+| [`guide.js`](../web/guide.js) | The documentation beside the script. All of it comes from guide.md, which Claude's help and the suggestions while writing read as well. |
+| [`i18n.js`](../web/i18n.js) | The language of the app itself. Each is one JSON file in i18n/, with the English phrase and what it is in that language; {0} stands for what is filled in. A phrase that is missing stays English. To add a language, add a file and a line in i18n/index.json. |
+| [`live.js`](../web/live.js) | Live versions of elements, above the canvas. The engine always has a still version to draw; this only takes over while something is really running, so a page that can't run frames still shows every document whole. |
+| [`paint.js`](../web/paint.js) | The words of a script: their places, and their colors. |
+| [`theme.js`](../web/theme.js) | How the tool itself looks: pixel art, in four seasons of light. Documents keep their own looks. Its pictures are SVG, painted here dot by dot. |
+| [`together.js`](../web/together.js) | A document that lives on a server, open in several places at once. Changes travel as whole documents and are joined element by element by the engine. |
+
+## worker
+
+The server on Cloudflare.
+
+| File | What it is for |
+|---|---|
+| [`api.js`](../worker/api.js) | The same documents over plain HTTP, for programs that aren't Claude: send a payload, get a PDF. MCP describes its own tools; this is described by OpenAPI. |
+| [`index.js`](../worker/index.js) | Lilavati for Claude, on Cloudflare: an MCP server and documents that open live in the page. Everything is behind a secret in the address. |
+| [`space.js`](../worker/space.js) | Documents that Claude and people work on together. This part knows nothing of Cloudflare: it gets the engine, a place to keep things and a way to send. |

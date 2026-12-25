@@ -1,6 +1,21 @@
 # The Lilavati document format
 
-A document is one value, a table of named parts. The three file forms write the same value: Lua (`return { ... }`), JSON, and the packed `.lila`.
+There are two kinds of `.lua` files.
+
+**Scripts** say what is on the pages, from top to bottom: `heading("Sales")`, `chart{ "sales", x = "month", y = "amount" }`. This is what the page and Claude write. A script is kept exactly as it was typed. [WORDS.md](WORDS.md) has all it can say. It runs without files, network or clock (`today()` is given to it), stops after a fixed number of steps, and always gives the same document for the same payload. Four things come from outside:
+
+| | Read as | Comes from |
+|---|---|---|
+| Payload | `payload.customer.name` | The program that fills it. `sample{ … }` stands in until then |
+| Customized values | `setting.color`, slots | One line `customized{ … }` in the script itself, see [FORM.md](FORM.md) |
+| Inputs and filters | `input.region` | Whoever looks at it. Never saved |
+| Language | `lang` | The payload, an input, or the reader's browser |
+
+**Plain documents** are what the rest of this page is about: every element with its place, as arranging by hand makes them, and as a script's result can be saved.
+
+## Plain documents
+
+A plain document is one value, a table of named parts. The three file forms write the same value: Lua (`return { ... }`), JSON, and the packed `.lila`.
 
 ```lua
 return {

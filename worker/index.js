@@ -4,6 +4,7 @@ import { DurableObject } from 'cloudflare:workers';
 import module from './lilavati.wasm';
 import { fromWasm } from './engine.js';
 import { Space, keyring } from './space.js';
+import { api, openapi } from './api.js';
 
 const say = (body, status = 200) => new Response(body, { status, headers: { 'content-type': 'text/plain; charset=utf-8' } });
 
@@ -12,6 +13,14 @@ export default {
     const url = new URL(request.url);
     const what = !env.KEY ? 'has no key yet' : env.KEY.length < 20 ? 'its KEY is shorter than 20 characters' : /^[\w-]+$/.test(env.KEY) ? '' : 'its KEY has a space or a sign in it. Use letters and digits only';
     if (what) return say(`Lilavati runs, but ${what}. In Cloudflare open this Worker, then Settings, Variables and Secrets, and set a Secret named KEY: 20 or more letters and digits that nobody can guess.`, 503);
+    if (url.pathname === '/openapi.json') return Response.json(openapi, { headers: { 'access-control-allow-origin': '*' } });
+    if (url.pathname.startsWith('/api/')) {
+      // Programs give the key in a header, so that it isn't written into logs of addresses.
+      if (request.headers.get('authorization') !== `Bearer ${env.KEY}`) return Response.json({ error: 'the header Authorization: Bearer with the KEY of this server is missing or wrong' }, { status: 401, headers: { 'www-authenticate': 'Bearer' } });
+      const inner = new Request(`https://space/api${url.pathname.slice(4)}`, request);
+      inner.headers.set('x-origin', url.origin);
+      return env.SPACE.get(env.SPACE.idFromName('main')).fetch(inner);
+    }
     if (url.pathname === '/') return say('Lilavati runs. In Claude, add a custom connector with this address, followed by /your key/mcp');
     const [, key, ...rest] = url.pathname.split('/');
     // The secret itself is for Claude. Other keys fit one document.
@@ -68,6 +77,7 @@ export class SpaceObject extends DurableObject {
   async fetch(request) {
     const url = new URL(request.url), [, role, what, ...more] = url.pathname.split('/');
     const space = await this.space(request.headers.get('x-origin'));
+    if (role === 'api') return api(space, request, [what, ...more]);
     if (role === 'claude' && what === 'mcp') {
       if (request.method !== 'POST') return say('This address is for Claude. Add it as a custom connector.', request.method === 'DELETE' ? 200 : 405);
       // Pages of others may not use it through somebody's browser.

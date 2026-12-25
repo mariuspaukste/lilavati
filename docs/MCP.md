@@ -1,0 +1,118 @@
+# MCP tools
+
+Made by `docs/make.mjs` from what the server answers to `tools/list`. The protocol describes its tools itself, so there is no OpenAPI for them. For programs that aren't Claude there is [HTTP](HTTP.md).
+
+The server speaks the versions 2024-11-05 to 2025-11-25, over HTTP at `https://<your worker>/<KEY>/mcp`. The program `lilavati-mcp FOLDER` offers the same tools over stdin and stdout, for files in a folder; there every tool takes `file`, and `open` and its neighbors that keep documents on a server are left out.
+
+A usual order: `open`, `help`, then `import` or `write_script`, `picture`, `edit_script`, `check`, `links`.
+
+## documents
+
+The documents in this space, newest first, and which one is open.
+
+## open
+
+Open a document by name. Makes an empty one if there is none with this name, unless existing is true. Everything after this is about it. With from, a new document begins as a copy: of another document here, or of an example such as drivers, talent, insights, web, website, invoice, paper, slides or board.
+
+| Argument | Type | |
+|---|---|---|
+| `name` (needed) | string | name of the document |
+| `existing` | boolean |  |
+| `from` | string | name of a document or an example |
+
+## links
+
+Addresses of the open document: edit (script and result side by side), customize (only the settings), look, PDF, web page, and the script as a file.
+
+## earlier
+
+Bring back the open document as it was some changes ago. The last 20 are kept, and this counts as a change too.
+
+| Argument | Type | |
+|---|---|---|
+| `back` (needed) | integer |  |
+
+## remove_document
+
+Delete a document for good. Ask the person first.
+
+| Argument | Type | |
+|---|---|---|
+| `name` (needed) | string | name of the document |
+
+## help
+
+How document scripts are written. Read it once before writing: it has every element and helper in short. With a topic, such as table, chart or paper, it gives all about it, with examples that work.
+
+| Argument | Type | |
+|---|---|---|
+| `topic` | string | a word of the vocabulary, or several with commas |
+
+## read_script
+
+The Lua script that makes the open document, with its number of lines.
+
+| Argument | Type | |
+|---|---|---|
+| `from` | integer | first line |
+| `to` | integer |  |
+
+## edit_script
+
+Change parts of the script. Each old text must be there exactly once, or give all = true to change it everywhere. Everyone who has the document open sees the result at once. Answers with the mistake and its line, or with what the layout check found.
+
+| Argument | Type | |
+|---|---|---|
+| `edits` (needed) | array of objects |  |
+
+## write_script
+
+Replace the whole script. For a new document, or when most of it changes.
+
+| Argument | Type | |
+|---|---|---|
+| `script` (needed) | string |  |
+
+## import
+
+Turn a document of another tool into the script of the open document, all of it at once: Markdown, a Jupyter notebook, LaTeX, a web page or CSV. Much quicker than writing it anew. Then change the script as you like.
+
+| Argument | Type | |
+|---|---|---|
+| `name` (needed) | string | file name with its ending, such as paper.tex, notes.md, model.ipynb, page.html or sales.csv |
+| `text` (needed) | string | the whole file |
+
+## look
+
+What the script made: pages, tables with their columns, settings, and each element with the line it comes from, its text, place and size.
+
+## check
+
+What a reader would stumble over on the page, on a phone and on paper: words that overlap, are cut off, tiny or hard to see, and errors.
+
+## customize
+
+Set one of the document's settings, such as its brand color, without touching the rest of the script. Without a value it goes back to what the script says.
+
+| Argument | Type | |
+|---|---|---|
+| `name` (needed) | string |  |
+| `value` | string or number or boolean | what it becomes |
+
+## payload
+
+Fill the document from one JSON value, instead of the script's own sample.
+
+| Argument | Type | |
+|---|---|---|
+| `value` (needed) | object or array | the JSON value itself |
+
+## picture
+
+See the page as a picture, the way a reader does. Look at it after you made or changed something, also with view = phone: it shows what the check can't tell, such as balance, empty space and colors.
+
+| Argument | Type | |
+|---|---|---|
+| `view` | `page`, `phone`, `pdf` | page is the default |
+| `page` | integer | from 1 |
+| `top` | integer | where to begin on a tall page, in pixels |

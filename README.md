@@ -42,6 +42,10 @@ table{ "sales", total = true }
 - **Assessments and insights.** `scales`, `gauge`, `bell`, `heatmap`, `grid`, `funnel` and `spread`. See [`talent.lua`](web/examples/talent.lua) and [`insights.lua`](web/examples/insights.lua).
 - **Everything it can say** is in [`help.md`](crates/script/src/help.md), the same guide that Claude reads.
 
+### Documentation
+
+[docs/](docs/README.md) has a page for each part: the words of a script, file formats, imports, the form for others, MCP, HTTP with OpenAPI, and what every module is for.
+
 ### The guide
 
 Every element, option and helper is described in one file, [guide.md](crates/script/src/guide.md), with examples. The editor shows it beside the script (**Guide**, or F1): it follows the cursor, draws each example with the real engine, and puts it into the script together with the data it needs. The suggestions while typing and Claude's `help` read the same file, and a test runs every example in it.
@@ -321,6 +325,9 @@ Every push runs these. They check against published specifications and programs 
 | HTML and CSS as it is drawn on pages and in PDFs | The same HTML in Chrome, word by word: cases from the CSS specifications, and 300 pages put together by chance | `node tests/html.mjs dist` |
 | The script editor | A real browser with a keyboard and a mouse | `node tests/editor.mjs dist` |
 | Both MCP servers | The protocol's own JSON Schemas, and what its text asks for | `node tests/mcp.mjs target/release/lilavati-mcp`, `node tests/mcp.mjs dist/lilavati.wasm` |
+| The form for people without the script | A real browser: they look elements up, fill them in, move and save them | `node tests/form.mjs dist` |
+| HTTP for other programs | Its own OpenAPI description | `node tests/api.mjs dist/lilavati.wasm` |
+| The generated documentation | The code | `node docs/make.mjs dist/lilavati.wasm --check` |
 | Lua, JSON, CSV, PNG | Lua's own tests, JSONTestSuite, csv-spectrum, PngSuite (see `tests/specs/README.md`) | `cargo test` |
 | Several people and Claude at once | A simulation in which nothing may get lost | `node worker/test.mjs dist/lilavati.wasm` |
 
@@ -353,10 +360,26 @@ Pushing to `main` tests, builds and deploys to GitHub Pages. In the repository's
 | Live data | All of them | CSV and JSON addresses. Databases need a server in between |
 | Scheduled delivery, sharing, comments | Most of them | Needs a server, so out of scope for a static page |
 
+### Beside TeX and Jupyter
+
+| | TeX | Jupyter, nbconvert, Quarto | Here |
+|---|---|---|---|
+| Formulas | The model for all others, with hundreds of packages | MathJax, or TeX for PDF | TeX's notation and rules for the usual part: fractions, roots, sums, matrices, aligned lines. No packages |
+| Line breaking | Best lines for a whole paragraph, hyphens for many languages | The browser's, or TeX's | The same method as TeX with `align = "justify"`. Hyphens for English and Lithuanian |
+| Numbers and references | `\label`, `\ref`, `\cite`, BibTeX | Quarto has them, plain notebooks don't | `ref`, `cite`, `sources`, headings, figures and formulas count themselves |
+| Two columns, notes at the foot | Yes, floats move to where they fit | Through TeX | Yes, but a figure stays where it is written |
+| Runs code | No | Yes, any kernel. That is what it is for | Lua only, for the document itself. Bring results as data |
+| Same source on paper, on a phone, and as a dashboard | Paper | Pages and slides, dashboards through Quarto | Yes, that is what it is for |
+| Filled with new data by a program | With a template language around it | Papermill, Quarto parameters | A payload |
+| Changed by people who don't write code | No | No | Settings and elements in a form |
+| To have it ready | An installation of gigabytes, seconds a run | Python, and TeX for PDF | Nothing to install, milliseconds a run |
+
+Use TeX for a journal that asks for its class file, and Jupyter to find things out. Both can be [brought over](docs/IMPORT.md).
+
 ## Limits
 
 - PDF text covers Latin (including Lithuanian), Greek and Cyrillic. Other scripts show on the page but not in PDFs. Export warns when that happens.
-- Pictures must be PNG or JPEG.
+- Pictures must be PNG, JPEG or SVG. SVG stays sharp in a PDF; filters, masks and patterns in it need a browser, which gives a picture of them.
 - Live HTML always lies above other elements. Inside a component only its still form shows. The command line has no browser, so there it can't take pictures of scripts.
 - Growing layouts show at most 300 pages on screen. PDFs go up to 5000.
 

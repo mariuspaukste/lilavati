@@ -1,3 +1,5 @@
+// The page: starts the engine, passes it what hands and keys do, and shows the panels,
+// menus and dialogs around the document.
 import { LANGS, choose, reader, t, translate, ui } from './i18n.js';
 import { draw, FAMILY, forgetPictures } from './draw.js';
 import { $, el, icon, ICONS } from './dom.js';

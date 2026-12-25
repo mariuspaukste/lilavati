@@ -1,3 +1,4 @@
+//! The tree that the parser makes and the interpreter walks.
 use crate::value::Value;
 use std::rc::Rc;
 

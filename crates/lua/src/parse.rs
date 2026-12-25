@@ -1,3 +1,4 @@
+//! From text to a tree: words, precedence, scopes and `goto`.
 use crate::ast::*;
 use crate::value::{parse_number, Value};
 use std::rc::Rc;

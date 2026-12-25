@@ -1,3 +1,4 @@
+//! Values, tables and functions, and how numbers and strings turn into each other.
 use crate::ast::Proto;
 use std::cell::RefCell;
 use std::collections::HashMap;
