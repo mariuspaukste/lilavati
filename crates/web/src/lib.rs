@@ -189,6 +189,8 @@ impl App {
                 self.desk.ed.set_shots(o.iter().filter_map(|(k, v)| Some((k.parse().ok()?, v.str().filter(|s| ok(s))?.into()))).collect());
                 Ok(vec![])
             }
+            // Texts chosen by data: look through them, try them, give them to translators and take them back.
+            "@texts" => text(self.desk.narrate(&Json::parse(arg)?)?.to_string()),
             "@parts" => text(self.desk.parts.to_string()),
             // A picture of a component by itself: { name, props }.
             "@part" => {
@@ -355,6 +357,7 @@ impl App {
             .with("byHand", false)
             .with("script", self.desk.scripted())
             .with("placed", self.desk.placed.clone())
+            .with("texts", self.desk.texts.arr().unwrap_or(&[]).iter().map(|t| Json::obj().with("name", t.get("name").cloned().unwrap_or(Json::Null)).with("line", t.get("line").cloned().unwrap_or(Json::Null))).collect::<Vec<_>>())
             .with("mistake", self.told())
             .with("lines", self.desk.lines.iter().map(|(i, l)| Json::from(vec![Json::from(*i), Json::from(*l)])).collect::<Vec<_>>())
             .with("notes", e.notes.iter().map(|n| Json::from(&**n)).collect::<Vec<_>>())

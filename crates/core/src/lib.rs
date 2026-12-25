@@ -38,3 +38,4 @@ mod props;
 pub mod reflow;
 pub mod render;
 pub mod weave;
+pub mod xml;

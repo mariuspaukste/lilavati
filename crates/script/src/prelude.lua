@@ -256,6 +256,61 @@ function words(a, b)
   for i, d in ipairs(doc.data) do if d.name == "words" then doc.data[i] = t return end end
   doc.data[#doc.data + 1] = t
 end
+-- Texts chosen by data: a whole sentence in each row, columns that say when it
+-- is used, and a column for each language. say gives the one that fits best,
+-- says all that fit equally well.
+local sheets, lost = {}, {}
+function texts(a, b, c)
+  local t = type(a) == "table" and merge(a) or type(b) == "string" and merge(c or {}, { name = a, csv = b }) or { name = "texts", csv = a }
+  if type(t.csv) ~= "string" then fail('texts needs CSV, such as texts("drivers", [[part,score,en,lt\n…]])') end
+  local langs_of = _texts(t.name, t.csv)
+  if type(langs_of) == "string" then fail("texts " .. t.name .. ": " .. langs_of) end
+  if not doc.lang then page{ langs = langs_of } end
+  doc.texts = doc.texts or {}
+  for i, s in ipairs(doc.texts) do if s.name == t.name then table.remove(doc.texts, i) break end end
+  doc.texts[#doc.texts + 1] = { name = t.name, line = _line(), csv = t.csv, from = home }
+  sheets[t.name], sheets.last = true, t.name
+end
+local function told(a, b)
+  local name, facts = a, b
+  if type(a) == "table" then name, facts = sheets.last, a end
+  if not name or not sheets[name] then fail('say looks in a table of texts, such as say("drivers", { part = "line", score = 8 }). There is no texts("' .. tostring(name) .. '", …) above it') end
+  facts = facts or {}
+  local all = _say(name, facts)
+  for _, r in ipairs(all) do
+    if not r.own then lost[lang .. ": " .. r.id] = true end
+    r.text = r.text:gsub("{([%w_%.]+)}", function(k)
+      local v = facts
+      for part in k:gmatch("[^%.]+") do v = type(v) == "table" and v[part] or nil end
+      return v ~= nil and tostring(v) or nil
+    end)
+  end
+  if #all == 0 and facts.quiet == nil then
+    local w = {}
+    for k, v in pairs(facts) do if type(v) ~= "table" then w[#w + 1] = k .. " = " .. tostring(v) end end
+    table.sort(w)
+    lost["nothing in " .. name .. " for " .. table.concat(w, ", ")] = true
+  end
+  return all, facts
+end
+function say(a, b)
+  local all, facts = told(a, b)
+  if #all == 0 then return "" end
+  -- Of several that fit equally well, one for each person, always the same.
+  local n = 1
+  while all[n + 1] and all[n + 1].weight == all[1].weight do n = n + 1 end
+  if n == 1 or facts.seed == nil then return all[1].text end
+  local h = 7
+  for i, c in ipairs{ tostring(facts.seed):byte(1, -1) } do h = (h * 31 + c) % 1000003 end
+  return all[h % n + 1].text
+end
+function says(a, b)
+  local all, facts = told(a, b)
+  local out = {}
+  -- What is said for this case takes the place of what is said in general.
+  for i, r in ipairs(all) do if facts.all or r.weight == all[1].weight then out[#out + 1] = r.text end end
+  return out
+end
 local ask = input
 function control(a, b)
   local t = args("input", "input", a, b)
@@ -550,6 +605,10 @@ function _finish(result)
   doc.nodes = nodes
   doc.library = nil
   doc.parts = {}
+  if next(lost) then
+    doc.gaps = doc.gaps or {}
+    for k in pairs(lost) do doc.gaps[#doc.gaps + 1] = k end
+  end
   doc.placed = {}
   for _, s in ipairs(slots) do each({ s[1] }, function(e) doc.placed[#doc.placed + 1] = { e._id, s[2], s[3] } end) end
   for _, m in pairs(made) do doc.parts[#doc.parts + 1] = m end
@@ -559,5 +618,5 @@ end
 
 -- Words that data can't take for its name.
 taken = {}
-for _, w in ipairs{ "page", "title", "theme", "customized", "setting", "panel", "slot", "data", "sample", "text", "heading", "note", "words", "language", "component", "library", "use", "html", "web", "svg", "raw", "json", "image", "video", "draw", "line", "box", "chart", "table", "control", "input", "filter", "row", "column", "card", "kpi", "space", "newpage", "footer", "header", "contents", "mix", "scales", "gauge", "bell", "heatmap", "grid", "funnel", "spread", "waterfall", "treemap", "facts", "formula", "figure", "ref", "cite", "sources", "code", "quote",
+for _, w in ipairs{ "page", "title", "theme", "customized", "setting", "panel", "slot", "data", "sample", "text", "heading", "note", "words", "texts", "say", "says", "language", "component", "library", "use", "html", "web", "svg", "raw", "json", "image", "video", "draw", "line", "box", "chart", "table", "control", "input", "filter", "row", "column", "card", "kpi", "space", "newpage", "footer", "header", "contents", "mix", "scales", "gauge", "bell", "heatmap", "grid", "funnel", "spread", "waterfall", "treemap", "facts", "formula", "figure", "ref", "cite", "sources", "code", "quote",
   "sum", "avg", "min", "max", "count", "unique", "groupby", "sortby", "top", "bottom", "without", "where", "map", "grouped", "pivot", "rows", "fmt", "money", "datefmt", "today", "days", "adddays", "addmonths", "plural", "tr", "lang", "paper", "payload", "string", "math" } do taken[w] = true end

@@ -7,6 +7,7 @@ pub mod guide;
 mod hook;
 mod literal;
 pub mod port;
+pub mod texts;
 mod tools;
 
 use lilavati_core::commands::COMMANDS;

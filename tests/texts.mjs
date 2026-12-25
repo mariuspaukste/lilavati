@@ -1,0 +1,73 @@
+// The library of texts in the page: try facts, change a text, send it to a
+// translator and take it back.
+//   node tests/texts.mjs dist
+import assert from 'node:assert/strict';
+import { chrome, site, sleep, suite } from './chrome.mjs';
+const [where = 'dist', ...only] = process.argv.slice(2);
+const place = await site(where), browser = await chrome();
+const SCRIPT = `page{ size = "A4", title = "T" }
+texts("skills", [==[
+skill,part,score,en,lt
+Listening,line,7-10,"{name} hears, and asks.","{name} girdi ir klausia."
+Listening,line,1-3,{name} talks first.,
+,line,,{name} does this like most.,{name} tai daro kaip dauguma.
+Listening,tip,1-3,Count to three.,
+]==])
+for _, s in ipairs{ 9, 5, 2 } do text(say("skills", { skill = "Listening", part = "line", score = s, name = "Rasa" })) end
+`;
+let page;
+async function fresh(size) {
+  await page?.close();
+  page = await browser.open(place.url, size);
+  await page.until(() => document.documentElement.dataset.ready);
+  await page.run(() => { window.files = []; const make = URL.createObjectURL; URL.createObjectURL = b => { if (b.type !== 'image/png') b.text().then(t => window.files.push(t)); return make(b); }; });
+  await page.run(s => { const a = document.querySelector('#code textarea'); a.focus(); a.value = s; a.dispatchEvent(new Event('input')); }, SCRIPT);
+  await sleep(500);
+  await page.click('#menu'); await sleep(200);
+  await page.run(() => [...document.querySelectorAll('#pop button')].find(b => b.textContent.startsWith('Texts')).click());
+  await page.until(() => document.querySelector('.texts table'));
+}
+const press = async w => { await page.click(await page.until(w => { const b = [...document.querySelectorAll('#sheet button')].find(b => b.offsetParent && b.innerText.trim().startsWith(w)); if (!b) return; b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, w)); await sleep(350); };
+const put = async (key, v) => { await page.run((k, v) => { const e = document.querySelector(`[data-key="texts-${k}"]`); e.value = v; e.dispatchEvent(new Event(e.type === 'range' ? 'input' : 'change')); }, key, v); await sleep(150); };
+const said = () => page.run(() => [...document.querySelectorAll('.texts .said .first')].map(p => p.textContent));
+const script = () => page.run(() => document.querySelector('#code textarea').value);
+const checks = {
+  async 'facts are tried, and the most exact text comes'() {
+    await fresh();
+    await put('skill', 'Listening'); await put('part', 'line'); await put('try-score', 9);
+    assert.deepEqual(await said(), ['{name} hears, and asks.']);
+    await put('try-score', 5); assert.deepEqual(await said(), ['{name} does this like most.']);
+    await put('Language', 'lt'); assert.deepEqual(await said(), ['{name} tai daro kaip dauguma.']);
+    assert.match(await page.run(() => document.querySelector('.texts .warn').textContent), /lt: 2/);
+  },
+  async 'a text is changed in the script itself, whatever is in it'() {
+    await fresh();
+    await press('{name} talks first.');
+    await page.run(() => { document.querySelectorAll('#sheet textarea')[0].value = 'He said: "no, ]] me"\nand {name} went'; });
+    await press('Save');
+    assert.match(await script(), /"He said: ""no, \]\] me""\nand \{name\} went"/);
+    assert.equal(await page.run(() => document.querySelector('#code .said').textContent), 'Works');
+    await press('Add a text');
+    await page.run(() => { const i = document.querySelectorAll('#sheet input, #sheet textarea'); i[0].value = 'Order'; i[1].value = 'line'; i[3].value = 'Tidy.'; });
+    await press('Save');
+    assert.match(await script(), /Order,line,,Tidy\.,\n\]==\]/);
+  },
+  async 'out to a translator and back'() {
+    await fresh();
+    await press('For translators'); await press('Save the file');
+    const [x] = await page.until(() => window.files.length && window.files);
+    assert.match(x, /<trans-unit id="Listening\/line\/1-3#1"/); assert.match(x, /<ph id="1">\{name\}<\/ph>/);
+    const back = x.replace('<source>Count to three.</source>', '<source>Count to three.</source><target>Suskaičiuokite iki trijų.</target>');
+    await page.run(back => { const f = document.querySelector('#file'); f.click = () => { const d = new DataTransfer(); d.items.add(new File([back], 'skills.lt.xlf')); f.files = d.files; f.onchange(); }; }, back);
+    await press('Import'); await sleep(300);
+    assert.match(await script(), /Count to three\.,Suskaičiuokite iki trijų\./);
+    // Another language as a new column.
+    await page.run(() => { const f = document.querySelector('#file'); f.click = () => { const d = new DataTransfer(); d.items.add(new File(['id,de\nListening/tip/1-3#1,Bis drei zählen.\n'], 'x.csv')); f.files = d.files; f.onchange(); }; });
+    await press('Import'); await sleep(300);
+    assert.match(await script(), /skill,part,score,en,lt,de/);
+  },
+  async 'on a phone it has room'() { await fresh({ width: 390, height: 800, phone: true }); assert.ok(await page.run(() => { const s = document.querySelector('#sheet'); return s.scrollWidth <= s.clientWidth + 1; })); },
+};
+for (const k of Object.keys(checks)) { const f = checks[k]; checks[k] = async () => { await f(); assert.deepEqual(page.errors, []); }; }
+await suite('The library of texts', checks, only);
+await browser.stop(); place.stop(); process.exit(process.exitCode);

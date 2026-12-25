@@ -27,6 +27,8 @@ pub struct Built {
     pub parts: Json,
     /// Elements that people put in: which stands where, and what they saved for later.
     pub placed: Json,
+    /// Tables of texts: name, line, csv, and the document they are from.
+    pub texts: Json,
 }
 pub struct Mistake {
     /// 0 when no line can be named.
@@ -91,6 +93,28 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     let l = &mut s.lua;
     l.set_native("_line", |l, _| Ok(Value::Int(l.at as i64).into()));
     l.set_native("_json", |_, a| Ok(Value::from(crate::to_json(a.first().unwrap_or(&Value::Nil), 0)?.to_string()).into()));
+    l.set_native("_texts", |l, a| {
+        let of = |i: usize| a.get(i).map_or(String::new(), |v| v.show().to_string());
+        Ok(match crate::texts::Texts::read(&of(1)) {
+            Ok(t) => {
+                let all: Vec<Json> = t.languages().into_iter().map(Json::from).collect();
+                l.host.texts.retain(|x| x.0 != of(0));
+                l.host.texts.push((of(0), Rc::new(t)));
+                crate::from_json(l, &Json::Arr(all))
+            }
+            Err(e) => Value::from(e),
+        }.into())
+    });
+    // The rows that fit: what they say, how exactly they fit, and whether it is in the language of the moment.
+    l.set_native("_say", |l, a| {
+        let name = a.first().map_or(String::new(), |v| v.show().to_string());
+        let Some(t) = l.host.texts.iter().find(|t| t.0 == name).map(|t| t.1.clone()) else { return Ok(Value::Nil.into()) };
+        let facts = a.get(1).cloned().unwrap_or(Value::Nil);
+        let found = t.find(&|k| if let Value::Table(f) = &facts { let v = f.borrow().get_str(k); (!matches!(v, Value::Nil)).then(|| v.show().to_string()) } else { None });
+        let (ids, code) = (t.ids(), l.host.lang.code.clone());
+        let all = found.into_iter().map(|(i, w)| { let (s, own) = t.text(i, &code); Json::obj().with("text", s).with("id", &*ids[i]).with("weight", w).with("own", own) }).collect::<Vec<_>>();
+        Ok(crate::from_json(l, &Json::Arr(all)).into())
+    });
     l.set_native("_none", |l, _| Ok(Value::from(l.host.lang.words.none.clone()).into()));
     l.set_native("_asked", |l, _| {
         l.host.asked = true;
@@ -196,6 +220,7 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     let mut pull = |k: &str| if let Json::Obj(o) = &mut j { o.iter().position(|(n, _)| n == k).map(|i| o.remove(i).1) } else { None };
     let parts = pull("parts").unwrap_or(Json::Arr(vec![]));
     let placed = Json::obj().with("placed", pull("placed").unwrap_or(Json::Arr(vec![]))).with("saved", pull("saved").unwrap_or(Json::Arr(vec![])));
+    let texts = pull("texts").unwrap_or(Json::Arr(vec![]));
     let heads: Option<Rc<[(u32, u8)]>> = pull("heads").as_ref().and_then(Json::arr).map(|a| a.iter().filter_map(|h| Some((h.arr()?.first()?.num()? as u32, h.arr()?.get(1)?.num()? as u8))).collect());
     let gaps: Vec<String> = pull("gaps").as_ref().and_then(Json::arr).unwrap_or(&[]).iter().filter_map(Json::str).map(String::from).collect();
     if let Json::Obj(o) = &mut j {
@@ -320,7 +345,7 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
         }
     }
     ed.doc.heads = heads;
-    Ok(Built { ed, lines, asked, starts, parts, placed })
+    Ok(Built { ed, lines, asked, starts, parts, placed, texts })
 }
 
 /// Give each part of a divided element its own copy of it.

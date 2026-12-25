@@ -61,6 +61,8 @@ jobs:
         run: node tests/form.mjs dist
       - name: Templates kept in the browser
         run: node tests/home.mjs dist
+      - name: The library of texts
+        run: node tests/texts.mjs dist
       - name: MCP over HTTP
         run: node tests/mcp.mjs dist/lilavati.wasm
       - name: HTTP for programs, against its OpenAPI description

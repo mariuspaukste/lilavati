@@ -24,6 +24,9 @@ OUT ends in .pdf, .html, .png, .lua, .lila or .json. Give -o more than once for 
 
 lilavati import FILE [-o OUT.lua]  make a script of a document of another tool:
                                    .md, .ipynb, .tex, .html, .csv
+lilavati texts FILE.lua [NAME]     look over texts chosen by data: gaps, languages.
+                                   --xliff LANG or --csv with -o OUT for translators,
+                                   --take FILE to put back what they send
 lilavati diff OLD NEW              what changed, element by element
 lilavati merge BASE OURS THEIRS    combine two people's changes into OURS
 lilavati show FILE                 print any document as Lua
@@ -181,6 +184,35 @@ fn run(args: Vec<String>) -> Result<(), String> {
             match args.iter().position(|a| a == "-o").and_then(|i| args.get(i + 1)) {
                 Some(to) => std::fs::write(to, s).map_err(|e| format!("{to}: {e}"))?,
                 None => print!("{s}"),
+            }
+            return Ok(());
+        }
+        Some("texts") => {
+            let from = args.get(1).ok_or("texts needs a FILE")?;
+            let ask = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1));
+            let name = args.get(2).filter(|a| !a.starts_with('-')).map_or("", |s| s);
+            let mut desk = lilavati_script::Desk::default();
+            open(&mut desk, from, &[])?;
+            let say = |s: &str, to: Option<&String>| to.map_or_else(|| { print!("{s}"); Ok(()) }, |to| std::fs::write(to, s).map_err(|e| format!("{to}: {e}")));
+            let j = Json::obj().with("name", name);
+            if let Some(f) = ask("--take") {
+                let r = desk.narrate(&j.with("do", "take").with("file", text(f)?))?;
+                std::fs::write(from, desk.text()).map_err(|e| format!("{from}: {e}"))?;
+                println!("{} texts changed", r.get("changed").map_or(String::new(), Json::to_string));
+                r.get("notes").and_then(Json::arr).unwrap_or(&[]).iter().filter_map(Json::str).for_each(|n| println!("- {n}"));
+            } else if let Some(l) = ask("--xliff") {
+                say(desk.narrate(&j.with("do", "xliff").with("to", &**l))?.str().unwrap_or(""), ask("-o"))?;
+            } else if args.iter().any(|a| a == "--csv") {
+                say(desk.narrate(&j.with("do", "csv"))?.str().unwrap_or(""), ask("-o"))?;
+            } else {
+                let r = desk.narrate(&j)?;
+                let list = |k: &str| r.get(k).and_then(Json::arr).unwrap_or(&[]).to_vec();
+                println!("{} texts", list("rows").len());
+                for l in list("languages") {
+                    println!("{}: {} missing", l.get("code").and_then(Json::str).unwrap_or(""), l.get("missing").and_then(Json::arr).map_or(0, <[Json]>::len));
+                }
+                list("empty").iter().filter_map(Json::str).for_each(|e| println!("nothing for {e}"));
+                list("odd").iter().filter_map(Json::str).for_each(|e| println!("{e}"));
             }
             return Ok(());
         }

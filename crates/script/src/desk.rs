@@ -23,6 +23,8 @@ pub struct Desk {
     pub parts: Json,
     /// Elements that people put in themselves: [id, slot, which], and those they saved.
     pub placed: Json,
+    /// Tables of texts: name, line, csv, and the document they are from.
+    pub texts: Json,
     asked: bool,
     begun: Vec<(Rc<str>, Cell)>,
     seen: (Vec<(String, Cell)>, Vec<(Rc<str>, Cell)>),
@@ -31,7 +33,7 @@ pub struct Desk {
 
 impl Default for Desk {
     fn default() -> Desk {
-        Desk { ed: crate::editor(), script: None, payload: Rc::new(Json::Null), tables: vec![], lines: vec![], parts: Json::Arr(vec![]), placed: Json::Null, asked: false, begun: vec![], seen: (vec![], vec![]), mistake: None }
+        Desk { ed: crate::editor(), script: None, payload: Rc::new(Json::Null), tables: vec![], lines: vec![], parts: Json::Arr(vec![]), placed: Json::Null, texts: Json::Null, asked: false, begun: vec![], seen: (vec![], vec![]), mistake: None }
     }
 }
 
@@ -59,7 +61,7 @@ impl Desk {
             self.start(&b.starts);
             self.ed.notes = b.ed.notes.clone();
             self.ed.gaps = b.ed.gaps.clone();
-            (self.lines, self.asked, self.parts, self.placed) = (b.lines, b.asked, b.parts, b.placed);
+            (self.lines, self.asked, self.parts, self.placed, self.texts) = (b.lines, b.asked, b.parts, b.placed, b.texts);
             self.script = Some(src.into());
         }
         self.payload = Rc::new(Json::Null);
@@ -160,6 +162,7 @@ impl Desk {
                 self.ed.gaps = b.ed.gaps.clone();
                 self.parts = b.parts;
                 self.placed = b.placed;
+                self.texts = b.texts;
                 self.ed.adopt(b.ed);
                 self.start(&b.starts);
                 self.settle(&before);
@@ -261,6 +264,79 @@ impl Desk {
         }
         self.payload = Rc::new(lilavati_core::data::tidy(&payload, 0)?);
         if self.run() { Ok(()) } else { Err(self.mistake.as_ref().map_or(String::new(), said)) }
+    }
+    /// A table of texts by name, or the only one: its name, its CSV, and the document it is from if that is another.
+    pub fn sheet(&self, name: &str) -> Result<(String, String, Option<String>), String> {
+        let all = self.texts.arr().unwrap_or(&[]);
+        let of = |t: &Json, k: &str| t.get(k).and_then(Json::str).map(String::from);
+        let names = || all.iter().filter_map(|t| of(t, "name")).collect::<Vec<_>>().join(", ");
+        let t = if name.is_empty() && all.len() == 1 { all.first() } else { all.iter().find(|t| t.get("name").and_then(Json::str) == Some(name)) };
+        let t = t.ok_or_else(|| if all.is_empty() { "this document has no texts(…)".into() } else if name.is_empty() { format!("which texts? There are {}", names()) } else { format!("there are no texts called {name}. There are {}", names()) })?;
+        Ok((of(t, "name").unwrap_or_default(), of(t, "csv").unwrap_or_default(), of(t, "from")))
+    }
+    /// Put another CSV in the place of a table of texts, in the script itself.
+    pub fn retext(&mut self, name: &str, csv: &str) -> Result<(), String> {
+        let (name, old, from) = self.sheet(name)?;
+        if let Some(f) = from {
+            return Err(format!("the texts {name} are in the document \"{f}\". Change them there"));
+        }
+        crate::texts::Texts::read(csv)?;
+        let src = self.script.clone().unwrap_or_default();
+        let old = old.trim_end_matches('\n');
+        if src.matches(old).count() != 1 {
+            return Err(format!("the texts {name} aren't written in the script as they are, so change them where they come from"));
+        }
+        // The brackets around them must not be closed by what is inside.
+        let at = src.find(old).unwrap_or(0);
+        let head = src[..at].trim_end_matches(['\n', '\r']);
+        let level = head.rfind('[').map(|i| head[..i].len() - head[..i].trim_end_matches('=').len());
+        if !head.ends_with('[') || csv.contains(&format!("]{}]", "=".repeat(level.unwrap_or(0)))) {
+            return Err("write the texts between [==[ and ]==], so that they can be changed here".into());
+        }
+        let new = src.replacen(old, csv.trim_end_matches('\n'), 1);
+        if self.write(&new) { return Ok(()); }
+        let e = self.mistake.as_ref().map_or(String::new(), said);
+        self.write(&src);
+        Err(e)
+    }
+    /// What the page and Claude do with texts: { do, name, … }.
+    pub fn narrate(&mut self, j: &Json) -> Result<Json, String> {
+        use crate::texts::Texts;
+        let of = |k: &str| j.get(k).and_then(Json::str).unwrap_or("");
+        let (name, csv, from) = self.sheet(of("name"))?;
+        let mut t = Texts::read(&csv)?;
+        Ok(match of("do") {
+            "find" => {
+                let facts = j.get("facts").cloned().unwrap_or(Json::obj());
+                let ids = t.ids();
+                let all = t.find(&|k| facts.get(k).filter(|v| **v != Json::Null).map(|v| v.str().map_or_else(|| v.to_string(), String::from)));
+                let best = all.first().map_or(0.0, |f| f.1);
+                all.into_iter().map(|(i, w)| Json::obj().with("best", w == best).with("id", &*ids[i]).with("row", i).with("text", t.text(i, of("language")).0)).collect::<Vec<_>>().into()
+            }
+            "csv" => t.csv().into(),
+            "xliff" => t.xliff(&name, j.get("from").and_then(Json::str).unwrap_or(t.languages()[0]), of("to"))?.into(),
+            "take" => {
+                let told = t.take(of("file"))?;
+                self.retext(&name, &t.csv())?;
+                told
+            }
+            // One cell, or a row that is new or goes.
+            "set" => {
+                let n = |k: &str| j.get(k).and_then(Json::num).map(|n| n as usize);
+                let (row, cols) = (n("row").ok_or("row is missing")?, t.cols.len());
+                if j.get("remove").and_then(Json::bool) == Some(true) {
+                    if row < t.rows.len() { t.rows.remove(row); }
+                } else {
+                    let col = n("col").filter(|c| *c < cols).ok_or("there is no such column")?;
+                    if row >= t.rows.len() { t.rows.push(vec![String::new(); cols]); }
+                    let last = t.rows.len() - 1;
+                    t.rows[row.min(last)][col] = of("value").into();
+                }
+                self.retext(&name, &t.csv())?;
+                Json::Null
+            }
+            _ => t.report().with("name", &*name).with("from", from.map_or(Json::Null, Json::from)),
+        })
     }
     /// A picture of a component by itself, with these values or its own sample ones.
     pub fn sketch(&self, name: &str, props: &Json) -> Result<Vec<u8>, String> {

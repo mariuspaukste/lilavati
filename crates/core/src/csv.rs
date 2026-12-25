@@ -6,6 +6,18 @@ use crate::column::Builder;
 use crate::data::{Cell, Table};
 use crate::date;
 
+/// The cells as they are written, with what separates them. Nothing is made of them.
+pub fn raw(src: &str) -> (char, Vec<Vec<String>>) {
+    let mut src = src.trim_start_matches('\u{feff}');
+    let mut sep = None;
+    if let Some(r) = src.strip_prefix("sep=") {
+        sep = r.chars().next();
+        src = r.split_once('\n').map_or("", |s| s.1);
+    }
+    let sep = sep.unwrap_or_else(|| guess(src));
+    (sep, cells(src, sep))
+}
+
 /// The table, and what was understood that wasn't obvious.
 pub fn read(name: &str, src: &str) -> Result<(Table, Vec<String>), String> {
     let mut src = src.trim_start_matches('\u{feff}');
