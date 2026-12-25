@@ -122,7 +122,8 @@ impl Table {
             }
         }
         if names.is_empty() {
-            if list.is_empty() && cols.is_none() {
+            // Such as rows that a filter left none of.
+            if list.is_empty() {
                 return Ok(Table::from_columns(name, vec![], vec![]));
             }
             return Err("no columns: give cols, or rows as objects".into());

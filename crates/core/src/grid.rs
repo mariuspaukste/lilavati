@@ -332,6 +332,9 @@ impl<'a> Frame<'a> {
         if !t.error.is_empty() {
             return Err(format!("{name}: {}", t.error));
         }
+        if t.cols.is_empty() {
+            return Err(data.lang().words.none.clone());
+        }
         let find = |c: &String| t.col(c).ok_or_else(|| format!("\"{name}\" has no column \"{c}\"."));
         let idx: Vec<usize> = if v.cols.is_empty() { (0..t.cols.len()).collect() } else { v.cols.iter().map(find).collect::<Result<_, _>>()? };
         for m in v.merge.iter().filter(|m| *m != "*") {

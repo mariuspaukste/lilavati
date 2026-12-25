@@ -732,6 +732,11 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
     if !t.error.is_empty() {
         return Err(format!("{}: {}", t.name, t.error));
     }
+    if t.cols.is_empty() {
+        let l = data.lang();
+        return Ok([(c.title.as_str(), BOLD, INK), (l.words.none.as_str(), SANS, INK2)].iter().filter(|s| !s.0.is_empty()).enumerate()
+            .map(|(i, (s, face, color))| label(0.0, c.size * (1.2 + 1.7 * i as f32), fit(s, *face, c.size, w), c.size, *face, *color, 0)).collect());
+    }
     if CHARTS[c.ty as usize] == "scatter" {
         return scatter(c, t, w, h, data);
     }

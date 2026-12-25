@@ -44,6 +44,9 @@ local function piece(t, code)
   return draw{ least = t.least, code = "local d = " .. lit(d) .. "\n" .. code, w = t.w, x = t.x, y = t.y, show = t.show, on = t.on, link = t.link, place = t.place }
 end
 -- Rows are given in place, or come from a data table.
+-- In place of a drawing whose table has no rows, such as after filtering.
+local function empty(src) return #rows(src) == 0 end
+local function nothing(t) return note(_none(), { w = t.w }) end
 local function list(what, t)
   local out = {}
   if type(t.data) == "string" then t.rows = rows(data[t.data] or fail(what .. ": there is no data named " .. t.data)) t.data = nil end
@@ -166,6 +169,7 @@ end
 function heatmap(a, b)
   local t = args("heatmap", "data", a, b)
   local src = data[t.data] or fail("heatmap: there is no data named " .. tostring(t.data))
+  if empty(src) then return nothing(t) end
   if not (t.x and t.y and t.value) then fail("heatmap needs x, y and value, the names of three columns") end
   local xs, ys, cells, lo, hi = {}, {}, {}, math.huge, -math.huge
   for _, r in ipairs(rows(src)) do
@@ -176,7 +180,6 @@ function heatmap(a, b)
   end
   local out, whole = {}, true
   for i, y in ipairs(ys) do out[i] = {} for k, x in ipairs(xs) do local c = cells[y][x] if c then local v = c[1] / c[2] out[i][k] = v whole = whole and v % 1 == 0 lo, hi = math.min(lo, v), math.max(hi, v) end end end
-  if #ys == 0 then fail("heatmap: " .. t.data .. " has no rows") end
   local high = t.high or t.color or look.accent
   local low = t.low or tint(high, 0.88)
   local from, to = t.min or lo, t.max or hi
@@ -316,6 +319,7 @@ end
 -- How many got which score: spread{ "scores", x = "score", bins = 10, mark = 65, name = "Pass" }
 function spread(a, b)
   local t = args("spread", "data", a, b)
+  if #t.data == 0 or data[t.data] and empty(data[t.data]) then return nothing(t) end
   local v = type(t.data) == "table" and t.data or (data[t.data] or fail("spread: there is no data named " .. tostring(t.data)))[t.x or "value"] or fail("spread: " .. tostring(t.data) .. " has no column " .. tostring(t.x))
   local n, lo, hi = t.bins or 10, t.min, t.max
   local nums = {}
@@ -380,6 +384,7 @@ end
 function treemap(a, b)
   local t = args("treemap", "data", a, b)
   local src = type(t.data) == "table" and t.data or data[t.data] or fail("treemap: there is no data named " .. tostring(t.data))
+  if empty(src) then return nothing(t) end
   if not (t.name and t.value) then fail("treemap needs name and value, the names of two columns") end
   local add, order = {}, {}
   for _, r in ipairs(rows(src)) do
@@ -451,7 +456,9 @@ function facts(src, t)
     if not f.worst or i.value < f.worst.value then f.worst = i end
   end
   f.average = #items > 0 and f.total / #items or 0
-  f.first, f.last = items[1], items[#items]
+  -- Sentences about nothing still can be written.
+  local none = { name = "–", value = 0, share = 0, count = 0 }
+  f.first, f.last, f.best, f.worst = items[1] or none, items[#items] or none, f.best or none, f.worst or none
   -- From the one before the last to the last, and from the first to the last.
   local p = items[#items - 1]
   f.change = p and p.value ~= 0 and (f.last.value - p.value) / math.abs(p.value) or 0

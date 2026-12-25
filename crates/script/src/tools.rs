@@ -2,15 +2,13 @@
 use crate::desk::{said, Desk};
 use lilavati_core::json::Json;
 
-const HELP: &str = include_str!("help.md");
-
 pub fn desk_tools() -> Vec<Json> {
     let tool = |name: &str, help: &str, props: &str, need: &str| {
         let s = format!(r#"{{"type":"object","properties":{{{props}}},"required":[{need}]}}"#);
         Json::obj().with("name", name).with("description", help).with("input_schema", Json::parse(&s).expect("a schema"))
     };
     vec![
-        tool("help", "How document scripts are written: every element, group, helper, and settings. Read it once before writing.", "", ""),
+        tool("help", "How document scripts are written. Read it once before writing: it has every element and helper in short. With a topic, such as table, chart or paper, it gives all about it, with examples that work.", r#""topic":{"type":"string","description":"a word of the vocabulary, or several with commas"}"#, ""),
         tool("read_script", "The Lua script that makes the open document, with its number of lines.", r#""from":{"type":"integer","description":"first line"},"to":{"type":"integer"}"#, ""),
         tool("edit_script", "Change parts of the script. Each old text must be there exactly once, or give all = true to change it everywhere. Everyone who has the document open sees the result at once. Answers with the mistake and its line, or with what the layout check found.", r#""edits":{"type":"array","items":{"type":"object","properties":{"old":{"type":"string"},"new":{"type":"string"},"all":{"type":"boolean"}},"required":["old","new"]}}"#, r#""edits""#),
         tool("write_script", "Replace the whole script. For a new document, or when most of it changes.", r#""script":{"type":"string"}"#, r#""script""#),
@@ -57,7 +55,7 @@ impl Desk {
     pub fn tool(&mut self, name: &str, a: &Json) -> Result<String, String> {
         let text = |k: &str| a.get(k).and_then(Json::str).ok_or_else(|| format!("{k} is missing"));
         match name {
-            "help" => Ok(HELP.into()),
+            "help" => crate::guide::help(a.get("topic").and_then(Json::str).unwrap_or("")),
             "read_script" => {
                 let t = self.text();
                 let n = t.lines().count();

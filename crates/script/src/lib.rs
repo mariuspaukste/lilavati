@@ -3,6 +3,7 @@
 mod build;
 mod desk;
 mod format;
+pub mod guide;
 mod hook;
 mod literal;
 mod tools;

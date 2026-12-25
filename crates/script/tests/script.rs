@@ -1626,3 +1626,38 @@ fn a_choice_that_is_gone() {
     set(&mut d, "language", "en");
     assert_eq!(said(&d), "[Sales]");
 }
+
+/// The reference is true: every example works and has nothing to complain
+/// about, and every word that scripts know is explained.
+#[test]
+fn the_guide_is_true() {
+    use lilavati_script::guide::{entries, help, staged};
+    let all = entries();
+    let mut n = 0;
+    for e in &all {
+        for x in e.examples().filter(|_| e.id != "samples") {
+            let mut d = lilavati_script::Desk::default();
+            d.open(&staged(x, 460.0)).unwrap_or_else(|m| panic!("{}: {m}\n{x}", e.id));
+            assert!(!d.ed.doc.nodes().is_empty(), "{} shows nothing", e.id);
+            let bad: Vec<String> = d.ed.check().iter().map(|p| format!("{}: {} {}", p.layout, p.what, p.text)).collect();
+            assert!(bad.is_empty(), "{}: {bad:?}\n{x}", e.id);
+            n += 1;
+        }
+    }
+    assert!(n > 35);
+    let prelude = include_str!("../src/prelude.lua");
+    let list = prelude.split("for _, w in ipairs{").last().unwrap().split('}').next().unwrap();
+    for w in list.split('"').skip(1).step_by(2).filter(|w| !["string", "math", "lang", "paper", "control"].contains(w)) {
+        assert!(all.iter().any(|e| e.id == w), "{w} isn't explained");
+    }
+    assert!(help("").unwrap().len() < 20_000);
+    assert!(help("table, chart").unwrap().contains("hbar"));
+    assert!(help("nonsense-word").unwrap_err().contains("Topics"));
+}
+
+/// A filter may leave no rows. Then things say so, and the rest goes on.
+#[test]
+fn nothing_left_after_filtering() {
+    let d = laid("data(\"t\", {})\nchart{ \"t\", x = \"a\", y = \"b\", title = \"T\" }\nchart{ \"t\", x = \"a\", y = \"b\", type = \"scatter\" }\ntable{ \"t\", cols = { \"a\" }, merge = \"a\", total = true }\nspread{ \"t\", x = \"a\" }\nheatmap{ \"t\", x = \"a\", y = \"b\", value = \"c\" }\ntreemap{ \"t\", name = \"a\", value = \"b\" }\ngrid{ \"t\", x = \"a\", y = \"b\" }\nlocal f = facts(\"t\", { by = \"a\", value = \"b\" })\ntext(\"[\" .. f.best.name .. f.total .. \"]\")\ntext(\"end\")");
+    assert_eq!(d.ed.doc.nodes().len(), 9);
+}

@@ -42,6 +42,10 @@ table{ "sales", total = true }
 - **Assessments and insights.** `scales`, `gauge`, `bell`, `heatmap`, `grid`, `funnel` and `spread`. See [`talent.lua`](web/examples/talent.lua) and [`insights.lua`](web/examples/insights.lua).
 - **Everything it can say** is in [`help.md`](crates/script/src/help.md), the same guide that Claude reads.
 
+### The guide
+
+Every element, option and helper is described in one file, [guide.md](crates/script/src/guide.md), with examples. The editor shows it beside the script (**Guide**, or F1): it follows the cursor, draws each example with the real engine, and puts it into the script together with the data it needs. The suggestions while typing and Claude's `help` read the same file, and a test runs every example in it.
+
 ### Tables and pages
 
 ```lua

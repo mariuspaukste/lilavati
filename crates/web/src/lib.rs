@@ -77,7 +77,7 @@ impl App {
         let arg = &*String::from_utf8_lossy(if name == "@unpack" { &[] } else { raw });
         // The phone layout is only for looking at. Everything else works on the
         // document itself, and the layout is made again from the result.
-        let flowed = !matches!(name, "@live" | "@measured" | "@playing" | "@view" | "@boxes" | "@tip" | "@state" | "@asset" | "@font" | "@tools") && self.desk.ed.unflow();
+        let flowed = !matches!(name, "@live" | "@measured" | "@playing" | "@view" | "@boxes" | "@tip" | "@state" | "@asset" | "@font" | "@tools" | "@guide" | "@sketch") && self.desk.ed.unflow();
         let r = if name == "@unpack" { self.desk.unpack(raw).map(|_| vec![]) } else { self.answer(name, arg) };
         if flowed {
             self.desk.ed.reflow();
@@ -96,6 +96,14 @@ impl App {
             "@resume" => {
                 self.desk.resume(arg);
                 Ok(vec![])
+            }
+            "@guide" => text(lilavati_script::guide::GUIDE.into()),
+            // A picture of an example, made aside from the open document.
+            "@sketch" => {
+                let mut d = lilavati_script::Desk::default();
+                d.ed.set_today(self.desk.ed.doc.data.today);
+                d.open(&lilavati_script::guide::staged(arg, 460.0))?;
+                Ok(d.ed.shot(lilavati_core::picture::View::Page, 0, 920.0, 0.0, 1600.0).png)
             }
             // The tools that Claude has, for asking on the page itself.
             "@desk" => text(Json::Arr(lilavati_script::desk_tools()).to_string()),

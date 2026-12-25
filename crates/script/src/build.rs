@@ -89,6 +89,7 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     let l = &mut s.lua;
     l.set_native("_line", |l, _| Ok(Value::Int(l.at as i64).into()));
     l.set_native("_json", |_, a| Ok(Value::from(crate::to_json(a.first().unwrap_or(&Value::Nil), 0)?.to_string()).into()));
+    l.set_native("_none", |l, _| Ok(Value::from(l.host.lang.words.none.clone()).into()));
     l.set_native("_asked", |l, _| {
         l.host.asked = true;
         Ok(Value::Nil.into())
