@@ -578,13 +578,21 @@ fn paint(v: &TableView, w: f32, l: &Laid) -> Vec<Mark> {
     let (rh, fs, pad) = (v.row(), l.size, l.pad);
     let mut m: Vec<Mark> = vec![];
     let rect = |x: f32, y: f32, w: f32, h: f32, r: f32, c: u32| Mark::from(Prim::Rect { x, y, w, h, r, ink: Ink::fill(c) });
+    // Bars end before the numbers, in every row at the same place.
+    let mut spare = vec![0.0f32; l.right.len()];
+    for b in l.boxes.iter().filter(|b| b.look.bar.is_some()) {
+        let words = b.lines.iter().map(|s| face(&b.look).width(s, fs)).fold(0.0, f32::max);
+        if words + 2.0 * pad < b.at[2] * 0.6 && b.look.align.map_or(l.right[b.col], |a| a == 2) {
+            spare[b.col] = spare[b.col].max(words + 1.6 * pad);
+        }
+    }
     for b in &l.boxes {
         let [x, y, bw, bh] = b.at;
         if let Some(f) = b.look.fill {
             m.push(rect(x, y, bw, bh, 0.0, f.0));
         }
         if let Some(k) = b.look.bar {
-            m.push(rect(x + 2.0, y + rh * 0.18, (bw - 4.0) * k.clamp(0.0, 1.0), bh - rh * 0.36, 2.0, SERIES[0] & 0xFFFF_FF00 | 0x38));
+            m.push(rect(x + 2.0, y + rh * 0.18, (bw - 4.0 - spare[b.col]) * k.clamp(0.0, 1.0), bh - rh * 0.36, 2.0, SERIES[0] & 0xFFFF_FF00 | 0x38));
         }
     }
     for b in &l.boxes {

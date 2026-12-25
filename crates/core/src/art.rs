@@ -618,10 +618,27 @@ fn group(c: &Chart, t: &Table2, data: &Data) -> Result<Groups, String> {
         (Cell::Num(a), Cell::Num(b)) => a.total_cmp(b),
         (a, b) => l.order(&a.to_string(), &b.to_string()),
     };
+    // Time goes from left to right, however the rows come.
+    let times: Option<Vec<(i64, bool)>> = rows.iter().map(|r| moment(&r.0)).collect();
+    if times.is_some() && c.sort != 1 {
+        rows.sort_by_key(|r| moment(&r.0));
+    }
     match c.sort {
         1 => rows.sort_by(|a, b| b.1.iter().sum::<f64>().total_cmp(&a.1.iter().sum())),
         2 => rows.sort_by(|a, b| order(&a.0, &b.0)),
         _ => {}
+    }
+    // A month without bars has an empty place, instead of being left out.
+    if times.is_some_and(|t| t.iter().all(|t| t.1)) && c.sort != 1 && c.limit == 0 && ["bar", "stacked"].contains(&CHARTS[c.ty as usize]) {
+        let month = |r: &(Cell, Vec<f64>)| r.0.to_string().split_once('-').map_or(0, |(y, m)| y.parse::<i64>().unwrap_or(0) * 12 + m.parse::<i64>().unwrap_or(1) - 1);
+        if let (Some(a), Some(b)) = (rows.first().map(month), rows.last().map(month)) {
+            if b - a < 120 && (b - a + 1) as usize > rows.len() {
+                let mut have = rows.into_iter().peekable();
+                rows = (a..=b).map(|n| {
+                    have.next_if(|r| month(r) == n).unwrap_or_else(|| (Cell::Str(format!("{:04}-{:02}", n.div_euclid(12), n.rem_euclid(12) + 1).into()), vec![0.0; names.len()]))
+                }).collect();
+            }
+        }
     }
     if c.limit > 0 {
         rows.truncate(c.limit as usize);
@@ -630,6 +647,36 @@ fn group(c: &Chart, t: &Table2, data: &Data) -> Result<Groups, String> {
     Ok((keys, vals, names))
 }
 use crate::data::Table as Table2;
+
+/// The day that text such as 2026-03 or 2026-03-14 means, and whether it is a month.
+fn moment(c: &Cell) -> Option<(i64, bool)> {
+    let Cell::Str(s) = c else { return None };
+    let b = s.as_bytes();
+    if !matches!(b.len(), 7 | 10) || !b.iter().enumerate().all(|(i, c)| if i == 4 || i == 7 { *c == b'-' } else { c.is_ascii_digit() }) {
+        return None;
+    }
+    let month = b.len() == 7;
+    let day = if month { format!("{s}-01") } else { s.to_string() };
+    let n = |a: usize, b: usize| day.get(a..b).and_then(|s| s.parse::<i64>().ok());
+    let at = crate::date::to_days(n(0, 4)?, n(5, 7)?, n(8, 10)?);
+    // Not for something like 2026-13.
+    (crate::date::iso(at) == day).then_some((at, month))
+}
+/// Names of what is on the axis. Months and days are written the short way.
+fn named(keys: &[Cell], l: &Lang) -> Vec<String> {
+    let times: Vec<(i64, bool)> = keys.iter().filter_map(moment).collect();
+    if times.len() < keys.len() || times.windows(2).any(|t| t[0].1 != t[1].1) {
+        return keys.iter().map(|k| k.show(l)).collect();
+    }
+    let year = |t: &(i64, bool)| l.date(t.0, "YYYY");
+    let one = times.iter().all(|t| year(t) == year(&times[0]));
+    times.iter().map(|t| match (t.1, one) {
+        (true, true) => l.date(t.0, "MMM"),
+        (true, false) => l.date(t.0, "MMM YY"),
+        (false, true) => l.date(t.0, "D MMM"),
+        (false, false) => l.date(t.0, "short"),
+    }).collect()
+}
 
 /// Round step so that about `n` of them span `range`.
 /// Whether a drawing says how tall it came out, by ending with `return`.
@@ -693,6 +740,7 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
     }
     let l = data.lang();
     let (keys, vals, series) = group(c, t, data)?;
+    let said = named(&keys, &l);
     let (fs, lh) = (c.size, c.size * LINE_HEIGHT);
     let mut m: Vec<Mark> = vec![];
     let mut top = 0.0;
@@ -707,7 +755,7 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
     let picked = data.filter(&c.x);
     let on = |k: usize| picked.is_none_or(|p| *p == keys[k]);
     let tip = |k: usize, s: usize, area: Rect| {
-        let head = if series.len() > 1 { format!("{} · {}", keys[k].show(&l), series[s]) } else { keys[k].show(&l) };
+        let head = if series.len() > 1 { format!("{} · {}", said[k], series[s]) } else { said[k].clone() };
         Some(Rc::new(Tip {
             text: format!("{head}: {}{}", l.number(vals[k][s]), c.unit).into(),
             pick: Some((c.x.as_str().into(), keys[k].clone())),
@@ -777,7 +825,7 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
     let ns = series.len() as f32;
 
     if horizontal {
-        let names: Vec<String> = keys.iter().map(|k| fit(&k.show(&l), SANS, fs, w * 0.35)).collect();
+        let names: Vec<String> = said.iter().map(|k| fit(k, SANS, fs, w * 0.35)).collect();
         let left = names.iter().map(|s| SANS.width(s, fs)).fold(0.0, f32::max) + fs * 0.7;
         let (pw, ph) = ((w - left - fs * 1.5).max(1.0), (h - top - lh).max(1.0));
         let px = |v: f64| left + ((v - lo) / (hi - lo)) as f32 * pw;
@@ -818,7 +866,7 @@ fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>, String> {
         m.push(label(left - fs * 0.6, y + fs * 0.35, tick(&l, *v, st) + unit, fs, SANS, INK2, 2));
     }
     let band = pw / n;
-    let names: Vec<String> = keys.iter().map(|k| k.show(&l)).collect();
+    let names: Vec<String> = said.clone();
     let widest = names.iter().map(|s| SANS.width(s, fs)).fold(0.0, f32::max);
     // Skip labels rather than overlap them.
     let every = ((widest.min(w * 0.25) + fs * 0.6) / band).ceil().max(1.0) as usize;

@@ -1586,3 +1586,43 @@ fn sorting_by_a_heading() {
     let d = laid("data(\"t\", { { a = \"x\" }, { a = \"x\" } })\ntable{ \"t\", merge = \"a\" }\ntable{ \"t\", sort = false }");
     assert!(d.ed.doc.nodes().iter().flat_map(|n| n.art.iter()).all(|m| m.tip.is_none()));
 }
+
+#[test]
+fn time_on_an_axis() {
+    use lilavati_core::art::Prim;
+    let words = |src: &str| -> Vec<String> { laid(src).ed.doc.nodes()[0].art.iter().filter_map(|m| if let Prim::Text { s, .. } = &m.prim { Some(s.to_string()) } else { None }).collect() };
+    let has = |w: &[String], s: &str| w.iter().position(|w| w == s);
+    // Out of order, and without March.
+    let data = "data(\"t\", { { m = \"2026-04\", n = 3 }, { m = \"2026-01\", n = 1 }, { m = \"2026-02\", n = 2 } })\n";
+    let w = words(&format!("{data}chart{{ \"t\", x = \"m\", y = \"n\" }}"));
+    assert!(has(&w, "Jan") < has(&w, "Feb") && has(&w, "Feb") < has(&w, "Mar") && has(&w, "Mar") < has(&w, "Apr") && has(&w, "Jan").is_some(), "{w:?}");
+    // A line doesn't fall to 0 where nothing is known.
+    let w = words(&format!("{data}chart{{ \"t\", x = \"m\", y = \"n\", type = \"line\" }}"));
+    assert!(has(&w, "Mar").is_none() && has(&w, "Apr").is_some());
+    // The year is told when there are several, and what isn't time stays as it is.
+    let w = words("data(\"t\", { { m = \"2025-12\", n = 3 }, { m = \"2026-01\", n = 1 } })\nchart{ \"t\", x = \"m\", y = \"n\" }");
+    assert!(has(&w, "Dec 25").is_some() && has(&w, "Jan 26").is_some(), "{w:?}");
+    let w = words("data(\"t\", { { m = \"2026-13\", n = 3 }, { m = \"2026-01\", n = 1 } })\nchart{ \"t\", x = \"m\", y = \"n\" }");
+    assert!(has(&w, "2026-13").is_some() && has(&w, "2026-01").is_some());
+    let w = words("page{ lang = \"lt\" }\ndata(\"t\", { { m = \"2026-03-08\", n = 3 }, { m = \"2026-03-02\", n = 1 } })\nchart{ \"t\", x = \"m\", y = \"n\", type = \"line\" }");
+    assert!(!w.iter().any(|w| w.contains("2026")), "{w:?}");
+}
+
+/// Options in the reader's language: what was chosen before may be gone.
+#[test]
+fn a_choice_that_is_gone() {
+    let src = "page{ langs = { \"en\", \"lt\" } }\nwords{ en = { all = \"All\" }, lt = { all = \"Visi\" } }\nlanguage{ w = 100 }\ninput{ name = \"team\", options = { tr(\"all\"), \"Sales\" } }\ntext(\"[\" .. tostring(input.team) .. \"]\")";
+    let mut d = lilavati_script::Desk::default();
+    d.open(src).unwrap();
+    let said = |d: &lilavati_script::Desk| d.ed.doc.nodes().iter().find_map(|n| if let lilavati_core::model::Kind::Text(t) = &n.kind { Some(t.text.to_string()) } else { None }).unwrap();
+    let set = |d: &mut lilavati_script::Desk, n: &str, v: &str| {
+        d.ed.exec("input", &Json::obj().with("name", n).with("value", v)).unwrap();
+        d.follow();
+    };
+    assert_eq!(said(&d), "[All]");
+    set(&mut d, "language", "lt");
+    assert_eq!(said(&d), "[Visi]");
+    set(&mut d, "team", "Sales");
+    set(&mut d, "language", "en");
+    assert_eq!(said(&d), "[Sales]");
+}

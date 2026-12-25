@@ -29,7 +29,7 @@ heading("Title"), heading("Part", { level = 2 }): the first is large, others sma
 text("With **bold**, *italic*, [link](https://…), [link to page 2](#2), [colored]{#c5352b}\n- bullets", { size, bold, color, align = "center" | "right", font, leading })
 note("small and gray")
 kpi("Label", "value", "small line"): a card with a number. Or { change = 0.12, note = "than last month", better = "down", trend = { 4, 6, 5, 9 } }: an arrow in green or red with 12 %, and a small line of how it went.
-chart{ "table", x = "column", y = "column" or { "a", "b" }, type = "bar" | "hbar" | "stacked" | "line" | "area" | "pie" | "radar" | "scatter", by = "column that splits into series", agg = "sum" | "avg" | "count" | "min" | "max", sort = "value" | "label", limit = 10, goal = 100, unit = " €", title, names = { series names }, colors, h = 260 }
+chart{ "table", x = "column", y = "column" or { "a", "b" }, type = "bar" | "hbar" | "stacked" | "line" | "area" | "pie" | "radar" | "scatter", by = "column that splits into series", (months and days such as 2026-03 come in order, with short names, and a month without bars keeps its place), agg = "sum" | "avg" | "count" | "min" | "max", sort = "value" | "label", limit = 10, goal = 100, unit = " €", title, names = { series names }, colors, h = 260 }
 table{ "table", cols = { "a", "b" }, heads = { "A", "B" }, total = true, cell = [[ Lua with value, col, row that returns text, or { text=, color=, fill=, bold=, bar=0..1 } ]] }
 image("https://… or data:", { w = 200 }), video("https://…"), line(), box{ h = 8, color = "#…" }
 html([[<p>Everyday HTML and CSS is drawn and is the same in the PDF. With <script> it runs as a web page</p>]], { h = 200, paper = "HTML for the PDF" })

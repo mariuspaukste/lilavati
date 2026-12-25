@@ -6,6 +6,7 @@ use crate::format::{ident, plain};
 use lilavati_core::data::{Cell, Table};
 use lilavati_core::editor::Editor;
 use lilavati_core::json::Json;
+use lilavati_core::model::{Kind, CONTROLS};
 use std::rc::Rc;
 
 pub struct Desk {
@@ -63,6 +64,14 @@ impl Desk {
         self.tables.clear();
         self.mistake = None;
         self.seen = self.now();
+        if self.script.is_some() {
+            self.settle(&[]);
+            // It ran without what its inputs start with, and may ask for that.
+            if self.asked && !self.ed.doc.data.inputs.is_empty() {
+                self.once();
+                self.mistake = None;
+            }
+        }
         Ok(())
     }
     /// Open a document that is being worked on, also with a mistake in it.
@@ -103,7 +112,41 @@ impl Desk {
             let _ = self.ed.exec("input", &Json::obj().with("name", &**n).with("value", v.to_json()));
         }
     }
+    /// The lists to choose from, with their names.
+    fn lists(&self) -> Vec<(Rc<str>, Rc<[String]>)> {
+        self.ed.doc.nodes().iter().filter_map(|n| match &n.kind {
+            Kind::Input(i) if CONTROLS[i.ty as usize] == "select" && !i.options.is_empty() && i.column.is_empty() => Some((i.name.clone(), i.options.clone())),
+            _ => None,
+        }).collect()
+    }
+    /// A list starts with its first choice. When the choices are others than
+    /// before, such as in another language, the one in the same place is taken.
+    fn settle(&mut self, before: &[(Rc<str>, Rc<[String]>)]) {
+        let mut set = vec![];
+        for (name, now) in self.lists() {
+            let has = self.ed.doc.data.input(&name).map(|v| v.to_string());
+            if has.as_ref().is_some_and(|h| now.contains(h)) {
+                continue;
+            }
+            let old = before.iter().find(|b| b.0 == name && b.1.len() == now.len());
+            let at = old.and_then(|o| o.1.iter().position(|v| Some(v) == has.as_ref())).unwrap_or(0);
+            set.push((name, Cell::Str(now[at].as_str().into())));
+        }
+        self.start(&set);
+    }
     fn run(&mut self) -> bool {
+        let given = self.ed.doc.data.inputs.clone();
+        if !self.once() {
+            return false;
+        }
+        // What it starts with is only known now, and the script may ask for it.
+        if self.asked && self.ed.doc.data.inputs != given {
+            return self.once();
+        }
+        true
+    }
+    fn once(&mut self) -> bool {
+        let before = self.lists();
         let Some(src) = &self.script else { return true };
         let mut data = self.ed.doc.data.clone();
         data.payload = self.payload.clone();
@@ -116,6 +159,7 @@ impl Desk {
                 self.parts = b.parts;
                 self.ed.adopt(b.ed);
                 self.start(&b.starts);
+                self.settle(&before);
                 self.ed.doc.title = title;
                 // The text has its own way back.
                 self.ed.forget();
