@@ -53,6 +53,8 @@ jobs:
           path: dist
       - name: Several people and Claude at once
         run: node worker/test.mjs dist/lilavati.wasm
+      - name: Drawn HTML as Chrome shows it
+        run: node tests/html.mjs dist
   # Every example's PDF, seen by programs that aren't ours. veraPDF is the
   # reference checker for PDF/A and PDF/UA.
   pdf:

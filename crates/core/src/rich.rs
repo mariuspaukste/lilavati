@@ -92,171 +92,312 @@ pub(crate) struct Look {
     pub size: f32,
     pub color: Color,
     pub link: Rc<str>,
-    /// Color behind the letters.
-    pub back: Color,
     pub under: bool,
+    pub strike: bool,
+    /// How far above the line it stands, and how far its letters are apart.
+    pub rise: f32,
+    pub spacing: f32,
+    /// Lines may break only at its spaces.
+    pub solid: bool,
+    pub skin: Option<Rc<Skin>>,
 }
-pub(crate) type Run = (String, Look);
+/// What is behind words: a color with room above and below. Words share one
+/// if they came from one element.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct Skin {
+    pub id: usize,
+    pub ink: Ink,
+    pub radius: f32,
+    pub room: [f32; 2],
+}
+impl Look {
+    pub fn new(face: Face, size: f32, color: Color) -> Look {
+        Look { face, size, color, link: "".into(), under: false, strike: false, rise: 0.0, spacing: 0.0, solid: false, skin: None }
+    }
+    fn width(&self, s: &str) -> f32 {
+        self.face.width(s, self.size) + if self.spacing != 0.0 { self.spacing * s.chars().count() as f32 } else { 0.0 }
+    }
+}
 
+/// A thing that stands in a line like a letter does.
+#[derive(Debug)]
+pub(crate) struct Thing {
+    pub w: f32,
+    /// How far it reaches above and below the line that letters stand on.
+    pub up: f32,
+    pub down: f32,
+    pub art: Vec<Mark>,
+}
+/// What lines are made of.
+#[derive(Clone, Debug)]
+pub(crate) enum Bit {
+    Text(String, Look),
+    /// Empty room, such as the padding of what is inside a line.
+    Room(f32, Look),
+    Thing(Rc<Thing>),
+}
+impl Bit {
+    fn width(&self) -> f32 {
+        match self { Bit::Text(s, l) => l.width(s), Bit::Room(w, _) => *w, Bit::Thing(t) => t.w }
+    }
+    fn look(&self) -> Option<&Look> {
+        match self { Bit::Text(_, l) | Bit::Room(_, l) => Some(l), Bit::Thing(_) => None }
+    }
+}
+
+/// How tall lines are: so many times their letters, or always the same.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Tall {
+    Times(f32),
+    Fixed(f32),
+}
+impl Tall {
+    /// How far a line of these letters reaches above and below where they stand.
+    pub fn around(self, face: Face, size: f32) -> (f32, f32) {
+        let times = match self { Tall::Times(t) => t, Tall::Fixed(h) => h / size.max(0.1) };
+        let up = face.baseline_in(size, times);
+        (up, size * times - up)
+    }
+}
 /// Where lines go.
 pub(crate) struct Column {
     pub x: f32,
     pub width: f32,
     /// 0 left, 1 center, 2 right
     pub align: u8,
-    pub leading: f32,
+    pub tall: Tall,
+}
+/// What lines took.
+pub(crate) struct Lines {
+    pub end: f32,
+    pub right: f32,
 }
 
-/// Break runs into lines from `y` down and return where they end. A line is as
-/// tall as its largest letters, `base` at least. Line breaks in the text count.
-pub(crate) fn set_lines(runs: &[Run], base: &Look, at: &Column, y: f32, bullet: Option<&str>, out: &mut Vec<Mark>) -> f32 {
-    let mut y = y;
-    // Words made of pieces of one look. None is a forced break.
-    let mut words: Vec<Option<Vec<Run>>> = vec![Some(vec![])];
-    for (text, look) in runs {
-        for (l, part) in text.split('\n').enumerate() {
-            if l > 0 {
-                words.extend([None, Some(vec![])]);
-            }
-            for (k, part) in part.split(' ').enumerate() {
-                if k > 0 {
-                    words.push(Some(vec![]));
+#[derive(Default)]
+struct Word {
+    bits: Vec<Bit>,
+    /// The spaces before it, by the look of the first, and how many.
+    gap: Option<(Look, usize)>,
+    /// On a new line in any case.
+    new: bool,
+}
+
+/// Break what is in a column into lines, from `y` down. A line is as tall as
+/// what stands in it, and as a line of `base` at least.
+pub(crate) fn set_lines(bits: Vec<Bit>, base: &Look, at: &Column, y: f32, bullet: Option<&str>, out: &mut Vec<Mark>) -> Lines {
+    let mut words = vec![Word::default()];
+    for bit in bits {
+        match bit {
+            Bit::Text(text, look) => for (l, part) in text.split('\n').enumerate() {
+                if l > 0 {
+                    words.push(Word { new: true, ..Word::default() });
                 }
-                if let (false, Some(Some(w))) = (part.is_empty(), words.last_mut()) {
-                    w.push((part.into(), look.clone()));
+                for (k, part) in part.split(' ').enumerate() {
+                    if k > 0 {
+                        words.push(Word { gap: Some((look.clone(), 1)), ..Word::default() });
+                    }
+                    if let (false, Some(w)) = (part.is_empty(), words.last_mut()) {
+                        w.bits.push(Bit::Text(part.into(), look.clone()));
+                    }
                 }
+            },
+            Bit::Thing(t) => {
+                // A line may end on both sides of it.
+                if words.last().is_some_and(|w| !w.bits.is_empty()) {
+                    words.push(Word::default());
+                }
+                words.last_mut().unwrap().bits.push(Bit::Thing(t));
+                words.push(Word::default());
             }
+            room => words.last_mut().unwrap().bits.push(room),
         }
     }
-    let mut line: Vec<(String, Look, f32)> = vec![];
-    let mut used = 0.0;
-    let mut flush = |line: &mut Vec<(String, Look, f32)>, used: f32, y: &mut f32| {
-        let size = line.iter().map(|l| l.1.size).fold(base.size, f32::max);
-        let slack = (at.width - used).max(0.0);
-        let left = at.x + [0.0, slack / 2.0, slack][at.align as usize];
-        let (yb, lh) = (*y + base.face.baseline_in(size, at.leading), size * at.leading);
-        let last = line.len().saturating_sub(1);
-        for (i, (s, look, x)) in line.drain(..).enumerate() {
-            let x = left + x;
-            let wide = look.face.width(&s, look.size);
-            if look.back.visible() {
-                let (up, h) = (look.size * 0.95, look.size * 1.25);
-                out.push(Prim::Rect { x: x - look.size * 0.15, y: yb - up, w: wide + look.size * 0.3, h, r: look.size * 0.15, ink: Ink::fill(look.back.0) }.into());
+    let mut set = Setter { base, at, y, right: at.x, line: vec![], used: 0.0, out };
+    if let Some(b) = bullet {
+        let look = Look { link: "".into(), skin: None, ..base.clone() };
+        let w = look.width(b);
+        set.line.push((Bit::Text(b.into(), look), -(w + base.size * 0.5).max(base.size * 0.85)));
+    }
+    let mut gap: Option<(Look, usize)> = None;
+    for word in words {
+        if word.new {
+            set.flush();
+            gap = None;
+        }
+        gap = match (gap, word.gap) { (Some((l, n)), Some((_, m))) => Some((l, n + m)), (a, b) => a.or(b) };
+        if word.bits.is_empty() {
+            continue;
+        }
+        let mut space = gap.take().filter(|_| set.used > 0.0);
+        let mut hyphen = false;
+        for (piece, soft) in pieces(word.bits, at.width) {
+            let w: f32 = piece.iter().map(Bit::width).sum();
+            let room = space.as_ref().map_or(0.0, |(l, n)| l.width(" ") * *n as f32);
+            let dash = piece.last().filter(|_| soft).and_then(Bit::look).map_or(0.0, |l| l.width("-"));
+            if set.used > 0.0 && set.used + room + w + dash > at.width + 0.01 {
+                if let (true, Some((Bit::Text(s, _), _))) = (hyphen, set.line.last_mut()) {
+                    s.push('-');
+                }
+                set.flush();
+                space = None;
             }
+            set.add(space.take(), piece);
+            hyphen = soft;
+        }
+    }
+    set.flush();
+    Lines { end: set.y, right: set.right }
+}
+
+/// Puts one line after another.
+struct Setter<'a> {
+    base: &'a Look,
+    at: &'a Column,
+    y: f32,
+    right: f32,
+    /// What is in the line so far, with where each begins.
+    line: Vec<(Bit, f32)>,
+    used: f32,
+    out: &'a mut Vec<Mark>,
+}
+impl Setter<'_> {
+    fn add(&mut self, space: Option<(Look, usize)>, piece: Vec<Bit>) {
+        let glued = space.is_none() && self.used > 0.0;
+        let (space, n) = space.map_or((None, 0), |(l, n)| (Some(l), n));
+        if let Some(l) = &space {
+            self.used += l.width(" ") * n as f32;
+        }
+        for bit in piece {
+            let w = bit.width();
+            // Join pieces of the same look, so PDF text selects as whole lines.
+            match (self.line.last_mut(), &bit) {
+                (Some((Bit::Text(had, look), x)), Bit::Text(s, l)) if look == l && *x >= 0.0 && (glued || space.as_ref() == Some(l)) => {
+                    if !glued {
+                        had.extend(std::iter::repeat_n(' ', n));
+                    }
+                    had.push_str(s);
+                }
+                _ => self.line.push((bit, self.used)),
+            }
+            self.used += w;
+        }
+    }
+    fn flush(&mut self) {
+        let at = self.at;
+        let (mut up, mut down) = at.tall.around(self.base.face, self.base.size);
+        for (b, _) in &self.line {
+            let (u, d) = match b {
+                Bit::Text(_, l) => { let (u, d) = at.tall.around(l.face, l.size); (u + l.rise, d - l.rise) }
+                Bit::Thing(t) => (t.up, t.down),
+                Bit::Room(..) => continue,
+            };
+            (up, down) = (up.max(u), down.max(d));
+        }
+        let slack = (at.width - self.used).max(0.0);
+        let left = at.x + [0.0, slack / 2.0, slack][at.align as usize];
+        self.right = self.right.max(left + self.used);
+        let yb = self.y + up;
+        // What is behind words comes first.
+        let mut i = 0;
+        while i < self.line.len() {
+            let Some(skin) = self.line[i].0.look().and_then(|l| l.skin.clone()) else { i += 1; continue };
+            let n = self.line[i..].iter().take_while(|b| b.0.look().and_then(|l| l.skin.as_ref()).is_some_and(|s| s.id == skin.id)).count();
+            let all = &self.line[i..i + n];
+            let look = all.iter().find_map(|b| if let Bit::Text(_, l) = &b.0 { Some(l) } else { None }).unwrap_or(self.base);
+            let f = look.face.font();
+            let (x, end) = (left + all[0].1, left + all[n - 1].1 + all[n - 1].0.width());
+            let (top, foot) = (yb - look.rise - f.ascent * look.size - skin.room[0], yb - look.rise - f.descent * look.size + skin.room[1]);
+            self.out.push(Prim::Rect { x, y: top, w: end - x, h: foot - top, r: skin.radius, ink: skin.ink }.into());
+            i += n;
+        }
+        let last = self.line.len().saturating_sub(1);
+        for (i, (bit, x)) in std::mem::take(&mut self.line).into_iter().enumerate() {
+            let x = left + x;
+            let wide = bit.width();
+            let (s, look) = match bit {
+                Bit::Text(s, look) => (s, look),
+                Bit::Room(..) => continue,
+                Bit::Thing(t) => {
+                    let mut art = t.art.clone();
+                    crate::markup::shift(&mut art, x, yb - t.up);
+                    self.out.extend(art);
+                    continue;
+                }
+            };
+            let y = yb - look.rise;
+            let text = |x: f32, s: &str, align: u8| -> Mark { Prim::Text { x, y, s: s.into(), size: look.size, face: look.face, color: look.color, align }.into() };
             // Page numbers are filled in later, so pin the end that must not move.
             let number = s.contains("{page");
-            let (tx, align) = if number && at.align == 2 && i == last { (x + wide, 2) } else { (x, 0) };
-            let mut m: Mark = Prim::Text { x: tx, y: yb, s: s.into(), size: look.size, face: look.face, color: look.color, align }.into();
-            if !look.link.is_empty() {
-                m.tip = Some(Rc::new(Tip { text: "".into(), pick: None, link: look.link.clone(), area: Rect { x0: x, y0: *y, x1: x + wide, y1: *y + lh } }));
-            }
-            out.push(m);
-            if !number && (look.under || !look.link.is_empty()) {
-                let u = yb + look.size * 0.14;
-                out.push(Prim::Path { pts: [[x, u], [x + wide, u]].into(), closed: false, ink: Ink::line(look.color.0, (look.size * 0.06).max(0.6)) }.into());
-            }
-        }
-        *y += lh;
-    };
-    if let Some(b) = bullet {
-        let w = base.face.width(b, base.size);
-        line.push((b.into(), Look { link: "".into(), ..base.clone() }, -(w + base.size * 0.5).max(base.size * 0.85)));
-    }
-    for word in words {
-        let Some(word) = word else {
-            flush(&mut line, used, &mut y);
-            used = 0.0;
-            continue;
-        };
-        // A space is as wide as the letters before it make it.
-        let mut gap = line.last().filter(|_| used > 0.0).map_or(0.0, |l| l.1.face.width(" ", l.1.size));
-        let mut hyphen = false;
-        for (piece, soft) in pieces(word, at.width) {
-            let w = wide(&piece);
-            if used > 0.0 && used + gap + w + if soft { piece.last().map_or(0.0, |l| l.1.face.width("-", l.1.size)) } else { 0.0 } > at.width {
-                if let (true, Some(l)) = (hyphen, line.last_mut()) {
-                    l.0.push('-');
-                }
-                flush(&mut line, used, &mut y);
-                used = 0.0;
+            let mut m: Vec<Mark> = if look.spacing != 0.0 && !number {
+                let mut to = x;
+                s.split_inclusive(|_| true).map(|c| { let m = text(to, c, 0); to += look.width(c); m }).collect()
+            } else if number && at.align == 2 && i == last {
+                vec![text(x + wide, &s, 2)]
             } else {
-                used += gap;
+                vec![text(x, &s, 0)]
+            };
+            if !look.link.is_empty() {
+                m[0].tip = Some(Rc::new(Tip { text: "".into(), pick: None, link: look.link.clone(), area: Rect { x0: x, y0: self.y, x1: x + wide, y1: self.y + up + down } }));
             }
-            let glued = gap == 0.0 && used > 0.0;
-            gap = 0.0;
-            hyphen = soft;
-            for (s, f) in piece {
-                let w = f.face.width(&s, f.size);
-                // Join pieces of the same look, so PDF text selects as whole lines.
-                match line.last_mut() {
-                    Some((prev, pf, x)) if glued && *pf == f && *x >= 0.0 => prev.push_str(&s),
-                    Some((prev, pf, x)) if *pf == f && *x >= 0.0 && (*x + f.face.width(prev, f.size) + f.face.width(" ", f.size) - used).abs() < 0.01 => {
-                        prev.push(' ');
-                        prev.push_str(&s);
-                    }
-                    _ => line.push((s, f, used)),
-                }
-                used += w;
+            self.out.extend(m);
+            let line = |y: f32| -> Mark { Prim::Path { pts: [[x, y], [x + wide, y]].into(), closed: false, ink: Ink::line(look.color.0, (look.size * 0.06).max(0.6)) }.into() };
+            if !number && (look.under || !look.link.is_empty()) {
+                self.out.push(line(y + look.size * 0.14));
+            }
+            if !number && look.strike {
+                self.out.push(line(y - look.size * 0.27));
             }
         }
+        self.y += up + down;
+        self.used = 0.0;
     }
-    flush(&mut line, used, &mut y);
-    y
 }
 
-fn wide(word: &[Run]) -> f32 {
-    word.iter().map(|(s, f)| f.face.width(s, f.size)).sum()
-}
 /// The parts of a word that may stand on lines of their own, and which of them
 /// get a hyphen then. A part too long for any line is cut where it has to be.
-fn pieces(word: Vec<Run>, width: f32) -> Vec<(Vec<Run>, bool)> {
-    let mut out: Vec<(Vec<Run>, bool)> = vec![(vec![], false)];
+fn pieces(word: Vec<Bit>, width: f32) -> Vec<(Vec<Bit>, bool)> {
+    let push = |part: &mut Vec<Bit>, c: char, look: &Look| match part.last_mut() {
+        Some(Bit::Text(s, l)) if l == look => s.push(c),
+        _ => part.push(Bit::Text(c.into(), look.clone())),
+    };
+    let mut out: Vec<(Vec<Bit>, bool)> = vec![(vec![], false)];
     let (mut before, mut last) = (None, None);
-    for (s, look) in word {
-        // Page numbers are filled in later.
-        if s.contains("{page") {
-            out.last_mut().unwrap().0.push((s, look));
-            continue;
-        }
-        for c in s.chars() {
-            if last.is_some_and(|l| may_break(before, l, c)) {
-                out.last_mut().unwrap().1 = last == Some('\u{ad}');
-                out.push((vec![], false));
-            }
-            (before, last) = (last, Some(c));
-            if matches!(c, '\u{ad}' | '\u{200b}') {
-                continue;
-            }
-            let part = &mut out.last_mut().unwrap().0;
-            match part.last_mut() {
-                Some((s, l)) if *l == look => s.push(c),
-                _ => part.push((c.into(), look.clone())),
-            }
+    for bit in word {
+        match bit {
+            // Page numbers are filled in later.
+            Bit::Text(s, look) if !s.contains("{page") => for c in s.chars() {
+                if !look.solid && last.is_some_and(|l| may_break(before, l, c)) {
+                    out.last_mut().unwrap().1 = last == Some('\u{ad}');
+                    out.push((vec![], false));
+                }
+                (before, last) = (last, Some(c));
+                if !matches!(c, '\u{ad}' | '\u{200b}') {
+                    push(&mut out.last_mut().unwrap().0, c, &look);
+                }
+            },
+            bit => out.last_mut().unwrap().0.push(bit),
         }
     }
-    // Where only the widest word is wanted, words stay whole.
-    if out.iter().all(|p| wide(&p.0) <= width || p.0.first().is_none_or(|r| width < r.1.size * 3.0)) {
-        return out;
-    }
+    let wide = |p: &[Bit]| p.iter().map(Bit::width).sum::<f32>();
     let mut cut = vec![];
     for (part, soft) in out {
-        if wide(&part) <= width + 0.5 || part.iter().any(|r| r.0.contains("{page")) {
+        // Where only the widest word is wanted, words stay whole.
+        let whole = |b: &Bit| match b { Bit::Text(s, l) => l.solid || s.contains("{page") || width < l.size * 3.0, Bit::Room(..) => false, Bit::Thing(_) => true };
+        if wide(&part) <= width + 0.5 || part.iter().any(whole) {
             cut.push((part, soft));
             continue;
         }
-        let (mut now, mut used): (Vec<Run>, f32) = (vec![], 0.0);
-        for (s, look) in part {
+        let (mut now, mut used): (Vec<Bit>, f32) = (vec![], 0.0);
+        for bit in part {
+            let Bit::Text(s, look) = bit else { used += bit.width(); now.push(bit); continue };
             for c in s.chars() {
-                let w = look.face.width(c.encode_utf8(&mut [0; 4]), look.size);
+                let w = look.width(c.encode_utf8(&mut [0; 4]));
                 if used + w > width && used > 0.0 {
                     cut.push((std::mem::take(&mut now), false));
                     used = 0.0;
                 }
                 used += w;
-                match now.last_mut() {
-                    Some((s, l)) if *l == look => s.push(c),
-                    _ => now.push((c.into(), look.clone())),
-                }
+                push(&mut now, c, &look);
             }
         }
         cut.push((now, soft));
@@ -278,13 +419,13 @@ pub(crate) fn rich(s: &str, t: &Text, color: Color, width: f32) -> (Vec<Mark>, f
             p => (1.0, p, false),
         };
         let size = t.size * scale;
-        let base = Look { face: Face { bold: t.face.bold || scale > 1.0, ..t.face }, size, color, link: "".into(), back: Color(0), under: false };
+        let base = Look::new(Face { bold: t.face.bold || scale > 1.0, ..t.face }, size, color);
         if scale > 1.0 && i > 0 {
             y += size * 0.35;
         }
         let indent = if bullet { size * 1.1 } else { 0.0 };
-        let at = Column { x: indent, width: width - indent, align: t.align, leading: t.leading };
-        y = set_lines(&spans(body, &base), &base, &at, y, bullet.then_some("•"), &mut out);
+        let at = Column { x: indent, width: width - indent, align: t.align, tall: Tall::Times(t.leading) };
+        y = set_lines(spans(body, &base), &base, &at, y, bullet.then_some("•"), &mut out).end;
         if scale > 1.0 {
             y += size * 0.15;
         }
@@ -323,8 +464,8 @@ fn bracket<'a>(s: &'a str, l: &Look) -> Option<(&'a str, Look, usize)> {
     Some((words, look, words.len() + arg.len() + 4))
 }
 
-fn spans(s: &str, base: &Look) -> Vec<Run> {
-    let mut out: Vec<Run> = vec![];
+fn spans(s: &str, base: &Look) -> Vec<Bit> {
+    let mut out: Vec<Bit> = vec![];
     let mut cur = String::new();
     let (mut bold, mut italic) = (false, false);
     let mut rest = s;
@@ -333,20 +474,20 @@ fn spans(s: &str, base: &Look) -> Vec<Run> {
         // A marker opens before a letter and needs a partner further on.
         let opens = |m: &str| rest[m.len()..].starts_with(|c: char| !c.is_whitespace()) && rest[m.len()..].contains(m);
         if rest.starts_with("**") && (bold || opens("**")) {
-            out.push((std::mem::take(&mut cur), look(bold, italic)));
+            out.push(Bit::Text(std::mem::take(&mut cur), look(bold, italic)));
             bold = !bold;
             rest = &rest[2..];
         } else if c == '*' && !rest.starts_with("**") && (italic || opens("*")) {
-            out.push((std::mem::take(&mut cur), look(bold, italic)));
+            out.push(Bit::Text(std::mem::take(&mut cur), look(bold, italic)));
             italic = !italic;
             rest = &rest[1..];
         } else if let Some(e) = rest.strip_prefix('`').and_then(|r| r.find('`')) {
             let l = look(bold, italic);
-            out.push((std::mem::take(&mut cur), l.clone()));
-            out.push((rest[1..1 + e].into(), Look { face: Face { font: 2, ..l.face }, ..l }));
+            out.push(Bit::Text(std::mem::take(&mut cur), l.clone()));
+            out.push(Bit::Text(rest[1..1 + e].into(), Look { face: Face { font: 2, ..l.face }, ..l }));
             rest = &rest[e + 2..];
         } else if let Some((words, inner, len)) = bracket(rest, &look(bold, italic)) {
-            out.push((std::mem::take(&mut cur), look(bold, italic)));
+            out.push(Bit::Text(std::mem::take(&mut cur), look(bold, italic)));
             out.extend(spans(words, &inner));
             rest = &rest[len..];
         } else {
@@ -354,6 +495,6 @@ fn spans(s: &str, base: &Look) -> Vec<Run> {
             rest = &rest[c.len_utf8()..];
         }
     }
-    out.push((cur, look(bold, italic)));
+    out.push(Bit::Text(cur, look(bold, italic)));
     out
 }

@@ -1,56 +1,31 @@
-//! The still version of web content. Everyday HTML and CSS (text, lists,
-//! tables, boxes, rows) is laid out here, so it looks the same on the page and
-//! in a PDF. Anything else sets `foreign`: the web page then runs the real
-//! thing in a frame, and paper gets the best stand-in we can draw.
-use crate::css::{color, declarations, edge, length, rules, Rule, ANY};
-use crate::dom::{parse, El, Item, BLOCKS};
-use crate::lang::Lang;
-use crate::art::{label, place, Ink, Mark, Prim, Tip};
-use crate::font::{wrap, Face};
-use crate::image::{base64, size};
-use crate::model::*;
-use crate::rich::{set_lines, Column, Look, Run};
-use std::rc::Rc;
+//! The still version of web content. Everyday HTML and CSS is laid out here,
+//! so it looks the same on the page and in a PDF. Anything else sets
+//! `foreign`: the web page then runs the real thing in a frame, and paper gets
+//! the best stand-in we can draw. `tests/html.mjs` holds it against Chrome.
+mod boxes;
+mod stand;
+mod style;
+mod table;
 
-#[derive(Clone)]
-struct Style {
-    look: Look,
-    align: u8,
-    leading: f32,
-    pre: bool,
-    upper: bool,
-    /// Least lines before and after the end of a page.
-    lines: [u8; 2],
-}
-#[derive(Clone, Copy, PartialEq)]
-enum Show {
-    None,
-    Inline,
-    Block,
-    Row,
-}
-#[derive(Clone)]
-struct Shape {
-    show: Show,
-    margin: [f32; 4],
-    pad: [f32; 4],
-    border: [(f32, Color); 4],
-    back: Color,
-    radius: f32,
-    width: Option<f32>,
-    height: f32,
-    grow: f32,
-    gap: f32,
-    /// Where a table cell puts what it holds: 0 top, 0.5 middle, 1 bottom.
-    fall: Option<f32>,
-    /// Center a box narrower than its room.
-    middle: bool,
-    between: bool,
-    /// Whether a page ends before, after and inside it: yes, no, or as it comes.
-    before: Option<bool>,
-    after: Option<bool>,
-    whole: bool,
-}
+use crate::art::{label, place, Ink, Mark, Prim};
+use crate::css::{length, rules, Rule};
+use crate::dom::{parse, El, Item, BLOCKS};
+use crate::font::Face;
+use crate::image::{base64, size};
+use crate::lang::Lang;
+use crate::model::*;
+use crate::rich::{set_lines, Bit, Column, Look, Skin, Tall, Thing};
+use std::collections::HashMap;
+use std::rc::Rc;
+use style::{Shape, Show, Style, White};
+
+pub use stand::qr;
+pub(crate) use stand::{film, note};
+
+/// Boxes of one page that are laid out at most, measuring included.
+const MAX: u32 = 400_000;
+/// Room without end, for finding out how wide something would like to be.
+const ENDLESS: f32 = 1e5;
 
 struct Page<'a> {
     assets: &'a mut Vec<Rc<str>>,
@@ -60,7 +35,17 @@ struct Page<'a> {
     paging: Paging,
     /// Above zero while measuring, and inside of what is side by side.
     quiet: u32,
+    /// Measuring: nothing is moved to the middle or to the right.
+    loose: bool,
+    work: u32,
+    skins: usize,
+    /// How wide things want to be, and boxes in rows that were laid out
+    /// before. Without them boxes inside boxes take twice as long each time.
+    sizes: HashMap<(*const El, u32, bool), f32>,
+    done: HashMap<Key, Done>,
 }
+type Key = (*const El, [u32; 5], bool);
+type Done = (Rc<Vec<Mark>>, Took);
 
 /// What HTML looks like without a browser.
 pub(crate) struct Still {
@@ -68,28 +53,75 @@ pub(crate) struct Still {
     pub height: f32,
     /// Whether a browser would show more than this.
     pub foreign: bool,
-    pub paging: Paging,
+    pub paging: Rc<Paging>,
 }
 
-/// What a rule about the end of a page asks for.
-fn breaks(v: &str) -> Option<bool> {
-    match v {
-        "page" | "always" | "left" | "right" | "recto" | "verso" => Some(true),
-        "avoid" | "avoid-page" => Some(false),
-        _ => None,
+/// Margins that meet: the largest above zero and the largest below count.
+#[derive(Clone, Copy, Default, Debug)]
+struct Gap(f32, f32);
+impl Gap {
+    fn of(v: f32) -> Gap {
+        Gap(v.max(0.0), v.min(0.0))
+    }
+    fn and(self, o: Gap) -> Gap {
+        Gap(self.0.max(o.0), self.1.min(o.1))
+    }
+    fn size(self) -> f32 {
+        self.0 + self.1
     }
 }
+/// What something took: its height, the margin that is still open below it,
+/// and how far right it reaches.
+#[derive(Clone, Copy, Default)]
+struct Took {
+    h: f32,
+    below: Gap,
+    right: f32,
+}
+/// Where a box goes. With `h` it is that tall, whatever is in it.
+#[derive(Clone, Copy)]
+struct Spot {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: Option<f32>,
+}
 
-pub(crate) fn still(html: &str, w: f32, ink: Color, paper: Option<Rc<Lang>>, assets: &mut Vec<Rc<str>>) -> Still {
+/// Lays out a page, or remembers it: a long one is asked for again by each
+/// sheet of paper that a part of it stands on.
+pub(crate) fn still(html: &str, w: f32, ink: Color, paper: Option<Rc<Lang>>, assets: &mut Vec<Rc<str>>) -> Rc<Still> {
+    type Known = (String, f32, Color, Option<Rc<Lang>>, Rc<Still>);
+    thread_local!(static LAST: std::cell::RefCell<Vec<Known>> = const { std::cell::RefCell::new(vec![]) });
+    let same = |a: &Option<Rc<Lang>>, b: &Option<Rc<Lang>>| match (a, b) { (Some(a), Some(b)) => Rc::ptr_eq(a, b) || a.code == b.code, (None, None) => true, _ => false };
+    let known = LAST.with_borrow(|l| l.iter().find(|k| k.1 == w && k.2 == ink && k.0 == html && same(&k.3, &paper)).map(|k| k.4.clone()));
+    if let Some(s) = known {
+        return s;
+    }
+    let had = assets.len();
+    let s = Rc::new(laid_out(html, w, ink, paper.clone(), assets));
+    // Pictures have numbers that mean something else in another document.
+    if assets.len() == had && !s.art.iter().any(|m| matches!(m.prim, Prim::Image { .. })) {
+        LAST.with_borrow_mut(|l| {
+            l.truncate(5);
+            l.insert(0, (html.into(), w, ink, paper, s.clone()));
+        });
+    }
+    s
+}
+fn laid_out(html: &str, w: f32, ink: Color, paper: Option<Rc<Lang>>, assets: &mut Vec<Rc<str>>) -> Still {
     let root = parse(html);
-    let mut p = Page { assets, paper, rules: vec![], foreign: false, paging: Paging::default(), quiet: 0 };
-    p.collect(&root);
+    let mut p = Page { assets, paper, rules: vec![], foreign: false, paging: Paging::default(), quiet: 0, loose: false, work: 0, skins: 0, sizes: HashMap::new(), done: HashMap::new() };
+    p.collect(&root, w);
     p.rules.sort_by_key(|r| r.weight);
-    let look = Look { face: Face::default(), size: 16.0, color: ink, link: "".into(), back: Color(0), under: false };
-    let base = Style { look, align: 0, leading: 1.4, pre: false, upper: false, lines: [2, 2] };
+    let base = Style {
+        look: Look::new(Face::default(), 16.0, ink), align: 0, tall: Tall::Times(1.4), white: White { spaces: false, ends: false, wraps: true },
+        caps: 0, mark: "disc".into(), lines: [2, 2], vars: Rc::new(vec![]),
+    };
+    let (base, _) = p.style(&El { tag: "html".into(), ..El::default() }, &base, w, &[]);
     let mut art = vec![];
-    let height = p.fill(&root, &base, 0.0, 0.0, w, &mut art, &mut vec![]);
-    Still { art, height, foreign: p.foreign, paging: p.paging }
+    // Margins vanish at the edges of the page.
+    let took = p.fill(&root, &base, Spot { x: 0.0, y: 0.0, w, h: None }, [true, true], &mut art, &mut vec![&root]);
+    Still { art, height: took.h, foreign: p.foreign, paging: Rc::new(p.paging) }
 }
 
 pub(crate) fn shift(m: &mut [Mark], dx: f32, dy: f32) {
@@ -99,237 +131,96 @@ pub(crate) fn shift(m: &mut [Mark], dx: f32, dy: f32) {
         m.iter_mut().for_each(|m| *m = place(m, &n));
     }
 }
-/// How far right the marks reach.
-fn reach(m: &[Mark]) -> f32 {
-    m.iter().map(|m| match &m.prim {
-        Prim::Text { x, s, size, face, .. } => x + face.width(s, *size),
-        Prim::Rect { x, w, .. } | Prim::Image { x, w, .. } | Prim::Ellipse { x, w, .. } => x + w,
-        Prim::Path { pts, .. } => pts.iter().map(|p| p[0]).fold(0.0, f32::max),
-    }).fold(0.0, f32::max)
-}
+
+/// What browsers put in a line like a letter, unless it is told to be a block.
+const THINGS: [&str; 6] = ["img", "svg", "button", "input", "select", "textarea"];
+/// What gets a place of its own.
+const FILMS: [&str; 8] = ["video", "audio", "iframe", "canvas", "object", "embed", "progress", "meter"];
 
 impl<'a> Page<'a> {
-    fn collect(&mut self, e: &El) {
+    fn collect(&mut self, e: &El, w: f32) {
         for k in e.els() {
             if k.tag == "style" {
-                self.foreign |= rules(&k.text(), &mut self.rules);
+                let media = k.get("media").map_or(String::new(), |m| format!("@media {m} {{"));
+                self.foreign |= rules(&(media + &k.text()), w, self.paper.is_some(), &mut self.rules);
             } else {
-                self.collect(k);
+                self.collect(k, w);
             }
         }
     }
 
-    fn style(&mut self, e: &El, up: &Style, room: f32, path: &[&'a El]) -> (Style, Shape) {
-        let mut st = up.clone();
-        st.look.back = Color(0);
-        let t = &*e.tag;
-        let mut b = Shape {
-            fall: None,
-            show: if BLOCKS.contains(&t) { Show::Block } else { Show::Inline },
-            margin: [0.0; 4], pad: [0.0; 4], border: [(0.0, st.look.color); 4], back: Color(0), radius: 0.0, width: None, height: 0.0, grow: 0.0, gap: 0.0, middle: false, between: false, before: None, after: None, whole: false,
-        };
-        let mut size = st.look.size;
-        let mut outer = 0.0;
-        match t {
-            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
-                b.after = Some(false);
-                let i = (t.as_bytes()[1] - b'1') as usize;
-                size *= [2.0, 1.5, 1.17, 1.0, 0.83, 0.67][i];
-                outer = [0.67, 0.83, 1.0, 1.33, 1.67, 2.33][i];
-                st.look.face.bold = true;
-                st.leading = st.leading.min(1.25);
-            }
-            "p" | "blockquote" | "figure" | "dl" | "pre" => outer = 1.0,
-            "ul" | "ol" => {
-                outer = if path.iter().any(|p| p.tag == "li") { 0.0 } else { 1.0 };
-                b.pad[3] = 28.0;
-            }
-            "b" | "strong" | "th" => st.look.face.bold = true,
-            "i" | "em" | "cite" | "var" | "address" => st.look.face.italic = true,
-            "code" | "kbd" | "samp" => st.look.face.font = 2,
-            "u" | "ins" => st.look.under = true,
-            "small" => size *= 0.83,
-            "big" => size *= 1.2,
-            "mark" => st.look.back = Color(0xfff0_7aff),
-            "a" => {
-                if let Some(h) = e.get("href").filter(|h| !h.is_empty() && crate::props::safe_link(h)) {
-                    st.look.link = h.into();
-                    st.look.color = Color(0x1a56_c4ff);
-                }
-            }
-            "center" => (b.show, st.align) = (Show::Block, 1),
-            "script" | "style" | "head" | "title" | "template" | "noscript" | "datalist" => b.show = Show::None,
-            "span" | "br" | "img" | "td" | "tr" | "thead" | "tbody" | "tfoot" | "caption" | "body" | "html" | "abbr" | "time" | "wbr" | "dt" | "label" | "font" | "col" | "colgroup" | "sub" | "sup" | "s" | "q" => {}
-            t if BLOCKS.contains(&t) => {}
-            // Decided by what is in it.
-            "svg" => {}
-            _ => self.foreign = true,
+    /// The margin above a box, with those of what is inside that reach out of it.
+    fn above(&mut self, e: &'a El, st: &Style, b: &Shape, w: f32, path: &mut Vec<&'a El>) -> Gap {
+        let mut gap = Gap::of(b.margin[0]);
+        if !b.open()[0] || solid(e) || e.tag == "table" || e.tag == "hr" || path.len() > 60 {
+            return gap;
         }
-        if t == "script" || e.attrs.iter().any(|a| a.0.starts_with("on")) {
-            self.foreign = true;
-        }
-        if ["body", "html", "dt"].contains(&t) {
-            b.show = Show::Block;
-        }
-        if t == "pre" {
-            (st.pre, st.look.face.font) = (true, 2);
-        }
-        if t == "blockquote" || t == "figure" {
-            (b.margin[1], b.margin[3]) = (28.0, 28.0);
-        }
-        if t == "dd" {
-            b.margin[3] = 28.0;
-        }
-        if t == "td" || t == "th" {
-            b.pad = [2.0; 4];
-            st.align = if t == "th" { 1 } else { up.align };
-        }
-        if let Some(a) = e.get("align").and_then(|a| ["left", "center", "right"].iter().position(|x| *x == a)) {
-            st.align = a as u8;
-        }
-        let mut css: Vec<(String, String)> = vec![];
-        for r in &self.rules {
-            let mut at = path.len();
-            let (last, before) = r.steps.split_last().unwrap_or((&ANY, &[]));
-            let hit = !r.steps.is_empty() && last.fits(e) && before.iter().rev().all(|s| {
-                while at > 0 {
-                    at -= 1;
-                    if s.fits(path[at]) {
-                        return true;
-                    }
-                }
-                false
-            });
-            if hit {
-                css.extend(r.body.iter().cloned());
-            }
-        }
-        css.extend(e.get("style").map(declarations).unwrap_or_default());
-        // Other lengths may be counted in letter sizes, so that comes first.
-        for (_, v) in css.iter().filter(|c| c.0 == "font-size") {
-            size = length(v, up.look.size, up.look.size).unwrap_or(size).clamp(1.0, 1000.0);
-        }
-        st.look.size = size;
-        (b.margin[0], b.margin[2]) = (outer * size, outer * size);
-        let sides = |v: &str, to: &mut [f32; 4]| {
-            let l: Vec<f32> = v.split_whitespace().map(|p| length(p, size, room).unwrap_or(0.0)).collect();
-            *to = match l[..] {
-                [a] => [a; 4],
-                [a, b] => [a, b, a, b],
-                [a, b, c] => [a, b, c, b],
-                [a, b, c, d] => [a, b, c, d],
-                _ => *to,
-            };
-        };
-        const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
-        let mut foreign = false;
-        for (k, v) in &css {
-            let v = &**v;
-            match &**k {
-                "font-size" => {}
-                "color" => st.look.color = color(v).unwrap_or(st.look.color),
-                "background" | "background-color" => match color(v) {
-                    Some(c) => b.back = c,
-                    None => foreign = true,
-                },
-                "font-weight" => st.look.face.bold = v == "bold" || v == "bolder" || v.parse::<f32>().is_ok_and(|n| n >= 600.0),
-                "font-style" => st.look.face.italic = v != "normal",
-                "font-family" => {
-                    let v = v.to_ascii_lowercase();
-                    st.look.face.font = if v.contains("mono") || v.contains("courier") { 2 } else if v.contains("sans") || v.contains("arial") || v.contains("helvetica") { 0 } else if ["serif", "georgia", "times"].iter().any(|f| v.contains(f)) { 1 } else { 0 };
-                }
-                "vertical-align" => b.fall = Some(match v { "top" => 0.0, "bottom" => 1.0, _ => 0.5 }),
-                "text-align" => st.align = ["left", "center", "right"].iter().position(|x| *x == v).unwrap_or(0) as u8,
-                "text-decoration" => st.look.under = v.contains("underline"),
-                "text-transform" => st.upper = v == "uppercase",
-                "line-height" => st.leading = v.parse().ok().or_else(|| length(v, size, size).map(|l| l / size)).unwrap_or(st.leading).clamp(0.5, 5.0),
-                "white-space" => st.pre = v.starts_with("pre"),
-                "margin" => {
-                    sides(v, &mut b.margin);
-                    b.middle = v.contains("auto");
-                }
-                "padding" => sides(v, &mut b.pad),
-                "border" => b.border = [edge(v, size, st.look.color); 4],
-                "border-radius" => b.radius = length(v, size, 40.0).unwrap_or(0.0),
-                "border-color" => b.border.iter_mut().for_each(|e| e.1 = color(v).unwrap_or(e.1)),
-                "width" => b.width = length(v, size, room),
-                "max-width" => b.width = length(v, size, room).filter(|w| *w < room).or(b.width),
-                "min-height" | "height" => b.height = length(v, size, 0.0).unwrap_or(0.0),
-                "flex" => b.grow = v.split_whitespace().next().and_then(|n| n.parse().ok()).unwrap_or(0.0),
-                "flex-grow" => b.grow = v.parse().unwrap_or(0.0),
-                "gap" => b.gap = length(v, size, room).unwrap_or(0.0),
-                "justify-content" => b.between = v == "space-between",
-                "display" => {
-                    b.show = match v {
-                        "none" => Show::None,
-                        "block" | "list-item" | "flow-root" => Show::Block,
-                        "flex" => Show::Row,
-                        "inline" => Show::Inline,
-                        _ => {
-                            foreign = true;
-                            b.show
-                        }
-                    }
-                }
-                // Tables here always share their borders, and boxes include theirs.
-                "border-collapse" | "border-spacing" | "box-sizing" | "list-style" | "list-style-type" | "align-items" | "font-variant-numeric" => {}
-                "break-inside" | "page-break-inside" => b.whole = v.starts_with("avoid"),
-                "break-before" | "page-break-before" => b.before = breaks(v),
-                "break-after" | "page-break-after" => b.after = breaks(v),
-                "orphans" => st.lines[0] = v.parse().unwrap_or(2).clamp(1, 99),
-                "widows" => st.lines[1] = v.parse().unwrap_or(2).clamp(1, 99),
-                k => {
-                    let side = |p: &str| k.strip_prefix(p).and_then(|s| SIDES.iter().position(|x| *x == s));
-                    if let Some(i) = side("margin-") {
-                        b.margin[i] = length(v, size, room).unwrap_or(0.0);
-                        b.middle |= v == "auto";
-                    } else if let Some(i) = side("padding-") {
-                        b.pad[i] = length(v, size, room).unwrap_or(0.0);
-                    } else if let Some((i, part)) = k.strip_prefix("border-").and_then(|r| r.split_once('-')).and_then(|(s, p)| Some((SIDES.iter().position(|x| *x == s)?, p))) {
-                        match part {
-                            "color" => b.border[i].1 = color(v).unwrap_or(b.border[i].1),
-                            "width" => b.border[i].0 = length(v, size, 0.0).unwrap_or(0.0),
-                            "style" => {}
-                            _ => foreign = true,
-                        }
-                    } else if let Some(i) = side("border-") {
-                        b.border[i] = edge(v, size, st.look.color);
-                    } else {
-                        foreign = true;
-                    }
-                }
-            }
-        }
-        self.foreign |= foreign;
-        if b.show == Show::Inline && b.back.visible() {
-            st.look.back = b.back;
-        }
-        (st, b)
-    }
-
-    /// A box with everything in it, `w` wide at most. Returns its height.
-    fn boxed(&mut self, e: &'a El, st: &Style, b: &Shape, x: f32, y: f32, w: f32, out: &mut Vec<Mark>, path: &mut Vec<&'a El>) -> f32 {
-        let at = out.len();
-        let (bw, pad) = (b.border.map(|e| e.0), b.pad);
-        let inner = (w - pad[1] - pad[3] - bw[1] - bw[3]).max(1.0);
         path.push(e);
-        let (ix, iy) = (x + pad[3] + bw[3], y + pad[0] + bw[0]);
-        let ih = match &*e.tag {
-            "table" => self.table(e, st, ix, iy, inner, b.width.is_some(), out, path),
-            "hr" => 1.0,
-            _ if b.show == Show::Row => self.row(e, st, b, ix, iy, inner, out, path),
-            _ => self.fill(e, st, ix, iy, inner, out, path),
+        for k in &e.kids {
+            match k {
+                Item::Text(t) if t.trim_matches(|c: char| c.is_ascii_whitespace()).is_empty() => {}
+                Item::Text(_) => break,
+                Item::El(k) => {
+                    let (s, b) = self.style(k, st, w, path);
+                    if b.show == Show::None {
+                        continue;
+                    }
+                    if b.within || b.show == Show::Inline && !self.holds_blocks(k) {
+                        break;
+                    }
+                    gap = gap.and(self.above(k, &s, &b, w, path));
+                    // Of an empty one, the margin below joins too.
+                    if !hollow(k, &b) {
+                        break;
+                    }
+                    gap = gap.and(Gap::of(b.margin[2]));
+                }
+            }
+        }
+        path.pop();
+        gap
+    }
+
+    /// A box with everything in it. Its margins are left to the caller.
+    #[allow(clippy::too_many_arguments)]
+    fn boxed(&mut self, e: &'a El, st: &Style, b: &Shape, at: Spot, out: &mut Vec<Mark>, path: &mut Vec<&'a El>) -> Took {
+        self.work += 1;
+        if self.work > MAX {
+            return Took::default();
+        }
+        let from = out.len();
+        let (edge, pad) = (b.border.map(|e| e.0), b.pad);
+        let sides = b.sides();
+        let high = at.h.or(b.high());
+        let inside = Spot { x: at.x + pad[3] + edge[3], y: at.y + pad[0] + edge[0], w: (at.w - sides[0]).max(1.0), h: high.map(|h| (h - sides[1]).max(0.0)) };
+        path.push(e);
+        let mut took = match &*e.tag {
+            "table" => self.table(e, st, inside, b.width.is_some(), out, path),
+            "hr" => Took { h: 1.0, ..Took::default() },
+            _ if b.show == Show::Flex => self.flex(e, st, b, inside, out, path),
+            _ if b.show == Show::Grid => self.grid(e, st, b, inside, out, path),
+            _ => self.fill(e, st, inside, if at.h.is_some() { [b.open()[0], false] } else { b.open() }, out, path),
         };
         path.pop();
-        let h = (ih + pad[0] + pad[2] + bw[0] + bw[2]).max(b.height);
-        self.frame(b, x, y, w, h, at, out);
-        if e.tag == "hr" && bw == [0.0; 4] && !b.back.visible() {
-            out.push(Prim::Rect { x, y, w, h: 1.0, r: 0.0, ink: Ink::fill(0xb8bc_c4ff) }.into());
+        took.h = high.unwrap_or(took.h + sides[1]).max(b.lowest());
+        took.right = b.wide().map_or(took.right + pad[1] + edge[1], |w| at.x + w);
+        let w = if self.loose { took.right - at.x } else { at.w };
+        self.frame(b, at.x, at.y, w, took.h, from, out);
+        if e.tag == "hr" && edge == [0.0; 4] && !b.back.visible() {
+            out.push(Prim::Rect { x: at.x, y: at.y, w: at.w, h: 1.0, r: 0.0, ink: Ink::fill(0xb8bc_c4ff) }.into());
         }
-        h
+        if b.opacity < 1.0 {
+            let mut n = crate::props::blank("rect").unwrap();
+            (n.x, n.y, n.opacity) = (0.0, 0.0, b.opacity);
+            out[from..].iter_mut().for_each(|m| *m = place(m, &n));
+        }
+        took
     }
     /// Background and borders go under what was drawn since `at`.
     fn frame(&self, b: &Shape, x: f32, y: f32, w: f32, h: f32, at: usize, out: &mut Vec<Mark>) {
+        if self.loose {
+            return;
+        }
         let mut under: Vec<Mark> = vec![];
         let e = b.border;
         let even = e.iter().all(|x| *x == e[0]) && e[0].0 > 0.0;
@@ -347,66 +238,96 @@ impl<'a> Page<'a> {
         out.splice(at..at, under);
     }
 
-    /// Everything inside `e`, from the top down. Returns the height.
-    fn fill(&mut self, e: &'a El, st: &Style, x: f32, y: f32, w: f32, out: &mut Vec<Mark>, path: &mut Vec<&'a El>) -> f32 {
-        let top = y;
-        let mut y = y;
-        // Margins between neighbours overlap, and vanish at the edges of the page.
-        let mut gap = 0.0f32;
-        let mut runs: Vec<Run> = vec![];
-        let edge = path.is_empty();
-        let mut first = edge;
-        // Top of what has to stay with the next one.
-        let mut stays: Option<f32> = None;
+    /// How wide something would like to be, and how narrow it can get, margins left out.
+    fn wants(&mut self, e: &'a El, st: &Style, b: &Shape, room: f32, path: &mut Vec<&'a El>) -> f32 {
+        if let Some(w) = b.wide() {
+            return w;
+        }
+        let key = (e as *const El, room.to_bits(), b.width.is_some());
+        if let Some(w) = self.sizes.get(&key) {
+            return *w;
+        }
+        let was = (self.loose, self.quiet, self.foreign);
+        (self.loose, self.quiet) = (true, self.quiet + 1);
+        let took = if solid(e) { Took { right: self.solid(e, st, b, room.min(600.0), &mut vec![])[0], ..Took::default() } } else { self.boxed(e, st, b, Spot { x: 0.0, y: 0.0, w: room, h: None }, &mut vec![], path) };
+        (self.loose, self.quiet, self.foreign) = was;
+        let w = b.bound(took.right.clamp(0.0, ENDLESS));
+        self.sizes.insert(key, w);
+        w
+    }
+
+    /// Everything inside `e`, from the top down. Where it is open, the margins
+    /// at its top were taken by the caller, and those at its bottom are given back.
+    fn fill(&mut self, e: &'a El, st: &Style, at: Spot, open: [bool; 2], out: &mut Vec<Mark>, path: &mut Vec<&'a El>) -> Took {
+        let Spot { x, w, .. } = at;
+        let mut f = Flow { col: Column { x, width: w, align: if self.loose { 0 } else { st.align }, tall: st.tall }, y: at.y, gap: Gap::default(), first: open[0], right: x, stays: None, bits: vec![] };
         let mut nr = e.get("start").and_then(|s| s.parse::<i32>().ok()).unwrap_or(1);
-        let col = Column { x, width: w, align: st.align, leading: st.leading };
         for k in &e.kids {
-            match k {
-                Item::Text(t) => self.words(t, st, &mut runs),
-                Item::El(k) => {
-                    let (s, b) = self.style(k, st, w, path);
-                    if b.show == Show::None {
-                        continue;
-                    }
-                    let solid = ["img", "video", "audio", "iframe", "canvas", "svg", "object", "embed", "input", "select", "textarea", "button", "progress", "meter"].contains(&&*k.tag);
-                    if b.show == Show::Inline && k.tag != "table" && !solid && !self.holds_blocks(k) {
-                        self.inline(k, &s, w, &mut runs, path);
-                        continue;
-                    }
-                    if self.flush(&mut runs, st, &col, &mut y, &mut gap, first, out, &mut stays) {
-                        first = false;
-                    }
-                    gap = if first { 0.0 } else { gap.max(b.margin[0]) };
-                    y += gap;
-                    let room = (w - b.margin[1] - b.margin[3]).max(1.0);
-                    let bw = if solid { room } else { b.width.unwrap_or(room).min(room) };
-                    let bx = x + if b.middle && bw < room { (w - bw) / 2.0 } else { b.margin[3] };
-                    let start = y;
-                    self.begins(y, &mut stays, &b);
-                    if solid {
-                        y += self.solid(k, &s, &b, bx, y, room, out);
-                    } else {
-                        if k.tag == "li" {
-                            let mark = if e.tag == "ol" { format!("{nr}.") } else { "•".into() };
-                            nr = nr.saturating_add(1);
-                            let c = Column { x: bx, width: bw, align: 0, leading: s.leading };
-                            let count = out.len();
-                            set_lines(&[], &s.look, &c, y + b.pad[0], Some(&mark), out);
-                            debug_assert!(out.len() > count);
-                        }
-                        y += self.boxed(k, &s, &b, bx, y, bw, out, path);
-                    }
-                    self.ends(start, y, &b, solid, &mut stays);
-                    gap = b.margin[2];
-                    first = false;
+            let k = match k {
+                Item::Text(t) => {
+                    self.words(t, st, &mut f.bits);
+                    continue;
                 }
+                Item::El(k) => k,
+            };
+            let (s, b) = self.style(k, st, w, path);
+            if b.show == Show::None {
+                continue;
             }
+            // Decided by its display, or by what is in it.
+            let line = b.within || b.show == Show::Inline && !FILMS.contains(&&*k.tag) && !self.holds_blocks(k);
+            if line {
+                self.inline(k, &s, &b, w, &mut f.bits, path);
+                continue;
+            }
+            self.flush(&mut f, st, out);
+            let lead = self.above(k, &s, &b, w, path);
+            let (was, gap) = (f.y, f.gap.and(lead));
+            f.y += if f.first { 0.0 } else { gap.size() };
+            f.gap = Gap::default();
+            let start = f.y;
+            self.begins(f.y, &mut f.stays, &b);
+            let thing = solid(k);
+            let room = w - b.margin[1] - b.margin[3];
+            let bw = if thing { self.wants(k, &s, &b, room, path) } else { b.wide().unwrap_or_else(|| b.bound(room)).min(if self.loose { ENDLESS } else { room }) }.max(1.0);
+            let free = if self.loose { 0.0 } else { (room - bw).max(0.0) };
+            let bx = x + b.margin[3] + match (b.auto[3], b.auto[1]) { (true, true) => free / 2.0, (true, false) => free, _ => 0.0 };
+            let took = if thing {
+                let mut art = vec![];
+                let [w, h] = self.solid(k, &s, &b, room, &mut art);
+                shift(&mut art, bx, f.y);
+                out.extend(art);
+                Took { h, right: bx + w, below: Gap::default() }
+            } else {
+                if k.tag == "li" {
+                    let mark = marker(&s.mark, nr);
+                    nr = nr.saturating_add(1);
+                    if let Some(mark) = mark {
+                        let c = Column { x: bx, width: bw, align: 0, tall: s.tall };
+                        set_lines(vec![], &s.look, &c, f.y + b.pad[0] + b.border[0].0, Some(&mark), out);
+                    }
+                }
+                self.boxed(k, &s, &b, Spot { x: bx, y: f.y, w: bw, h: None }, out, path)
+            };
+            f.y += took.h;
+            f.right = f.right.max(took.right + b.margin[1]);
+            f.gap = took.below.and(Gap::of(b.margin[2]));
+            if took.h == 0.0 && b.open() == [true, true] {
+                // Nothing in it, so the margins around it meet.
+                f.y = was;
+                f.gap = gap.and(f.gap);
+            } else {
+                f.first = false;
+            }
+            self.ends(start, f.y, &b, thing, &mut f.stays);
         }
-        self.flush(&mut runs, st, &col, &mut y, &mut gap, first, out, &mut stays);
-        if !edge {
-            y += gap;
+        self.flush(&mut f, st, out);
+        let mut below = f.gap;
+        if !open[1] {
+            f.y += if f.first { 0.0 } else { below.size() };
+            below = Gap::default();
         }
-        y - top
+        Took { h: f.y - at.y, below, right: f.right }
     }
     /// A block begins at `y`.
     fn begins(&mut self, y: f32, stays: &mut Option<f32>, b: &Shape) {
@@ -444,468 +365,295 @@ impl<'a> Page<'a> {
         }
     }
     /// Set the words so far as lines, and say where they may be divided.
-    #[allow(clippy::too_many_arguments)]
-    fn flush(&mut self, runs: &mut Vec<Run>, st: &Style, at: &Column, y: &mut f32, gap: &mut f32, first: bool, out: &mut Vec<Mark>, stays: &mut Option<f32>) -> bool {
-        let top = *y + if first { 0.0 } else { *gap };
-        if !flush(runs, st, at, y, gap, first, out) {
-            return false;
+    fn flush(&mut self, f: &mut Flow, st: &Style, out: &mut Vec<Mark>) {
+        let mut bits = std::mem::take(&mut f.bits);
+        // One break alone is an empty line.
+        let bare = bits.iter().any(|b| matches!(b, Bit::Text(s, _) if s.contains('\n'))) && bits.iter().all(|b| matches!(b, Bit::Text(s, _) if s.trim_matches([' ', '\n']).is_empty()));
+        if bare {
+            if let Some(Bit::Text(s, _)) = bits.iter_mut().rev().find(|b| matches!(b, Bit::Text(s, _) if s.contains('\n'))) {
+                *s = s.replacen('\n', "", 1);
+            }
+            bits.push(Bit::Text("\u{200b}".into(), st.look.clone()));
         }
+        while let Some(Bit::Text(s, _)) = bits.last_mut() {
+            // A line break at the end doesn't begin another line.
+            let t = s.trim_end_matches(' ');
+            let len = t.strip_suffix('\n').unwrap_or(t).len();
+            s.truncate(len);
+            if len > 0 {
+                break;
+            }
+            bits.pop();
+        }
+        if bits.is_empty() {
+            return;
+        }
+        f.y += if f.first { 0.0 } else { f.gap.size() };
+        f.gap = Gap::default();
+        f.first = false;
+        let top = f.y;
+        let line = { let (up, down) = st.tall.around(st.look.face, st.look.size); up + down };
+        let tall = bits.iter().any(|b| matches!(b, Bit::Thing(t) if t.up + t.down > line * 1.5));
+        let lines = set_lines(bits, &st.look, &f.col, top, None, out);
+        (f.y, f.right) = (lines.end, f.right.max(lines.right));
         if self.quiet == 0 {
-            let line = st.look.size * st.leading;
             self.paging.can.push(top);
-            self.paging.no.push([top, (top + line * (st.lines[0] as f32 - 0.5)).min(*y)]);
-            self.paging.no.push([(*y - line * (st.lines[1] as f32 - 0.5)).max(top), *y]);
-            if let Some(from) = stays.take() {
+            self.paging.no.push([top, if tall { f.y } else { (top + line * (st.lines[0] as f32 - 0.5)).min(f.y) }]);
+            self.paging.no.push([(f.y - line * (st.lines[1] as f32 - 0.5)).max(top), f.y]);
+            if let Some(from) = f.stays.take() {
                 self.paging.no.push([from, top + 1.0]);
             }
         }
-        true
     }
     /// Inline elements with blocks inside act as blocks.
     fn holds_blocks(&self, e: &El) -> bool {
-        e.els().any(|k| BLOCKS.contains(&&*k.tag) || ["img", "video", "iframe", "canvas", "svg", "button"].contains(&&*k.tag) || self.holds_blocks(k))
+        e.els().any(|k| BLOCKS.contains(&&*k.tag) && !k.get("style").is_some_and(|s| s.contains("inline")) || FILMS.contains(&&*k.tag) || self.holds_blocks(k))
     }
-    fn words(&self, t: &str, st: &Style, runs: &mut Vec<Run>) {
-        let t = if st.upper { t.to_uppercase() } else { t.to_string() };
-        if st.pre {
-            return runs.push((t.replace('\t', "    ").replace(' ', "\u{a0}"), st.look.clone()));
-        }
+    fn words(&self, t: &str, st: &Style, bits: &mut Vec<Bit>) {
+        let t = match st.caps { 1 => t.to_uppercase(), 2 => t.to_lowercase(), 3 => capitals(t), _ => t.to_string() };
+        let white = st.white;
         // Any space is one space, and none at the start of a line.
         let mut s = String::new();
-        let mut gap = runs.last().is_none_or(|r| r.0.ends_with([' ', '\n']));
-        for c in t.chars() {
-            if c.is_ascii_whitespace() {
-                if !gap {
-                    s.push(' ');
+        let mut gap = !white.spaces && match bits.last() { None => true, Some(Bit::Text(t, _)) => t.ends_with([' ', '\n']), _ => false };
+        for c in t.replace("\r\n", "\n").chars() {
+            if c == '\n' && white.ends {
+                s.push('\n');
+                gap = !white.spaces;
+            } else if c.is_ascii_whitespace() {
+                match (white.spaces, white.wraps) {
+                    // A place to break stays where spaces stay.
+                    (true, true) => s.push_str(if c == '\t' { "\u{a0}\u{a0}\u{a0}\u{a0}\u{200b}" } else { "\u{a0}\u{200b}" }),
+                    (true, false) => s.push_str(if c == '\t' { "\u{a0}\u{a0}\u{a0}\u{a0}" } else { "\u{a0}" }),
+                    _ if gap => continue,
+                    (false, wraps) => {
+                        s.push(if wraps { ' ' } else { '\u{a0}' });
+                        gap = true;
+                    }
                 }
-                gap = true;
             } else {
                 s.push(c);
                 gap = false;
             }
         }
         if !s.is_empty() {
-            runs.push((s, st.look.clone()));
+            bits.push(Bit::Text(s, st.look.clone()));
         }
     }
-    fn inline(&mut self, e: &'a El, st: &Style, w: f32, runs: &mut Vec<Run>, path: &mut Vec<&'a El>) {
+    /// What stands in a line: words with styles, and boxes like letters.
+    fn inline(&mut self, e: &'a El, st: &Style, b: &Shape, w: f32, bits: &mut Vec<Bit>, path: &mut Vec<&'a El>) {
         if e.tag == "br" {
-            return runs.push(("\n".into(), st.look.clone()));
+            // Spaces before the end of a line don't count.
+            if let Some(Bit::Text(s, _)) = bits.last_mut() {
+                s.truncate(s.trim_end_matches(' ').len());
+            }
+            return bits.push(Bit::Text("\n".into(), st.look.clone()));
         }
+        if e.tag == "wbr" {
+            return bits.push(Bit::Text("\u{200b}".into(), st.look.clone()));
+        }
+        if solid(e) || b.within {
+            return bits.push(Bit::Thing(Rc::new(self.thing(e, st, b, w, path))));
+        }
+        let mut st = st.clone();
+        let line = b.border[0].0.max(b.border[2].0).max(b.border[1].0).max(b.border[3].0);
+        if b.back.visible() || line > 0.0 {
+            self.skins += 1;
+            let ink = Ink { fill: b.back, stroke: if line > 0.0 { b.border.iter().find(|e| e.0 > 0.0).map_or(Color(0), |e| e.1) } else { Color(0) }, width: line, dash: 0.0 };
+            st.look.skin = Some(Rc::new(Skin { id: self.skins, ink, radius: b.radius, room: [b.pad[0] + line / 2.0, b.pad[2] + line / 2.0] }));
+        }
+        let room = |bits: &mut Vec<Bit>, side: usize| {
+            let bare = Look { skin: None, ..st.look.clone() };
+            let all = [(b.margin[side], &bare), (b.pad[side] + b.border[side].0, &st.look)];
+            let mut add = |(v, l): (f32, &Look)| if v != 0.0 { bits.push(Bit::Room(v, l.clone())) };
+            if side == 3 { all.into_iter().for_each(&mut add) } else { all.into_iter().rev().for_each(&mut add) }
+        };
+        room(bits, 3);
         path.push(e);
         for k in &e.kids {
             match k {
-                Item::Text(t) => self.words(t, st, runs),
+                Item::Text(t) => self.words(t, &st, bits),
                 Item::El(k) => {
-                    let (s, b) = self.style(k, st, w, path);
-                    if b.show != Show::None {
-                        self.inline(k, &s, w, runs, path);
+                    let (mut s, kb) = self.style(k, &st, w, path);
+                    if s.look.skin.is_none() {
+                        s.look.skin = st.look.skin.clone();
+                    }
+                    if kb.show != Show::None {
+                        self.inline(k, &s, &kb, w, bits, path);
                     }
                 }
             }
         }
         path.pop();
+        room(bits, 1);
     }
-
-    /// Children side by side.
-    fn row(&mut self, e: &'a El, st: &Style, b: &Shape, x: f32, y: f32, w: f32, out: &mut Vec<Mark>, path: &mut Vec<&'a El>) -> f32 {
-        let kids: Vec<(&'a El, Style, Shape)> = e.els().map(|k| (k, self.style(k, st, w, path))).map(|(k, (s, b))| (k, s, b)).filter(|k| k.2.show != Show::None).collect();
-        let n = kids.len().max(1) as f32;
-        self.quiet += 1;
-        let mut wide: Vec<f32> = kids.iter().map(|(k, s, b)| {
-            let side = b.margin[1] + b.margin[3];
-            side + if let Some(w) = b.width { w } else if b.grow > 0.0 { 0.0 } else {
-                let mut m = vec![];
-                let free = Shape { back: Color(0), border: b.border.map(|e| (e.0, Color(0))), ..b.clone() };
-                self.boxed(k, &Style { align: 0, ..s.clone() }, &free, 0.0, 0.0, 1e5, &mut m, path);
-                reach(&m.into_iter().filter(|m| !matches!(m.prim, Prim::Rect { w, .. } if w > 9e4)).collect::<Vec<_>>()) + b.pad[1] + b.border[1].0 + 1.0
-            }
-        }).collect();
-        let room = w - b.gap * (n - 1.0);
-        let (sum, grow) = (wide.iter().sum::<f32>(), kids.iter().map(|k| k.2.grow).sum::<f32>());
-        if sum > room {
-            wide.iter_mut().for_each(|v| *v *= room / sum);
-        } else if grow > 0.0 {
-            wide.iter_mut().zip(&kids).for_each(|(v, k)| *v += (room - sum) * k.2.grow / grow);
-        }
-        let spread = if b.between && grow == 0.0 && n > 1.0 { (room - sum).max(0.0) / (n - 1.0) } else { 0.0 };
-        let mut cx = x;
-        let mut tall = 0.0f32;
-        let mut cells = vec![];
-        for ((k, s, kb), cw) in kids.iter().zip(&wide) {
-            let bw = (cw - kb.margin[1] - kb.margin[3]).max(1.0);
-            let mut m = vec![];
-            let plain = Shape { back: Color(0), border: kb.border.map(|e| (e.0, Color(0))), ..kb.clone() };
-            let h = self.boxed(k, s, &plain, cx + kb.margin[3], y + kb.margin[0], bw, &mut m, path);
-            tall = tall.max(h + kb.margin[0] + kb.margin[2]);
-            cells.push((m, cx + kb.margin[3], bw, kb));
-            cx += cw + b.gap + spread;
-        }
-        // Boxes in a row are equally tall.
-        for (m, bx, bw, kb) in cells {
-            let at = out.len();
-            out.extend(m);
-            self.frame(kb, bx, y + kb.margin[0], bw, tall - kb.margin[0] - kb.margin[2], at, out);
-        }
-        self.quiet -= 1;
-        if self.quiet == 0 {
-            self.paging.no.push([y, y + tall]);
-        }
-        tall
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn table(&mut self, e: &'a El, st: &Style, x: f32, y: f32, w: f32, full: bool, out: &mut Vec<Mark>, path: &mut Vec<&'a El>) -> f32 {
-        // With the columns and rows it covers, and the column it begins in.
-        type Cell<'b> = (&'b El, Style, Shape, usize, usize, usize);
-        let mut rows: Vec<Vec<Cell<'a>>> = vec![];
-        let lines = e.get("border").is_some_and(|b| b != "0");
-        let own = e.get("width").is_some() || full;
-        // Rows in the order they show: footers last, wherever they were written.
-        let mut lines_of: Vec<(&'a El, Style, Shape, Vec<&'a El>)> = vec![];
-        let mut feet = vec![];
-        let mut here = path.clone();
-        here.push(e);
-        for k in e.els() {
-            let (s, b) = self.style(k, st, w, &here);
-            if k.tag == "tr" {
-                lines_of.push((k, s, b, here.clone()));
-            } else if ["thead", "tbody", "tfoot"].contains(&&*k.tag) {
-                let mut s = s;
-                s.look.back = b.back;
-                let mut inside = here.clone();
-                inside.push(k);
-                for r in k.els().filter(|r| r.tag == "tr") {
-                    let (mut rs, rb) = self.style(r, &s, w, &inside);
-                    rs.look.back = b.back;
-                    if k.tag == "tfoot" { &mut feet } else { &mut lines_of }.push((r, rs, rb, inside.clone()));
-                }
-            }
-        }
-        let lead = e.els().filter(|k| k.tag == "thead").flat_map(|k| k.els()).filter(|r| r.tag == "tr").count();
-        lines_of.extend(feet);
-        let asked: Vec<(Option<bool>, Option<bool>)> = lines_of.iter().map(|l| (l.2.before, l.2.after)).collect();
-        for (r, mut s, b, mut p) in lines_of {
-            // A row's color shows behind its cells, and a group's behind its rows.
-            let behind = if b.back.visible() { b.back } else { s.look.back };
-            s.look.back = Color(0);
-            p.push(r);
-            rows.push(r.els().filter(|c| c.tag == "td" || c.tag == "th").map(|c| {
-                let (cs, mut cb) = self.style(c, &s, w, &p);
-                if !cb.back.visible() {
-                    cb.back = behind;
-                }
-                for (have, row) in cb.border.iter_mut().zip([b.border[0], (0.0, Color(0)), b.border[2], (0.0, Color(0))]) {
-                    if have.0 == 0.0 {
-                        *have = row;
-                    }
-                }
-                if lines && cb.border[0].0 == 0.0 {
-                    cb.border = [(1.0, Color(0x9aa0_aaff)); 4];
-                }
-                (c, cs, cb, c.get("colspan").and_then(|n| n.parse().ok()).unwrap_or(1usize).clamp(1, 50), c.get("rowspan").and_then(|n| n.parse().ok()).unwrap_or(1usize), 0)
-            }).collect());
-        }
-        // Cells from rows above take places in the rows they reach into.
-        let count = rows.len();
-        let mut busy: Vec<usize> = vec![];
-        for (at, r) in rows.iter_mut().enumerate() {
-            let mut i = 0;
-            for c in r.iter_mut() {
-                while busy.get(i).is_some_and(|b| *b > at) {
-                    i += 1;
-                }
-                c.4 = if c.4 == 0 { count - at } else { c.4.min(count - at) };
-                c.5 = i;
-                if busy.len() < i + c.3 {
-                    busy.resize(i + c.3, 0);
-                }
-                busy[i..i + c.3].fill(at + c.4);
-                i += c.3;
-            }
-        }
-        let n = rows.iter().flatten().map(|c| c.5 + c.3).max().unwrap_or(0usize);
-        if n == 0 || path.iter().filter(|p| p.tag == "table").count() > 4 {
-            return 0.0;
-        }
-        self.quiet += 1;
-        // The least and the most each column could use.
-        let (mut least, mut most) = (vec![0.0f32; n], vec![0.0f32; n]);
-        // Columns with a width of their own keep it while the others share the rest.
-        let mut set = vec![0.0f32; n];
-        for r in &rows {
-            for (c, s, b, span, _, i) in r {
-                let i = *i;
-                let side = b.pad[1] + b.pad[3] + b.border[1].0.max(b.border[3].0);
-                let s = Style { align: 0, ..s.clone() };
-                for (to, room) in [(&mut least, 1.0), (&mut most, 1e5)] {
-                    let mut m = vec![];
-                    self.fill(c, &s, 0.0, 0.0, room, &mut m, path);
-                    let need = b.width.filter(|_| room > 1.0).unwrap_or(reach(&m).min(5e4) + side + 0.5) / *span as f32;
-                    to[i..(i + span).min(n)].iter_mut().for_each(|v| *v = v.max(need));
-                }
-                if let (Some(w), 1, true) = (b.width, *span, i < n) {
-                    set[i] = set[i].max(w);
-                }
-            }
-        }
-        for i in 0..n {
-            if set[i] > 0.0 {
-                most[i] = set[i].max(least[i]);
-            }
-        }
-        let set: Vec<bool> = set.iter().map(|s| *s > 0.0).collect();
-        let (lo, hi) = (least.iter().sum::<f32>(), most.iter().sum::<f32>());
-        let target = if own { w } else { hi.min(w) };
-        let cols: Vec<f32> = if hi <= target {
-            let own: f32 = most.iter().zip(&set).filter(|s| *s.1).map(|m| m.0).sum();
-            let k = if own < hi - 1.0 { (target - own) / (hi - own) } else { target / hi.max(1.0) };
-            let all = own >= hi - 1.0;
-            most.iter().zip(&set).map(|(m, s)| if *s && !all { *m } else { m * k }).collect()
-        } else if lo < target {
-            least.iter().zip(&most).map(|(a, b)| a + (b - a).max(0.0) * (target - lo) / (hi - lo).max(0.01)).collect()
+    /// A box or a picture as something that stands in a line.
+    fn thing(&mut self, e: &'a El, st: &Style, b: &Shape, w: f32, path: &mut Vec<&'a El>) -> Thing {
+        let room = (w - b.margin[1] - b.margin[3]).max(1.0);
+        let mut art = vec![];
+        let [bw, h, foot] = if solid(e) {
+            let [w, h] = self.solid(e, st, b, room, &mut art);
+            // Words in a button stand on the line, a picture stands on it itself.
+            [w, h, if e.tag == "img" || e.tag == "svg" { 0.0 } else { h / 2.0 - st.look.size * 0.35 }]
         } else {
-            least.iter().map(|m| m * target / lo).collect()
+            // As wide as it wants, but not wider than the room.
+            let mut bw = b.wide().unwrap_or_else(|| self.wants(e, st, b, ENDLESS, path));
+            if b.wide().is_none() && bw > room {
+                bw = room;
+            }
+            self.quiet += 1;
+            let mut inner = b.clone();
+            inner.closed = true;
+            let took = self.boxed(e, st, &inner, Spot { x: 0.0, y: 0.0, w: bw + 0.02, h: None }, &mut art, path);
+            self.quiet -= 1;
+            // Its last line stands on the line.
+            let line = art.iter().rev().find_map(|m| if let Prim::Text { y, .. } = &m.prim { Some(*y) } else { None }).filter(|_| !b.closed).unwrap_or(took.h);
+            [bw, took.h, took.h - line]
         };
-        let mut cells = vec![];
-        let mut tall = vec![0.0f32; count];
-        for (at, r) in rows.iter().enumerate() {
-            for (c, s, b, span, down, i) in r {
-                let cx = x + cols[..*i].iter().sum::<f32>();
-                let cw: f32 = cols[*i..(i + span).min(n)].iter().sum();
-                let edge = b.border.map(|e| e.0);
-                let mut m = vec![];
-                path.push(c);
-                let h = self.fill(c, s, cx + b.pad[3] + edge[3], b.pad[0] + edge[0], (cw - b.pad[1] - b.pad[3] - edge[1].max(edge[3])).max(1.0), &mut m, path) + b.pad[0] + b.pad[2] + edge[0].max(edge[2]);
-                path.pop();
-                if *down == 1 {
-                    tall[at] = tall[at].max(h).max(b.height);
-                }
-                cells.push((m, cx, cw, h, b, at, *down));
-            }
-        }
-        // What a cell over several rows still needs goes to the last of them.
-        for (_, _, _, h, b, at, down) in cells.iter().filter(|c| c.6 > 1) {
-            let have: f32 = tall[*at..at + down].iter().sum();
-            tall[at + down - 1] += (h.max(b.height) - have).max(0.0);
-        }
-        for (mut m, bx, bw, h, b, at, down) in cells {
-            let yy = y + tall[..at].iter().sum::<f32>();
-            let tall: f32 = tall[at..at + down].iter().sum();
-            shift(&mut m, 0.0, yy + (tall - h) * b.fall.unwrap_or(0.5));
-            let at = out.len();
-            out.extend(m);
-            // Neighbours share their border.
-            let half = b.border.map(|e| e.0 / 2.0);
-            // Colors reach a little under the next cell, or a thin line shows between them.
-            let more = if b.back.0 & 255 == 255 && b.border[1].0 == 0.0 && bx + bw < x + cols.iter().sum::<f32>() - 1.0 { 0.6 } else { 0.0 };
-            self.frame(b, bx - half[3], yy - half[0], bw + half[1] + half[3] + more, tall + half[0] + half[2], at, out);
-        }
-        self.quiet -= 1;
-        let all: f32 = tall.iter().sum();
-        if self.quiet == 0 {
-            // Rows stay whole, those with a cell in common stay together, and
-            // two of them stay with the headings.
-            let mut at = vec![y];
-            for t in &tall {
-                at.push(at.last().unwrap() + t);
-            }
-            for (i, (row, ask)) in rows.iter().zip(&asked).enumerate() {
-                let end = row.iter().map(|c| i + c.4).max().unwrap_or(i + 1);
-                self.paging.no.push([at[i], at[end]]);
-                self.paging.can.push(at[i]);
-                if ask.0 == Some(true) || i > 0 && asked[i - 1].1 == Some(true) {
-                    self.paging.must.push(at[i]);
-                }
-            }
-            let some = (lead + 2).min(count);
-            self.paging.no.push([y, at[some]]);
-            self.paging.no.push([at[count.saturating_sub(2).max(lead.min(count))], at[count]]);
-            if lead > 0 && lead < count && at[lead] - y < 200.0 {
-                self.paging.heads.push([y, y + all, at[lead] - y]);
-            }
-        }
-        all
+        let foot = match b.fall {
+            Some(f) if f == 0.5 => h / 2.0 - st.look.size * 0.26,
+            _ => foot,
+        } + b.margin[2] - st.look.rise;
+        shift(&mut art, b.margin[3], b.margin[0]);
+        Thing { w: bw + b.margin[1] + b.margin[3], up: h + b.margin[0] + b.margin[2] - foot, down: foot, art }
     }
 
-    /// Pictures, controls, and stand-ins for what only a browser can show.
-    fn solid(&mut self, e: &El, st: &Style, b: &Shape, x: f32, y: f32, room: f32, out: &mut Vec<Mark>) -> f32 {
+    /// Pictures, controls, and stand-ins for what only a browser can show,
+    /// drawn from the corner on. Gives its size.
+    fn solid(&mut self, e: &El, st: &Style, b: &Shape, room: f32, out: &mut Vec<Mark>) -> [f32; 2] {
         let ask = |k: &str| e.get(k).and_then(|v| length(v, 16.0, room));
-        let (aw, ah) = (b.width.or(ask("width")), Some(b.height).filter(|h| *h > 0.0).or(ask("height")));
+        let (aw, ah) = (b.wide().or(ask("width")), b.high().or(ask("height")));
         let src = e.get("src").or_else(|| e.els().find(|s| s.tag == "source").and_then(|s| s.get("src"))).unwrap_or("");
-        let at = |w: f32| x + [0.0, (room - w) / 2.0, room - w][st.align as usize].max(0.0);
+        let most = b.most.unwrap_or(f32::MAX).min(room);
         match &*e.tag {
             "img" => {
                 let data = src.split_once("base64,").filter(|_| src.starts_with("data:image/"));
                 if let Some((iw, ih)) = data.and_then(|d| size(&base64(d.1))) {
                     let k = ih as f32 / iw as f32;
-                    let w = aw.or(ah.map(|h| h / k)).unwrap_or(iw as f32).min(room);
-                    let h = if aw.is_some_and(|a| a > room) { w * k } else { ah.unwrap_or(w * k) };
-                    out.push(Prim::Image { x: at(w), y, w, h, asset: asset(self.assets, src) }.into());
-                    return h;
+                    let w = aw.or(ah.map(|h| h / k)).unwrap_or(iw as f32).min(most);
+                    let h = if aw.is_some_and(|a| a > most) { w * k } else { ah.unwrap_or(w * k) };
+                    out.push(Prim::Image { x: 0.0, y: 0.0, w, h, asset: asset(self.assets, src) }.into());
+                    return [w, h];
                 }
                 // The address isn't fetched here, so say what the picture shows.
                 self.foreign = true;
-                let (w, alt) = (aw.unwrap_or(240.0).min(room), e.get("alt").unwrap_or(""));
+                let (w, alt) = (aw.unwrap_or(240.0).min(most), e.get("alt").unwrap_or(""));
                 let h = ah.unwrap_or(if alt.is_empty() { 0.0 } else { w * 0.6 });
                 if h > 0.0 {
-                    note(alt, at(w), y, w, h, src, out);
+                    note(alt, 0.0, 0.0, w, h, src, out);
                 }
-                h
+                [w, h]
             }
             "video" | "audio" | "iframe" | "embed" | "object" => {
-                let w = aw.unwrap_or(if e.tag == "audio" { 300.0 } else { 480.0 }).min(room);
+                let w = aw.unwrap_or(if e.tag == "audio" { 300.0 } else { 480.0 }).min(most);
                 let h = if e.tag == "audio" { 90.0 } else { ah.map_or(w * 0.5625, |h| h * w / aw.unwrap_or(w).max(1.0)) };
                 let poster = e.get("poster").filter(|p| p.starts_with("data:image/")).map(|p| asset(self.assets, p));
-                let mut m = film(src, e.get("title").or(e.get("aria-label")).unwrap_or(""), poster, w, h, self.paper.clone(), self.assets);
-                shift(&mut m, at(w), y);
-                out.extend(m);
-                h
+                out.extend(film(src, e.get("title").or(e.get("aria-label")).unwrap_or(""), poster, w, h, self.paper.clone(), self.assets));
+                [w, h]
             }
             "input" | "select" | "textarea" | "button" => {
                 let ty = e.get("type").unwrap_or("text");
                 if ty == "hidden" {
-                    return 0.0;
+                    return [0.0; 2];
                 }
                 let option = e.els().find(|o| o.get("selected").is_some()).or(e.els().next()).map(El::text);
                 let s = if e.tag == "button" { e.text() } else { option.or(e.get("value").or(e.get("placeholder")).map(String::from)).unwrap_or_default() };
                 let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
                 let fs = st.look.size;
                 let small = ty == "checkbox" || ty == "radio";
-                let w = if small { fs } else { aw.unwrap_or(if e.tag == "button" { st.look.face.width(&s, fs) + fs * 2.0 } else { 220.0 }).min(room) };
-                let h = if small { fs } else { ah.unwrap_or(fs * 2.1) };
-                let ink = Ink { fill: b.back, stroke: Color(0x8d94_a0ff), width: 1.0, dash: 0.0 };
-                out.push(Prim::Rect { x: at(w), y, w, h, r: b.radius.max(if ty == "radio" { fs / 2.0 } else { 4.0 }), ink }.into());
+                let side = if b.pad[1] + b.pad[3] > 0.0 { b.pad[1] + b.pad[3] } else { fs * 2.0 };
+                let w = if small { fs } else { aw.unwrap_or(if e.tag == "button" { st.look.face.width(&s, fs) + side } else { 220.0 }).min(most) };
+                let h = if small { fs } else { ah.unwrap_or(if b.pad[0] + b.pad[2] > 0.0 { fs * 1.2 + b.pad[0] + b.pad[2] } else { fs * 2.1 }) };
+                let plain = b.border.iter().all(|e| e.0 == 0.0);
+                let ink = Ink { fill: b.back, stroke: if plain && !b.back.visible() { Color(0x8d94_a0ff) } else { b.border[0].1 }, width: if plain && b.back.visible() { 0.0 } else { b.border[0].0.max(1.0) }, dash: 0.0 };
+                out.push(Prim::Rect { x: 0.0, y: 0.0, w, h, r: b.radius.max(if ty == "radio" { fs / 2.0 } else { 4.0 }), ink }.into());
                 if !small {
-                    let (tx, al) = if e.tag == "button" { (at(w) + w / 2.0, 1) } else { (at(w) + fs * 0.6, 0) };
-                    out.push(label(tx, y + h / 2.0 + fs * 0.35, s, fs, st.look.face, st.look.color.0, al));
+                    let (tx, al) = if e.tag == "button" { (w / 2.0, 1) } else { (fs * 0.6, 0) };
+                    out.push(label(tx, h / 2.0 + fs * 0.35, s, fs, st.look.face, st.look.color.0, al));
                 }
-                h + 6.0
+                [w, h]
             }
             "svg" => {
-                let b: Vec<f32> = e.get("viewbox").unwrap_or("").split([' ', ',']).filter_map(|v| v.parse().ok()).collect();
-                let k = if b.len() == 4 && b[2] > 0.0 && b[3] > 0.0 { b[3] / b[2] } else { 0.5 };
-                let w = aw.or(ah.map(|h| h / k)).unwrap_or(300.0).min(room);
-                let h = if aw.is_some_and(|a| a > room) { w * k } else { ah.unwrap_or(w * k) };
-                self.foreign |= !crate::svg::draw(e, at(w), y, w, h, st.look.color, out);
-                h
+                let v: Vec<f32> = e.get("viewbox").unwrap_or("").split([' ', ',']).filter_map(|v| v.parse().ok()).collect();
+                let k = if v.len() == 4 && v[2] > 0.0 && v[3] > 0.0 { v[3] / v[2] } else { 0.5 };
+                let w = aw.or(ah.map(|h| h / k)).unwrap_or(300.0).min(most);
+                let h = if aw.is_some_and(|a| a > most) { w * k } else { ah.unwrap_or(w * k) };
+                self.foreign |= !crate::svg::draw(e, 0.0, 0.0, w, h, st.look.color, out);
+                [w, h]
             }
             // A drawing we can't run. What it says about itself, if anything.
             _ => {
                 let alt = e.get("aria-label").unwrap_or("");
                 if alt.is_empty() {
-                    return 0.0;
+                    return [0.0; 2];
                 }
-                let w = aw.unwrap_or(300.0).min(room);
+                let w = aw.unwrap_or(300.0).min(most);
                 let h = ah.unwrap_or(w * 0.5);
-                note(alt, at(w), y, w, h, "", out);
-                h
+                note(alt, 0.0, 0.0, w, h, "", out);
+                [w, h]
             }
         }
     }
 }
 
-
-/// Set the words gathered so far as lines. Returns whether there were any.
-fn flush(runs: &mut Vec<Run>, st: &Style, at: &Column, y: &mut f32, gap: &mut f32, first: bool, out: &mut Vec<Mark>) -> bool {
-    while let Some(l) = runs.last_mut() {
-        let t = l.0.trim_end_matches([' ', '\n']).len();
-        l.0.truncate(t);
-        if t > 0 {
-            break;
-        }
-        runs.pop();
-    }
-    if runs.is_empty() {
-        return false;
-    }
-    *y += if first { 0.0 } else { *gap };
-    *gap = 0.0;
-    *y = set_lines(runs, &st.look, at, *y, None, out);
-    runs.clear();
-    true
+/// What is being filled from the top down.
+struct Flow {
+    col: Column,
+    y: f32,
+    /// The margin that is still open above what comes next.
+    gap: Gap,
+    first: bool,
+    right: f32,
+    /// Top of what has to stay with the next one.
+    stays: Option<f32>,
+    bits: Vec<Bit>,
 }
 
-/// A gray box with words in the middle, leading to `link`.
-pub(crate) fn note(s: &str, x: f32, y: f32, w: f32, h: f32, link: &str, out: &mut Vec<Mark>) {
-    let ink = Ink { fill: Color(0xf1f2_f5ff), stroke: Color(0xc9cd_d6ff), width: 1.0, dash: 0.0 };
-    let mut m: Mark = Prim::Rect { x, y, w, h, r: 4.0, ink }.into();
-    if link.starts_with("https://") {
-        m.tip = Some(Rc::new(Tip { text: "".into(), pick: None, link: link.into(), area: Rect { x0: x, y0: y, x1: x + w, y1: y + h } }));
-    }
-    out.push(m);
-    let lines = wrap(s, Face::default(), 13.0, (w - 20.0).max(10.0));
-    let top = y + (h - lines.len() as f32 * 17.0) / 2.0 + 13.0;
-    for (i, l) in lines.iter().enumerate().take((h / 17.0) as usize) {
-        out.push(label(x + w / 2.0, top + i as f32 * 17.0, *l, 13.0, Face::default(), 0x59606c_ff, 1));
-    }
+fn solid(e: &El) -> bool {
+    THINGS.contains(&&*e.tag) || FILMS.contains(&&*e.tag)
 }
-
-/// QR modules as marks: each row's dark runs as one bar.
-pub fn qr(s: &str, x: f32, y: f32, w: f32, ink: Color) -> Option<Vec<Mark>> {
-    let (n, dark) = crate::qr::encode(s)?;
-    let u = w / n as f32;
-    let mut out = vec![];
-    for (r, row) in dark.chunks(n).enumerate() {
-        let mut c = 0;
-        while c < n {
-            let len = row[c..].iter().take_while(|d| **d).count();
-            if len > 0 {
-                // A hair taller, so rows touch at any zoom.
-                out.push(Prim::Rect { x: x + c as f32 * u, y: y + r as f32 * u, w: len as f32 * u, h: u * 1.06, r: 0.0, ink: Ink::fill(ink.0) }.into());
-            }
-            c += len.max(1);
-        }
-    }
-    Some(out)
+/// Whether nothing at all is in a block, so that margins go right through it.
+fn hollow(e: &El, b: &Shape) -> bool {
+    b.open() == [true, true] && !solid(e) && e.tag != "hr" && e.tag != "table" && e.kids.iter().all(|k| matches!(k, Item::Text(t) if t.trim().is_empty()))
 }
-
-/// A video, sound or web page that isn't running. On screen it invites a tap.
-/// On paper it carries a code to scan.
-pub(crate) fn film(src: &str, title: &str, poster: Option<u32>, w: f32, h: f32, paper: Option<Rc<Lang>>, assets: &[Rc<str>]) -> Vec<Mark> {
-    const WHITE: u32 = 0xffff_ffff;
-    let mut m: Vec<Mark> = vec![Prim::Rect { x: 0.0, y: 0.0, w, h, r: 0.0, ink: Ink::fill(0x1b20_2cff) }.into()];
-    let web = src.starts_with("https://") || src.starts_with("http://");
-    if web {
-        m[0].tip = Some(Rc::new(Tip { text: "".into(), pick: None, link: src.into(), area: Rect { x0: 0.0, y0: 0.0, x1: w, y1: h } }));
-    }
-    let picture = poster.and_then(|p| assets.get(p as usize).and_then(|s| s.split_once("base64,")).and_then(|d| size(&base64(d.1))).map(|s| (p, s)));
-    if let Some((asset, (iw, ih))) = picture {
-        let k = (w / iw as f32).min(h / ih as f32);
-        let (pw, ph) = (iw as f32 * k, ih as f32 * k);
-        m.push(Prim::Image { x: (w - pw) / 2.0, y: (h - ph) / 2.0, w: pw, h: ph, asset }.into());
-    }
-    let code = (h * 0.55).clamp(56.0, 120.0);
-    let scan = paper.filter(|_| web && w > code * 1.6 && h > code + 8.0);
-    if !(scan.is_some() && picture.is_none()) {
-        let r = (w.min(h) * 0.13).clamp(12.0, 44.0);
-        let (cx, cy) = (w / 2.0, h / 2.0);
-        m.push(Prim::Ellipse { x: cx - r, y: cy - r, w: 2.0 * r, h: 2.0 * r, ink: Ink::fill(0xffff_ffe0) }.into());
-        let pts = [[cx - r * 0.3, cy - r * 0.45], [cx - r * 0.3, cy + r * 0.45], [cx + r * 0.5, cy]].into();
-        m.push(Prim::Path { pts, closed: true, ink: Ink::fill(0x1b20_2cff) }.into());
-    }
-    let mut room = w - 24.0;
-    if scan.is_some() {
-        let (x, y) = (w - code - 8.0, h - code - 8.0);
-        if let Some(q) = qr(src, x + code * 0.09, y + code * 0.09, code * 0.82, Color(0xff)) {
-            m.push(Prim::Rect { x, y, w: code, h: code, r: 3.0, ink: Ink::fill(WHITE) }.into());
-            m.extend(q);
-            room -= code + 8.0;
+fn capitals(s: &str) -> String {
+    let mut up = true;
+    s.chars().flat_map(|c| {
+        let first = up;
+        up = !c.is_alphanumeric() && c != '\'' && c != '’';
+        if first { c.to_uppercase().collect::<Vec<_>>() } else { vec![c] }
+    }).collect()
+}
+/// What stands before an entry of a list.
+fn marker(kind: &str, n: i32) -> Option<String> {
+    let letters = |mut n: i32| {
+        let mut s = String::new();
+        while n > 0 {
+            s.insert(0, (b'a' + ((n - 1) % 26) as u8) as char);
+            n = (n - 1) / 26;
         }
-    }
-    let host = src.split("//").nth(1).and_then(|s| s.split('/').next()).unwrap_or("").trim_start_matches("www.");
-    let words = match (title, scan) {
-        ("", Some(l)) => format!("{}: {host}", l.words.scan),
-        (t, Some(l)) => format!("{t}. {}: {host}", l.words.scan),
-        (t, None) => t.into(),
+        s
     };
-    let lines = wrap(&words, Face { bold: true, ..Face::default() }, 14.0, room.max(20.0));
-    let n = lines.len().min((h / 19.0) as usize);
-    if picture.is_some() && n > 0 && !words.is_empty() {
-        m.insert(2, Prim::Rect { x: 0.0, y: h - n as f32 * 19.0 - 14.0, w, h: n as f32 * 19.0 + 14.0, r: 0.0, ink: Ink::fill(0x1b20_2cb0) }.into());
-    }
-    for (i, l) in lines.iter().take(n).enumerate() {
-        m.push(label(12.0, h - 12.0 - (n - 1 - i) as f32 * 19.0, *l, 14.0, Face { bold: true, ..Face::default() }, WHITE, 0));
-    }
-    m
+    let roman = |mut n: i32| {
+        let mut s = String::new();
+        for (v, r) in [(1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")] {
+            while n >= v && s.len() < 40 {
+                s.push_str(r);
+                n -= v;
+            }
+        }
+        s
+    };
+    Some(match kind {
+        "none" => return None,
+        "circle" => "◦".into(),
+        "square" => "▪".into(),
+        "decimal" => format!("{n}."),
+        "decimal-leading-zero" => format!("{n:02}."),
+        "lower-alpha" | "lower-latin" => letters(n) + ".",
+        "upper-alpha" | "upper-latin" => letters(n).to_uppercase() + ".",
+        "lower-roman" => roman(n) + ".",
+        "upper-roman" => roman(n).to_uppercase() + ".",
+        k if k.starts_with(['"', '\'']) => k.trim_matches(['"', '\'']).into(),
+        _ => "•".into(),
+    })
 }

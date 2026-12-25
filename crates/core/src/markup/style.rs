@@ -1,0 +1,514 @@
+//! How an element looks: what its tag says, then what the style sheets and
+//! its own style say, in the order CSS gives them.
+use super::Page;
+use crate::css::{color, declarations, edge, filled, length, parts, Said};
+use crate::dom::{El, BLOCKS};
+use crate::model::Color;
+use crate::rich::{Look, Tall};
+use std::rc::Rc;
+
+/// What children take over from their parents.
+#[derive(Clone)]
+pub(super) struct Style {
+    pub look: Look,
+    pub align: u8,
+    pub tall: Tall,
+    pub white: White,
+    /// 1 LARGE, 2 small, 3 First Letters
+    pub caps: u8,
+    pub mark: Rc<str>,
+    /// Least lines before and after the end of a page.
+    pub lines: [u8; 2],
+    pub vars: Rc<Vec<(String, String)>>,
+}
+/// What happens to spaces and line breaks, and whether long lines are broken.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct White {
+    pub spaces: bool,
+    pub ends: bool,
+    pub wraps: bool,
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Show {
+    None,
+    Inline,
+    Block,
+    Flex,
+    Grid,
+}
+/// Where things go in room that is left over.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Fit {
+    Start,
+    Center,
+    End,
+    Between,
+    Around,
+    Evenly,
+    Stretch,
+    Baseline,
+}
+/// The width of a column of a grid.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Track {
+    Fixed(f32),
+    Part(f32),
+    Auto,
+}
+#[derive(Clone)]
+pub(super) struct Shape {
+    pub show: Show,
+    /// A box that stands in a line.
+    pub within: bool,
+    pub margin: [f32; 4],
+    /// Margins that take what room is left.
+    pub auto: [bool; 4],
+    pub pad: [f32; 4],
+    pub border: [(f32, Color); 4],
+    pub back: Color,
+    pub radius: f32,
+    /// Whether sizes include padding and borders.
+    pub whole_box: bool,
+    pub width: Option<f32>,
+    pub least: Option<f32>,
+    pub most: Option<f32>,
+    pub height: Option<f32>,
+    pub low: f32,
+    pub opacity: f32,
+    /// In a row: how much of the free room it takes, how much it gives, and its first size.
+    pub grow: f32,
+    pub shrink: f32,
+    pub basis: Option<f32>,
+    /// Between rows and between columns.
+    pub gap: [f32; 2],
+    pub upright: bool,
+    pub wraps: bool,
+    pub justify: Fit,
+    pub items: Fit,
+    pub own: Option<Fit>,
+    pub cols: Vec<Track>,
+    pub rows: Vec<Track>,
+    /// First line and how many tracks, for columns and for rows. 0 is anywhere.
+    pub cell: [(i32, usize); 2],
+    /// Where a table cell puts what it holds: 0 top, 0.5 middle, 1 bottom.
+    pub fall: Option<f32>,
+    /// Margins of what is inside don't reach out of it.
+    pub closed: bool,
+    /// What sticks out is hidden, so it may be narrower than its words.
+    pub clips: bool,
+    /// Whether a page ends before, after and inside it: yes, no, or as it comes.
+    pub before: Option<bool>,
+    pub after: Option<bool>,
+    pub whole: bool,
+}
+impl Shape {
+    pub fn new(show: Show) -> Shape {
+        Shape {
+            show, within: false, margin: [0.0; 4], auto: [false; 4], pad: [0.0; 4], border: [(0.0, Color(0)); 4], back: Color(0), radius: 0.0, whole_box: false,
+            width: None, least: None, most: None, height: None, low: 0.0, opacity: 1.0, grow: 0.0, shrink: 1.0, basis: None, gap: [0.0; 2], upright: false, wraps: false,
+            justify: Fit::Start, items: Fit::Stretch, own: None, cols: vec![], rows: vec![], cell: [(0, 1); 2], fall: None, closed: false, clips: false, before: None, after: None, whole: false,
+        }
+    }
+    /// Padding and borders at the left and right, and at the top and bottom.
+    pub fn sides(&self) -> [f32; 2] {
+        [self.pad[1] + self.pad[3] + self.border[1].0 + self.border[3].0, self.pad[0] + self.pad[2] + self.border[0].0 + self.border[2].0]
+    }
+    fn full(&self, v: f32, side: usize) -> f32 {
+        if self.whole_box { v.max(self.sides()[side]) } else { v + self.sides()[side] }
+    }
+    /// A width kept within its limits, padding and borders included.
+    pub fn bound(&self, w: f32) -> f32 {
+        w.min(self.most.map_or(f32::MAX, |m| self.full(m, 0))).max(self.least.map_or(0.0, |m| self.full(m, 0)))
+    }
+    /// The width it asks for.
+    pub fn wide(&self) -> Option<f32> {
+        self.width.map(|w| self.bound(self.full(w, 0)))
+    }
+    /// The height it asks for, and the least it has.
+    pub fn high(&self) -> Option<f32> {
+        self.height.map(|h| self.full(h, 1))
+    }
+    pub fn lowest(&self) -> f32 {
+        if self.low > 0.0 { self.full(self.low, 1) } else { 0.0 }
+    }
+    /// Whether margins at its top and bottom join those of what is inside.
+    pub fn open(&self) -> [bool; 2] {
+        let free = !self.closed && !self.within && self.show == Show::Block;
+        [free && self.pad[0] == 0.0 && self.border[0].0 == 0.0, free && self.pad[2] == 0.0 && self.border[2].0 == 0.0 && self.height.is_none() && self.low == 0.0]
+    }
+}
+
+/// Top, right, bottom and left from one to four values.
+fn four(v: &str) -> Option<[&str; 4]> {
+    Some(match parts(v)[..] { [a] => [a; 4], [a, b] => [a, b, a, b], [a, b, c] => [a, b, c, b], [a, b, c, d] => [a, b, c, d], _ => return None })
+}
+/// What a rule about the end of a page asks for.
+fn breaks(v: &str) -> Option<bool> {
+    match v {
+        "page" | "always" | "left" | "right" | "recto" | "verso" => Some(true),
+        "avoid" | "avoid-page" => Some(false),
+        _ => None,
+    }
+}
+fn fit(v: &str) -> Option<Fit> {
+    Some(match v.trim_start_matches("safe ") {
+        "flex-start" | "start" | "left" | "self-start" => Fit::Start,
+        "center" => Fit::Center,
+        "flex-end" | "end" | "right" | "self-end" => Fit::End,
+        "space-between" => Fit::Between,
+        "space-around" => Fit::Around,
+        "space-evenly" => Fit::Evenly,
+        "stretch" | "normal" => Fit::Stretch,
+        "baseline" | "first baseline" => Fit::Baseline,
+        _ => return None,
+    })
+}
+/// "1fr 2fr", "repeat(3, 1fr)", "repeat(auto-fit, minmax(120px, 1fr))".
+fn tracks(v: &str, em: f32, room: f32, gap: f32) -> Vec<Track> {
+    let one = |p: &str| -> Track {
+        if let Some(n) = p.strip_suffix("fr").and_then(|n| n.parse().ok()) {
+            return Track::Part(n);
+        }
+        length(p, em, room).map_or(Track::Auto, Track::Fixed)
+    };
+    let mut out = vec![];
+    for p in parts(v) {
+        if let Some(r) = p.strip_prefix("repeat(").and_then(|r| r.strip_suffix(')')) {
+            let Some((n, what)) = r.split_once(',') else { continue };
+            let inner = tracks(what, em, room, gap);
+            let n = n.trim().parse::<usize>().unwrap_or_else(|_| {
+                // As many as there is room for.
+                let each: f32 = parts(what).iter().map(|p| p.strip_prefix("minmax(").and_then(|m| m.split_once(',')).map_or(*p, |m| m.0)).filter_map(|p| length(p, em, room)).sum();
+                if each > 0.0 { ((room + gap) / (each + gap * inner.len() as f32) + 0.001) as usize } else { 1 }
+            });
+            for _ in 0..n.clamp(1, 60) {
+                out.extend(inner.iter().copied());
+            }
+        } else if let Some((least, most)) = p.strip_prefix("minmax(").and_then(|m| m.strip_suffix(')')).and_then(|m| m.split_once(',')) {
+            out.push(match one(most.trim()) { Track::Auto => one(least.trim()), t => t });
+        } else if !p.starts_with('[') {
+            out.push(one(p));
+        }
+    }
+    out.truncate(200);
+    out
+}
+/// "2", "span 2", "1 / 3", "1 / -1", "2 / span 2".
+fn lines(v: &str, count: usize) -> (i32, usize) {
+    let (a, b) = v.split_once('/').map_or((v.trim(), ""), |(a, b)| (a.trim(), b.trim()));
+    let span = |s: &str| s.strip_prefix("span").and_then(|n| n.trim().parse::<usize>().ok()).map(|n| n.clamp(1, 200));
+    let line = |s: &str| s.parse::<i32>().ok().map(|n| if n < 0 { count as i32 + 2 + n } else { n }.clamp(1, 1000));
+    match (line(a), span(a), line(b), span(b)) {
+        (Some(a), _, Some(b), _) => (a.min(b), a.abs_diff(b).max(1) as usize),
+        (Some(a), _, _, s) => (a, s.unwrap_or(1)),
+        (_, Some(s), Some(b), _) => ((b - s as i32).max(1), s),
+        (_, s, _, t) => (0, s.or(t).unwrap_or(1)),
+    }
+}
+
+impl<'a> Page<'a> {
+    /// Everything said about an element, the strongest last.
+    fn said(&self, e: &El, path: &[&'a El]) -> Vec<Said> {
+        let mut all: Vec<Said> = self.rules.iter().filter(|r| r.fits(e, path)).flat_map(|r| r.body.iter().cloned()).collect();
+        all.extend(e.get("style").map(declarations).unwrap_or_default());
+        // Keeps the order of those that are equally strong.
+        all.sort_by_key(|d| d.2);
+        all
+    }
+
+    pub(super) fn style(&mut self, e: &El, up: &Style, room: f32, path: &[&'a El]) -> (Style, Shape) {
+        let mut st = up.clone();
+        st.look.skin = None;
+        let t = &*e.tag;
+        let mut b = Shape::new(if BLOCKS.contains(&t) { Show::Block } else { Show::Inline });
+        let mut size = up.look.size;
+        let mut outer = 0.0;
+        match t {
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                b.after = Some(false);
+                let i = (t.as_bytes()[1] - b'1') as usize;
+                size *= [2.0, 1.5, 1.17, 1.0, 0.83, 0.67][i];
+                outer = [0.67, 0.83, 1.0, 1.33, 1.67, 2.33][i];
+                st.look.face.bold = true;
+                st.tall = Tall::Times(1.25);
+            }
+            "p" | "blockquote" | "figure" | "dl" | "pre" => outer = 1.0,
+            "ul" | "ol" => {
+                outer = if path.iter().any(|p| p.tag == "li") { 0.0 } else { 1.0 };
+                b.pad[3] = 28.0;
+                st.mark = if t == "ol" { "decimal".into() } else { "disc".into() };
+            }
+            "b" | "strong" | "th" => st.look.face.bold = true,
+            "i" | "em" | "cite" | "var" | "address" | "dfn" => st.look.face.italic = true,
+            "code" | "kbd" | "samp" => st.look.face.font = 2,
+            "u" | "ins" => st.look.under = true,
+            "s" | "del" | "strike" => st.look.strike = true,
+            "small" => size *= 0.83,
+            "big" => size *= 1.2,
+            "sub" | "sup" => {
+                st.look.rise += if t == "sub" { -0.2 * size - 1.0 } else { size / 3.0 + 1.0 };
+                size *= 0.8333;
+            }
+            "mark" => b.back = Color(0xfff0_7aff),
+            "a" => {
+                if let Some(h) = e.get("href").filter(|h| !h.is_empty() && crate::props::safe_link(h)) {
+                    st.look.link = h.into();
+                    st.look.color = Color(0x1a56_c4ff);
+                }
+            }
+            "center" => (b.show, st.align) = (Show::Block, 1),
+            "script" | "style" | "head" | "title" | "template" | "noscript" | "datalist" => b.show = Show::None,
+            "span" | "br" | "img" | "td" | "tr" | "thead" | "tbody" | "tfoot" | "caption" | "abbr" | "time" | "wbr" | "label" | "font" | "col" | "colgroup" | "q" | "bdi" | "data" => {}
+            "body" | "html" | "dt" => b.show = Show::Block,
+            t if BLOCKS.contains(&t) => {}
+            // Decided by what is in it.
+            "svg" => {}
+            _ => self.foreign = true,
+        }
+        if t == "script" || e.attrs.iter().any(|a| a.0.starts_with("on")) {
+            self.foreign = true;
+        }
+        match t {
+            "pre" => {
+                st.white = White { spaces: true, ends: true, wraps: true };
+                st.look.face.font = 2;
+            }
+            "blockquote" | "figure" => (b.margin[1], b.margin[3]) = (28.0, 28.0),
+            "dd" => b.margin[3] = 28.0,
+            "td" | "th" => {
+                b.pad = [2.0; 4];
+                if t == "th" {
+                    st.align = 1;
+                }
+            }
+            _ => {}
+        }
+        if let Some(a) = e.get("align").and_then(|a| ["left", "center", "right"].iter().position(|x| *x == a)) {
+            st.align = a as u8;
+        }
+        let mut css = self.said(e, path);
+        if css.iter().any(|d| d.0.starts_with("--")) {
+            let mut vars = st.vars.to_vec();
+            for (k, v, _) in css.iter().filter(|d| d.0.starts_with("--")) {
+                if let Some(v) = filled(v, &vars, 0) {
+                    vars.retain(|x| x.0 != *k);
+                    vars.push((k.clone(), v));
+                }
+            }
+            st.vars = Rc::new(vars);
+        }
+        css.retain_mut(|d| !d.0.starts_with("--") && match filled(&d.1, &st.vars, 0) { Some(v) => { d.1 = v; true } None => false });
+        // Other lengths may be counted in letter sizes, so that comes first.
+        for (k, v, _) in &css {
+            let v = match &**k {
+                "font-size" => &**v,
+                // "italic bold 12px/1.5 serif"
+                "font" => parts(v).into_iter().find(|p| p.starts_with(|c: char| c.is_ascii_digit()) && !p.bytes().all(|c| c.is_ascii_digit())).map_or("", |p| p.split('/').next().unwrap_or("")),
+                _ => continue,
+            };
+            size = match v {
+                "small" => 13.0,
+                "medium" => 16.0,
+                "large" => 18.0,
+                "x-large" => 24.0,
+                "smaller" => up.look.size / 1.2,
+                "larger" => up.look.size * 1.2,
+                v => length(v, up.look.size, up.look.size).unwrap_or(size),
+            }
+            .clamp(1.0, 1000.0);
+        }
+        st.look.size = size;
+        b.border = [(0.0, st.look.color); 4];
+        (b.margin[0], b.margin[2]) = (outer * size, outer * size);
+        let mut foreign = false;
+        for (k, v, _) in &css {
+            foreign |= !self.set(k, v, &mut st, &mut b, up, room);
+        }
+        self.foreign |= foreign;
+        // How many columns there is room for depends on the gap, wherever that is said.
+        if let Some(d) = css.iter().rev().find(|d| d.0 == "grid-template-columns" && d.1.contains("auto-fi")) {
+            self.set(&d.0, &d.1, &mut st, &mut b, up, room);
+        }
+        (st, b)
+    }
+
+    /// Take in one declaration. Returns whether it is one that is drawn.
+    fn set(&self, k: &str, v: &str, st: &mut Style, b: &mut Shape, up: &Style, room: f32) -> bool {
+        const SIDES: [&str; 4] = ["top", "right", "bottom", "left"];
+        let size = st.look.size;
+        // Percentages mean nothing while the room isn't known.
+        let len = |v: &str| length(v, size, room).filter(|_| !(self.loose && v.contains('%')));
+        let two = |v: &str| { let p = parts(v); let a = p.first().and_then(|p| len(p)).unwrap_or(0.0); [a, p.get(1).and_then(|p| len(p)).unwrap_or(a)] };
+        let margin = |b: &mut Shape, i: usize, v: &str| {
+            b.auto[i] = v == "auto";
+            b.margin[i] = len(v).unwrap_or(0.0);
+        };
+        let family = |v: &str| {
+            let v = v.to_ascii_lowercase();
+            if v.contains("mono") || v.contains("courier") { 2 } else if v.contains("sans") || v.contains("arial") || v.contains("helvetica") { 0 } else { ["serif", "georgia", "times"].iter().any(|f| v.contains(f)) as u8 }
+        };
+        let bold = |v: &str| v == "bold" || v == "bolder" || v.parse::<f32>().is_ok_and(|n| n >= 600.0);
+        let tall = |v: &str| match v.parse::<f32>() {
+            _ if v == "normal" => Some(Tall::Times(1.15)),
+            Ok(n) => Some(Tall::Times(n.clamp(0.0, 10.0))),
+            _ => length(v, size, size).map(|l| Tall::Fixed(l.clamp(0.0, 5000.0))),
+        };
+        match k {
+            "font-size" => {}
+            "color" => st.look.color = color(v).unwrap_or(st.look.color),
+            "opacity" => b.opacity = v.parse::<f32>().unwrap_or(1.0).clamp(0.0, 1.0),
+            "background" | "background-color" => match color(v).or_else(|| parts(v).into_iter().find_map(color)) {
+                Some(c) => b.back = c,
+                None if v == "none" => b.back = Color(0),
+                None => {
+                    // Of a gradient, its first color.
+                    b.back = v.find("gradient(").and_then(|i| v[i + 9..].split_inclusive([',', ')']).find_map(|p| color(p.trim().trim_end_matches([',', ')'])).or_else(|| color(p.split_whitespace().next()?.trim_end_matches([',', ')']))))).unwrap_or(b.back);
+                    return false;
+                }
+            },
+            "font-weight" => st.look.face.bold = bold(v),
+            "font-style" => st.look.face.italic = v != "normal",
+            "font-family" => st.look.face.font = family(v),
+            "font" => {
+                let all = parts(v);
+                let at = all.iter().position(|p| p.starts_with(|c: char| c.is_ascii_digit()) && !p.bytes().all(|c| c.is_ascii_digit())).unwrap_or(0);
+                st.look.face.bold = all[..at].iter().any(|p| bold(p));
+                st.look.face.italic = all[..at].iter().any(|p| *p == "italic" || *p == "oblique");
+                st.tall = all.get(at).and_then(|p| p.split_once('/')).and_then(|p| tall(p.1)).unwrap_or(Tall::Times(1.15));
+                st.look.face.font = family(&all[(at + 1).min(all.len())..].join(" "));
+            }
+            "vertical-align" => {
+                b.fall = match v { "top" => Some(0.0), "middle" => Some(0.5), "bottom" => Some(1.0), _ => None };
+                st.look.rise = up.look.rise + match v {
+                    "sub" => -0.2 * up.look.size - 1.0,
+                    "super" => up.look.size / 3.0 + 1.0,
+                    v => length(v, size, size).unwrap_or(0.0),
+                };
+            }
+            "text-align" => st.align = match v { "center" => 1, "right" | "end" => 2, _ => 0 },
+            "text-decoration" | "text-decoration-line" => (st.look.under, st.look.strike) = (v.contains("underline"), v.contains("line-through")),
+            "text-transform" => st.caps = match v { "uppercase" => 1, "lowercase" => 2, "capitalize" => 3, _ => 0 },
+            "letter-spacing" => st.look.spacing = length(v, size, size).unwrap_or(0.0),
+            "line-height" => st.tall = tall(v).unwrap_or(st.tall),
+            "white-space" => {
+                st.white = White { spaces: v.starts_with("pre") && v != "pre-line" || v == "break-spaces", ends: v.starts_with("pre") || v == "break-spaces", wraps: v != "nowrap" };
+                st.look.solid = !st.white.wraps;
+            }
+            "list-style" | "list-style-type" => {
+                if let Some(m) = parts(v).into_iter().find(|p| !["inside", "outside"].contains(p) && !p.starts_with("url(")) {
+                    st.mark = m.into();
+                }
+            }
+            "box-sizing" => b.whole_box = v == "border-box",
+            "margin" => if let Some(f) = four(v) { (0..4).for_each(|i| margin(b, i, f[i])) },
+            "margin-inline" | "margin-block" => {
+                let p = parts(v);
+                let (a, z) = (p.first().unwrap_or(&"0"), p.last().unwrap_or(&"0"));
+                let i = if k == "margin-inline" { [3, 1] } else { [0, 2] };
+                margin(b, i[0], a);
+                margin(b, i[1], z);
+            }
+            "padding" => if let Some(f) = four(v) { b.pad = f.map(|p| len(p).unwrap_or(0.0).max(0.0)) },
+            "padding-inline" => [b.pad[3], b.pad[1]] = two(v),
+            "padding-block" => [b.pad[0], b.pad[2]] = two(v),
+            "border" => b.border = [edge(v, size, st.look.color); 4],
+            "border-width" => if let Some(f) = four(v) { (0..4).for_each(|i| b.border[i].0 = if b.border[i].0 > 0.0 { len(f[i]).unwrap_or(b.border[i].0) } else { 0.0 }) },
+            "border-style" => b.border.iter_mut().for_each(|e| e.0 = if v == "none" || v == "hidden" { 0.0 } else if e.0 > 0.0 { e.0 } else { 3.0 }),
+            "border-color" => if let Some(f) = four(v) { (0..4).for_each(|i| b.border[i].1 = color(f[i]).unwrap_or(b.border[i].1)) },
+            "border-radius" => b.radius = parts(v).first().and_then(|v| length(v, size, 100.0)).unwrap_or(0.0),
+            "width" => b.width = len(v),
+            "min-width" => b.least = len(v),
+            "max-width" => b.most = len(v),
+            "height" => b.height = length(v, size, 0.0).filter(|_| !v.contains('%')),
+            "min-height" => b.low = length(v, size, 0.0).unwrap_or(0.0),
+            "flex" => {
+                let p = parts(v);
+                (b.grow, b.shrink, b.basis) = (1.0, 1.0, Some(0.0));
+                match p[..] {
+                    ["none"] => (b.grow, b.shrink, b.basis) = (0.0, 0.0, None),
+                    ["auto"] => b.basis = None,
+                    ["initial"] => (b.grow, b.basis) = (0.0, None),
+                    _ => {
+                        let mut n = p.iter().filter_map(|p| p.parse::<f32>().ok());
+                        (b.grow, b.shrink) = (n.next().unwrap_or(1.0), n.next().unwrap_or(1.0));
+                        if let Some(l) = p.last().filter(|p| p.parse::<f32>().is_err() || p.len() > 1 && p.ends_with("px")) {
+                            b.basis = len(l);
+                        }
+                    }
+                }
+            }
+            "flex-grow" => b.grow = v.parse().unwrap_or(0.0),
+            "flex-shrink" => b.shrink = v.parse().unwrap_or(1.0),
+            "flex-basis" => b.basis = len(v),
+            "flex-direction" | "flex-wrap" | "flex-flow" => {
+                for p in parts(v) {
+                    match p {
+                        "column" => b.upright = true,
+                        "row" => b.upright = false,
+                        "wrap" => b.wraps = true,
+                        "nowrap" => b.wraps = false,
+                        _ => return false,
+                    }
+                }
+            }
+            "gap" => b.gap = two(v),
+            "row-gap" => b.gap[0] = len(v).unwrap_or(0.0),
+            "column-gap" => b.gap[1] = len(v).unwrap_or(0.0),
+            "justify-content" => b.justify = fit(v).unwrap_or(b.justify),
+            "align-items" => b.items = fit(v).unwrap_or(b.items),
+            "place-items" => b.items = parts(v).first().and_then(|v| fit(v)).unwrap_or(b.items),
+            "align-self" => b.own = fit(v),
+            "align-content" => return v == "start" || v == "flex-start" || v == "normal" || v == "stretch",
+            "grid-template-columns" => b.cols = tracks(v, size, room, b.gap[1]),
+            "grid-template-rows" => b.rows = tracks(v, size, 0.0, b.gap[0]),
+            // How many columns there are is known only by the grid, which counts from the end itself.
+            "grid-column" => b.cell[0] = lines(v, 1000),
+            "grid-row" => b.cell[1] = lines(v, 1000),
+            "display" => {
+                b.show = match v {
+                    "none" => Show::None,
+                    "block" | "list-item" | "table" => Show::Block,
+                    "flow-root" => { b.closed = true; Show::Block }
+                    "flex" => Show::Flex,
+                    "grid" => Show::Grid,
+                    "inline" => Show::Inline,
+                    "inline-block" => Show::Block,
+                    "inline-flex" => Show::Flex,
+                    "inline-grid" => Show::Grid,
+                    "table-cell" | "table-row" | "table-row-group" => b.show,
+                    _ => return false,
+                };
+                b.within = v.starts_with("inline-");
+            }
+            "overflow" | "overflow-x" | "overflow-y" => b.closed |= v != "visible",
+            // Tables here always share their borders.
+            "border-collapse" | "border-spacing" | "font-variant-numeric" | "font-kerning" | "text-size-adjust" | "-webkit-text-size-adjust" | "-webkit-font-smoothing" | "cursor" | "print-color-adjust" | "-webkit-print-color-adjust" | "overflow-wrap" | "word-break" | "word-wrap" | "hyphens" => {}
+            "position" => return v == "static" || v == "relative",
+            "break-inside" | "page-break-inside" => b.whole = v.starts_with("avoid"),
+            "break-before" | "page-break-before" => b.before = breaks(v),
+            "break-after" | "page-break-after" => b.after = breaks(v),
+            "orphans" => st.lines[0] = v.parse().unwrap_or(2).clamp(1, 99),
+            "widows" => st.lines[1] = v.parse().unwrap_or(2).clamp(1, 99),
+            k => {
+                let side = |p: &str| k.strip_prefix(p).and_then(|s| SIDES.iter().position(|x| *x == s));
+                if let Some(i) = side("margin-") {
+                    margin(b, i, v);
+                } else if let Some(i) = side("padding-") {
+                    b.pad[i] = len(v).unwrap_or(0.0).max(0.0);
+                } else if let Some((i, part)) = k.strip_prefix("border-").and_then(|r| r.split_once('-')).and_then(|(s, p)| Some((SIDES.iter().position(|x| *x == s)?, p))) {
+                    match part {
+                        "color" => b.border[i].1 = color(v).unwrap_or(b.border[i].1),
+                        "width" => b.border[i].0 = len(v).unwrap_or(0.0),
+                        "style" => if v == "none" { b.border[i].0 = 0.0 },
+                        _ => return false,
+                    }
+                } else if let Some(i) = side("border-") {
+                    b.border[i] = edge(v, size, st.look.color);
+                } else {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}

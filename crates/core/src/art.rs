@@ -259,7 +259,7 @@ pub fn build(n: &mut Node, env: &mut Env) {
             let fit = t.live == 3;
             let live = t.live == 1 || fit || t.live == 0 && s.foreign;
             if let Kind::Html(t) = &mut n.kind {
-                t.paging = Rc::new(s.paging);
+                t.paging = s.paging.clone();
                 t.run = if live && !data.paper { (*html).into() } else { "".into() };
             }
             // Until a browser has told, the still version is a fair guess.
@@ -300,7 +300,7 @@ pub fn build(n: &mut Node, env: &mut Env) {
                             n.h = (end - top).max(0.0) + extra;
                             m
                         }
-                        _ => s.art,
+                        _ => s.art.clone(),
                     }
                 }
             }

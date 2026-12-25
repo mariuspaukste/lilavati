@@ -12,6 +12,9 @@ pub(crate) struct El {
     pub tag: String,
     pub attrs: Vec<(String, String)>,
     pub kids: Vec<Item>,
+    /// Its number among the elements beside it, from the start and from the
+    /// end, then the same among those with its tag.
+    pub nth: [i32; 4],
 }
 #[derive(Debug)]
 pub(crate) enum Item {
@@ -49,7 +52,11 @@ pub(crate) fn decode(s: &str) -> String {
                 let v = x.strip_prefix(['x', 'X']).map_or_else(|| x.parse().ok(), |h| u32::from_str_radix(h, 16).ok())?;
                 return char::from_u32(v);
             }
-            const NAMED: [(&str, char); 24] = [
+            const NAMED: [(&str, char); 79] = [
+                ("shy", '\u{ad}'), ("ensp", '\u{2002}'), ("emsp", '\u{2003}'), ("thinsp", '\u{2009}'), ("zwnj", '\u{200c}'), ("zwj", '\u{200d}'), ("sect", '§'), ("para", '¶'), ("plusmn", '±'), ("divide", '÷'),
+                ("minus", '−'), ("frac12", '½'), ("frac14", '¼'), ("frac34", '¾'), ("sup2", '²'), ("sup3", '³'), ("pound", '£'), ("yen", '¥'), ("cent", '¢'), ("micro", 'µ'), ("ordm", 'º'), ("ordf", 'ª'), ("iexcl", '¡'), ("iquest", '¿'),
+                ("lsquo", '‘'), ("rsquo", '’'), ("sbquo", '‚'), ("dagger", '†'), ("permil", '‰'), ("uarr", '↑'), ("darr", '↓'), ("harr", '↔'), ("ne", '≠'), ("le", '≤'), ("ge", '≥'), ("asymp", '≈'), ("infin", '∞'), ("radic", '√'), ("sum", '∑'), ("prime", '′'),
+                ("eacute", 'é'), ("egrave", 'è'), ("agrave", 'à'), ("aacute", 'á'), ("auml", 'ä'), ("Auml", 'Ä'), ("ouml", 'ö'), ("Ouml", 'Ö'), ("uuml", 'ü'), ("Uuml", 'Ü'), ("szlig", 'ß'), ("aring", 'å'), ("oslash", 'ø'), ("ntilde", 'ñ'), ("ccedil", 'ç'),
                 ("amp", '&'), ("lt", '<'), ("gt", '>'), ("quot", '"'), ("apos", '\''), ("nbsp", '\u{a0}'), ("euro", '€'), ("copy", '©'), ("reg", '®'), ("trade", '™'), ("deg", '°'), ("times", '×'),
                 ("middot", '·'), ("bull", '•'), ("hellip", '…'), ("ndash", '–'), ("mdash", '—'), ("laquo", '«'), ("raquo", '»'), ("ldquo", '“'), ("rdquo", '”'), ("bdquo", '„'), ("rarr", '→'), ("larr", '←'),
             ];
@@ -69,8 +76,30 @@ pub(crate) fn decode(s: &str) -> String {
     out + rest
 }
 
-/// Forgiving, like a browser: unclosed tags close themselves.
+/// Number the elements, so that nobody has to count them again.
+fn number(e: &mut El) {
+    let mut tags: std::collections::HashMap<String, i32> = Default::default();
+    let mut n = 0;
+    let mut els: Vec<&mut El> = e.kids.iter_mut().filter_map(|k| if let Item::El(e) = k { Some(e) } else { None }).collect();
+    for k in els.iter_mut() {
+        n += 1;
+        let t = tags.entry(k.tag.clone()).or_default();
+        *t += 1;
+        (k.nth[0], k.nth[2]) = (n, *t);
+        number(k);
+    }
+    for k in els {
+        (k.nth[1], k.nth[3]) = (n + 1 - k.nth[0], tags[&k.tag] + 1 - k.nth[2]);
+    }
+}
 pub(crate) fn parse(s: &str) -> El {
+    let mut root = read(s);
+    number(&mut root);
+    root
+}
+
+/// Forgiving, like a browser: unclosed tags close themselves.
+fn read(s: &str) -> El {
     let mut open: Vec<El> = vec![El::default()];
     fn shut(open: &mut Vec<El>) {
         if open.len() > 1 {
@@ -164,7 +193,7 @@ pub(crate) fn parse(s: &str) -> El {
             t if BLOCKS.contains(&t) => up_to(&mut open, &["p"], &["table", "li"]),
             _ => {}
         }
-        let mut e = El { tag, attrs, kids: vec![] };
+        let mut e = El { tag, attrs, ..El::default() };
         if ["script", "style", "textarea", "title"].contains(&&*e.tag) {
             let low = rest.to_ascii_lowercase();
             let at = low.find(&format!("</{}", e.tag)).unwrap_or(rest.len());

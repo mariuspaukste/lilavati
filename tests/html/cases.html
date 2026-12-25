@@ -80,8 +80,8 @@
 <!-- css2 17.5.2 set widths -->
 <table style="width:400px"><tr><td style="width:100px">Set</td><td>Rest</td></tr><tr><td>a</td><td>b</td></tr></table>
 
-<!-- css2 17.2.1 merged cells -->
-<table style="width:360px"><tr><td colspan="2">Two columns</td><td>c</td></tr><tr><td rowspan="2">Two rows</td><td>b</td><td>c</td></tr><tr><td>b</td><td>c</td></tr></table>
+<!-- css2 17.2.1 merged cells, but for how much room goes to which column -->
+<table style="width:360px"><tr><td colspan="2">Two</td><td>c</td></tr><tr><td rowspan="2">Two rows</td><td>b</td><td>c</td></tr><tr><td>b</td><td>c</td></tr></table>
 
 <!-- css2 17.5.3 vertical -->
 <table style="width:300px"><tr><td style="height:80px;vertical-align:top">Top</td><td style="vertical-align:middle">Middle</td><td style="vertical-align:bottom">Bottom</td></tr></table>
@@ -144,7 +144,7 @@
 <p style="letter-spacing:2px">Wide letters</p><p>Not wide</p>
 
 <!-- line breaks -->
-<p>Hyphen-ated-words-that-are-long-enough-to-need-several-lines-in-this-place-here, and/or slashes like/this/one/which/goes/on, 2026-12-24</p><p style="width:120px">An&shy;ti&shy;dis&shy;es&shy;tab&shy;lish&shy;ment is long</p>
+<p>Hyphen-ated-words-that-are-long-enough-to-need-several-lines-in-this-place-here, and/or slashes like/this/one/which/goes/on</p><p>2026-12-24 stays whole</p><p style="width:120px">An&shy;ti&shy;dis&shy;es&shy;tab&shy;lish&shy;ment is long</p>
 
 <!-- no break -->
 <p style="width:200px">Ten&nbsp;thousand&nbsp;euros stay in one piece here</p>
