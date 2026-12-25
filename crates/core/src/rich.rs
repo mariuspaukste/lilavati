@@ -135,13 +135,15 @@ pub(crate) enum Bit {
     /// Empty room, such as the padding of what is inside a line.
     Room(f32, Look),
     Thing(Rc<Thing>),
+    /// The same, but words next to it stay with it, as with a formula.
+    Glued(Rc<Thing>),
 }
 impl Bit {
     fn width(&self) -> f32 {
-        match self { Bit::Text(s, l) => l.width(s), Bit::Room(w, _) => *w, Bit::Thing(t) => t.w }
+        match self { Bit::Text(s, l) => l.width(s), Bit::Room(w, _) => *w, Bit::Thing(t) | Bit::Glued(t) => t.w }
     }
     fn look(&self) -> Option<&Look> {
-        match self { Bit::Text(_, l) | Bit::Room(_, l) => Some(l), Bit::Thing(_) => None }
+        match self { Bit::Text(_, l) | Bit::Room(_, l) => Some(l), Bit::Thing(_) | Bit::Glued(_) => None }
     }
 }
 
@@ -212,41 +214,141 @@ pub(crate) fn set_lines(bits: Vec<Bit>, base: &Look, at: &Column, y: f32, bullet
             room => words.last_mut().unwrap().bits.push(room),
         }
     }
-    let mut set = Setter { base, at, y, right: at.x, line: vec![], used: 0.0, out };
+    let mut set = Setter { base, at, y, right: at.x, line: vec![], used: 0.0, more: 0.0, out };
     if let Some(b) = bullet {
         let look = Look { link: "".into(), skin: None, ..base.clone() };
         let w = look.width(b);
         set.line.push((Bit::Text(b.into(), look), -(w + base.size * 0.5).max(base.size * 0.85)));
     }
-    let mut gap: Option<(Look, usize)> = None;
+    let mut units: Vec<Unit> = vec![];
+    let (mut gap, mut new): (Option<(Look, usize)>, u32) = (None, 0);
     for word in words {
         if word.new {
-            set.flush();
-            gap = None;
+            (gap, new) = (None, new + 1);
         }
         gap = match (gap, word.gap) { (Some((l, n)), Some((_, m))) => Some((l, n + m)), (a, b) => a.or(b) };
         if word.bits.is_empty() {
             continue;
         }
-        let mut space = gap.take().filter(|_| set.used > 0.0);
-        let mut hyphen = false;
-        for (piece, soft) in pieces(word.bits, at.width) {
-            let w: f32 = piece.iter().map(Bit::width).sum();
-            let room = space.as_ref().map_or(0.0, |(l, n)| l.width(" ") * *n as f32);
-            let dash = piece.last().filter(|_| soft).and_then(Bit::look).map_or(0.0, |l| l.width("-"));
-            if set.used > 0.0 && set.used + room + w + dash > at.width + 0.01 {
-                if let (true, Some((Bit::Text(s, _), _))) = (hyphen, set.line.last_mut()) {
-                    s.push('-');
-                }
-                set.flush();
-                space = None;
-            }
-            set.add(space.take(), piece);
-            hyphen = soft;
+        let mut space = gap.take();
+        for (bits, soft) in pieces(word.bits, at.width) {
+            let dash = bits.last().filter(|_| soft).and_then(Bit::look).map_or(0.0, |l| l.width("-"));
+            let w = bits.iter().map(Bit::width).sum();
+            units.push(Unit { w, dash, room: space.as_ref().map_or(0.0, |(l, n)| l.width(" ") * *n as f32), space: space.take(), bits, new: std::mem::take(&mut new) });
         }
+    }
+    // The first of each line.
+    let first = if at.align == JUSTIFY { evenly(&units, at.width) } else { greedy(&units, at.width) };
+    let count = units.len();
+    let mut units: Vec<Option<Unit>> = units.into_iter().map(Some).collect();
+    let mut from = 0;
+    for (l, end) in first.iter().skip(1).copied().chain([count]).enumerate() {
+        let last = end == count || units[end].as_ref().is_some_and(|u| u.new > 0);
+        let line: Vec<Unit> = units[from..end].iter_mut().filter_map(Option::take).collect();
+        for _ in 0..line.first().map_or(0, |u| u.new) {
+            // Of breaks that come together, each is a line.
+            set.flush();
+        }
+        let gaps = line.iter().skip(1).filter(|u| u.space.is_some()).count();
+        let used: f32 = line.iter().enumerate().map(|(i, u)| u.w + if i > 0 { u.room } else { 0.0 }).sum::<f32>() + if last { 0.0 } else { line.last().map_or(0.0, |u| u.dash) };
+        set.more = if at.align == JUSTIFY && !last && gaps > 0 { ((at.width - used) / gaps as f32).max(-0.05 * base.size) } else { 0.0 };
+        let hyphen = !last && line.last().is_some_and(|u| u.dash > 0.0);
+        let _ = l;
+        for (i, u) in line.into_iter().enumerate() {
+            set.add(if i > 0 { u.space } else { None }, u.bits);
+        }
+        if let (true, Some((Bit::Text(s, _), _))) = (hyphen, set.line.last_mut()) {
+            s.push('-');
+        }
+        if !last {
+            set.flush();
+        }
+        from = end;
+    }
+    for _ in 0..new {
+        set.flush();
     }
     set.flush();
     Lines { end: set.y, right: set.right }
+}
+/// Both edges straight.
+pub(crate) const JUSTIFY: u8 = 3;
+
+/// What stays on one line.
+struct Unit {
+    bits: Vec<Bit>,
+    w: f32,
+    /// The width of the hyphen it gets if a line ends with it.
+    dash: f32,
+    space: Option<(Look, usize)>,
+    room: f32,
+    /// Line breaks before it.
+    new: u32,
+}
+/// As much on each line as fits.
+fn greedy(units: &[Unit], width: f32) -> Vec<usize> {
+    let (mut out, mut used) = (vec![], 0.0);
+    for (i, u) in units.iter().enumerate() {
+        if i == 0 || u.new > 0 || used > 0.0 && used + u.room + u.w + u.dash > width + 0.01 {
+            out.push(i);
+            used = u.w;
+        } else {
+            used += u.room + u.w;
+        }
+    }
+    out
+}
+/// The way TeX does it (Knuth and Plass, 1981): of all ways to break a whole
+/// paragraph, the one whose spaces differ least from what they should be.
+fn evenly(units: &[Unit], width: f32) -> Vec<usize> {
+    let n = units.len();
+    let mut out = vec![];
+    let mut from = 0;
+    while from < n {
+        let end = (from + 1..n).find(|i| units[*i].new > 0).unwrap_or(n);
+        // The least that all lines up to here can cost, and where the last of them began.
+        let mut best = vec![(f32::MAX, from); end + 1];
+        best[from].0 = 0.0;
+        for i in from..end {
+            if best[i].0 == f32::MAX {
+                continue;
+            }
+            let (mut used, mut spaces) = (0.0f32, 0.0f32);
+            for j in i..end {
+                let u = &units[j];
+                if j > i {
+                    used += u.room;
+                    spaces += u.room;
+                }
+                used += u.w;
+                let last = j + 1 == end;
+                let slack = width - used - if last { 0.0 } else { u.dash };
+                // Spaces give way by a sixth at most.
+                if slack < -spaces / 6.0 - 0.01 && j > i {
+                    break;
+                }
+                // Between two pieces of a word without a hyphen is a poor place too.
+                let glued = !last && units[j + 1].space.is_none();
+                let bad = if last && slack >= 0.0 { 0.0 } else {
+                    let ratio = slack / (spaces * if slack < 0.0 { 1.0 / 6.0 } else { 0.5 }).max(0.05 * width / 10.0);
+                    100.0 * ratio.abs().powi(3)
+                };
+                let cost = best[i].0 + (1.0 + bad.min(1e7)).powi(2).min(1e13) + if glued { 2500.0 } else { 0.0 };
+                if cost < best[j + 1].0 {
+                    best[j + 1] = (cost, i);
+                }
+            }
+        }
+        let mut firsts = vec![];
+        let mut at = end;
+        while at > from {
+            at = best[at].1;
+            firsts.push(at);
+        }
+        out.extend(firsts.into_iter().rev());
+        from = end;
+    }
+    out
 }
 
 /// Puts one line after another.
@@ -258,6 +360,8 @@ struct Setter<'a> {
     /// What is in the line so far, with where each begins.
     line: Vec<(Bit, f32)>,
     used: f32,
+    /// What each space gets on top, so that both edges are straight.
+    more: f32,
     out: &'a mut Vec<Mark>,
 }
 impl Setter<'_> {
@@ -265,13 +369,13 @@ impl Setter<'_> {
         let glued = space.is_none() && self.used > 0.0;
         let (space, n) = space.map_or((None, 0), |(l, n)| (Some(l), n));
         if let Some(l) = &space {
-            self.used += l.width(" ") * n as f32;
+            self.used += l.width(" ") * n as f32 + self.more;
         }
         for bit in piece {
             let w = bit.width();
             // Join pieces of the same look, so PDF text selects as whole lines.
             match (self.line.last_mut(), &bit) {
-                (Some((Bit::Text(had, look), x)), Bit::Text(s, l)) if look == l && *x >= 0.0 && (glued || space.as_ref() == Some(l)) => {
+                (Some((Bit::Text(had, look), x)), Bit::Text(s, l)) if look == l && *x >= 0.0 && (glued || space.as_ref() == Some(l) && self.more == 0.0) => {
                     if !glued {
                         had.extend(std::iter::repeat_n(' ', n));
                     }
@@ -288,13 +392,13 @@ impl Setter<'_> {
         for (b, _) in &self.line {
             let (u, d) = match b {
                 Bit::Text(_, l) => { let (u, d) = at.tall.around(l.face, l.size); (u + l.rise, d - l.rise) }
-                Bit::Thing(t) => (t.up, t.down),
+                Bit::Thing(t) | Bit::Glued(t) => (t.up, t.down),
                 Bit::Room(..) => continue,
             };
             (up, down) = (up.max(u), down.max(d));
         }
         let slack = (at.width - self.used).max(0.0);
-        let left = at.x + [0.0, slack / 2.0, slack][at.align as usize];
+        let left = at.x + [0.0, slack / 2.0, slack, 0.0][at.align as usize];
         self.right = self.right.max(left + self.used);
         let yb = self.y + up;
         // What is behind words comes first.
@@ -317,7 +421,7 @@ impl Setter<'_> {
             let (s, look) = match bit {
                 Bit::Text(s, look) => (s, look),
                 Bit::Room(..) => continue,
-                Bit::Thing(t) => {
+                Bit::Thing(t) | Bit::Glued(t) => {
                     let mut art = t.art.clone();
                     crate::markup::shift(&mut art, x, yb - t.up);
                     self.out.extend(art);
@@ -341,7 +445,9 @@ impl Setter<'_> {
             }
             self.out.extend(m);
             let line = |y: f32| -> Mark { Prim::Path { pts: [[x, y], [x + wide, y]].into(), closed: false, ink: Ink::line(look.color.0, (look.size * 0.06).max(0.6)) }.into() };
-            if !number && (look.under || !look.link.is_empty()) {
+            // Where something is told by its number, as in "see Figure 3", no line is needed.
+            let quiet = look.link.starts_with('#') && look.link.contains(':');
+            if !number && (look.under || !look.link.is_empty() && !quiet) {
                 self.out.push(line(y + look.size * 0.14));
             }
             if !number && look.strike {
@@ -382,7 +488,7 @@ fn pieces(word: Vec<Bit>, width: f32) -> Vec<(Vec<Bit>, bool)> {
     let mut cut = vec![];
     for (part, soft) in out {
         // Where only the widest word is wanted, words stay whole.
-        let whole = |b: &Bit| match b { Bit::Text(s, l) => l.solid || s.contains("{page") || width < l.size * 3.0, Bit::Room(..) => false, Bit::Thing(_) => true };
+        let whole = |b: &Bit| match b { Bit::Text(s, l) => l.solid || s.contains("{page") || width < l.size * 3.0, Bit::Room(..) => false, Bit::Thing(_) | Bit::Glued(_) => true };
         if wide(&part) <= width + 0.5 || part.iter().any(whole) {
             cut.push((part, soft));
             continue;
@@ -406,26 +512,68 @@ fn pieces(word: Vec<Bit>, width: f32) -> Vec<(Vec<Bit>, bool)> {
 }
 
 /// Text with light markup: **bold**, *italic*, `code`, [link](address),
-/// [styled]{#c00 20}, "# " headings, "- " bullets.
-pub(crate) fn rich(s: &str, t: &Text, color: Color, width: f32) -> (Vec<Mark>, f32) {
+/// [styled]{#c00 20}, "# " headings, "- " bullets, "1. " numbers.
+pub(crate) fn rich(s: &str, t: &Text, color: Color, width: f32, lang: &str) -> (Vec<Mark>, f32) {
     let mut out: Vec<Mark> = vec![];
     let mut y = 0.0;
     for (i, para) in s.split('\n').enumerate() {
+        // A formula by itself: $$x = 1$$, and after it what it is called.
+        if let Some((tex, name)) = para.trim().strip_prefix("$$").and_then(|p| p.split_once("$$")) {
+            let look = Look::new(t.face, t.size, color);
+            let mut f = crate::math::formula(tex, t.size * 1.1, color, true);
+            let side = if name.trim().is_empty() { 0.0 } else { look.width(name.trim()) + t.size };
+            let room = width - 2.0 * side;
+            let k = (room / f.w).min(1.0);
+            if k < 1.0 {
+                // Too wide for the page, so all of it gets smaller.
+                f = crate::math::formula(tex, t.size * 1.1 * k, color, true);
+            }
+            let gap = t.size * 0.35;
+            let x = match t.align { 0 | JUSTIFY | 1 => (width - f.w) / 2.0, _ => width - side - f.w };
+            let mut art = f.art;
+            crate::markup::shift(&mut art, x, y + gap);
+            out.extend(art);
+            if side > 0.0 {
+                out.push(Prim::Text { x: width, y: y + gap + f.up, s: name.trim().into(), size: t.size, face: t.face, color, align: 2 }.into());
+            }
+            y += f.up + f.down + 2.0 * gap;
+            continue;
+        }
+        // "- " and "1. " begin an item of a list, and two spaces before them go one level deeper.
+        let (deep, item) = (para.len() - para.trim_start_matches(' ').len(), para.trim_start_matches(' '));
+        let number = item.bytes().take_while(u8::is_ascii_digit).count();
+        let number = ((1..=3).contains(&number) && item[number..].starts_with(". ")).then(|| &item[..=number]);
+        let para = if number.is_some() || item.starts_with("- ") { item } else { para };
         let (scale, body, bullet) = match para {
-            p if p.starts_with("# ") => (1.7, &p[2..], false),
-            p if p.starts_with("## ") => (1.35, &p[3..], false),
-            p if p.starts_with("### ") => (1.1, &p[4..], false),
-            p if p.starts_with("- ") => (1.0, &p[2..], true),
-            p => (1.0, p, false),
+            p if p.starts_with("# ") => (1.7, &p[2..], None),
+            p if p.starts_with("## ") => (1.35, &p[3..], None),
+            p if p.starts_with("### ") => (1.1, &p[4..], None),
+            p if p.starts_with("- ") => (1.0, &p[2..], Some(["•", "–"][deep / 2 % 2])),
+            p => (1.0, &p[number.map_or(0, |n| n.len() + 1)..], number),
         };
         let size = t.size * scale;
         let base = Look::new(Face { bold: t.face.bold || scale > 1.0, ..t.face }, size, color);
         if scale > 1.0 && i > 0 {
             y += size * 0.35;
         }
-        let indent = if bullet { size * 1.1 } else { 0.0 };
+        let indent = match (bullet, number) {
+            (None, _) => 0.0,
+            (_, Some(n)) => base.width(n) + size * 0.5,
+            _ => size * 1.1,
+        };
+        let indent = if bullet.is_some() { indent + size * 1.1 * (deep / 2) as f32 } else { 0.0 };
         let at = Column { x: indent, width: width - indent, align: t.align, tall: Tall::Times(t.leading) };
-        y = set_lines(spans(body, &base), &base, &at, y, bullet.then_some("•"), &mut out).end;
+        let mut bits = spans(body, &base);
+        if t.align == JUSTIFY {
+            for b in &mut bits {
+                if let Bit::Text(s, l) = b {
+                    if l.face.font != 2 {
+                        *s = crate::hyphen::soft(s, lang);
+                    }
+                }
+            }
+        }
+        y = set_lines(bits, &base, &at, y, bullet, &mut out).end;
         if scale > 1.0 {
             y += size * 0.15;
         }
@@ -454,6 +602,12 @@ fn bracket<'a>(s: &'a str, l: &Look) -> Option<(&'a str, Look, usize)> {
             return None;
         }
         for a in arg.split_whitespace() {
+            // Above or below the line, and smaller.
+            if a == "^" || a == "_" {
+                look.rise += if a == "^" { l.size * 0.36 } else { -l.size * 0.16 };
+                look.size = l.size * 0.72;
+                continue;
+            }
             match a.parse::<f32>() {
                 Ok(n) if (1.0..=500.0).contains(&n) => look.size = n,
                 _ => look.color = Color::parse(a).ok()?,
@@ -471,6 +625,30 @@ fn spans(s: &str, base: &Look) -> Vec<Bit> {
     let mut rest = s;
     let look = |bold: bool, italic: bool| Look { face: Face { bold: base.face.bold || bold, italic: base.face.italic || italic, ..base.face }, ..base.clone() };
     while let Some(c) = rest.chars().next() {
+        // Formulas stand between dollar signs. So that prices don't become some,
+        // there is no space inside of them and no digit after the second.
+        if let Some(tex) = rest.strip_prefix('$').filter(|r| !r.starts_with(|c: char| c.is_whitespace() || c == '$')) {
+            let end = tex.match_indices('$').map(|m| m.0).find(|i| !tex[..*i].ends_with('\\')).filter(|i| *i > 0 && !tex[..*i].ends_with(char::is_whitespace) && !tex[*i + 1..].starts_with(|c: char| c.is_ascii_digit()));
+            if let Some(end) = end {
+                let l = look(bold, italic);
+                out.push(Bit::Text(std::mem::take(&mut cur), l.clone()));
+                let mut f = crate::math::formula(&tex[..end], l.size, l.color, false);
+                // Room for lines above and below, as for words.
+                let (up, down) = Tall::Times(1.15).around(l.face, l.size);
+                let more = (up - f.up).max(0.0);
+                crate::markup::shift(&mut f.art, 0.0, more);
+                (f.up, f.down) = (f.up + more, f.down.max(down));
+                // It stays with the words around it.
+                out.push(Bit::Glued(Rc::new(f)));
+                rest = &tex[end + 1..];
+                continue;
+            }
+        }
+        if let Some(r) = rest.strip_prefix("\\$") {
+            cur.push('$');
+            rest = r;
+            continue;
+        }
         // A marker opens before a letter and needs a partner further on.
         let opens = |m: &str| rest[m.len()..].starts_with(|c: char| !c.is_whitespace()) && rest[m.len()..].contains(m);
         if rest.starts_with("**") && (bold || opens("**")) {

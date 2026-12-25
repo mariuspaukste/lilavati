@@ -8,13 +8,15 @@ pub const FONTS: [&str; 3] = ["sans", "serif", "mono"];
 /// Slant used for italics, which are made by shearing the upright fonts.
 pub const SLANT: f32 = 0.25;
 
-pub static FILES: [&[u8]; 6] = [
+/// Two for each font, and one for formulas, which `math.rs` alone uses.
+pub static FILES: [&[u8]; 7] = [
     include_bytes!("../fonts/sans-regular.ttf"),
     include_bytes!("../fonts/sans-bold.ttf"),
     include_bytes!("../fonts/serif-regular.ttf"),
     include_bytes!("../fonts/serif-bold.ttf"),
     include_bytes!("../fonts/mono-regular.ttf"),
     include_bytes!("../fonts/mono-bold.ttf"),
+    include_bytes!("../fonts/math.ttf"),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -26,10 +28,10 @@ pub struct Face {
 
 impl Face {
     pub fn file(self) -> usize {
-        self.font.min(2) as usize * 2 + self.bold as usize
+        if self.font == 3 { 6 } else { self.font.min(2) as usize * 2 + self.bold as usize }
     }
     pub fn font(self) -> &'static Font {
-        static F: [OnceLock<Font>; 6] = [const { OnceLock::new() }; 6];
+        static F: [OnceLock<Font>; 7] = [const { OnceLock::new() }; 7];
         let i = self.file();
         F[i].get_or_init(|| Font::parse(FILES[i]))
     }
@@ -117,6 +119,10 @@ impl Font {
             }
             break;
         }
+        // Spaces of other widths look like the one there is.
+        for c in (0x2000..=0x200A).chain([0x202F]) {
+            high.entry(c).or_insert(low[32]);
+        }
         let bbox = [36, 38, 40, 42].map(|o| i16be(head, o) / units);
         Font { data, units, ascent: i16be(hhea, 4) / units, descent: i16be(hhea, 6) / units, bbox, low, high, adv }
     }
@@ -128,6 +134,14 @@ impl Font {
             Some(g) => *g,
             None => self.high.get(&(c as u32)).copied().unwrap_or(0),
         }
+    }
+    /// The box around the shape of a letter, in letter sizes: left, bottom, right, top.
+    pub fn bounds(&self, c: char) -> [f32; 4] {
+        let g = self.glyph(c) as usize;
+        let (loca, glyf) = (self.table(b"loca"), self.table(b"glyf"));
+        let at = |g: usize| if u16be(self.table(b"head"), 50) == 1 { u32be(loca, g * 4) as usize } else { u16be(loca, g * 2) as usize * 2 };
+        let b = &glyf[at(g)..at(g + 1)];
+        if b.len() < 10 { [0.0; 4] } else { [2, 4, 6, 8].map(|o| i16be(b, o) / self.units) }
     }
     pub fn glyph_width(&self, g: u16) -> f32 {
         self.adv[g as usize]

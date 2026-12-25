@@ -780,11 +780,28 @@ let saver = null;
 window.claude?.use?.('downloads').then(d => { saver = d; });
 
 window.pickFile = pick;
-function pick(accept, use) {
+const FOREIGN = /\.(md|markdown|qmd|ipynb|tex|html?)$/i;
+/** A document of another tool becomes a script. Files that come with it, such as pictures, are put in. */
+async function takeForeign(files) {
+  const f = files.find(f => FOREIGN.test(f.name) && (state.script || !/html?$/i.test(f.name)));
+  if (!f) return false;
+  const beside = {};
+  for (const o of files) if (o !== f) {
+    const b = new Uint8Array(await o.arrayBuffer());
+    let s = '';
+    for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192));
+    beside[o.name] = btoa(s);
+  }
+  const text = await textOf(f), s = attempt(() => E.text('@port', JSON.stringify({ name: f.name, text, beside })));
+  if (s) replaceDoc('Import ' + f.name, () => { if (load(s, f.name)) { setMode('script'); toast(`Imported ${f.name}. It is an ordinary script now.`); } });
+  return true;
+}
+function pick(accept, use, all) {
   const f = $('file');
+  f.multiple = !!all;
   f.accept = accept;
   f.value = '';
-  f.onchange = () => { if (f.files[0]) use(f.files[0]); };
+  f.onchange = () => { if (f.files[0]) use(all ? [...f.files] : f.files[0]); };
   f.click();
 }
 /** Read a picture file, no larger than it needs to be. */
@@ -891,6 +908,7 @@ addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', async e => {
   e.preventDefault();
   const p = at(e), files = [...e.dataTransfer.files], text = e.dataTransfer.getData('text/plain');
+  if (await takeForeign(files)) return;
   for (const f of files) await takeFile(f, p);
   if (!files.length && text) dropText(text, p);
 });
@@ -1120,7 +1138,7 @@ $('menu').onclick = () => {
   if (limited) return pop([r.right, r.bottom], [['Fit to screen', fit], ['Export PDF', () => exportPdf()], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua']], true);
   pop([r.right, r.bottom], [
     ['Layers', () => { tab = 'layers'; propsOpen = true; propsKey = ''; changed(); }], ['Settings and components', () => { tab = 'settings'; propsOpen = true; propsKey = ''; changed(); }], ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''], ...(state.script ? [] : [['Run a command script', luaSheet]]), ['Check layout', checkSheet], ['Pages', pageSheet], ['Fit to screen', fit], '-',
-    ['Export PDF', () => exportPdf()], ['Export PDF for each…', eachSheet], ['Export web page', async () => { await layer.measure().catch(() => {}); download(E.text('@html'), fileName('.html'), 'text/html'); }, null, 'HTML'], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua, readable'], ...(state.script ? [] : [['Save packed', () => download(E.bytes('@pack').slice(), fileName('.lila'), 'application/octet-stream'), null, '.lila, small']]), ['Open', () => pick('.lua,.lila,.csv,.tsv,.json,.html', f => /\.(lua|lila)$/i.test(f.name) ? replaceDoc('Open ' + f.name, () => takeFile(f)) : takeFile(f))], '-',
+    ['Export PDF', () => exportPdf()], ['Export PDF for each…', eachSheet], ['Export web page', async () => { await layer.measure().catch(() => {}); download(E.text('@html'), fileName('.html'), 'text/html'); }, null, 'HTML'], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua, readable'], ...(state.script ? [] : [['Save packed', () => download(E.bytes('@pack').slice(), fileName('.lila'), 'application/octet-stream'), null, '.lila, small']]), ['Import', () => pick('.md,.markdown,.qmd,.ipynb,.tex,.bib,.html,.htm,.css,.png,.jpg,.jpeg,.svg', takeForeign, true), null, 'Markdown, notebook, LaTeX, HTML'], ['Open', () => pick('.lua,.lila,.csv,.tsv,.json,.html', f => /\.(lua|lila)$/i.test(f.name) ? replaceDoc('Open ' + f.name, () => takeFile(f)) : takeFile(f))], '-',
     ['New document', () => replaceDoc('New document', () => load(BLANK, 'the blank document'))], ['Examples', examplesSheet], ...(Object.keys(LANGS).length > 1 ? [['Language of this app', () => pop([innerWidth - 220, 60], Object.entries(LANGS).map(([c, n]) => [n, () => choose(c), c === ui])), null, LANGS[ui]]] : []), ['Share or publish', shareSheet],
   ], true);
 };

@@ -20,6 +20,7 @@ pub(super) struct Style {
     /// Least lines before and after the end of a page.
     pub lines: [u8; 2],
     pub vars: Rc<Vec<(String, String)>>,
+    pub hyphens: bool,
 }
 /// What happens to spaces and line breaks, and whether long lines are broken.
 #[derive(Clone, Copy, PartialEq)]
@@ -385,7 +386,7 @@ impl<'a> Page<'a> {
                     v => length(v, size, size).unwrap_or(0.0),
                 };
             }
-            "text-align" => st.align = match v { "center" => 1, "right" | "end" => 2, _ => 0 },
+            "text-align" => st.align = match v { "center" => 1, "right" | "end" => 2, "justify" => crate::rich::JUSTIFY, _ => 0 },
             "text-decoration" | "text-decoration-line" => (st.look.under, st.look.strike) = (v.contains("underline"), v.contains("line-through")),
             "text-transform" => st.caps = match v { "uppercase" => 1, "lowercase" => 2, "capitalize" => 3, _ => 0 },
             "letter-spacing" => st.look.spacing = length(v, size, size).unwrap_or(0.0),
@@ -482,7 +483,8 @@ impl<'a> Page<'a> {
             }
             "overflow" | "overflow-x" | "overflow-y" => b.closed |= v != "visible",
             // Tables here always share their borders.
-            "border-collapse" | "border-spacing" | "font-variant-numeric" | "font-kerning" | "text-size-adjust" | "-webkit-text-size-adjust" | "-webkit-font-smoothing" | "cursor" | "print-color-adjust" | "-webkit-print-color-adjust" | "overflow-wrap" | "word-break" | "word-wrap" | "hyphens" => {}
+            "border-collapse" | "border-spacing" | "font-variant-numeric" | "font-kerning" | "text-size-adjust" | "-webkit-text-size-adjust" | "-webkit-font-smoothing" | "cursor" | "print-color-adjust" | "-webkit-print-color-adjust" | "overflow-wrap" | "word-break" | "word-wrap" => {}
+            "hyphens" => st.hyphens = v == "auto",
             "position" => return v == "static" || v == "relative",
             "break-inside" | "page-break-inside" => b.whole = v.starts_with("avoid"),
             "break-before" | "page-break-before" => b.before = breaks(v),

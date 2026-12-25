@@ -21,6 +21,7 @@ end
 local function put(e, kind)
   count = count + 1
   e.kind, e._id, e._line = kind, count, _line()
+  if type(e.id) == "string" then e._ref, e.id = e.id, nil end
   if e.x and e.y then loose[#loose + 1] = e else flow[#flow + 1] = e end
   return e
 end
@@ -52,6 +53,9 @@ function page(a, b)
   end
   if t.margin then margin = t.margin t.margin = nil end
   if t.gap then gap = t.gap t.gap = nil end
+  if t.columns then doc.columns, t.columns = t.columns, nil end
+  if t.apart then doc.apart, t.apart = t.apart, nil end
+  if t.numbers ~= nil then doc.numbers, t.numbers = t.numbers, nil end
   for _, k in ipairs{ "title", "lang", "languages" } do if t[k] ~= nil then doc[k] = t[k] t[k] = nil end end
   if t.langs then
     -- The first of these that someone asks for, or else the first of all.
@@ -100,7 +104,9 @@ end
 -- An example of what a program will send. Used until it does.
 function sample(t) if _payload(t) then doc.payload = t end return payload end
 
-function text(a, b) local t = args("text", "text", a, b) t.text = tostring(t.text):gsub("[ \n]+$", "") t.size = t.size or look.size t.fill = t.fill or t.color or look.color t.color = nil t.font = t.font or look.font if t.md == nil then t.md = true end return put(t, "text") end
+local notes_of, name, resolve, list_sources, plain
+local marks = {}
+function text(a, b) local t = args("text", "text", a, b) t.text = tostring(t.text):gsub("[ \n]+$", "") t.size = t.size or look.size t.fill = t.fill or t.color or look.color t.color = nil t.font = t.font or look.font if t.md == nil then t.md = true end if t.md then notes_of(t) end return put(t, "text") end
 local LEVEL, titled = { 30, 20, 15 }, false
 function heading(a, b)
   if type(b) == "number" then b = { level = b } end
@@ -108,10 +114,24 @@ function heading(a, b)
   -- The first one is the title of it all.
   local n = t.level or (titled and 2 or 1) t.level, titled = nil, true
   t._level = n
+  -- "2.1" before the words, if the page asks for numbers.
+  local id = t.id
+  if doc.numbers and n > 1 and t.number ~= false then
+    marks[n] = (marks[n] or 0) + 1
+    for k = n + 1, 9 do marks[k] = nil end
+    local s = {}
+    for k = 2, n do s[#s + 1] = marks[k] or 0 end
+    t._mark = table.concat(s, ".")
+    t.text = t._mark .. "\u{a0}\u{a0}" .. tostring(t.text)
+  end
+  t.number, t.id = nil, nil
   t.text, t.size, t.bold, t.before = tostring(t.text), t.size or LEVEL[n] or 15, true, t.before or (#flow > 0 and 12 or nil)
   t.fill, t.color, t.font, t._stay = t.fill or t.color or look.color, nil, t.font or look.font, true
   if t.stick ~= nil then t._stay = t.stick end
-  return put(t, "text")
+  local words = t._mark or t.text
+  local e = put(t, "text")
+  name(id, e, words)
+  return e
 end
 function note(a, b) return text(a, merge({ size = look.size - 2, color = look.soft }, b or {})) end
 function html(a, b) return put(args("html", "html", a, b), "html") end
@@ -120,7 +140,7 @@ function web(a, b) local t = args("web", "html", a, b) t.live = t.h and "always"
 -- In {{ }} of HTML, values are only words. raw(s) puts in tags, json(v) data for scripts.
 function raw(s) return { _raw = tostring(s) } end
 function json(v) if type(v) == "table" and rawlen(v) == 0 and #v > 0 then v = rows(v) end return raw((_json(v):gsub("{{", "{\\u007b"):gsub("[<>&]", { ["<"] = "\\u003c", [">"] = "\\u003e", ["&"] = "\\u0026" }))) end
-local plain = _esc
+plain = _esc
 function _esc(v) if type(v) == "table" and v._raw then return v._raw end return (plain(v):gsub("{", "&#123;")) end
 function image(a, b) return put(args("image", "src", a, b), "image") end
 function video(a, b) return put(args("video", "video", a, b), "video") end
@@ -347,7 +367,7 @@ function use(name)
   flow, loose, doc.title, doc.page, margin, gap, home, titled, doc.starts, doc.lang = table.unpack(was, 1, 10)
 end
 
-local OWN = { items = 1, before = 1, pad = 1, gap = 1, widths = 1, grow = 1, least = 1, stick = 1, keep = 1, newpage = 1, after = 1, orphans = 1, widows = 1 }
+local OWN = { wide = 1, items = 1, before = 1, pad = 1, gap = 1, widths = 1, grow = 1, least = 1, stick = 1, keep = 1, newpage = 1, after = 1, orphans = 1, widows = 1 }
 function _finish(result)
   if result ~= nil then
     -- An older kind of file, which returns the whole document.
@@ -357,6 +377,12 @@ function _finish(result)
     end
     return result
   end
+  local function each(items, f) for _, e in ipairs(items) do f(e) if e.items then each(e.items, f) end end end
+  each(flow, function(e) if e._sources then list_sources(e) end end)
+  -- What can be led to is an element that is drawn: of a group, its first.
+  each(flow, function(e) local d = e while d.items and d.kind ~= "card" and d.items[1] do d = d.items[1] end e._at = d._id end)
+  resolve(flow)
+  resolve(loose)
   -- Which headings follow each list of contents.
   local lists = {}
   local function walk(items)
@@ -430,7 +456,23 @@ function _finish(result)
     tree.k, tree.n = "node", e._id
     return tree
   end
-  doc.tree = { gap = gap, margin = margin, items = stack(flow, margin, doc.page.w - 2 * margin) }
+  local room, cols = doc.page.w - 2 * margin, doc.columns or 1
+  local part = (room - (cols - 1) * (doc.apart or 24)) / cols
+  local all, feet = {}, {}
+  for i, e in ipairs(flow) do
+    all[i] = lay(e, margin, e.wide and room or part)
+    all[i].wide = e.wide and cols > 1 or nil
+    each({ e }, function(e)
+      for _, f in ipairs(e._feet or {}) do
+        feet[#feet + 1] = lay(f, margin, part)
+        feet[#feet].x = margin
+        all[i].feet = all[i].feet or {}
+        table.insert(all[i].feet, #feet)
+      end
+    end)
+  end
+  doc.tree = { gap = gap, margin = margin, items = all, columns = doc.columns, apart = doc.apart, feet = #feet > 0 and feet or nil }
+  doc.columns, doc.apart, doc.numbers = nil, nil, nil
   for _, e in ipairs(loose) do emit(e) if not e.every then doc.tree.free = true end end
   doc.nodes = nodes
   doc.library = nil
@@ -442,5 +484,5 @@ end
 
 -- Words that data can't take for its name.
 taken = {}
-for _, w in ipairs{ "page", "title", "theme", "customized", "setting", "data", "sample", "text", "heading", "note", "words", "language", "component", "library", "use", "html", "web", "raw", "json", "image", "video", "draw", "line", "box", "chart", "table", "control", "input", "filter", "row", "column", "card", "kpi", "space", "newpage", "footer", "header", "contents", "mix", "scales", "gauge", "bell", "heatmap", "grid", "funnel", "spread", "waterfall", "treemap", "facts",
+for _, w in ipairs{ "page", "title", "theme", "customized", "setting", "data", "sample", "text", "heading", "note", "words", "language", "component", "library", "use", "html", "web", "raw", "json", "image", "video", "draw", "line", "box", "chart", "table", "control", "input", "filter", "row", "column", "card", "kpi", "space", "newpage", "footer", "header", "contents", "mix", "scales", "gauge", "bell", "heatmap", "grid", "funnel", "spread", "waterfall", "treemap", "facts", "formula", "figure", "ref", "cite", "sources", "code", "quote",
   "sum", "avg", "min", "max", "count", "unique", "groupby", "sortby", "top", "bottom", "without", "where", "map", "grouped", "pivot", "rows", "fmt", "money", "datefmt", "today", "days", "adddays", "addmonths", "plural", "tr", "lang", "paper", "payload", "string", "math" } do taken[w] = true end

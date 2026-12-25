@@ -107,7 +107,7 @@ struct Ctx {
     /// How deep the last heading was.
     level: u8,
     /// Glyphs used per font file, with the character each stands for.
-    used: [BTreeMap<u16, char>; 6],
+    used: [BTreeMap<u16, char>; 7],
     missing: Vec<char>,
     alphas: Vec<u8>,
     images: Vec<u32>,
@@ -785,14 +785,14 @@ fn bookmarks(out: &mut Out, heads: &[Head], pages: &[usize]) -> Option<usize> {
 fn write_font(out: &mut Out, file: usize, used: &BTreeMap<u16, char>) -> usize {
     let face = Face { font: file as u8 / 2, bold: file % 2 == 1, italic: false };
     let f = face.font();
-    let name = format!("LILAVA+Lila{}{}", ["Sans", "Serif", "Mono"][file / 2], if face.bold { "-Bold" } else { "" });
+    let name = format!("LILAVA+Lila{}{}", ["Sans", "Serif", "Mono", "Math"][file / 2], if face.bold { "-Bold" } else { "" });
     let (id, cid, desc, data, uni) = (out.id(), out.id(), out.id(), out.id(), out.id());
     let bytes = subset(f, used);
     out.stream(data, &format!("/Length1 {}", bytes.len()), &bytes);
     let k = |v: f32| (v * 1000.0).round();
     out.obj(desc, &format!(
         "<</Type/FontDescriptor/FontName/{name}/Flags {}/FontBBox[{} {} {} {}]/ItalicAngle 0/Ascent {}/Descent {}/CapHeight 700/StemV {}/FontFile2 {data} 0 R>>",
-        [4, 6, 5][file / 2], k(f.bbox[0]), k(f.bbox[1]), k(f.bbox[2]), k(f.bbox[3]), k(f.ascent), k(f.descent), if face.bold { 140 } else { 80 }
+        [4, 6, 5, 4][file / 2], k(f.bbox[0]), k(f.bbox[1]), k(f.bbox[2]), k(f.bbox[3]), k(f.ascent), k(f.descent), if face.bold { 140 } else { 80 }
     ));
     let widths: String = used.keys().map(|g| format!("{g}[{}]", k(f.glyph_width(*g)))).collect();
     out.obj(cid, &format!(
@@ -805,7 +805,7 @@ fn write_font(out: &mut Out, file: usize, used: &BTreeMap<u16, char>) -> usize {
         for (g, c) in part {
             let mut b = [0; 2];
             let _ = write!(m, "<{g:04X}><");
-            for u in c.encode_utf16(&mut b) {
+            for u in crate::math::meant(**c).encode_utf16(&mut b) {
                 let _ = write!(m, "{u:04X}");
             }
             m.push_str(">\n");

@@ -50,7 +50,12 @@ impl Groups {
                 Part { what, before: num(c, "before"), least: num(c, "least") }
             }).collect()
         }
-        Groups { gap: num(j, "gap"), margin: num(j, "margin"), parts: parts(j, &num) }
+        let mut all = parts(j, &num);
+        // Notes for the feet of pages come at the end.
+        for (i, f) in j.get("feet").and_then(Json::arr).unwrap_or(&[]).iter().enumerate() {
+            all.push(Part { what: What::One(num(f, "n") as Id), before: if i == 0 { 20.0 } else { -8.0 }, least: 0.0 });
+        }
+        Groups { gap: num(j, "gap"), margin: num(j, "margin"), parts: all }
     }
 }
 

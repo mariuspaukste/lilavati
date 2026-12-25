@@ -75,7 +75,7 @@ pub fn tools() -> Vec<Json> {
     }
     t.into_iter().map(|t| {
         let name = t.get("name").and_then(Json::str).unwrap_or("").to_string();
-        hint(t, matches!(&*name, "help" | "read_script" | "look" | "check" | "picture"), name == "write_script")
+        hint(t, matches!(&*name, "help" | "read_script" | "look" | "check" | "picture"), name == "write_script" || name == "import")
     }).collect()
 }
 /// Answer one message, or a list of them. Notifications get no answer.

@@ -5,6 +5,7 @@ use lilavati_core::pack::is_packed;
 const HELP: &str = "\
 lilavati TEMPLATE -o OUT [options]
 
+TEMPLATE is a script, or a document of another tool: .md, .ipynb, .tex, .html or .csv.
 OUT ends in .pdf, .html, .png, .lua, .lila or .json. Give -o more than once for several.
 
   --data NAME=FILE     fill the table NAME from a .csv or .json file (- is stdin)
@@ -21,6 +22,8 @@ OUT ends in .pdf, .html, .png, .lua, .lila or .json. Give -o more than once for 
   --split              with a .lua output, put tables of 50 rows or more in .csv
                        files beside it, and have the document load them
 
+lilavati import FILE [-o OUT.lua]  make a script of a document of another tool:
+                                   .md, .ipynb, .tex, .html, .csv
 lilavati diff OLD NEW              what changed, element by element
 lilavati merge BASE OURS THEIRS    combine two people's changes into OURS
 lilavati show FILE                 print any document as Lua
@@ -74,13 +77,26 @@ fn near(folder: &std::path::Path, name: &str) -> Result<String, String> {
     let f = if f.extension().is_some_and(|e| e == "lua") { f } else { folder.join(format!("{name}.lua")) };
     std::fs::read_to_string(&f).map_err(|_| format!("there is no {} beside the document", f.file_name().map_or(name.into(), |n| n.to_string_lossy())))
 }
+/// A document of another tool as a script, with the pictures beside it.
+fn ported(from: &str, src: &str) -> Result<String, String> {
+    let folder = std::path::Path::new(from).parent().unwrap_or(std::path::Path::new("")).to_path_buf();
+    lilavati_script::port::port(from, src, &|n| {
+        // A document from someone else must not pull in other files.
+        let p = std::path::Path::new(n);
+        let near = p.components().all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir));
+        near.then(|| std::fs::read(folder.join(p)).ok()).flatten()
+    })
+}
 /// Open a document, and the data files beside it.
 fn open(desk: &mut lilavati_script::Desk, from: &str, given: &[String]) -> Result<(), String> {
     let doc = read(from)?;
     if is_packed(&doc) {
         desk.unpack(&doc)?;
     } else {
-        let src = String::from_utf8(doc).map_err(|_| format!("{from} isn't a document"))?;
+        let mut src = String::from_utf8(doc).map_err(|_| format!("{from} isn't a document"))?;
+        if from.rsplit_once('.').is_some_and(|(_, e)| lilavati_script::port::KINDS.contains(&&*e.to_ascii_lowercase())) {
+            src = ported(from, &src)?;
+        }
         let beside = std::path::Path::new(from).parent().unwrap_or(std::path::Path::new(""));
         desk.gather(&src, |n| near(beside, n));
         desk.open(&src)?;
@@ -157,6 +173,15 @@ fn run(args: Vec<String>) -> Result<(), String> {
         }
         Some("show") => {
             print!("{}", lilavati_script::text(&values(args.get(1).ok_or("show needs a FILE")?)?));
+            return Ok(());
+        }
+        Some("import") => {
+            let from = args.get(1).ok_or("import needs a FILE")?;
+            let s = ported(from, &text(from)?)?;
+            match args.iter().position(|a| a == "-o").and_then(|i| args.get(i + 1)) {
+                Some(to) => std::fs::write(to, s).map_err(|e| format!("{to}: {e}"))?,
+                None => print!("{s}"),
+            }
             return Ok(());
         }
         Some("schema") => {

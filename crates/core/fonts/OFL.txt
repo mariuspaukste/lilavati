@@ -2,6 +2,9 @@ Lila Sans, Lila Serif and Lila Mono are reduced and renamed versions of Liberati
 Digitized data copyright (c) 2010 Google Corporation with Reserved Font Arimo, Tinos and Cousine.
 Copyright (c) 2012 Red Hat, Inc. with Reserved Font Name Liberation.
 
+Lila Math is a reduced and renamed version of STIX Two Math, made by math.py.
+Copyright 2001-2021 The STIX Fonts Project Authors (https://github.com/stipub/stixfonts), with Reserved Font Name "TM Math".
+
 License: SIL-OFL-1.1
 This Font Software is licensed under the SIL Open Font License,
 Version 1.1.

@@ -122,6 +122,10 @@ impl Editor {
             // The address picks the page; without one, the first is shown.
             css += "section{display:none}section:target,main:not(:has(:target)) section:first-of-type{display:block}";
         }
+        if wide.contains("lilamath") || phone.contains("lilamath") {
+            // Formulas need shapes that computers don't have.
+            css += &format!("@font-face{{font-family:lilamath;src:url(data:font/ttf;base64,{})}}", crate::image::to_base64(crate::font::FILES[6]));
+        }
         format!(
             "<!DOCTYPE html>\n<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>{}</title>\n<meta name=\"generator\" content=\"Lilavati\">\n<style>{css}</style>\n</head>\n<body>\n{wide}{phone}</body>\n</html>\n",
             self.doc.data.lang().code,
@@ -240,7 +244,7 @@ fn shape(o: &mut String, p: &Prim, tip: &str, assets: &[std::rc::Rc<str>]) {
         }
         Prim::Text { x, y, s, size, face, color, align } => {
             // Lila's fonts have the widths of these, so lines keep their length.
-            let family = ["Arial,'Liberation Sans',sans-serif", "'Times New Roman','Liberation Serif',serif", "'Courier New','Liberation Mono',monospace"][face.font.min(2) as usize];
+            let family = ["Arial,'Liberation Sans',sans-serif", "'Times New Roman','Liberation Serif',serif", "'Courier New','Liberation Mono',monospace", "lilamath,serif"][face.font.min(3) as usize];
             let _ = write!(o, "<text x=\"{}\" y=\"{}\" font-size=\"{}\" font-family=\"{family}\"", n(*x), n(*y), n(*size));
             if face.bold {
                 o.push_str(" font-weight=\"700\"");

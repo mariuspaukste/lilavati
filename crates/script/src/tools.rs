@@ -12,6 +12,7 @@ pub fn desk_tools() -> Vec<Json> {
         tool("read_script", "The Lua script that makes the open document, with its number of lines.", r#""from":{"type":"integer","description":"first line"},"to":{"type":"integer"}"#, ""),
         tool("edit_script", "Change parts of the script. Each old text must be there exactly once, or give all = true to change it everywhere. Everyone who has the document open sees the result at once. Answers with the mistake and its line, or with what the layout check found.", r#""edits":{"type":"array","items":{"type":"object","properties":{"old":{"type":"string"},"new":{"type":"string"},"all":{"type":"boolean"}},"required":["old","new"]}}"#, r#""edits""#),
         tool("write_script", "Replace the whole script. For a new document, or when most of it changes.", r#""script":{"type":"string"}"#, r#""script""#),
+        tool("import", "Turn a document of another tool into the script of the open document, all of it at once: Markdown, a Jupyter notebook, LaTeX, a web page or CSV. Much quicker than writing it anew. Then change the script as you like.", r#""name":{"type":"string","description":"file name with its ending, such as paper.tex, notes.md, model.ipynb, page.html or sales.csv"},"text":{"type":"string","description":"the whole file"}"#, r#""name","text""#),
         tool("look", "What the script made: pages, tables with their columns, settings, and each element with the line it comes from, its text, place and size.", "", ""),
         tool("check", "What a reader would stumble over on the page, on a phone and on paper: words that overlap, are cut off, tiny or hard to see, and errors.", "", ""),
         tool("customize", "Set one of the document's settings, such as its brand color, without touching the rest of the script. Without a value it goes back to what the script says.", r#""name":{"type":"string"},"value":{"type":["string","number","boolean"],"description":"what it becomes"}"#, r#""name""#),
@@ -77,6 +78,12 @@ impl Desk {
             "write_script" => {
                 self.write(text("script")?);
                 Ok(self.result())
+            }
+            "import" => {
+                let s = crate::port::port(text("name")?, text("text")?, &|_| None)?;
+                let first: String = s.lines().take(12).map(|l| l.chars().take(160).collect::<String>() + "\n").collect();
+                self.write(&s);
+                Ok(format!("{}\nThe script has {} lines and begins:\n{first}", self.result(), s.lines().count()))
             }
             "edit_script" => {
                 let mut t = self.text();

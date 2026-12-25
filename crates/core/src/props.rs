@@ -137,7 +137,7 @@ pub(crate) fn patch(n: &mut Node, a: &Json, assets: &mut Vec<Rc<str>>) -> Result
                     }
                 }
                 (Kind::Text(t), "md") => t.md = flag(v, k)?,
-                (Kind::Text(t), "align") => t.align = pick(v, k, &["left", "center", "right"])?,
+                (Kind::Text(t), "align") => t.align = pick(v, k, &["left", "center", "right", "justify"])?,
                 (
                     Kind::Text(Text { size, .. }) | Kind::Chart(Chart { size, .. }) | Kind::Table(TableView { size, .. }) | Kind::Input(Input { size, .. }),
                     "size",

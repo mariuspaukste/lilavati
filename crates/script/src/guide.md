@@ -69,6 +69,9 @@ Size, margins and language of the document. Put it near the top, because it deci
 - `flow` ("pages" | "taller" | "off") What happens when it is full: new pages, one tall page as on a website, or nothing.
 - `lang` ("en" | "en-US" | "lt" | "lv" | "et" | "pl" | "de" | "fr" | "es" | "it" | "pt" | "nl" | "sv" | "nb" | "da" | "fi" | "cs" | "uk" | "ru") Language of numbers, dates and sorting. `lang = "payload.language or en"` follows the reader.
 - `langs` (list) Languages the document has, the first one being the usual. See `words`.
+- `columns` (number) Columns of text on a page, see `notes`.
+- `apart` (number) Space between them.
+- `numbers` (flag) Numbers in front of headings: 1, 1.1, 2.
 - `single` (flag) Show one page at a time, as in a website with pages.
 - `w` (number) Width in pixels, instead of a size.
 - `h` (number) Height in pixels.
@@ -173,7 +176,7 @@ What `text`, `heading`, `note`, `footer` and `header` have in common.
 - `bold` (flag) Heavy letters.
 - `italic` (flag) Slanted letters.
 - `color` (color) Color of the letters.
-- `align` ("left" | "center" | "right") Side the lines begin on.
+- `align` ("left" | "center" | "right" | "justify") Side the lines begin on.
 - `font` ("sans" | "serif" | "mono") Kind of letters.
 - `leading` (number) Distance of lines, such as 1.4.
 
@@ -549,6 +552,85 @@ A color between two others: `mix("#0b5c7a", "#ffffff", 0.8)` is a lighter one.
 ```lua
 local c = "#0b5c7a"
 row{ box{ h = 30, color = c }, box{ h = 30, color = mix(c, "#ffffff", 0.4) }, box{ h = 30, color = mix(c, "#ffffff", 0.8) }, gap = 4 }
+```
+
+# Papers and books
+
+## formula
+> formula[[|]]
+A formula as TeX has it, by itself on a line: `\frac`, `\sqrt`, `\sum`, `\int`, `\left( … \right)`, matrices, `cases`, `aligned`, Greek letters and about 200 signs. Inside a text it stands between dollar signs: `"where $a^2 + b^2 = c^2$"`. `\$` is a dollar sign.
+- `id` (text) A name for `ref`. The formula gets a number then.
+- `number` (flag) `true` gives it a number, `false` none. Or the words themselves.
+- `size` (number) Height of the letters.
+- `color` (color) Its color.
++ anywhere, paper
+```lua
+text([[The roots of $ax^2 + bx + c = 0$ are]])
+formula([[x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}]], { id = "roots" })
+text("and " .. ref("roots") .. " gives both of them.")
+```
+
+## figure
+> figure{ |, caption = "" }
+An element with a number and words below it, kept on one page: "Figure 1. Sales by month". Words of a table stand above.
+- `caption` (text) What it shows.
+- `id` (text) A name for `ref`.
+- `kind` (text) What to call it instead of Figure or Table. Each kind is counted by itself.
+- `above` (flag) Words above or below.
++ anywhere, paper
+```lua
+figure{ chart{ "sales", x = "city", y = "amount", h = 180 }, caption = "Sales by city.", id = "cities" }
+text("As " .. ref("cities") .. " shows, Vilnius sells most.")
+```
+
+## ref
+> ref("|")
+Says "Figure 3", "(1)" or "2.1" for whatever has this `id`: a figure, a formula or a heading, before or after it. A tap goes there.
+
+## cite
+> cite("|")
+Says `[1]`, by the order in which sources are named. `cite("ann", "bo")` names two. `sources` prints the list.
+
+## sources
+> sources{ | = "" }
+The list of what `cite` named.
+- `all` (flag) Those too that nobody cites.
+- `title` (text) Its heading, or `false` for none.
+```lua
+text("Paragraphs are broken as a whole " .. cite("knuth") .. ".")
+sources{ knuth = "D. Knuth, M. Plass. *Breaking paragraphs into lines.* 1981." }
+```
+
+## code
+> code([[|]], { lang = "" })
+What a program says, with its words in color.
+- `lang` (text) Such as `"python"`, `"js"`, `"sql"`, `"rust"`, `"lua"` or `"text"`.
+- `numbers` (flag) Numbers in front of the lines.
+- `plain` (flag) Without a box.
+- `size` (number) Height of the letters.
+- `fill` (color) Color of the box.
++ anywhere, paper
+```lua
+code([[
+def total(rows):
+    return sum(r["amount"] for r in rows)
+]], { lang = "python", numbers = true })
+```
+
+## quote
+> quote("|", "")
+Somebody's words, and who said them.
+- `size` (number) Height of the letters.
+```lua
+quote("Read, read, read.", "A teacher")
+```
+
+## Notes and columns {notes}
+`^[words]` in a text puts a small number there and the words at the foot of the page. On a phone they come at the end. `[2]{^}` puts something above the line and `[2]{_}` below it.
+
+`page{ columns = 2 }` fills columns from top to bottom, and an element with `wide = true` goes across all of them. `page{ numbers = true }` numbers the headings: 1, 1.1, 1.2. `align = "justify"` makes both edges of a text straight, with lines broken over the whole paragraph as TeX does it, and words divided in English and Lithuanian.
+```lua
+text("Rivers move^[Some of them by metres a year.], and maps grow old. Water is H[2]{_}O.", { align = "justify" })
 ```
 
 # What readers and others can change

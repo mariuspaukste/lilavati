@@ -1,0 +1,66 @@
+\documentclass[11pt,twocolumn]{article}
+\usepackage{amsmath,graphicx,booktabs}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\norm}[1]{\left\lVert #1 \right\rVert}
+\newtheorem{theorem}{Theorem}
+\title{Small Steps, Long Walks}
+\author{Rasa Upyt\.{e}\thanks{University of Nowhere} \and Jonas Krantas}
+\date{May 2026}
+\begin{document}
+\maketitle
+\begin{abstract}
+We study walks whose steps get smaller. % a comment
+Their length is finite in cases that ``everybody'' would call hopeless.
+\end{abstract}
+\tableofcontents
+\section{Introduction}\label{sec:intro}
+Let $f:\R^n\to\R$ be smooth.\footnote{Twice is enough.} As in \cite{knuth81,upyte}, we write $\norm{x}$ for the length of $x\in\R^n$, and take steps
+\begin{equation}\label{eq:step}
+  x_{k+1} = x_k - \eta_k \nabla f(x_k), \qquad \eta_k = \frac{\eta_0}{1+k}.
+\end{equation}
+It costs 5\,\% more -- or less. See \ref{fig:walk}, and \ref{tab:res} in Section~\ref{sec:res}.
+
+A second paragraph with \emph{slanted}, \textbf{bold} and \texttt{code}, a \href{https://example.org}{link}, and K\"onig, \v{S}ilut\.e.
+\subsection{Rules}
+\begin{itemize}
+  \item Steps shrink.
+  \item Walks go on:
+  \begin{enumerate}
+    \item first $a$,
+    \item then $b$.
+  \end{enumerate}
+\end{itemize}
+\begin{theorem}[Rest]\label{thm:rest}
+If $\sum_k \eta_k^2 < \infty$, the walk comes to rest.
+\end{theorem}
+\begin{proof} Add up \eqref{eq:step}. \end{proof}
+\begin{align}
+ a &= b + c \\
+   &\le \int_0^1 g(t)\,dt
+\end{align}
+\section{Results}\label{sec:res}
+\begin{table}[t]
+\centering
+\caption{Steps until rest.}\label{tab:res}
+\begin{tabular}{lrr}
+\toprule
+Rule & Steps & Hours \\
+\midrule
+Fixed & 1200 & 3.5 \\
+Shrinking & 310 & 0.9 \\
+\bottomrule
+\end{tabular}
+\end{table}
+\begin{figure}
+\includegraphics[width=\linewidth]{walk}
+\caption{A walk that comes to rest, as in \eqref{eq:step}.}\label{fig:walk}
+\end{figure}
+\begin{verbatim}
+for k in range(n):
+    x -= eta(k) * grad(x)
+\end{verbatim}
+\begin{thebibliography}{9}
+\bibitem{knuth81} D. Knuth and M. Plass. \emph{Breaking paragraphs into lines}. 1981.
+\bibitem{upyte} R. Upyt\.{e}. \emph{Walks}. 2025.
+\end{thebibliography}
+\end{document}

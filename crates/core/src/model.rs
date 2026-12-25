@@ -493,7 +493,7 @@ impl Node {
                 .with("font", FONTS[t.face.font as usize])
                 .with("bold", t.face.bold)
                 .with("italic", t.face.italic)
-                .with("align", ["left", "center", "right"][t.align as usize])
+                .with("align", ["left", "center", "right", "justify"][t.align as usize])
                 .with("md", t.md)
                 .with("leading", t.leading)
                 .with("cut", t.cut.map(Json::from).to_vec()),

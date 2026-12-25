@@ -5,7 +5,7 @@ const color = c => {
   if (!s) { if (css.size > 4000) css.clear(); css.set(c, s = '#' + c.toString(16).padStart(8, '0')); }
   return s;
 };
-export const FAMILY = ['sans-serif', 'sans-serif', 'serif', 'serif', 'monospace', 'monospace'];
+export const FAMILY = ['sans-serif', 'sans-serif', 'serif', 'serif', 'monospace', 'monospace', 'serif'];
 const ALIGN = ['left', 'center', 'right'];
 
 export function forgetPictures() { pics.clear(); }

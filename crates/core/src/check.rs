@@ -192,7 +192,8 @@ impl Editor {
             if w.at.x0 < sheet.x0 - 1.0 || w.at.x1 > sheet.x1 + 1.0 || (w.at.y0 < sheet.y0 - 1.0 || w.at.y1 > sheet.y1 + 1.0) && layout != "phone" {
                 tell(w, "cut off", w.s.to_string());
             }
-            if w.size < if layout == "phone" { 8.5 } else { 7.0 } && !page.fixed {
+            if w.size < if layout == "phone" { 8.5 } else { 7.0 } && !page.fixed && !(w.s.chars().count() < 6 && words.iter().any(|o| o.id == w.id && o.size > w.size * 1.3)) {
+                // Raised and lowered signs next to larger words are meant to be small.
                 tell(w, "tiny", w.s.to_string());
             }
             for o in words[i + 1..].iter().take_while(|o| o.at.y0 < w.at.y1) {

@@ -199,7 +199,7 @@ pub fn build(n: &mut Node, env: &mut Env) {
         }
         Kind::Image { asset } => vec![Prim::Image { x: 0.0, y: 0.0, w, h, asset: *asset }.into()],
         Kind::Text(t) if t.md => {
-            let (m, height) = rich(&expand(&t.text, data, script, false), t, n.fill, w);
+            let (m, height) = rich(&expand(&t.text, data, script, false), t, n.fill, w, &data.lang().code);
             n.h = height;
             m
         }
@@ -209,14 +209,15 @@ pub fn build(n: &mut Node, env: &mut Env) {
             let lh = t.size * t.leading;
             n.h = lh * lines.len() as f32;
             let base = t.face.baseline_in(t.size, t.leading);
-            let x = [0.0, w / 2.0, w][t.align as usize];
+            let align = if t.align > 2 { 0 } else { t.align };
+            let x = [0.0, w / 2.0, w][align as usize];
             lines
                 .iter()
                 .enumerate()
                 .filter(|(_, l)| !l.is_empty())
                 .map(|(i, l)| {
                     let y = i as f32 * lh + base;
-                    Prim::Text { x, y, s: crate::font::hyphens(l).into(), size: t.size, face: t.face, color: n.fill, align: t.align }.into()
+                    Prim::Text { x, y, s: crate::font::hyphens(l).into(), size: t.size, face: t.face, color: n.fill, align }.into()
                 })
                 .collect()
         }

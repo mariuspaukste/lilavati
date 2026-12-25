@@ -30,6 +30,7 @@ const ENDLESS: f32 = 1e5;
 struct Page<'a> {
     assets: &'a mut Vec<Rc<str>>,
     paper: Option<Rc<Lang>>,
+    lang: String,
     rules: Vec<Rule>,
     foreign: bool,
     paging: Paging,
@@ -110,12 +111,13 @@ pub(crate) fn still(html: &str, w: f32, ink: Color, paper: Option<Rc<Lang>>, ass
 }
 fn laid_out(html: &str, w: f32, ink: Color, paper: Option<Rc<Lang>>, assets: &mut Vec<Rc<str>>) -> Still {
     let root = parse(html);
-    let mut p = Page { assets, paper, rules: vec![], foreign: false, paging: Paging::default(), quiet: 0, loose: false, work: 0, skins: 0, sizes: HashMap::new(), done: HashMap::new() };
+    let lang = root.els().find(|e| e.tag == "html").and_then(|e| e.get("lang")).unwrap_or("en").to_string();
+    let mut p = Page { assets, paper, lang, rules: vec![], foreign: false, paging: Paging::default(), quiet: 0, loose: false, work: 0, skins: 0, sizes: HashMap::new(), done: HashMap::new() };
     p.collect(&root, w);
     p.rules.sort_by_key(|r| r.weight);
     let base = Style {
         look: Look::new(Face::default(), 16.0, ink), align: 0, tall: Tall::Times(1.4), white: White { spaces: false, ends: false, wraps: true },
-        caps: 0, mark: "disc".into(), lines: [2, 2], vars: Rc::new(vec![]),
+        caps: 0, mark: "disc".into(), lines: [2, 2], vars: Rc::new(vec![]), hyphens: false,
     };
     let (base, _) = p.style(&El { tag: "html".into(), ..El::default() }, &base, w, &[]);
     let mut art = vec![];
@@ -436,6 +438,9 @@ impl<'a> Page<'a> {
             }
         }
         if !s.is_empty() {
+            if st.hyphens {
+                s = crate::hyphen::soft(&s, &self.lang);
+            }
             bits.push(Bit::Text(s, st.look.clone()));
         }
     }

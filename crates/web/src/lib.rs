@@ -139,6 +139,13 @@ impl App {
             }
             "@save" => text(self.desk.text()),
             // The script as it is being typed. Says what is wrong with it, if anything.
+            // Another tool's document as a script: { name, text, beside: { "a.png": base64 } }
+            "@port" => {
+                let j = Json::parse(arg)?;
+                let of = |k: &str| j.get(k).and_then(Json::str).ok_or("name and text are missing");
+                let near = |n: &str| j.get("beside")?.get(n.rsplit('/').next()?)?.str().map(lilavati_core::image::base64);
+                text(lilavati_script::port::port(of("name")?, of("text")?, &near)?)
+            }
             "@write" => {
                 self.desk.write(arg);
                 text(self.told().to_string())
