@@ -44,9 +44,21 @@ export async function chrome() {
   const send = (method, params = {}, sessionId) => new Promise((...w) => { waits.set(++last, w); ws.send(JSON.stringify({ id: last, method, params, sessionId })); });
 
   /** A new page. `errors` collects what went wrong inside. */
-  async function open(url, { width = 1280, height = 800, phone = false } = {}) {
+  async function open(url, size) {
     const { browserContextId } = await send('Target.createBrowserContext');
     const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId });
+    const page = await hold(targetId, browserContextId, size);
+    await page.go(url);
+    return page;
+  }
+  const known = new Set();
+  /** The window that a page opens next. */
+  async function next() {
+    for (let i = 0; i < 200; i++) { const n = (await send('Target.getTargets')).targetInfos.find(t => t.type === 'page' && t.openerId && !known.has(t.targetId)); if (n) return hold(n.targetId, n.browserContextId); await sleep(50); }
+    throw new Error('no window was opened');
+  }
+  async function hold(targetId, browserContextId, { width = 1280, height = 800, phone = false } = {}) {
+    known.add(targetId);
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const to = (method, params) => send(method, params, sessionId);
     const errors = [];
@@ -100,10 +112,9 @@ export async function chrome() {
       async picture() { return Buffer.from((await to('Page.captureScreenshot', { format: 'png' })).data, 'base64'); },
       close: () => send('Target.disposeBrowserContext', { browserContextId }),
     };
-    await page.go(url);
     return page;
   }
-  return { open, async stop() { p.removeAllListeners('exit'); const over = new Promise(d => p.on('exit', d)); ws.close(); p.kill(); await over; try { rmSync(dir, { recursive: true, force: true, maxRetries: 9, retryDelay: 200 }); } catch { /* The system clears it later. */ } } };
+  return { open, next, async stop() { p.removeAllListeners('exit'); const over = new Promise(d => p.on('exit', d)); ws.close(); p.kill(); await over; try { rmSync(dir, { recursive: true, force: true, maxRetries: 9, retryDelay: 200 }); } catch { /* The system clears it later. */ } } };
 }
 export const sleep = ms => new Promise(d => setTimeout(d, ms));
 

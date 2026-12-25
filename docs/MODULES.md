@@ -151,6 +151,7 @@ The page.
 | [`i18n.js`](../web/i18n.js) | The language of the app itself. Each is one JSON file in i18n/, with the English phrase and what it is in that language; {0} stands for what is filled in. A phrase that is missing stays English. To add a language, add a file and a line in i18n/index.json. |
 | [`live.js`](../web/live.js) | Live versions of elements, above the canvas. The engine always has a still version to draw; this only takes over while something is really running, so a page that can't run frames still shows every document whole. |
 | [`paint.js`](../web/paint.js) | The words of a script: their places, and their colors. |
+| [`server.js`](../web/server.js) | The part of the listing page about a server of one's own, such as the one that Claude writes to: its documents, who may open them, the owner's tables, and signing in. |
 | [`texts.js`](../web/texts.js) | The narrative library of a document: every text by score, a try-out with any facts, what is missing, and the way to translators and back. |
 | [`theme.js`](../web/theme.js) | How the tool itself looks: pixel art, in four seasons of light. Documents keep their own looks. Its pictures are SVG, painted here dot by dot. |
 | [`together.js`](../web/together.js) | A document that lives on a server, open in several places at once. Changes travel as whole documents and are joined element by element by the engine. |
@@ -163,4 +164,8 @@ The server on Cloudflare.
 |---|---|
 | [`api.js`](../worker/api.js) | The same documents over plain HTTP, for programs that aren't Claude: send a payload, get a PDF. MCP describes its own tools; this is described by OpenAPI. |
 | [`index.js`](../worker/index.js) | Lilavati for Claude, on Cloudflare: an MCP server and documents that open live in the page. Everything is behind a secret in the address. |
+| [`links.js`](../worker/links.js) | Who may open what. Every document has three links that follow from the secret of the server, and any number of others that are given out one by one, with an end or without. Both kinds can be cancelled. |
+| [`owner.js`](../worker/owner.js) | The owner signs in with a passkey: the fingerprint, face or code of a device. Until there is one, the owner's link alone opens the list, and whoever has it may add the first. After that only someone signed in can add another. |
+| [`shelf.js`](../worker/shelf.js) | What the owner's page on the list asks for: documents, links, tables and queries, and signing in. The key in the address is the owner's, and once there is a passkey, a word from it has to come along. |
 | [`space.js`](../worker/space.js) | Documents that Claude and people work on together. This part knows nothing of Cloudflare: it gets the engine, a place to keep things and a way to send. |
+| [`tables.js`](../worker/tables.js) | The owner's own data, in a database apart from the documents. Reports never see it. They get the answers to queries that the owner has written, and each query says which documents may ask it. |

@@ -32,6 +32,40 @@ Bring back the open document as it was some changes ago. The last 20 are kept, a
 |---|---|---|
 | `back` (needed) | integer |  |
 
+## share
+
+Links to the open document for other people. Without do: all there are. do = new makes one that can be cancelled alone and may end by itself. do = cancel takes away one by its id, or with all = true every link of this document, also those of the tool links, which are other ones from then on. Ask the person before cancelling.
+
+| Argument | Type | |
+|---|---|---|
+| `do` | `list`, `new`, `cancel` |  |
+| `may` | `view`, `fill`, `edit` | fill changes only the settings |
+| `label` | string | for whom |
+| `days` | integer | until it ends. 0 for no end |
+| `id` | string |  |
+| `all` | boolean |  |
+
+## tables
+
+The owner's private SQL tables, kept apart from all documents. Documents and links never get them, only the answers of queries. Without do: names, columns and numbers of rows. do = put adds or replaces one from CSV with a heading.
+
+| Argument | Type | |
+|---|---|---|
+| `do` | `list`, `put`, `remove` |  |
+| `name` | string | letters, digits and _ |
+| `csv` | string |  |
+
+## queries
+
+SQL questions (SQLite, SELECT only) to the owner's tables, each with a name. A document asks one with data("sales", { query = "Sales by month" }) and gets the answer as a table, never the SQL or what is behind it. Everyone with a link to the document can get at the whole answer, so add things up and leave out names of people who aren't shown. do = try shows the first rows. do = set keeps one for the documents in the list, or the open one. Answers follow the tables.
+
+| Argument | Type | |
+|---|---|---|
+| `do` | `list`, `try`, `set`, `remove` |  |
+| `name` | string |  |
+| `sql` | string |  |
+| `documents` | array of strings | names of documents that may ask it, or "*" for all |
+
 ## remove_document
 
 Delete a document for good. Ask the person first.

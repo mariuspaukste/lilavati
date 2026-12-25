@@ -337,6 +337,229 @@
      }
     }
    }
+  },
+  "/api/tables": {
+   "get": {
+    "operationId": "tables",
+    "summary": "The private SQL tables",
+    "responses": {
+     "200": {
+      "description": "All of them",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/Table"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/tables/{name}": {
+   "parameters": [
+    {
+     "name": "name",
+     "in": "path",
+     "required": true,
+     "description": "Its name",
+     "schema": {
+      "type": "string"
+     }
+    }
+   ],
+   "put": {
+    "operationId": "putTable",
+    "summary": "Add or replace a table",
+    "description": "All queries are asked again, and open documents get the new answers.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "text/csv": {
+       "schema": {
+        "type": "string",
+        "description": "CSV with a heading"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "It is there",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Table"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "This can’t be a table",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "operationId": "removeTable",
+    "summary": "Delete a table",
+    "responses": {
+     "200": {
+      "description": "It is gone",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "name"
+         ],
+         "properties": {
+          "name": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "There is none",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/queries": {
+   "get": {
+    "operationId": "queries",
+    "summary": "The queries that documents may ask",
+    "responses": {
+     "200": {
+      "description": "All of them",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/Query"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/queries/{name}": {
+   "parameters": [
+    {
+     "name": "name",
+     "in": "path",
+     "required": true,
+     "description": "Its name",
+     "schema": {
+      "type": "string"
+     }
+    }
+   ],
+   "put": {
+    "operationId": "putQuery",
+    "summary": "Add or change a query",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "sql": {
+          "type": "string",
+          "description": "One SELECT, as SQLite has it"
+         },
+         "documents": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "description": "Who may ask it, or \"*\" for all"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "It is there. If the SQL has a mistake, error says which",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Query"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "This can’t be a query",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "operationId": "removeQuery",
+    "summary": "Delete a query",
+    "responses": {
+     "200": {
+      "description": "It is gone",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "name"
+         ],
+         "properties": {
+          "name": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "There is none",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -457,6 +680,60 @@
      },
      "payload": {
       "description": "The sample payload, whose shape yours should have"
+     }
+    }
+   },
+   "Table": {
+    "type": "object",
+    "required": [
+     "name",
+     "rows",
+     "columns"
+    ],
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "rows": {
+      "type": "integer"
+     },
+     "columns": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    }
+   },
+   "Query": {
+    "type": "object",
+    "required": [
+     "name",
+     "sql",
+     "documents"
+    ],
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "sql": {
+      "type": "string"
+     },
+     "documents": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "rows": {
+      "type": "integer"
+     },
+     "error": {
+      "type": "string"
+     },
+     "time": {
+      "type": "integer",
+      "description": "When it was asked, in milliseconds since 1970"
      }
     }
    },

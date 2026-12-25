@@ -393,3 +393,12 @@ label.check input.switch:checked::before { background: var(--on-accent); }
 .texts .text:hover { border-color: var(--edge); } .texts .missing { color: var(--bad); font-style: italic; } .texts .hit { background: color-mix(in srgb, var(--accent) 18%, var(--panel)); }
 .texts .said small { font-weight: 400; font-size: 12px; }
 @media (max-width: 899px) { .texts .scroll { max-height: none; } .texts .tools label { flex-basis: 40%; } }
+/* Links, tables and queries of one's own server. */
+dialog .links ~ label { margin-top: 8px; }
+dialog .links { display: grid; gap: 2px; margin: 8px 0; }
+dialog .link { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--edge); }
+dialog .link > div { flex: 1 1 150px; min-width: 0; overflow-wrap: anywhere; }
+dialog .link small { display: block; color: var(--soft); }
+dialog .checks { display: grid; gap: 4px; max-height: 180px; overflow: auto; margin: 6px 0; }
+dialog .check { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+dialog .check input { width: auto; min-width: 18px; min-height: 18px; }

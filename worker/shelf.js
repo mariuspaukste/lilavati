@@ -24,7 +24,7 @@ export async function shelf(space, owner, request, what, more, home) {
   if (!await owner.allowed(word)) return answer({ error: 'sign in', locked: true }, 401);
   const body = async () => JSON.parse(await request.text() || '{}');
   try {
-    if (what === 'shelf') return answer(!n && m === 'DELETE' ? owner.out() : await space.shelved(m, n, m === 'PUT' ? await request.text() : ''));
+    if (what === 'shelf') return answer(!n && m === 'DELETE' ? owner.out() : !n ? { documents: await space.shelved(m), locked: owner.locked } : await space.shelved(m, n, m === 'PUT' ? await request.text() : ''));
     if (what === 'links') {
       if (!space.info(n)) throw new Error(`there is no document "${n}"`);
       if (m === 'POST') return answer(space.links.give(n, await body()));

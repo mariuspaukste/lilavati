@@ -865,6 +865,7 @@ function given(l) {
 }
 /** A document that shares its components: { name, text }, or why it can't be had. First one of this browser with that name, then an address. */
 async function shareOf(name) {
+  if (name.startsWith('query:')) return { name, why: `"${name.slice(6)}" is a query on a server. Only documents that are kept there get its answer` };
   const own = await shelf.text(name.replace(/\.lua$/, '')).catch(() => null), says = (text, why) => text && E.text('@shares', text) === 'true' ? { name, text } : { name, why: text ? `"${name}" doesn't share its components. Put library() at its top` : why };
   if (own) return says(own);
   let why = `"${name}" can't be found. use takes the name of one of your templates, or an address that ends in .lua`;
