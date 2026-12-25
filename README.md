@@ -326,6 +326,7 @@ Every push runs these. They check against published specifications and programs 
 | The script editor | A real browser with a keyboard and a mouse | `node tests/editor.mjs dist` |
 | Both MCP servers | The protocol's own JSON Schemas, and what its text asks for | `node tests/mcp.mjs target/release/lilavati-mcp`, `node tests/mcp.mjs dist/lilavati.wasm` |
 | The form for people without the script | A real browser: they look elements up, fill them in, move and save them | `node tests/form.mjs dist` |
+| Templates kept in the browser | A real browser, its storage, and files dropped on it | `node tests/home.mjs dist` |
 | HTTP for other programs | Its own OpenAPI description | `node tests/api.mjs dist/lilavati.wasm` |
 | The generated documentation | The code | `node docs/make.mjs dist/lilavati.wasm --check` |
 | Lua, JSON, CSV, PNG | Lua's own tests, JSONTestSuite, csv-spectrum, PngSuite (see `tests/specs/README.md`) | `cargo test` |

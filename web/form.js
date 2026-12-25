@@ -91,7 +91,7 @@ export function forms({ E, pick, picture, sheet, done, toast, say }) {
   let parts = [], partsText = '', drawn = new Map(), drawnFor = null;
   const known = () => { const t = E.text('@parts'); if (t !== partsText) { partsText = t; parts = JSON.parse(t); } return parts; };
   const nameOf = p => p.title || cap(spaced(p.name).toLowerCase());
-  const first = (it, p) => { const v = p?.props.filter(s => s.type === 'text' || s.type === 'long').map(s => it[s.name] ?? s.value).find(v => typeof v === 'string' && v.trim()); return v ? v.trim().slice(0, 60) : ''; };
+  const first = (it, p) => { const all = p?.props.filter(s => s.type === 'text' || s.type === 'long') ?? [], v = [...all.filter(s => /^(title|name|what|text|label|heading)$/.test(s.name)), ...all].map(s => it[s.name] ?? s.value).find(v => typeof v === 'string' && v.trim()); return v ? v.trim().slice(0, 60) : ''; };
   /** A picture of an element, made when it comes into view. */
   function preview(name, props) {
     if (drawnFor !== partsText) { drawn.forEach(u => u && URL.revokeObjectURL(u)); drawn = new Map(); drawnFor = partsText; }

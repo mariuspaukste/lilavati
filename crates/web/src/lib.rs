@@ -105,6 +105,14 @@ impl App {
                 d.open(&lilavati_script::guide::staged(arg, 460.0))?;
                 Ok(d.ed.shot(lilavati_core::picture::View::Page, 0, 920.0, 0.0, 1600.0).png)
             }
+            // The first page of a document that isn't open, small.
+            "@cover" => {
+                let mut d = lilavati_script::Desk::default();
+                d.ed.set_today(self.desk.ed.doc.data.today);
+                d.ed.doc.data.library = self.desk.ed.doc.data.library.clone();
+                d.open(arg)?;
+                Ok(d.ed.shot(lilavati_core::picture::View::Page, 0, 360.0, 0.0, 460.0).png)
+            }
             // The tools that Claude has, for asking on the page itself.
             "@desk" => text(Json::Arr(lilavati_script::desk_tools()).to_string()),
             "@tool" => {

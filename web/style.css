@@ -332,34 +332,45 @@ label.check input.switch:checked::before { left: 23px; }
 .part img { width: 100%; max-height: 180px; object-fit: contain; object-position: left top; border: 1px solid var(--edge); background: #fff; }
 .part small { margin: 0; }
 
-/* Pixel art: square corners, thick lines, shadows without blur, letters of dots. */
-*, *::before, *::after { border-radius: 0 !important; }
-button, h2, h3, #title, #tip, #toast, .name, label.check, .jump button { font-family: 'Lila Pixel', system-ui, sans-serif; }
-button, #title { font-size: 13.5px; }
-h2, #props h2 { font-size: 18px; font-weight: 400; } h3, #props h3 { font-size: 13.5px; font-weight: 400; }
-button b { font-weight: 400; }
-#title, #mode, #quick .wide, #props .title button[aria-pressed=true] { font-weight: 400; }
-:is(#sheet, #props, #chat, #pop) button:not(.icon, .head, .part, .title button), .cards button, .part, #fillbar { border: 2px solid var(--ink); box-shadow: 2px 2px 0 var(--lift); }
-:is(#sheet, #props, #chat) button.main, #fillbar { border-color: var(--ink); }
-:is(#sheet, #props, #chat, #pop) button:not(.icon, .head):active, #fillbar:active { transform: translate(2px, 2px); box-shadow: none; }
-#pop button:not(.icon, .head, .part, .title button) { border-color: transparent; box-shadow: none; }
-input:not([type=checkbox], [type=radio], [type=range], #title), select, textarea { border-width: 2px !important; }
-dialog, #pop { border: 2px solid var(--ink) !important; }
-#stage { background: var(--scene) 0 100% / 960px 216px repeat-x; }
-#stage::before { content: ''; position: absolute; inset: -288px 0 0; background: var(--snow) 0 0 / 288px 288px; animation: fall 14s linear infinite; pointer-events: none; }
-@keyframes fall { to { transform: translateY(288px); } }
-@media (prefers-reduced-motion: reduce) { #stage::before { animation: none; } }
-:root:not([data-theme=winter]) #stage::before { display: none; }
-body.present #stage { background: none; } body.present #stage::before { display: none; }
+/* Pixel art is for the tool itself: its header, its menus and the listing
+   page. What people make, and where they write, has plain letters. */
+:is(#top, #pop, #home), :is(#top, #pop, #home) *, #top::after { border-radius: 0 !important; }
+:is(#top, #pop, #home) :is(button, h1, h2, h3), #title { font-family: 'Lila Pixel', system-ui, sans-serif; font-size: 13.5px; font-weight: 400; }
+#pop, #home dialog { border: 2px solid var(--ink) !important; }
+#pop b, #home b { font-weight: 400; }
 #top { position: relative; z-index: 6; }
 #top::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 12px; background: var(--fringe) 0 0 / 32px 12px repeat-x; pointer-events: none; }
-label.check input:not(.switch) { appearance: none; border: 2px solid var(--ink); background: var(--panel); display: grid; place-items: center; }
-label.check input:not(.switch):checked::before { content: ''; width: 10px; height: 10px; background: var(--accent); }
-label.check input.switch { border: 2px solid var(--ink); }
-label.check input.switch::before { left: 1px; top: 1px; background: var(--ink); }
-label.check input.switch:checked::before { left: 21px; background: var(--on-accent); }
-input[type=range] { appearance: none; height: 24px; background: linear-gradient(var(--ink), var(--ink)) center / 100% 4px no-repeat; border: 0 !important; }
-input[type=range]::-webkit-slider-thumb { appearance: none; width: 16px; height: 24px; background: var(--accent); border: 2px solid var(--ink); }
-input[type=range]::-moz-range-thumb { width: 12px; height: 20px; background: var(--accent); border: 2px solid var(--ink); border-radius: 0; }
 /* Where a dot of the letters is one and a half on the screen, make it two. */
-@media (max-resolution: 1.2dppx) and (min-width: 900px) { button, #title, h3, #props h3, .name, label.check { font-size: 18px !important; line-height: 1.1; } button { min-height: 38px; } #code button, .chip, #pop small, button small { font-size: 13px !important; font-family: system-ui, sans-serif; } }
+@media (max-resolution: 1.2dppx) and (min-width: 900px) { :is(#top, #pop, #home) :is(button, h3), #title { font-size: 18px; line-height: 1.1; } }
+#props { padding-top: 20px; } #props .title { top: -20px; margin-top: -8px; padding-top: 8px; }
+#props .slot { margin-bottom: 14px; }
+.item .head b { display: block; }
+label.check input.switch:checked::before { background: var(--on-accent); }
+
+/* The listing page. */
+#home { position: fixed; inset: 0; z-index: 20; overflow: auto; background: var(--desk); display: grid; grid-template: auto 1fr / minmax(0, 1fr); padding-bottom: env(safe-area-inset-bottom); }
+#home header { position: relative; background: var(--desk) var(--scene) 0 100% / 640px 144px repeat-x; min-height: 190px; padding: calc(14px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 76px max(16px, env(safe-area-inset-left)); display: flex; align-items: start; gap: 8px; border-bottom: 4px solid var(--ink); overflow: hidden; }
+#home header::before { content: ''; position: absolute; inset: -288px 0 0; background: var(--snow) 0 0 / 288px 288px; animation: fall 14s linear infinite; pointer-events: none; }
+@keyframes fall { to { transform: translateY(288px); } }
+@media (prefers-reduced-motion: reduce) { #home header::before { animation: none; } }
+#home h1 { flex: 1; margin: 0; font-size: 27px; line-height: 40px; color: var(--ink); position: relative; }
+#home button { border: 2px solid var(--ink); box-shadow: 2px 2px 0 var(--lift); position: relative; }
+#home button:active { transform: translate(2px, 2px); box-shadow: none; }
+#home main { background: var(--panel); padding: 16px max(16px, env(safe-area-inset-right)) 40px max(16px, env(safe-area-inset-left)); }
+#home .bar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
+#home .bar input { flex: 1 1 180px; min-width: 0; min-height: 40px; padding: 0 12px; border: 2px solid var(--ink); background: var(--panel); }
+#home h2 { font-size: 18px; margin: 26px 0 12px; }
+#home .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px 14px; }
+#home .doc { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; align-content: start; position: relative; min-width: 0; }
+#home .doc > button:first-child { display: block; width: 100%; height: 190px; padding: 0; overflow: hidden; background: #fff; box-shadow: 4px 4px 0 var(--lift); }
+#home .doc img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+#home .doc .line { display: flex; align-items: center; gap: 4px; }
+#home .doc .line div { flex: 1; min-width: 0; }
+#home .doc b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: 'Lila Pixel', system-ui, sans-serif; font-size: 13.5px; }
+#home .doc small { color: var(--soft); font-size: 12px; }
+#home .doc .icon { border: 0; box-shadow: none; background: none; min-height: 44px; }
+#home .none { color: var(--soft); max-width: 46ch; }
+#pop, #toast { z-index: 40; }
+#home .cards small, #pop small { font-family: system-ui, sans-serif; font-size: 13px; }
+#home .cards button { align-content: start; }
+#home .doc .blank { display: grid; place-items: center; height: 100%; padding: 12px; color: #54657a; }

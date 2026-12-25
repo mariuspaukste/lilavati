@@ -59,6 +59,8 @@ jobs:
         run: node tests/editor.mjs dist
       - name: Someone without the script fills in a form and adds elements
         run: node tests/form.mjs dist
+      - name: Templates kept in the browser
+        run: node tests/home.mjs dist
       - name: MCP over HTTP
         run: node tests/mcp.mjs dist/lilavati.wasm
       - name: HTTP for programs, against its OpenAPI description

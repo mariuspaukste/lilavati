@@ -10,6 +10,7 @@ import { together } from './together.js';
 import { editor, statement } from './code.js';
 import { read as readGuide } from './guide.js';
 import { forms } from './form.js';
+import { home as listing } from './home.js';
 import { theme, THEMES } from './theme.js';
 
 // ---- start the engine
@@ -151,24 +152,11 @@ addEventListener('pointerdown', () => pressed++, true);
 for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => { pressed = Math.max(0, pressed - 1); }, true);
 let guest = false, limited = false, shared = null;
 let warned = false;
-/** The last document, kept in IndexedDB: far roomier than localStorage. */
-function shelf(mode, use) {
-  return new Promise((ok, no) => {
-    const o = indexedDB.open('lilavati', 1);
-    o.onupgradeneeded = () => o.result.createObjectStore('docs');
-    o.onerror = () => no(o.error);
-    o.onsuccess = () => {
-      const t = o.result.transaction('docs', mode), r = use(t.objectStore('docs'));
-      t.oncomplete = () => { ok(r.result); o.result.close(); };
-      t.onerror = t.onabort = () => { no(t.error); o.result.close(); };
-    };
-  });
-}
 function keep() {
-  if (guest || state.rev === savedRev) return;
+  if (guest || shared || state.rev === savedRev) return;
   const rev = state.rev;
   savedRev = rev;
-  shelf('readwrite', s => s.put(state.script ? E.text('@save') : E.bytes('@pack').slice(), 'last')).then(() => { warned = false; }, () => {
+  shelf.save().then(() => { warned = false; }, () => {
     savedRev = -1;
     if (!warned) toast("This browser won't keep the document. Save it to a file from the menu.");
     warned = true;
@@ -773,20 +761,20 @@ let saver = null;
 window.claude?.use?.('downloads').then(d => { saver = d; });
 
 window.pickFile = pick;
-const FOREIGN = /\.(md|markdown|qmd|ipynb|tex|html?)$/i;
+const FOREIGN = /\.(md|markdown|qmd|ipynb|tex|html?|docx|psd)$/i, BINARY = /\.(docx|psd|xlsx)$/i;
 /** A document of another tool becomes a script. Files that come with it, such as pictures, are put in. */
-async function takeForeign(files) {
-  const f = files.find(f => FOREIGN.test(f.name) && (state.script || !/html?$/i.test(f.name)));
-  if (!f) return false;
+async function ported(files) {
+  const f = files.find(f => FOREIGN.test(f.name));
+  if (!f) return null;
+  const b64 = async o => { const b = new Uint8Array(await o.arrayBuffer()); let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return btoa(s); };
   const beside = {};
-  for (const o of files) if (o !== f) {
-    const b = new Uint8Array(await o.arrayBuffer());
-    let s = '';
-    for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192));
-    beside[o.name] = btoa(s);
-  }
-  const text = await textOf(f), s = attempt(() => E.text('@port', JSON.stringify({ name: f.name, text, beside })));
-  if (s) replaceDoc('Import ' + f.name, () => { if (load(s, f.name)) { setMode('script'); toast(`Imported ${f.name}. It is an ordinary script now.`); } });
+  for (const o of files) if (o !== f) beside[o.name] = await b64(o);
+  const whole = BINARY.test(f.name) ? { data: await b64(f) } : { text: await textOf(f) };
+  return { name: f.name.replace(/\.\w+$/, ''), text: E.text('@port', JSON.stringify({ name: f.name, ...whole, beside })) };
+}
+async function takeForeign(files) {
+  if (!files.some(f => FOREIGN.test(f.name) && (state.script || !/(html?|svg)$/i.test(f.name)))) return false;
+  try { const r = await ported(files); shelf.leave(); if (load(r.text, r.name)) { setMode('script'); toast(`Imported ${r.name}. It is an ordinary script now.`); } } catch (e) { toast(e.message); }
   return true;
 }
 function pick(accept, use, all) {
@@ -865,21 +853,28 @@ function given(l) {
   changed();
   if (mode === 'script') code.told(m);
 }
+/** A document that shares its components: { name, text }, or why it can't be had. First one of this browser with that name, then an address. */
+async function shareOf(name) {
+  const own = await shelf.text(name.replace(/\.lua$/, '')).catch(() => null), says = (text, why) => text && E.text('@shares', text) === 'true' ? { name, text } : { name, why: text ? `"${name}" doesn't share its components. Put library() at its top` : why };
+  if (own) return says(own);
+  let why = `"${name}" can't be found. use takes the name of one of your templates, or an address that ends in .lua`;
+  if (/\.lua$/.test(name.split(/[?#]/)[0])) for (const from of [home || location.href, new URL('examples/', location.href)]) try {
+    const u = new URL(name, from);
+    if (u.protocol !== 'https:' && u.origin !== location.origin) continue;
+    const r = await fetch(u);
+    if (r.ok) return says(await r.text());
+    why = `"${name}" answered with error ${r.status}`;
+  } catch (e) { why = `"${name}" can't be loaded: ${e.message}`; }
+  return { name, why };
+}
 async function gather(src) {
   for (const name of E.call('@needs', src)) {
     if (asked.has(name)) continue;
     asked.add(name);
     if (shared) { shared.ask(name); setTimeout(() => asked.delete(name), 5000); continue; }
-    let why = `"${name}" can't be found. Here use takes an address that ends in .lua`;
-    try {
-      const u = new URL(name, home || location.href);
-      if (/\.lua$/.test(u.pathname) && (u.protocol === 'https:' || u.origin === location.origin)) {
-        const r = await fetch(u), text = r.ok ? await r.text() : null;
-        if (text && E.text('@shares', text) === 'true') { given({ name, text }); await gather(src); continue; }
-        why = text ? `"${name}" doesn't share its components. Put library() at its top` : `"${name}" answered with error ${r.status}`;
-      }
-    } catch (e) { why = `"${name}" can't be loaded: ${e.message}`; }
-    given({ name, why });
+    const l = await shareOf(name);
+    given(l);
+    if (l.text) await gather(src);
   }
 }
 const sendPayload = value => { const ok = attempt(() => { E.call('payload', { value }); return true; }); changed(); return ok; };
@@ -1014,10 +1009,11 @@ function pageSheet() {
   sheet('Pages', 'All pages share one size, in pixels. 96 px is one inch.', el('div', { className: 'fields' }, el('label', { className: 'full' }, 'Size', s), el('label', {}, 'Width', w), el('label', {}, 'Height', h), el('label', {}, 'Pages', n), el('label', {}, 'Color', c), el('label', { className: 'full' }, 'When text, tables or repeated blocks grow (seen in View and exports)', flow), el('label', { className: 'full' }, 'Language of numbers, dates and sorting', lang), el('div', { className: 'full' }, edit), el('label', { className: 'check full' }, one, 'Show one page at a time, like a website'), el('label', { className: 'check full' }, fixed, 'On phones keep the layout, don\'t rearrange it')),
     el('div', { className: 'row' }, el('button', { onclick: done }, 'Cancel'), el('button', { className: 'main', onclick: () => { done(); cmd('page', { w: +w.value, h: +h.value, count: +n.value, color: c.value, single: one.checked, fixed: fixed.checked, flow: flow.value, lang: lang.value }); fit(); } }, 'Apply')));
 }
-function replaceDoc(what, go) {
-  if (!state.total) return go();
-  sheet(what, 'This replaces the document you have open. Save it first if you want to keep it.',
-    el('div', { className: 'row' }, el('button', { onclick: done }, 'Cancel'), el('button', { onclick: save }, 'Save a copy'), el('button', { className: 'main', onclick: () => { done(); go(); } }, 'Replace')));
+/** Another document takes the place on the screen. The one before it stays on the list. */
+async function replaceDoc(what, go) {
+  if (!guest && !shared) await shelf.save().catch(() => {});
+  shelf.leave();
+  go();
 }
 const save = () => {
   download(E.text('@save'), fileName('.lua'), 'text/x-lua');
@@ -1132,15 +1128,28 @@ $('menu').onclick = () => {
   pop([r.right, r.bottom], [
     ['Look of the tool', () => pop([r.right, r.bottom], THEMES.map(([k, l]) => [l, () => theme.choose(k), theme.chosen === k]), true), null, THEMES.find(t => t[0] === theme.chosen)[1]], ['Layers', () => { tab = 'layers'; propsOpen = true; propsKey = ''; changed(); }], ['Settings and components', () => { tab = 'settings'; propsOpen = true; propsKey = ''; changed(); }], ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''], ...(state.script ? [] : [['Run a command script', luaSheet]]), ['Check layout', checkSheet], ['Pages', pageSheet], ['Fit to screen', fit], '-',
     ['Export PDF', () => exportPdf()], ['Export PDF for each…', eachSheet], ['Export web page', async () => { await layer.measure().catch(() => {}); download(E.text('@html'), fileName('.html'), 'text/html'); }, null, 'HTML'], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua, readable'], ...(state.script ? [] : [['Save packed', () => download(E.bytes('@pack').slice(), fileName('.lila'), 'application/octet-stream'), null, '.lila, small']]), ['Import', () => pick('.md,.markdown,.qmd,.ipynb,.tex,.bib,.html,.htm,.css,.png,.jpg,.jpeg,.svg', takeForeign, true), null, 'Markdown, notebook, LaTeX, HTML'], ['Open', () => pick('.lua,.lila,.csv,.tsv,.json,.html', f => /\.(lua|lila)$/i.test(f.name) ? replaceDoc('Open ' + f.name, () => takeFile(f)) : takeFile(f))], '-',
-    ['New document', () => replaceDoc('New document', () => load(BLANK, 'the blank document'))], ['Examples', examplesSheet], ...(Object.keys(LANGS).length > 1 ? [['Language of this app', () => pop([innerWidth - 220, 60], Object.entries(LANGS).map(([c, n]) => [n, () => choose(c), c === ui])), null, LANGS[ui]]] : []), ['Share or publish', shareSheet],
+    ...(guest || shared ? [['Keep a copy here', async () => { const i = await shelf.add(state.title, state.script ? E.text('@save') : E.bytes('@pack').slice()); toast('It is among your templates now.'); if (!shared) { guest = false; shelf.adopt(i); } }]] : []), ['All templates', () => $('back').onclick()], ['New document', () => { shelf.leave(); load(BLANK, 'the blank document'); }], ['Examples', examplesSheet], ...(Object.keys(LANGS).length > 1 ? [['Language of this app', () => pop([innerWidth - 220, 60], Object.entries(LANGS).map(([c, n]) => [n, () => choose(c), c === ui])), null, LANGS[ui]]] : []), ['Share or publish', shareSheet],
   ], true);
 };
 const example = async () => load(await (await fetch('examples/script.lua')).text(), 'the example');
 const BLANK = 'page{ size = "A4", title = "Untitled" }\n\nheading("Hello")\ntext("Write here. **Guide** has every word, with examples to put in.")\n';
 const EXAMPLES = [['examples/paper.lua', 'Annual programme on paper', 'Merged cells, and rules for where pages end'], ['examples/audiences.lua', 'One assessment, three reports', 'For the candidate, the manager and the interviewer, in two languages'], ['examples/trips.lua', 'Trips in three languages', 'Components and words from a shared brand kit'], ['examples/brand.lua', 'Brand kit', 'Components that other documents use'], ['examples/shortlist.lua', 'Shortlist', 'Weigh the skills, and the ranking follows'], ['examples/board.lua', 'Monthly review', 'Trends, steps to profit, sentences that write themselves'], ['examples/web.lua', 'Web page with your own CSS', 'HTML, CSS and scripts, filled in by Lua'], ['examples/script.lua', 'Sales, as a script', 'Start here: settings, cards, loops'], ['examples/talent.lua', 'Assessment report', 'Scores against a norm, strengths, interview questions'], ['examples/insights.lua', 'Assessment insights', 'Nine-box grid, heat map, funnel, by department'], ['examples/offer.lua', 'Offer from a payload', 'Totals, two languages, a discount rule'], ['examples/studio.lua', 'Dance studio website', 'Cards from data, a filter, one tall page'], ['examples/pulse.lua', 'Support dashboard', 'The script follows a slider'], ['sample.lua', 'Sales report', 'Filters, live text, a goal slider'], ['examples/finance.lua', 'Annual results', 'Four pages, pivot table, contents'], ['examples/operations.lua', 'Deliveries dashboard', 'Heat map, targets, worst days'],
   ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/languages.lua', 'Invoice in six languages', 'Words, dates and money follow the customer'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator'], ['examples/template.lua', 'Price sheet template', 'Branding settings, reusable cards'], ['examples/project.lua', 'Project plan', 'Gantt chart, dates, tabs'], ['examples/explorer.lua', 'Café explorer', 'Tap to drill down'], ['examples/loan.lua', 'Loan calculator', 'Sliders and a full schedule'], ['examples/certificate.lua', 'Certificates', 'One page for each person'], ['examples/shop.lua', 'Bookshop website', 'Loops, menu, categories'], ['examples/letters.lua', 'Letters', 'Text with loops and conditions'], ['examples/inspection.lua', 'Inspection report', 'Grows on to new pages'], ['examples/branches.lua', 'Library branches', 'A panel for each branch'], ['examples/slides.lua', 'Talk with slides', 'Live charts, Present mode'], ['examples/lesson.lua', 'Lesson', 'HTML, a live experiment, a video'], ['examples/assessment.lua', 'Assessment report', 'Competencies, tests, interview questions'], ['examples/feedback360.lua', '360° feedback', 'Radar, gaps, comments'], ['examples/newsletter.lua', 'Newsletter to assemble', 'Others search for elements and fill them in, in Customize'], ['examples/drivers.lua', 'Motivation report, 11 pages', 'Cover, summary, a ruled table for each driver'], ['examples/motivation.lua', 'Motivation report', 'Top 3 and lowest 5 from a payload'], ['examples/leadership.lua', 'Leadership style', 'Nine-square map from a payload'], ['examples/workstyle.lua', 'Work style summary', 'Statements chosen by score'], ['examples/factsheet.lua', 'Fund factsheet', 'Returns and risk from monthly prices']];
+/** Templates and documents of this browser. */
+const shelf = listing({
+  E, sheet, done, toast, pop, pick, download,
+  open: (body, name) => { if (!load(body, name)) return false; guest = false; limited = false; savedRev = state.rev; setMode(state.script ? 'script' : 'edit'); return true; },
+  now: () => state.script ? E.text('@save') : E.bytes('@pack').slice(),
+  title: () => state.title,
+  port: async files => { const r = await ported(files); return r && { name: r.name, body: r.text }; },
+  feed: async text => { for (let i = 0; i < 6; i++) { const all = E.call('@needs', text); if (!all.length) return; for (const n of all) E.text('@share', JSON.stringify(await shareOf(n))); } },
+  themes: () => THEMES.map(([k, l]) => [l, () => theme.choose(k), theme.chosen === k]),
+  examples: use => el('div', { className: 'cards' }, ...EXAMPLES.map(([f, n, d]) => el('button', { onclick: async () => use(await (await fetch(f)).text(), n) }, el('b', {}, n), el('small', {}, d)))),
+});
+$('back').append(icon(ICONS.home));
+$('back').onclick = async () => { code.flush(); if (!guest && !shared && state.rev !== savedRev) { await shelf.save().catch(() => {}); savedRev = state.rev; } shelf.show(); };
 function examplesSheet() {
-  sheet('Examples', 'Open one to see how it is made. All data in them is made up.', el('div', { className: 'cards' }, ...EXAMPLES.map(([f, n, d]) => el('button', { onclick: () => { done(); replaceDoc('Open ' + n, async () => load(await (await fetch(f)).text(), n, new URL(f, location.href).href)); } }, el('b', {}, n), el('small', {}, d)))),
+  sheet('Examples', 'Open one to see how it is made. All data in them is made up. What you have open stays on your list.', el('div', { className: 'cards' }, ...EXAMPLES.map(([f, n, d]) => el('button', { onclick: () => { done(); replaceDoc('Open ' + n, async () => load(await (await fetch(f)).text(), n, new URL(f, location.href).href)); } }, el('b', {}, n), el('small', {}, d)))),
     el('div', { className: 'row' }, el('button', { onclick: done }, 'Close')));
 }
 const PROBLEMS = { overlap: 'Words overlap', covered: 'Hidden behind something', 'cut off': 'Runs off the page', tiny: 'Too small to read', faint: 'Hard to tell from its background', 'missing letter': 'The PDF font lacks a letter', 'not understood': 'Kept in the file, but not used', 'not in the payload': 'The payload has no such field', 'not translated': 'No translation for this language', error: 'Error' };
@@ -1322,12 +1331,15 @@ if (meet && !shown) {
     });
   } catch (e) { toast(`Can't open the shared document: ${e.message}`); }
 }
-let kept = null;
-if (!shown) try { kept = await shelf('readonly', s => s.get('last')) ?? localStorage.getItem('lilavati.doc'); } catch { /* storage is off */ }
-if (!shown && (!kept || !load(kept, 'your last document'))) await example();
+let kept = null, listed = false;
+if (!shown) try { kept = await shelf.last(); listed = await shelf.count() > 0 && !sessionStorage.getItem('lilavati.open'); } catch { /* storage is off */ }
+if (!shown && !(kept && load(kept.body, 'your last document') && (shelf.adopt(kept), true))) await example();
 changed();
 if (shown && !shared) { limited = new URLSearchParams(location.search).has('customize'); setMode(limited ? 'fill' : 'view'); }
 else if (!shown) setMode('script');
+savedRev = state.rev;
+$('back').hidden = limited;
+if (listed) await shelf.show();
 document.documentElement.dataset.ready = '1';
 /** A site that shows a document in a frame or window of its own may fill it in. Only a copy opened by a link takes part. */
 const around = parent !== window ? parent : opener;

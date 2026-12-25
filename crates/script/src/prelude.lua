@@ -348,7 +348,7 @@ function component(name, props, make, about)
       or tostring(s.value):match("^#%x%x%x%x%x%x$") and "color" or "text"
     spec[k], list[#list + 1] = s, s
   end
-  table.sort(list, function(a, b) return a.name < b.name end)
+  -- They stay in the order in which they are written.
   local from = home
   about = type(about) == "string" and { about = about } or about or {}
   if type(about) ~= "table" then fail("component " .. name .. ": what comes last tells about it, such as { about = \"A score with its bar\", tags = { \"score\" } }") end
