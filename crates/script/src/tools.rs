@@ -14,8 +14,8 @@ pub fn desk_tools() -> Vec<Json> {
         tool("write_script", "Replace the whole script. For a new document, or when most of it changes.", r#""script":{"type":"string"}"#, r#""script""#),
         tool("look", "What the script made: pages, tables with their columns, settings, and each element with the line it comes from, its text, place and size.", "", ""),
         tool("check", "What a reader would stumble over on the page, on a phone and on paper: words that overlap, are cut off, tiny or hard to see, and errors.", "", ""),
-        tool("customize", "Set one of the document's settings, such as its brand color, without touching the rest of the script. Without a value it goes back to what the script says.", r#""name":{"type":"string"},"value":{}"#, r#""name""#),
-        tool("payload", "Fill the document from one JSON value, instead of the script's own sample.", r#""value":{}"#, r#""value""#),
+        tool("customize", "Set one of the document's settings, such as its brand color, without touching the rest of the script. Without a value it goes back to what the script says.", r#""name":{"type":"string"},"value":{"type":["string","number","boolean"],"description":"what it becomes"}"#, r#""name""#),
+        tool("payload", "Fill the document from one JSON value, instead of the script's own sample.", r#""value":{"type":["object","array"],"description":"the JSON value itself"}"#, r#""value""#),
     ]
 }
 

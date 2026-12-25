@@ -311,6 +311,21 @@ cargo build --release -p lilavati-web --target wasm32-unknown-unknown
 node web/smoke.mjs target/wasm32-unknown-unknown/release/lilavati_web.wasm
 ```
 
+### Tests
+
+Every push runs these. They check against published specifications and programs of others, not only against ourselves.
+
+| What | Against | Run |
+|---|---|---|
+| PDFs of every example and of hard cases in `tests/cases` | veraPDF for PDF/A-2a and PDF/UA-1, qpdf, pikepdf, and Poppler's picture beside ours | `python3 tests/pdf.py target/release/lilavati` |
+| HTML and CSS as it is drawn on pages and in PDFs | The same HTML in Chrome, word by word: cases from the CSS specifications, and 300 pages put together by chance | `node tests/html.mjs dist` |
+| The script editor | A real browser with a keyboard and a mouse | `node tests/editor.mjs dist` |
+| Both MCP servers | The protocol's own JSON Schemas, and what its text asks for | `node tests/mcp.mjs target/release/lilavati-mcp`, `node tests/mcp.mjs dist/lilavati.wasm` |
+| Lua, JSON, CSV, PNG | Lua's own tests, JSONTestSuite, csv-spectrum, PngSuite (see `tests/specs/README.md`) | `cargo test` |
+| Several people and Claude at once | A simulation in which nothing may get lost | `node worker/test.mjs dist/lilavati.wasm` |
+
+`dist` is a folder with the built page. The browser tests also take the address of the development server, `'http://127.0.0.1:8080/?native'`.
+
 Pushing to `main` tests, builds and deploys to GitHub Pages. In the repository's Settings, under Pages, set Source to "GitHub Actions" once.
 
 ## Compared with other tools
