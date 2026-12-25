@@ -82,6 +82,24 @@ Turn a document of another tool into the script of the open document, all of it 
 | `name` (needed) | string | file name with its ending, such as paper.tex, notes.md, model.ipynb, page.html or sales.csv |
 | `text` (needed) | string | the whole file |
 
+## texts
+
+The narrative library of a document: texts(…) chosen by score and other data. Without do: every text with its conditions, where nothing is said for a score, what isn't translated. do = find tries facts such as { driver: "Goals", score: 8 }. do = xliff or csv gives a file for translators, and take puts what they send back into the script. do = set changes one cell.
+
+| Argument | Type | |
+|---|---|---|
+| `do` | `report`, `find`, `csv`, `xliff`, `take`, `set` |  |
+| `name` | string | which texts, if there are several |
+| `facts` | object |  |
+| `language` | string |  |
+| `from` | string | xliff: language of the originals |
+| `to` | string | xliff: language to translate into |
+| `file` | string | take: the XLIFF or CSV |
+| `row` | integer | set: from 0; one more than there are makes a new one |
+| `col` | integer | set: from 0 |
+| `value` | string |  |
+| `remove` | boolean | set: take the row out |
+
 ## look
 
 What the script made: pages, tables with their columns, settings, and each element with the line it comes from, its text, place and size.

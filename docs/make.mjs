@@ -1,6 +1,7 @@
 // Writes the parts of the documentation that the code itself knows: what each
 // module is for, the MCP tools, the words of a script, and openapi.json.
 //   node docs/make.mjs lilavati.wasm [--check]
+//   node docs/make.mjs http://127.0.0.1:8080/     with the devserver running
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fromWasm } from '../web/engine.js';
@@ -28,7 +29,9 @@ const modules = () => {
   }
   return s;
 };
-const E = await fromWasm(readFileSync(wasm)), kept = new Map();
+/** Without a WASM build: the address of `devserver`, asked with curl because the engine answers at once. */
+const far = url => ({ text: (name, arg = '') => { const b = execFileSync('curl', ['-s', '--noproxy', '*', '--data-binary', '@-', `${url}engine/exec`], { input: Buffer.concat([Buffer.from([name.length]), Buffer.from(name + arg)]), maxBuffer: 1e8 }); if (b[0] !== 1) throw new Error(b.subarray(1)); return b.subarray(1).toString(); } });
+const E = /^http/.test(wasm) ? far(wasm) : await fromWasm(readFileSync(wasm)), kept = new Map();
 const space = new Space(E, { get: k => kept.get(k) ?? null, put: (k, v) => kept.set(k, v), delete: k => kept.delete(k), list: p => [...kept.keys()].filter(k => k.startsWith(p)) }, () => {}, async () => ({}));
 const { tools } = (await space.mcp({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).result;
 const type = p => p.enum ? p.enum.map(e => `\`${e}\``).join(', ') : [p.type].flat().join(' or ') + (p.items?.type ? ` of ${p.items.type}s` : '');

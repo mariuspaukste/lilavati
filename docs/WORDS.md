@@ -945,6 +945,50 @@ text(tr("hello", { name = "Ieva" }) .. " · " .. tr("days", { n = 3 }))
 
 Words in the language of the moment: `tr("hello", { name = "Ieva" })` from `words`, or right here: `tr{ en = "Total", lt = "Iš viso" }`.
 
+### texts
+`texts("…", [==[ part,score,en,lt ]==])`
+
+A library of texts chosen by data, for reports that write themselves. Each row is a whole sentence. Columns with the code of a language hold it in that language, `note` is for translators, `id` keeps a name for it, and all others say when it is used. In them `7-10`, `<4`, `>=8`, `a|b` and `!a` are understood, and an empty cell means that it doesn't matter. `7-10` also takes 6.7, which rounds to 7.
+
+Under Texts in the menu you see all of them by score, where nothing is said and what isn't translated, and take them out for translators as CSV or XLIFF and back in. Keep the texts between `[==[` and `]==]`, so that they can be changed there. A document with only texts and `library()` serves many reports through `use`.
+```lua
+texts("skills", [==[
+skill,part,score,en,lt
+Listening,line,7-10,"{name} hears what others leave out.","{name} išgirsta, ką kiti nutyli."
+Listening,line,1-3,"{name} answers before others have finished.","{name} atsako kitiems nebaigus."
+,line,,"{name} does this as well as most.","{name} tai daro kaip dauguma."
+Listening,tip,1-3,Count to three before you answer.,Prieš atsakydami suskaičiuokite iki trijų.
+Listening,tip,1-3,Say back what you heard.,"Pakartokite, ką išgirdote."
+]==])
+text(say("skills", { skill = "Listening", part = "line", score = 8, name = "Rasa" }))
+```
+
+### say
+`say("…", { part = "", score = 8 })`
+
+The text that fits these facts best, in the language of the moment. A row that asks for more wins over one that asks for less, so a row for this very driver and score goes before a general one. Names in `{ }` are filled from the facts. If several fit equally well, the first is taken, or with `seed = payload.name` one that differs from person to person and stays the same for each.
+```lua
+texts("mood", [==[
+score,en
+7-10,Things go well.
+1-6,There is room to grow.
+]==])
+for _, v in ipairs{ 9, 4 } do text(v .. ": " .. say("mood", { score = v })) end
+```
+
+### says
+`says("…", { part = "tip", score = 2 })`
+
+All texts that fit equally well, as a list: tips, strengths, questions. `all = true` adds the more general ones too.
+```lua
+texts("advice", [==[
+part,score,en
+tip,1-3,Ask for an example.
+tip,1-3,Write down the answer.
+]==])
+for _, s in ipairs(says("advice", { part = "tip", score = 2 })) do text("- " .. s) end
+```
+
 ### language
 `language{ w = 180 }…`
 

@@ -64,6 +64,7 @@ The engine: documents, layout, drawing, PDF. It has no script language of its ow
 | [`rich.rs`](../crates/core/src/rich.rs) | Text with styles inside it: templates, light markup and line breaking. |
 | [`svg.rs`](../crates/core/src/svg.rs) | Inline SVG as drawing marks, so icons stay sharp in a PDF. Shapes, paths, groups, transforms, gradients, words, styles, copies made with `use`, and clipping by a simple shape are drawn. Filters, masks, patterns and turned words are not: a browser shows those, and gives a picture of them for a PDF. |
 | [`weave.rs`](../crates/core/src/weave.rs) | Bringing two changed versions of one text together, line by line. |
+| [`xml.rs`](../crates/core/src/xml.rs) | XML as a tree: what Word, Excel and translation programs write. Names keep their prefix, such as w:p. No entities of its own are read, so a small file can't become a huge one. |
 
 ## crates/lua
 
@@ -100,6 +101,7 @@ Scripts that make documents, on top of the two above.
 | [`port/page.rs`](../crates/script/src/port/page.rs) | Web pages and spreadsheets. |
 | [`port/tex.rs`](../crates/script/src/port/tex.rs) | LaTeX: articles and reports with sections, lists, formulas, figures, tables, theorems, footnotes, references and a list of sources. Macros made with \newcommand are put in; packages that draw are not run. |
 | [`prelude.lua`](../crates/script/src/prelude.lua) | What a document script can say. Everything lands on the page from top to bottom, unless it is given an x and a y. |
+| [`texts.rs`](../crates/script/src/texts.rs) | Texts chosen by data: a table with one whole sentence a row, columns that say when it is used, and a column for each language. `texts` and `say` in a script read it, people look through it by score, and translators get it as CSV or XLIFF and give it back. |
 | [`tools.rs`](../crates/script/src/tools.rs) | What Claude can do with a document. It works on the script, like a person. |
 
 ## crates/mcp
@@ -146,6 +148,7 @@ The page.
 | [`i18n.js`](../web/i18n.js) | The language of the app itself. Each is one JSON file in i18n/, with the English phrase and what it is in that language; {0} stands for what is filled in. A phrase that is missing stays English. To add a language, add a file and a line in i18n/index.json. |
 | [`live.js`](../web/live.js) | Live versions of elements, above the canvas. The engine always has a still version to draw; this only takes over while something is really running, so a page that can't run frames still shows every document whole. |
 | [`paint.js`](../web/paint.js) | The words of a script: their places, and their colors. |
+| [`texts.js`](../web/texts.js) | The narrative library of a document: every text by score, a try-out with any facts, what is missing, and the way to translators and back. |
 | [`theme.js`](../web/theme.js) | How the tool itself looks: pixel art, in four seasons of light. Documents keep their own looks. Its pictures are SVG, painted here dot by dot. |
 | [`together.js`](../web/together.js) | A document that lives on a server, open in several places at once. Changes travel as whole documents and are joined element by element by the engine. |
 
