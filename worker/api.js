@@ -10,6 +10,7 @@ const json = schema => ({ 'application/json': { schema } });
 const payload = { description: 'One JSON value of any shape. The script reads it as `payload`.', oneOf: [{ type: 'object' }, { type: 'array' }] };
 
 /** The description of it all. */
+const table = { name: 'name', in: 'path', required: true, ...text('Its name') }, gone = { description: 'It is gone', content: json({ type: 'object', required: ['name'], properties: { name: { type: 'string' } } }) };
 export const openapi = {
   openapi: '3.1.0',
   info: { title: 'Lilavati', version: '1', summary: 'Reports, dashboards and small websites from one Lua script and your data', description: 'Documents are made by a script, in the page or by Claude. Programs fill them with a payload and get PDFs and web pages. Claude itself uses the Model Context Protocol at `/{key}/mcp` instead, which describes its own tools.', license: { name: 'See the repository', url: 'https://github.com/mariuspaukste/lilavati' } },
@@ -28,6 +29,10 @@ export const openapi = {
       post: { operationId: 'fillDocument', summary: 'The document filled with your data. The document itself stays as it is', requestBody: { required: true, content: json({ $ref: '#/components/schemas/Fill' }) }, responses: { 200: made, 404: problem('There is no such document'), 422: problem('The script can’t work with this payload, and why') } },
     },
     '/api/render/{format}': { parameters: [format], post: { operationId: 'render', summary: 'Make something from a script without keeping it', requestBody: { required: true, content: json({ allOf: [{ $ref: '#/components/schemas/Fill' }, { type: 'object', required: ['script'], properties: { script: { type: 'string', description: 'The Lua script' } } }] }) }, responses: { 200: made, 422: problem('The script has a mistake, and where') } } },
+    '/api/tables': { get: { operationId: 'tables', summary: 'The private SQL tables', responses: { 200: { description: 'All of them', content: json({ type: 'array', items: { $ref: '#/components/schemas/Table' } }) } } } },
+    '/api/tables/{name}': { parameters: [table], put: { operationId: 'putTable', summary: 'Add or replace a table', description: 'All queries are asked again, and open documents get the new answers.', requestBody: { required: true, content: { 'text/csv': { schema: { type: 'string', description: 'CSV with a heading' } } } }, responses: { 200: { description: 'It is there', content: json({ $ref: '#/components/schemas/Table' }) }, 422: problem('This can’t be a table') } }, delete: { operationId: 'removeTable', summary: 'Delete a table', responses: { 200: gone, 422: problem('There is none') } } },
+    '/api/queries': { get: { operationId: 'queries', summary: 'The queries that documents may ask', responses: { 200: { description: 'All of them', content: json({ type: 'array', items: { $ref: '#/components/schemas/Query' } }) } } } },
+    '/api/queries/{name}': { parameters: [table], put: { operationId: 'putQuery', summary: 'Add or change a query', requestBody: { required: true, content: json({ type: 'object', properties: { sql: { type: 'string', description: 'One SELECT, as SQLite has it' }, documents: { type: 'array', items: { type: 'string' }, description: 'Who may ask it, or "*" for all' } } }) }, responses: { 200: { description: 'It is there. If the SQL has a mistake, error says which', content: json({ $ref: '#/components/schemas/Query' }) }, 422: problem('This can’t be a query') } }, delete: { operationId: 'removeQuery', summary: 'Delete a query', responses: { 200: gone, 422: problem('There is none') } } },
   },
   components: {
     securitySchemes: { key: { type: 'http', scheme: 'bearer', description: 'The KEY of this server, as set in Cloudflare' } },
@@ -37,6 +42,8 @@ export const openapi = {
       Saved: { type: 'object', required: ['name', 'pages'], properties: { name: { type: 'string' }, pages: { type: 'integer' } } },
       Setting: { type: 'object', required: ['name', 'type'], properties: { name: { type: 'string' }, label: { type: 'string' }, type: { type: 'string', enum: ['text', 'color', 'number', 'toggle', 'choice', 'image', 'long', 'slot'] }, value: { type: ['string', 'number', 'boolean'] }, options: { type: 'array', items: { type: 'string' } } } },
       Details: { type: 'object', required: ['name', 'settings'], properties: { name: { type: 'string' }, pages: { type: 'integer' }, settings: { type: 'array', items: { $ref: '#/components/schemas/Setting' } }, payload: { description: 'The sample payload, whose shape yours should have' } } },
+      Table: { type: 'object', required: ['name', 'rows', 'columns'], properties: { name: { type: 'string' }, rows: { type: 'integer' }, columns: { type: 'array', items: { type: 'string' } } } },
+      Query: { type: 'object', required: ['name', 'sql', 'documents'], properties: { name: { type: 'string' }, sql: { type: 'string' }, documents: { type: 'array', items: { type: 'string' } }, rows: { type: 'integer' }, error: { type: 'string' }, time: { type: 'integer', description: 'When it was asked, in milliseconds since 1970' } } },
       Fill: { type: 'object', properties: { payload, settings: { type: 'object', description: 'Values for settings, such as { "color": "#1d7a66" }', additionalProperties: true }, language: { type: 'string', description: 'Who reads it, such as "lt"' } } },
     },
   },
@@ -70,11 +77,25 @@ export async function api(space, request, path) {
       if (m === 'PUT') return answer({ name: n, pages: space.save(n, await request.text(), mistake) });
     }
     if (what === 'documents' && form && (m === 'GET' || m === 'POST')) { const a = m === 'POST' ? await body() : {}; load(); return fill(a, form); }
+    if (what === 'tables') {
+      if (!n && m === 'GET') return answer(await space.table({ does: 'list' }));
+      try {
+        if (n && !form && m === 'PUT') return answer(await space.table({ does: 'put', name: n, csv: await request.text() }));
+        if (n && !form && m === 'DELETE') { await space.table({ does: 'remove', name: n }); return answer({ name: n }); }
+      } catch (e) { throw new Wrong(422, e.message); }
+    }
+    if (what === 'queries') {
+      if (!n && m === 'GET') return answer(space.queries());
+      try {
+        if (n && !form && m === 'PUT') return answer(await space.ask_as(n, await body()));
+        if (n && !form && m === 'DELETE') { space.forget(n); return answer({ name: n }); }
+      } catch (e) { throw e instanceof Wrong ? e : new Wrong(422, e.message); }
+    }
     if (what === 'render' && n && m === 'POST') {
       const a = await body();
       if (typeof a.script !== 'string') throw new Wrong(400, 'script is missing');
       space.open = null;
-      space.feed(a.script);
+      space.feed(a.script, null);
       E.text('@load', 'return { nodes = {} }');
       E.text('@write', a.script);
       mistake();

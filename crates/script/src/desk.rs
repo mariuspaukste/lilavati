@@ -205,6 +205,7 @@ impl Desk {
         }
     }
     /// Another document that shares its parts, or why it can't be had.
+    /// The answer to a query comes the same way, as CSV.
     pub fn share(&mut self, name: &str, text: Result<Rc<str>, String>) {
         let mut all = (*self.ed.doc.data.library).clone();
         if all.iter().any(|d| *d.0 == *name && d.1 == text) {
@@ -224,7 +225,7 @@ impl Desk {
                 return;
             }
             for n in needs {
-                let t = find(&n).and_then(|t| if shares(&t) { Ok(t) } else { Err(format!("\"{n}\" doesn't share its components. Put library() at its top")) });
+                let t = find(&n).and_then(|t| if shares(&t) || n.starts_with(QUERY) { Ok(t) } else { Err(format!("\"{n}\" doesn't share its components. Put library() at its top")) });
                 self.share(&n, t.map(Into::into));
             }
         }
@@ -238,7 +239,7 @@ impl Desk {
                 continue;
             }
             match self.ed.doc.data.library.iter().find(|d| *d.0 == *n) {
-                Some((_, Ok(t))) => todo.extend(uses(t)),
+                Some((k, Ok(t))) => if !k.starts_with(QUERY) { todo.extend(uses(t)) },
                 Some(_) => {}
                 None => out.push(n.clone()),
             }
@@ -463,8 +464,19 @@ pub fn uses(src: &str) -> Vec<String> {
             out.push(n.to_string());
         }
     }
+    // What a server answers to a query of its owner: data("sales", { query = "Sales by month" }).
+    for (i, _) in src.match_indices("query") {
+        if src[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.') { continue; }
+        let Some(r) = src[i + 5..].trim_start().strip_prefix('=').map(str::trim_start) else { continue };
+        let Some(q) = r.chars().next().filter(|c| matches!(c, '"' | '\'')) else { continue };
+        if let Some((n, _)) = r[1..].split_once(q).filter(|n| !n.0.contains('\n')) {
+            out.push(format!("{QUERY}{n}"));
+        }
+    }
     out
 }
+/// What is before the name of a query among the names of documents.
+pub const QUERY: &str = "query:";
 /// Whether a document lets others use its parts.
 pub fn shares(src: &str) -> bool {
     src.lines().any(|l| l.trim_start().strip_prefix("library").is_some_and(|r| r.trim_start().starts_with(['(', '{', '"', '\''])))

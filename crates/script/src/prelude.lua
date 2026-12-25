@@ -111,8 +111,10 @@ getmetatable(data).__call = function(_, a, b, c)
   if type(t.name) ~= "string" then fail('data needs a name first, such as data("sales", [[month,amount\nJan,120]])') end
   if t.name == "words" and (type(b) == "string" or t.csv) then return words(b or t.csv) end
   if taken[t.name] then fail('data can\'t be named "' .. t.name .. '", because a script says something else with that word') end
+  -- A query that the owner of the server has written. Only its answer comes here.
+  if t.query then t.csv, t.query = _answer(tostring(t.query)), nil end
   if type(b) == "string" then t.csv = b elseif type(b) == "table" then t.rows = b end
-  if not (t.csv or t.rows or t.lua or t.url) then fail("data " .. t.name .. " needs CSV text or rows") end
+  if not (t.csv or t.rows or t.lua or t.url) then fail("data " .. t.name .. " needs CSV text, rows, url or query") end
   local e = _table(t)
   if e then fail("data " .. t.name .. ": " .. e) end
   doc.data[#doc.data + 1] = t

@@ -86,7 +86,8 @@ jobs:
   # The finished files, for embedding the editor in other sites.
   dist:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: build
+    # The server takes its engine from here, so nothing untested gets to it.
+    needs: [build, together]
     runs-on: ubuntu-latest
     permissions:
       contents: write

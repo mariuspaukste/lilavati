@@ -59,6 +59,7 @@ export function together({ E, address, start, update, busy, say, status, library
       } else if (m.type === 'clashes') say(`Changed by both at once, and the other stayed: ${m.clashes[0]}${m.clashes.length > 1 ? `, and ${m.clashes.length - 1} more` : ''}`);
       else if (m.type === 'same') { queue.push(m); next(); }
       else if (m.type === 'gone') { say('This document was deleted. What you see is still here; use Save to keep it.'); api.leave(); }
+      else if (m.type === 'over') { say('This link was cancelled. What you see is still here, but changes stay with you.'); api.leave(); }
       else if (m.type === 'error') { sent = null; say(`The change was not taken: ${m.message}`); }
     };
     ws.onclose = () => {

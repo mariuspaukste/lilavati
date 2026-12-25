@@ -9,17 +9,25 @@ const OWN = [
   tool('open', 'Open a document by name. Makes an empty one if there is none with this name, unless existing is true. Everything after this is about it. With from, a new document begins as a copy: of another document here, or of an example such as drivers, talent, insights, web, website, invoice, paper, slides or board.', { name, existing: { type: 'boolean' }, from: { type: 'string', description: 'name of a document or an example' } }, ['name']),
   tool('links', 'Addresses of the open document: edit (script and result side by side), customize (only the settings), look, PDF, web page, and the script as a file.', {}, [], { readOnlyHint: true }),
   tool('earlier', `Bring back the open document as it was some changes ago. The last ${KEEP} are kept, and this counts as a change too.`, { back: { type: 'integer', minimum: 1 } }, ['back'], { destructiveHint: true }),
+  tool('share', 'Links to the open document for other people. Without do: all there are. do = new makes one that can be cancelled alone and may end by itself. do = cancel takes away one by its id, or with all = true every link of this document, also those of the tool links, which are other ones from then on. Ask the person before cancelling.', { do: { type: 'string', enum: ['list', 'new', 'cancel'] }, may: { type: 'string', enum: ['view', 'fill', 'edit'], description: 'fill changes only the settings' }, label: { type: 'string', description: 'for whom' }, days: { type: 'integer', minimum: 0, description: 'until it ends. 0 for no end' }, id: { type: 'string' }, all: { type: 'boolean' } }),
+  tool('tables', 'The owner\'s private SQL tables, kept apart from all documents. Documents and links never get them, only the answers of queries. Without do: names, columns and numbers of rows. do = put adds or replaces one from CSV with a heading.', { do: { type: 'string', enum: ['list', 'put', 'remove'] }, name: { type: 'string', description: 'letters, digits and _' }, csv: { type: 'string' } }, [], { destructiveHint: true }),
+  tool('queries', 'SQL questions (SQLite, SELECT only) to the owner\'s tables, each with a name. A document asks one with data("sales", { query = "Sales by month" }) and gets the answer as a table, never the SQL or what is behind it. Everyone with a link to the document can get at the whole answer, so add things up and leave out names of people who aren\'t shown. do = try shows the first rows. do = set keeps one for the documents in the list, or the open one. Answers follow the tables.', { do: { type: 'string', enum: ['list', 'try', 'set', 'remove'] }, name: { type: 'string' }, sql: { type: 'string' }, documents: { type: 'array', items: { type: 'string' }, description: 'names of documents that may ask it, or "*" for all' } }, [], { destructiveHint: true }),
   tool('remove_document', 'Delete a document for good. Ask the person first.', { name }, ['name'], { destructiveHint: true }),
 ];
 const text = (t, isError = false) => ({ content: [{ type: 'text', text: typeof t === 'string' ? t : JSON.stringify(t) }], isError });
 /** Names that a script gives to use("…"). */
-const uses = t => [...String(t).matchAll(/^[ \t]*use\s*\(?\s*(["'])(.*?)\1/gm)].map(m => m[2]);
+const uses = t => [...[...String(t).matchAll(/^[ \t]*use\s*\(?\s*(["'])(.*?)\1/gm)].map(m => m[2]), ...[...String(t).matchAll(/(?<![\p{L}\p{N}_.])query\s*=\s*(["'])(.*?)\1/gu)].map(m => QUERY + m[2])];
+/** What is before the name of a query among the names of documents. */
+const QUERY = 'query:';
 const clean = n => String(n ?? '').trim().replace(/[\s/\\]+/g, ' ').slice(0, 80);
 
 export class Space {
-  /** store: get(key), put(key, value), delete(key), list(prefix) with strings and bytes. send(name, message). */
-  constructor(engine, store, send, address, example = async () => null) {
-    this.example = example;
+  /**
+   * store: get(key), put(key, value), delete(key), list(prefix) with strings and bytes. send(name, message).
+   * links: give(name, o), given(name) and cancel(name, id). tables: does one thing to the owner's tables.
+   */
+  constructor(engine, store, send, address, { example = async () => null, links = null, tables = async () => { throw new Error('this server has no tables'); } } = {}) {
+    Object.assign(this, { example, links, tables });
     this.E = engine;
     this.store = store;
     this.send = send;
@@ -33,23 +41,31 @@ export class Space {
 
   info(n) { const j = this.store.get('doc:' + n); return j ? JSON.parse(j) : null; }
   /** What another document gets of this one: its text, if it says that it shares. */
-  library(n) {
+  library(n, asker) {
+    if (n.startsWith(QUERY)) {
+      const q = this.query(n.slice(QUERY.length));
+      // Whether it exists is nobody's business who may not ask it.
+      if (!q || asker !== null && !q.documents.includes('*') && !q.documents.includes(asker)) return { name: n, why: `this document has no answer to "${n.slice(QUERY.length)}". The owner of the server decides which documents may ask a query` };
+      return q.error ? { name: n, why: `${n.slice(QUERY.length)}: ${q.error}` } : { name: n, text: this.store.get('answer:' + n.slice(QUERY.length)) };
+    }
     const i = this.info(n), text = i && this.store.get(`version:${n}:${i.rev}`);
     if (!i) return { name: n, why: `there is no document "${n}"` };
     return this.E.text('@shares', text) === 'true' ? { name: n, text } : { name: n, why: `"${n}" doesn't share its components. Put library() at its top` };
   }
-  /** Give the engine the documents whose components a text uses, before it runs. */
-  feed(text) {
+  /** Give the engine what a text uses, before it runs: components of other documents, and answers as far as document `asker` may have them. Null may have all. */
+  feed(text, asker) {
     for (let i = 0; i < 8; i++) {
       const needs = JSON.parse(this.E.text('@needs', text));
-      if (!needs.length) return;
-      for (const n of needs) { this.held.add(n); this.E.text('@share', JSON.stringify(this.library(n))); }
+      if (!needs.length) break;
+      for (const n of needs) { this.held.add(n); this.E.text('@share', JSON.stringify(this.library(n, asker))); }
     }
+    // The engine may still hold an answer that another document got.
+    for (const l of this.libraries(text, asker)) if (l.name.startsWith(QUERY)) this.E.text('@share', JSON.stringify(l));
   }
   /** All that a text uses, for someone who opens it. */
-  libraries(text) {
+  libraries(text, asker) {
     const all = new Map(), todo = uses(text);
-    while (todo.length && all.size < 40) { const n = todo.pop(); if (all.has(n)) continue; const l = this.library(n); all.set(n, l); if (l.text) todo.push(...uses(l.text)); }
+    while (todo.length && all.size < 40) { const n = todo.pop(); if (all.has(n)) continue; const l = this.library(n, asker); all.set(n, l); if (l.text && !n.startsWith(QUERY)) todo.push(...uses(l.text)); }
     return [...all.values()];
   }
   /** Put a document into the engine. */
@@ -58,7 +74,7 @@ export class Space {
     const i = this.info(n);
     if (!i) throw new Error(`there is no document "${n}"`);
     const text = this.store.get(`version:${n}:${i.rev}`);
-    this.feed(text);
+    this.feed(text, n);
     this.E.text('@resume', text);
     return this.open = { name: n, rev: i.rev, text: this.E.text('@save'), done: i.done ?? [] };
   }
@@ -78,14 +94,14 @@ export class Space {
     this.store.put(`version:${o.name}:${o.rev}`, now);
     this.store.put('doc:' + o.name, JSON.stringify({ rev: o.rev, time: Date.now(), done: o.done }));
     this.store.delete(`version:${o.name}:${o.rev - KEEP}`);
-    if (news.length) for (const l of this.libraries(now)) this.send(o.name, { type: 'library', ...l });
+    if (news.length) for (const l of this.libraries(now, o.name)) this.send(o.name, { type: 'library', ...l });
     this.send(o.name, { type: 'doc', rev: o.rev, text: now, by, for: reply });
     this.pass(o.name);
     return true;
   }
   /** This document changed. Those that use its components follow. */
   pass(n) {
-    const l = this.library(n);
+    const l = this.library(n, null);
     if (this.held.has(n)) this.E.text('@share', JSON.stringify(l));
     for (const k of this.store.list('doc:')) {
       const other = k.slice(4);
@@ -93,12 +109,12 @@ export class Space {
     }
   }
   /** Someone who writes wants to use another document. */
-  ask(n, { name }) { return { type: 'library', ...this.library(clean(name)) }; }
+  ask(n, { name }) { return { type: 'library', ...this.library(clean(name), n) }; }
   /** What a page gets when it connects. */
   hello(n, may) {
     const o = this.load(n), block = (+this.store.get('blocks') || 1) + 1;
     this.store.put('blocks', '' + block);
-    return { type: 'doc', name: n, rev: o.rev, text: o.text, may, block, done: o.done, library: this.libraries(o.text) };
+    return { type: 'doc', name: n, rev: o.rev, text: o.text, may, block, done: o.done, library: this.libraries(o.text, n) };
   }
 
   /** Someone changed the document in the page, starting from version `rev`. */
@@ -106,7 +122,7 @@ export class Space {
     const o = this.load(n);
     let clashes = [];
     try {
-      this.feed(theirs);
+      this.feed(theirs, n);
       if (rev === o.rev) this.E.text('@adopt', theirs);
       else {
         const old = this.store.get(`version:${n}:${rev}`);
@@ -150,7 +166,7 @@ export class Space {
   save(name, script, check) {
     const n = clean(name);
     if (!n) throw new Error('a document needs a name');
-    this.feed(script);
+    this.feed(script, n);
     this.open = null;
     this.E.text('@load', 'return { nodes = {} }');
     this.E.text('@write', script);
@@ -172,8 +188,8 @@ export class Space {
         if (OWN.some(t => t.name === n)) return answer(text(await this.own(n, a, session)));
         const at = this.current(session);
         if (this.info(at)) this.load(at); else this.create(at);
-        if (a.script) this.feed(a.script);
-        for (const e of Array.isArray(a.edits) ? a.edits : []) this.feed(e?.new ?? '');
+        if (a.script) this.feed(a.script, at);
+        for (const e of Array.isArray(a.edits) ? a.edits : []) this.feed(e?.new ?? '', at);
         const r = JSON.parse(this.E.text('@mcp', JSON.stringify(m)));
         this.keep('Claude');
         return r;
@@ -197,6 +213,9 @@ export class Space {
     this.pass(n);
     if (this.open?.name === n) this.open = null;
     this.send(n, { type: 'gone' });
+    // A new document with this name must not open for those who had the old one.
+    this.links?.cancel(n);
+    for (const q of this.queries()) if (q.documents.includes(n)) this.store.put('query:' + q.name, JSON.stringify({ ...this.query(q.name), documents: q.documents.filter(d => d !== n) }));
     return 'removed';
   }
   /** The documents for the listing page: GET the list or a script, PUT one, DELETE one. */
@@ -206,7 +225,41 @@ export class Space {
     if (method === 'DELETE') return this.remove(name);
     const i = this.info(name);
     if (!i) throw new Error(`there is no document "${name}"`);
-    return { name, script: this.store.get(`version:${name}:${i.rev}`), libraries: this.libraries(this.store.get(`version:${name}:${i.rev}`)) };
+    return { name, script: this.store.get(`version:${name}:${i.rev}`), libraries: this.libraries(this.store.get(`version:${name}:${i.rev}`), name) };
+  }
+
+  // ---- queries: what documents get of the owner's tables
+
+  query(n) { const q = this.store.get('query:' + n); return q ? JSON.parse(q) : null; }
+  queries() { return this.store.list('query:').map(k => ({ name: k.slice(6), ...this.query(k.slice(6)) })).sort((a, b) => a.name.localeCompare(b.name)); }
+  /** Ask it now, keep the answer and tell those who use it. */
+  async answer(name, q) {
+    const { error: _, ...rest } = q;
+    let r;
+    try { r = await this.tables({ does: 'ask', sql: q.sql }); } catch (e) { r = { error: e.message }; }
+    const now = { ...rest, ...r.error ? { error: r.error } : { rows: r.rows }, time: Date.now() };
+    this.store.put('query:' + name, JSON.stringify(now));
+    if (!r.error) this.store.put('answer:' + name, r.csv); else this.store.delete('answer:' + name);
+    for (const d of this.all()) {
+      if (!this.libraries(this.store.get(`version:${d.name}:${this.info(d.name).rev}`), null).some(l => l.name === QUERY + name)) continue;
+      const l = this.library(QUERY + name, d.name);
+      if (this.open?.name === d.name) this.E.text('@share', JSON.stringify(l));
+      this.send(d.name, { type: 'library', ...l });
+    }
+    return { name, ...now };
+  }
+  async ask_as(name, { sql, documents }) {
+    const n = clean(name), was = this.query(n), all = (documents ?? was?.documents ?? []).map(d => clean(d)).filter(Boolean);
+    if (!n || /["']/.test(n)) throw new Error('a query needs a name without quotes');
+    if (typeof sql !== 'string' && !was) throw new Error('a new query needs its SQL');
+    return this.answer(n, { ...was, sql: sql ?? was.sql, documents: [...new Set(all)] });
+  }
+  forget(n) { if (!this.query(n)) throw new Error(`there is no query "${n}"`); this.store.delete('query:' + n); this.store.delete('answer:' + n); this.open = null; for (const d of this.all()) this.send(d.name, { type: 'library', ...this.library(QUERY + n, d.name) }); return 'removed'; }
+  /** Put or remove a table. All answers are asked for again. */
+  async table(o) {
+    const r = await this.tables(o);
+    if (o.does !== 'list') for (const { name, ...q } of this.queries()) await this.answer(name, q);
+    return r;
   }
 
   /** The tools that the engine has. */
@@ -226,7 +279,7 @@ export class Space {
           const from = clean(a.from), text = from && (this.info(from) ? this.store.get(`version:${from}:${this.info(from).rev}`) : /^[\w-]+$/.test(from) ? await this.example(from) : null);
           if (from && !text) throw new Error(`there is no document or example "${from}"`);
           this.create(want);
-          if (text) { this.feed(text); this.E.text('@write', text); this.keep('Claude'); }
+          if (text) { this.feed(text, want); this.E.text('@write', text); this.keep('Claude'); }
         }
         const o = this.open;
         this.store.put('last', want);
@@ -241,25 +294,20 @@ export class Space {
         this.keep('Claude');
         return 'brought back';
       }
+      case 'share': {
+        if (!this.info(at)) throw new Error('nothing is open yet');
+        if (a.do === 'new') return this.links.give(at, { may: a.may, label: a.label, days: a.days });
+        if (a.do === 'cancel') { if (!a.id && !a.all) throw new Error('give the id of a link, or all = true for every link of this document'); this.links.cancel(at, a.all ? null : a.id); return { cancelled: a.all ? 'all links of this document' : a.id, links: await this.address(at), given: this.links.given(at) }; }
+        return { links: await this.address(at), given: this.links.given(at) };
+      }
+      case 'tables': return a.do === 'put' ? this.table({ does: 'put', name: a.name, csv: a.csv }) : a.do === 'remove' ? this.table({ does: 'remove', name: a.name }) : this.table({ does: 'list' });
+      case 'queries': {
+        if (a.do === 'try') { const r = await this.tables({ does: 'ask', sql: a.sql }); return { rows: r.rows, begins: r.csv.split('\n').slice(0, 21).join('\n') }; }
+        if (a.do === 'set') return this.ask_as(a.name, { sql: a.sql, documents: a.documents ?? (this.query(clean(a.name)) || !this.info(at) ? undefined : [at]) });
+        if (a.do === 'remove') return this.forget(clean(a.name));
+        return this.queries();
+      }
       case 'remove_document': return this.remove(a.name);
     }
   }
-}
-
-const KINDS = ['edit', 'fill', 'view'];
-/** Keys made from the one secret. Each opens one document in one way, and says nothing about the others. */
-export async function keyring(secret) {
-  const enc = new TextEncoder(), k = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const of = async (kind, name) => [...new Uint8Array(await crypto.subtle.sign('HMAC', k, enc.encode(`${kind}\n${name}`)))].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 40);
-  return {
-    /** What this key may do with this document, or null. */
-    async role(key, name) { if (name === 'shelf' && key === await of('shelf', '')) return 'shelf'; for (const kind of KINDS) if (key === await of(kind, name)) return kind; return null; },
-    /** The page with the documents of this server on its list, to open, change and delete all of them. */
-    async shelf(origin, page) { return `${page}#shelf=${encodeURIComponent(`${origin}/${await of('shelf', '')}/shelf`)}`; },
-    /** Addresses to pass on. The page reads its part after the #, which browsers don't send to its server. */
-    async links(origin, page, name) {
-      const n = encodeURIComponent(name), to = async kind => `${page}#live=${encodeURIComponent(`${origin}/${await of(kind, name)}/live/${n}`)}`, view = await of('view', name);
-      return { edit: await to('edit'), customize: await to('fill'), look: await to('view'), ...Object.fromEntries(['pdf', 'html', 'lua'].map(x => [x, `${origin}/${view}/${n}.${x}`])) };
-    },
-  };
 }

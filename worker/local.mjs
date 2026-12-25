@@ -22,19 +22,27 @@ globalThis.Response = class extends Plain {
   constructor(body, o = {}) { super(body, o.status === 101 ? { ...o, status: 200 } : o); if (o.status === 101) this.webSocket = o.webSocket; }
   static json(v, o = {}) { return new Response(JSON.stringify(v), { ...o, headers: { 'content-type': 'application/json', ...o.headers } }); }
 };
-const sockets = new Set();
 class End { early = []; send(s) { if (this.out) this.out(s); else this.early.push(s); } close() { this.shut?.(); } serializeAttachment(a) { this.kept = structuredClone(a); } deserializeAttachment() { return this.kept; } }
 globalThis.WebSocketPair = class { constructor() { this[0] = new End(); this[1] = new End(); this[0].other = this[1]; } };
 
 const { default: worker, SpaceObject } = await import('./index.js');
-const db = new DatabaseSync(process.env.DB ?? ':memory:');
-const ctx = { storage: { sql: { exec: (q, ...a) => { const s = db.prepare(q); const rows = /^select/i.test(q) ? s.all(...a) : (s.run(...a), []); return { toArray: () => rows }; } } }, acceptWebSocket: w => sockets.add(w), getWebSockets: () => [...sockets] };
 const env = { KEY: process.env.KEY, PAGE: process.env.PAGE ?? 'https://mariuspaukste.github.io/lilavati/', TIMEZONE: process.env.TZ };
-let object = new SpaceObject(ctx, env);
+/** One object with a database and sockets of its own. */
+function place(file) {
+  const db = new DatabaseSync(file), sockets = new Set();
+  const exec = (q, ...a) => { const s = db.prepare(q), names = s.columns().map(c => c.name), rows = names.length ? s.all(...a) : (s.run(...a), []); return { toArray: () => rows, columnNames: names, raw: () => rows.map(r => names.map(n => r[n]))[Symbol.iterator]() }; };
+  const whole = f => { db.exec('BEGIN'); try { const r = f(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
+  const ctx = { waitUntil: p => p, storage: { sql: { exec }, transactionSync: whole }, acceptWebSocket: w => sockets.add(w), getWebSockets: () => [...sockets] };
+  const p = { sockets, wake() { p.object = new SpaceObject(ctx, env); } };
+  p.wake();
+  return p;
+}
+const places = new Map(), named = n => { if (!places.has(n)) places.set(n, place(process.env.DB ? process.env.DB + (n === 'main' ? '' : '.' + n) : ':memory:')); return places.get(n); };
+env.SPACE = { idFromName: n => n, get: n => ({ fetch: r => named(n).object.fetch(r) }) };
+const { sockets } = named('main');
 /** Cloudflare puts objects to sleep; what matters must survive that. */
-export const sleep = () => { object = new SpaceObject(ctx, env); };
+export const sleep = () => { for (const p of places.values()) p.wake(); };
 process.on('SIGUSR2', sleep);
-env.SPACE = { idFromName: n => n, get: () => ({ fetch: r => object.fetch(r) }) };
 
 const ask = (req, body) => worker.fetch(new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers: Object.fromEntries(Object.entries(req.headers).filter(([k]) => !['connection', 'upgrade', 'transfer-encoding', 'keep-alive'].includes(k))), body: body?.length ? body : undefined }), env);
 const server = createServer(async (req, res) => {
@@ -73,7 +81,7 @@ server.on('upgrade', async (req, s) => {
       if (op === 9) { frame(b, 10); continue; }
       if (op > 2) continue;
       whole.push(b);
-      if (fin) { const m = Buffer.concat(whole).toString(); whole = []; object.webSocketMessage(end, m); }
+      if (fin) { const m = Buffer.concat(whole).toString(); whole = []; named('main').object.webSocketMessage(end, m); }
     }
   });
   const left = () => sockets.delete(end);

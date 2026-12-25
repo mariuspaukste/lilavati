@@ -746,6 +746,7 @@ A table: CSV text or a list of rows. Afterwards `sales.amount` is a list of its 
 - `name` (text) Name of the table.
 - `url` (text) Address of CSV or JSON to load instead.
 - `every` (number) Loads it again after so many seconds.
+- `query` (text) Name of a query on your server, such as `"Sales by month"`. The document gets its answer, never the tables behind it.
 ```lua
 data("costs", { { item = "Rent", amount = 900 }, { item = "Food", amount = 450 } })
 for _, r in ipairs(costs) do text(r.item .. ": " .. money(r.amount, "EUR", 0)) end

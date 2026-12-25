@@ -151,6 +151,14 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
         Ok(lilavati_core::lang::find(&[], &c).map_or(Value::from(&*c), |l| Value::from(&*l.name)).into())
     });
     // The parts of another document. What goes wrong in there is told with its name.
+    l.set_native("_answer", |l, a| {
+        let name = a.first().map_or(String::new(), |v| v.show().to_string());
+        match l.host.library.iter().find(|d| d.0.strip_prefix(crate::desk::QUERY) == Some(&*name)) {
+            Some((_, Ok(s))) => Ok(Value::from(&**s).into()),
+            Some((_, Err(e))) => Err(format!("\u{1}{e}").into()),
+            None => Err(format!("\u{1}the answer to \"{name}\" isn't here yet").into()),
+        }
+    });
     l.set_native("_run", |l, a| {
         let name = a.first().map_or(String::new(), |v| v.show().to_string());
         let src = match l.host.library.iter().find(|d| *d.0 == *name) {

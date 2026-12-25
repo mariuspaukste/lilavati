@@ -81,6 +81,18 @@ const checks = {
     assert.equal((await ask('POST', '/api/render/html', { script: 'text("' })).status, 422);
     assert.equal((await ask('GET', '/api/documents')).got.length, 1);
   },
+  async 'tables and queries'() {
+    const put = await ask('PUT', '/api/tables/sales', 'city,amount\nVilnius,10\nKaunas,5\n', { type: 'text/csv' });
+    assert.deepEqual(put.got, { name: 'sales', rows: 2, columns: ['city', 'amount'] });
+    assert.equal((await ask('PUT', '/api/tables/bad name', 'a\n1', { type: 'text/csv' })).status, 422);
+    assert.equal((await ask('GET', '/api/tables')).got[0].rows, 2);
+    assert.equal((await ask('PUT', '/api/queries/Total', { sql: 'select sum(amount) as total from sales', documents: ['*'] })).got.rows, 1);
+    assert.match((await ask('PUT', '/api/queries/Total', { sql: 'delete from sales' })).got.error, /SELECT/);
+    assert.equal((await ask('GET', '/api/queries')).got.length, 1);
+    assert.equal((await ask('DELETE', '/api/queries/Total')).status, 200);
+    assert.equal((await ask('DELETE', '/api/tables/sales')).status, 200);
+    assert.equal((await ask('DELETE', '/api/tables/sales')).status, 422);
+  },
   async 'every operation was tried'() { assert.deepEqual(Object.values(spec.paths).flatMap(p => Object.values(p)).map(o => o.operationId).filter(o => o && !met.has(o)), []); },
 };
 await suite('HTTP and its description', checks, process.argv.slice(3));

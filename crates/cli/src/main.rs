@@ -73,13 +73,15 @@ fn value(s: &str) -> Json {
 
 /// A document beside this one, by its name with or without .lua.
 fn near(folder: &std::path::Path, name: &str) -> Result<String, String> {
-    let p = std::path::Path::new(name);
+    // Without a server, the answer to a query is a file with its name.
+    let answer = name.strip_prefix("query:").map(|n| format!("{n}.csv"));
+    let p = std::path::Path::new(answer.as_deref().unwrap_or(name));
     // A document from someone else must not pull in other files.
     if p.components().any(|c| !matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir)) {
         return Err(format!("\"{name}\" is outside the document's folder"));
     }
     let f = folder.join(p);
-    let f = if f.extension().is_some_and(|e| e == "lua") { f } else { folder.join(format!("{name}.lua")) };
+    let f = if answer.is_some() || f.extension().is_some_and(|e| e == "lua") { f } else { folder.join(format!("{name}.lua")) };
     std::fs::read_to_string(&f).map_err(|_| format!("there is no {} beside the document", f.file_name().map_or(name.into(), |n| n.to_string_lossy())))
 }
 /// A document of another tool as a script, with the pictures beside it.

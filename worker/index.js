@@ -3,8 +3,12 @@
 import { DurableObject } from 'cloudflare:workers';
 import module from './lilavati.wasm';
 import { fromWasm } from './engine.js';
-import { Space, keyring } from './space.js';
+import { Space } from './space.js';
 import { api, openapi } from './api.js';
+import { keyring } from './links.js';
+import { Tables } from './tables.js';
+import { Owner } from './owner.js';
+import { shelf } from './shelf.js';
 
 const say = (body, status = 200) => new Response(body, { status, headers: { 'content-type': 'text/plain; charset=utf-8' } });
 
@@ -23,12 +27,8 @@ export default {
     }
     if (url.pathname === '/') return say('Lilavati runs. In Claude, add a custom connector with this address, followed by /your key/mcp');
     const [, key, ...rest] = url.pathname.split('/');
-    // The secret itself is for Claude. Other keys fit one document.
-    let name = '';
-    try { name = decodeURIComponent(rest[0] === 'live' ? rest.slice(1).join('/') : (rest[0] ?? '').replace(/\.\w+$/, '')); } catch { /* no name */ }
-    const role = key === env.KEY ? 'claude' : await (await keyring(env.KEY)).role(key, name);
-    if (!role) return say('Not found', 404);
-    const inner = new Request(`https://space/${role}/${rest.join('/')}`, request);
+    // The secret itself is for Claude. Other keys are for one document, or for the owner's page.
+    const inner = new Request(`https://space/${key === env.KEY ? 'claude' : 'link/' + encodeURIComponent(key ?? '')}/${rest.join('/')}`, request);
     inner.headers.set('x-origin', url.origin);
     return env.SPACE.get(env.SPACE.idFromName('main')).fetch(inner);
   },
@@ -36,7 +36,7 @@ export default {
 
 const PART = 1_500_000;
 /** Strings and bytes by name. A row holds at most 2 MB, so larger ones take several. */
-function shelf(sql) {
+function kept(sql) {
   sql.exec('CREATE TABLE IF NOT EXISTS kept (k TEXT, part INTEGER, text INTEGER, v BLOB, PRIMARY KEY (k, part))');
   const enc = new TextEncoder(), dec = new TextDecoder();
   return {
@@ -61,22 +61,48 @@ function shelf(sql) {
 export class SpaceObject extends DurableObject {
   async space(origin) {
     if (!this.ready) {
-      const ring = await keyring(this.env.KEY), store = shelf(this.ctx.storage.sql);
+      const store = kept(this.ctx.storage.sql), ring = await keyring(this.env.KEY, store), page = this.env.PAGE;
       // Asleep and awake again, a socket still needs to know where this is.
       if (origin) store.put('origin', origin);
+      const here = () => origin ?? store.get('origin');
       const send = (n, m) => {
         const s = JSON.stringify(m);
-        for (const ws of this.ctx.getWebSockets()) if (ws.deserializeAttachment()?.name === n) try { ws.send(s); } catch { /* it left */ }
+        for (const ws of this.ctx.getWebSockets()) { const a = ws.deserializeAttachment(); if (a?.name === n && !(a.until && a.until < Date.now())) try { ws.send(s); } catch { /* it left */ } }
       };
-      this.ready = new Space(await fromWasm(module), store, send, n => n === null ? ring.shelf(origin ?? store.get('origin'), this.env.PAGE) : ring.links(origin ?? store.get('origin'), this.env.PAGE, n), async n => { const r = await fetch(`${this.env.PAGE}examples/${n}.lua`); return r.ok ? r.text() : null; });
+      const links = { give: (n, o) => ring.give(here(), page, n, o), given: n => ring.given(here(), page, n), cancel: (n, id) => { ring.cancel(n, id); this.ctx.waitUntil(this.part(n)); } };
+      // The tables are in an object of their own, whose database holds nothing else.
+      const tables = async o => { const r = await (await this.env.SPACE.get(this.env.SPACE.idFromName('data')).fetch(new Request('https://space/data', { method: 'POST', body: JSON.stringify(o) }))).json(); if (r.error) throw new Error(r.error); return r.is; };
+      this.ring = ring;
+      this.owner = new Owner(store, ring.mark);
+      this.ready = new Space(await fromWasm(module), store, send, n => n === null ? ring.shelf(here(), page) : ring.links(here(), page, n), { links, tables, example: async n => { const r = await fetch(`${page}examples/${n}.lua`); return r.ok ? r.text() : null; } });
     }
     const d = new Date().toLocaleDateString('sv', { timeZone: this.env.TIMEZONE || 'UTC' });
     if (d !== this.day) this.ready.E.text('@today', this.day = d);
     return this.ready;
   }
+  /** Those whose link was cancelled have to go. */
+  async part(n) {
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = ws.deserializeAttachment();
+      if (a?.name === n && !await this.ring.role(a.key, n)) try { ws.send(JSON.stringify({ type: 'over' })); ws.close(4001, 'cancelled'); } catch { /* it left */ }
+    }
+  }
   async fetch(request) {
-    const url = new URL(request.url), [, role, what, ...more] = url.pathname.split('/');
+    const url = new URL(request.url);
+    if (url.pathname === '/data') {
+      this.tables ??= new Tables(this.ctx.storage.sql, f => this.ctx.storage.transactionSync(f));
+      try { return Response.json({ is: this.tables.serve(await request.json()) }); } catch (e) { return Response.json({ error: e.message }); }
+    }
     const space = await this.space(request.headers.get('x-origin'));
+    let [, role, ...rest] = url.pathname.split('/'), key = '';
+    if (role === 'link') {
+      key = decodeURIComponent(rest.shift());
+      let name = '';
+      try { name = decodeURIComponent(rest[0] === 'live' ? rest.slice(1).join('/') : (rest[0] ?? '').replace(/\.\w+$/, '')); } catch { /* no name */ }
+      role = await this.ring.role(key, name);
+      if (!role) return say('Not found', 404);
+    }
+    const [what, ...more] = rest;
     if (role === 'api') return api(space, request, [what, ...more]);
     if (role === 'claude' && what === 'mcp') {
       if (request.method !== 'POST') return say('This address is for Claude. Add it as a custom connector.', request.method === 'DELETE' ? 200 : 405);
@@ -92,18 +118,14 @@ export class SpaceObject extends DurableObject {
       return r ? Response.json(r, { headers: session ? { 'mcp-session-id': session } : {} }) : new Response(null, { status: 202 });
     }
     if (role === 'claude') return say('Not found', 404);
-    if (role === 'shelf') {
-      const open = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, PUT, DELETE', 'access-control-allow-headers': 'content-type', 'cache-control': 'no-store' };
-      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: open });
-      try { return Response.json(await space.shelved(request.method, decodeURIComponent(more.join('/')), request.method === 'PUT' ? await request.text() : ''), { headers: open }); } catch (e) { space.open = null; return Response.json({ error: e.message }, { status: 422, headers: open }); }
-    }
+    if (role === 'shelf') return shelf(space, this.owner, request, what, more, new URL(this.env.PAGE).origin);
     try {
       if (what === 'live') {
         if (request.headers.get('upgrade') !== 'websocket') return say('Open this address in the Lilavati page.', 426);
         const name = decodeURIComponent(more.join('/')), hello = space.hello(name, role);
         const { 0: client, 1: server } = new WebSocketPair();
         this.ctx.acceptWebSocket(server);
-        server.serializeAttachment({ name, role });
+        server.serializeAttachment({ name, role, key });
         server.send(JSON.stringify(hello));
         return new Response(null, { status: 101, webSocket: client });
       }
@@ -114,12 +136,13 @@ export class SpaceObject extends DurableObject {
     return say('Not found', 404);
   }
   async webSocketMessage(ws, data) {
-    const { name, role } = ws.deserializeAttachment();
+    const { name, key } = ws.deserializeAttachment(), space = await this.space(), role = await this.ring.role(key, name);
+    if (!role) return this.part(name);
     let m;
     try { m = JSON.parse(data); } catch { return; }
     const able = { edit: ['edit', 'customize', 'ask'], fill: ['customize'] }[role] ?? [];
     if (!able.includes(m.type)) return;
-    const r = (await this.space())[m.type](name, m);
+    const r = space[m.type](name, m);
     if (r) ws.send(JSON.stringify(r));
   }
   webSocketClose(ws) { try { ws.close(); } catch { /* it has closed */ } }

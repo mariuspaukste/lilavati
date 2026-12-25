@@ -8,7 +8,9 @@ if (!existsSync(here('./lilavati.wasm'))) {
   for (let i = 0; ; i++) {
     git('fetch', '--depth', '1', '--force', 'https://github.com/mariuspaukste/lilavati', 'dist');
     const has = git('log', '-1', '--format=%s', 'FETCH_HEAD').toString().trim();
-    if (has.endsWith(want) || i === 30) { console.log(`Using: ${has}`); break; }
+    if (has.endsWith(want)) { console.log(`Using: ${has}`); break; }
+    // Its tests failed, or are still running. The server stays as it is.
+    if (i === 75) throw new Error(`There is no tested engine of ${want}, only: ${has}`);
     console.log(`Waiting for the engine of ${want}. There is: ${has}`);
     await new Promise(r => setTimeout(r, 12000));
   }
