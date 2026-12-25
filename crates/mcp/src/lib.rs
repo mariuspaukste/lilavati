@@ -6,9 +6,7 @@ use lilavati_script::Desk;
 
 pub fn tool(name: &str, help: &str, props: &str, need: &str) -> Json {
     let schema = format!(r#"{{"type":"object","properties":{{{props}}},"required":[{need}]}}"#);
-    // "write_script" is shown as "Write script".
-    let title = name[..1].to_uppercase() + &name[1..].replace('_', " ");
-    Json::obj().with("name", name).with("title", title).with("description", help).with("inputSchema", Json::parse(&schema).unwrap())
+    Json::obj().with("name", name).with("description", help).with("inputSchema", Json::parse(&schema).unwrap())
 }
 
 /// What a tool gives back: words, and sometimes a picture.
@@ -24,7 +22,9 @@ impl From<String> for Answer {
 
 /// Hints for programs that ask before a tool changes something.
 pub fn hint(t: Json, reads: bool, destroys: bool) -> Json {
-    t.with("annotations", Json::obj().with("readOnlyHint", reads).with("destructiveHint", destroys).with("openWorldHint", false))
+    // "write_script" is shown as "Write script".
+    let name = t.get("name").and_then(Json::str).unwrap_or("-").to_string();
+    t.with("title", name[..1].to_uppercase() + &name[1..].replace('_', " ")).with("annotations", Json::obj().with("readOnlyHint", reads).with("destructiveHint", destroys).with("openWorldHint", false))
 }
 
 /// Do what a tool does to the document that is open.

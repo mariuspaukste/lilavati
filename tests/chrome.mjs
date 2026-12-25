@@ -13,7 +13,7 @@ export async function site(at) {
   if (/^https?:/.test(at)) return { url: at, stop() {} };
   const server = createServer((q, r) => {
     const path = join(at, normalize(decodeURIComponent(new URL(q.url, 'http://x').pathname)).replace(/^\/$/, '/index.html'));
-    if (!existsSync(path)) return r.writeHead(404, { 'content-type': 'text/html' }).end('nothing here');
+    if (!existsSync(path)) return r.writeHead(404, { 'content-type': 'text/html' }).end('<!DOCTYPE html>nothing here');
     r.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'application/octet-stream' });
     createReadStream(path).pipe(r);
   });
