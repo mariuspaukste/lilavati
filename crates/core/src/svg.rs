@@ -1,7 +1,8 @@
 //! Inline SVG as drawing marks, so icons stay sharp in a PDF. Shapes, paths,
 //! groups and transforms are drawn. Gradients, text and filters are not.
 use crate::art::{Ink, Mark, Prim};
-use crate::markup::{color, declarations, El};
+use crate::css::{color, declarations};
+use crate::dom::El;
 use crate::model::Color;
 
 /// a b c d e f, as in SVG's matrix().

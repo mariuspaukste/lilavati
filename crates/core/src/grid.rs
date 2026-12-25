@@ -1,6 +1,6 @@
 //! Tables: columns as wide as their content needs, cells that cover several
 //! columns or rows, and parts of long tables for one page after another.
-use crate::art::{label, CellStyle, Ink, Mark, Prim, Script, Tip, INK, INK2, SERIES};
+use crate::art::{label, CellStyle, Ink, Mark, Prim, Script, Tip, BOLD, GRID, INK, INK2, SANS, SERIES};
 use crate::data::{Cell, Data, Table};
 use crate::font::{fit, wrap, Face};
 use crate::lang::Lang;
@@ -8,9 +8,6 @@ use crate::model::*;
 use crate::rich::expand;
 use std::rc::Rc;
 
-const GRID: u32 = 0xe4e3deff;
-const SANS: Face = Face { font: 0, bold: false, italic: false };
-const BOLD: Face = Face { font: 0, bold: true, italic: false };
 /// How far back to look for a cell that reaches into this part.
 const REACH: usize = 60;
 

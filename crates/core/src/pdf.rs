@@ -1,5 +1,6 @@
 //! PDF export with embedded, subset fonts, selectable text and links.
-use crate::art::{number_pages, repeat, table, Env, Ink, Mark, Prim};
+use crate::grid::table;
+use crate::art::{number_pages, repeat, Env, Ink, Mark, Prim};
 use crate::editor::Editor;
 use crate::props::{element_link, input_link, page_link};
 use crate::data::Cell;

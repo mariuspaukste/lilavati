@@ -1,6 +1,9 @@
 //! Lilavati's engine: documents, editing, widgets, display lists and PDF.
 //! It has no dependencies and does no I/O, so it can sit behind any interface.
+pub mod chart;
 pub mod check;
+mod css;
+mod dom;
 pub mod csv;
 mod adopt;
 pub mod art;

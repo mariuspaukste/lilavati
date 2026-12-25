@@ -2,7 +2,8 @@
 //! tables and repeated blocks push down what lies below them, hidden rows
 //! close up, and whatever no longer fits goes on to new pages or makes the
 //! page taller. The document itself keeps the layout its author drew.
-use crate::art::{build, place, repeat, table, table_height, Env, Mark, Prim};
+use crate::grid::{table, table_height};
+use crate::art::{build, place, repeat, Env, Mark, Prim};
 use crate::editor::{Editor, FULL};
 use crate::model::*;
 use crate::props::page_link;

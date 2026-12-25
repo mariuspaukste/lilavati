@@ -1,7 +1,8 @@
 //! Phone layout: while viewing on a narrow screen, a wide page is rearranged
 //! into one column. Wide components do the same inside. Boxes keep what lies on them, rows wrap, charts and text
 //! are laid out again at their new width instead of being shrunk.
-use crate::art::{build, table_height, Env};
+use crate::art::{build, Env};
+use crate::grid::table_height;
 use crate::editor::{Editor, FULL};
 use crate::flow::drawn;
 use crate::model::*;
