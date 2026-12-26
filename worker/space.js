@@ -38,7 +38,7 @@ const QUERY = 'query:';
 /** Tools that only tell something, and those after which a chart may be wrong. */
 /** With these, a word for the history can be left. */
 const NOTE = { type: 'string', description: 'for the history: what you change and why, in a few words the person understands' };
-const LOOKS = new Set(['look', 'check', 'picture']), WRITES = new Set(['write_script', 'edit_script', 'import', 'customize', 'payload']);
+const LOOKS = new Set(['look', 'check', 'picture']), WRITES = new Set(['write_script', 'edit_script', 'import', 'customize', 'payload', 'narrative']);
 const clean = n => String(n ?? '').trim().replace(/[\s/\\]+/g, ' ').slice(0, 80);
 
 export class Space {

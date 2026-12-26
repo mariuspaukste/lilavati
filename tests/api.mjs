@@ -97,9 +97,9 @@ const checks = {
     assert.equal((await ask('DELETE', '/api/tables/sales')).status, 422);
   },
   async 'fonts, and what happened to a document'() {
-    const file = readFileSync(new URL('../crates/core/fonts/serif-italic.ttf', import.meta.url));
+    const file = readFileSync(new URL('../crates/core/fonts/serif-bold.ttf', import.meta.url));
     const put = await ask('PUT', '/api/fonts/Garden', file, { type: 'font/ttf' });
-    assert.deepEqual([put.got.name, put.got.bold, put.got.italic], ['Garden', false, true]);
+    assert.deepEqual([put.got.name, put.got.bold, put.got.italic], ['Garden', true, false]);
     assert.equal((await ask('PUT', '/api/fonts/Bad', 'no font', { type: 'font/ttf' })).status, 422);
     assert.equal((await ask('GET', '/api/fonts')).got.length, 1);
     assert.equal((await ask('DELETE', '/api/fonts/Garden')).status, 200);
@@ -109,6 +109,14 @@ const checks = {
     assert.ok(v.length >= 2 && v[0].there, JSON.stringify(v));
     assert.equal((await ask('GET', '/api/documents/Nothing/versions')).status, 404);
     await ask('DELETE', '/api/documents/Twice');
+  },
+  async 'texts of another system'() {
+    const files = { 'en.json': JSON.stringify([{ skill: 'Order', results: [{ score: 'low', text: 'Hello [Name], begin with one drawer.' }] }]), 'lt.json': JSON.stringify([{ skill: 'Order', results: [{ score: 'low', text: 'Sveiki, [Name], pradėkite nuo vieno stalčiaus.' }] }]) };
+    const guess = (await ask('POST', '/api/narrative', { files })).got;
+    assert.deepEqual(guess.languages, ['en', 'lt']); assert.ok(guess.notes.some(n => n.includes('[Name]')), guess.notes.join());
+    const sure = (await ask('POST', '/api/narrative', { files, rules: { ...guess.rules, values: { score: { low: '1-3' } }, names: { '[Name]': 'name' } } })).got;
+    assert.equal(sure.csv, 'skill,score,en,lt\nOrder,1-3,"Hello {name}, begin with one drawer.","Sveiki, {name}, pradėkite nuo vieno stalčiaus."\n');
+    assert.equal((await ask('POST', '/api/narrative', { files, rules: { take: 'nowhere/*' } })).status, 422);
   },
   async 'every operation was tried'() { assert.deepEqual(Object.values(spec.paths).flatMap(p => Object.values(p)).map(o => o.operationId).filter(o => o && !met.has(o)), []); },
 };

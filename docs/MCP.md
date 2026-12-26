@@ -216,6 +216,18 @@ The narrative library of a document: texts(…) chosen by score and other data. 
 | `value` | string |  |
 | `remove` | boolean | set: take the row out |
 
+## narrative
+
+Bring over texts that another system keeps, in whatever form: JSON, XML, CSV or Excel, one file or one for each language. Call it with files alone first: it guesses rules, shows every way to a text with an example, and says what is odd. Put the rules right as the person's instructions say, and call again with rules: then the texts stand in the document as texts(…), word for word. A way is keys with / between: {lang}/{driver}/{score}; {driver=title,score=from..to} takes fields of the thing at that place; * is any key, ** any number. More about it: help with topic migrate.
+
+| Argument | Type | |
+|---|---|---|
+| `files` (needed) | object | content by file name, such as { "en.json": "…", "lt.json": "…" }. Excel as base64 |
+| `rules` | object | take: ways, as text or { from, part: "tip" }; skip: ways; values: { score: { low: "1-3" } }; names: { "%FIRST%": "name" }; html, join: true or false; main, lang: a language |
+| `library` | string | name of the texts in the document, library as usual |
+| `do` | `look`, `put` | put without rules takes the guessed ones |
+| `note` | string | for the history: what you change and why, in a few words the person understands |
+
 ## look
 
 What the script made: pages, tables with their columns, settings, and each element with the line it comes from, its text, place and size.

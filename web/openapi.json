@@ -380,6 +380,96 @@
     }
    }
   },
+  "/api/narrative": {
+   "post": {
+    "operationId": "narrative",
+    "summary": "Texts of another system as a library, by rules or by guessing",
+    "description": "JSON, XML, CSV or Excel of any shape. Nothing is kept: put the csv into a script as texts(\"library\", [==[ … ]==]). docs/MIGRATE.md tells of the rules.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "files"
+        ],
+        "properties": {
+         "files": {
+          "type": "object",
+          "description": "Content by file name",
+          "additionalProperties": true
+         },
+         "rules": {
+          "type": "object",
+          "additionalProperties": true
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "What was found",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "csv",
+          "rows",
+          "languages",
+          "rules",
+          "ways",
+          "notes"
+         ],
+         "properties": {
+          "csv": {
+           "type": "string"
+          },
+          "rows": {
+           "type": "integer"
+          },
+          "languages": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          },
+          "rules": {
+           "type": "object"
+          },
+          "ways": {
+           "type": "array",
+           "items": {
+            "type": "object"
+           }
+          },
+          "notes": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "They can’t be read, or the rules take nothing",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/fonts": {
    "get": {
     "operationId": "fonts",

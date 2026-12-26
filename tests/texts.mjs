@@ -66,6 +66,15 @@ const checks = {
     await press('Import'); await sleep(300);
     assert.match(await script(), /skill,part,score,en,lt,de/);
   },
+  async 'texts of another system come over'() {
+    await fresh();
+    await page.run(() => { const f = document.querySelector('#file'); f.click = () => { const d = new DataTransfer(); for (const [l, w] of [['en', 'Begin with one drawer.'], ['lt', 'Pradėkite nuo vieno stalčiaus.']]) d.items.add(new File([JSON.stringify({ Order: { '1-3': w, '4-10': w + ' ' + w } })], l + '.json')); f.files = d.files; f.onchange(); }; });
+    await press('Import'); await page.until(() => document.querySelector('#sheet pre')?.textContent.includes('drawer'));
+    await page.run(() => { document.querySelectorAll('#sheet .fields input')[0].value = 'tips'; });
+    await press('Take them over'); await sleep(300);
+    assert.match(await script(), /texts\("tips", \[==\[\n\w+,score,en,lt\nOrder,1-3,Begin with one drawer\.,Pradėkite nuo vieno stalčiaus\./);
+    assert.match(await script(), /texts\("skills"/, 'the others stay');
+  },
   async 'on a phone it has room'() { await fresh({ width: 390, height: 800, phone: true }); assert.ok(await page.run(() => { const s = document.querySelector('#sheet'); return s.scrollWidth <= s.clientWidth + 1; })); },
 };
 for (const k of Object.keys(checks)) { const f = checks[k]; checks[k] = async () => { await f(); assert.deepEqual(page.errors, []); }; }

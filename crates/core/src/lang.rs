@@ -67,11 +67,23 @@ pub fn built_in() -> Langs {
 pub fn find(own: &[Rc<Lang>], code: &str) -> Option<Rc<Lang>> {
     let c = code.trim().replace('_', "-");
     let short = c.split('-').next()?;
+    let short = if short.eq_ignore_ascii_case("no") { "nb" } else { short };
     let come = built_in();
     let all = || own.iter().chain(come.iter());
     all().find(|l| l.code.eq_ignore_ascii_case(&c))
         .or_else(|| all().find(|l| l.code.eq_ignore_ascii_case(short) || l.name.to_lowercase() == c.to_lowercase()))
         .cloned()
+}
+
+/// Whether a column or a key of this name holds words of a language: those with
+/// rules of their own here, and others. `is`, `he` and `id` are words of tables
+/// too, so they need their country, such as he-IL.
+pub fn known(c: &str) -> bool {
+    const MORE: &str = " ro da el ar bg hr sk sl hu tr ja zh ko th vi ka hy kk az sr bs mk sq ca eu gl ga cy mt fa ur hi bn ta te ms af sw nn no mn ne si km lo lb fo be ";
+    let b = c.split(['-', '_']).next().unwrap_or(c);
+    if !(2..=3).contains(&b.len()) || c.len() > 10 || !b.bytes().all(|b| b.is_ascii_alphabetic()) { return false }
+    let low = b.to_lowercase();
+    MORE.contains(&format!(" {low} ")) && c != "No" || matches!(&*low, "is" | "he" | "id") && c.len() > 3 || find(&[], c).is_some_and(|l| l.code.split('-').next() == Some(&low))
 }
 
 /// A list, or one text with spaces between the items.

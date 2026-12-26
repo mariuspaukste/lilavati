@@ -14,6 +14,7 @@ pub fn desk_tools() -> Vec<Json> {
         tool("write_script", "Replace the whole script. For a new document, or when most of it changes.", r#""script":{"type":"string"}"#, r#""script""#),
         tool("import", "Turn a document of another tool into the script of the open document, all of it at once: Word, Photoshop, SVG from Figma or Illustrator, Excel, Markdown, a Jupyter notebook, LaTeX, a web page or CSV. In designs {name} is a field of the payload, {#list} … {/list} repeats, and {say library part={name} score={score}} takes a text from the narrative library. Much quicker than writing it anew. Then change the script as you like.", r#""name":{"type":"string","description":"file name with its ending, such as paper.tex, notes.md, model.ipynb, page.html or sales.csv"},"text":{"type":"string","description":"the whole file; a .docx, .psd or .xlsx as base64"},"texts":{"type":"string","description":"with Word: the narrative library as CSV, such as part,score,en,lt"}"#, r#""name""#),
         tool("texts", "The narrative library of a document: texts(…) chosen by score and other data. Without do: every text with its conditions, where nothing is said for a score, what isn't translated. do = find tries facts such as { driver: \"Goals\", score: 8 }. do = xliff or csv gives a file for translators, and take puts what they send back into the script. do = set changes one cell.", r#""do":{"type":"string","enum":["report","find","csv","xliff","take","set"]},"name":{"type":"string","description":"which texts, if there are several"},"facts":{"type":"object"},"language":{"type":"string"},"from":{"type":"string","description":"xliff: language of the originals"},"to":{"type":"string","description":"xliff: language to translate into"},"file":{"type":"string","description":"take: the XLIFF or CSV"},"row":{"type":"integer","description":"set: from 0; one more than there are makes a new one"},"col":{"type":"integer","description":"set: from 0"},"value":{"type":"string"},"remove":{"type":"boolean","description":"set: take the row out"}"#, ""),
+        tool("narrative", "Bring over texts that another system keeps, in whatever form: JSON, XML, CSV or Excel, one file or one for each language. Call it with files alone first: it guesses rules, shows every way to a text with an example, and says what is odd. Put the rules right as the person's instructions say, and call again with rules: then the texts stand in the document as texts(…), word for word. A way is keys with / between: {lang}/{driver}/{score}; {driver=title,score=from..to} takes fields of the thing at that place; * is any key, ** any number. More about it: help with topic migrate.", r#""files":{"type":"object","description":"content by file name, such as { \"en.json\": \"…\", \"lt.json\": \"…\" }. Excel as base64"},"rules":{"type":"object","description":"take: ways, as text or { from, part: \"tip\" }; skip: ways; values: { score: { low: \"1-3\" } }; names: { \"%FIRST%\": \"name\" }; html, join: true or false; main, lang: a language"},"library":{"type":"string","description":"name of the texts in the document, library as usual"},"do":{"type":"string","enum":["look","put"],"description":"put without rules takes the guessed ones"}"#, r#""files""#),
         tool("look", "What the script made: pages, tables with their columns, settings, and each element with the line it comes from, its text, place and size.", "", ""),
         tool("check", "What a reader would stumble over on the page, on a phone and on paper: words that overlap, are cut off, tiny or hard to see, and errors.", "", ""),
         tool("customize", "Set one of the document's settings, such as its brand color, without touching the rest of the script. Without a value it goes back to what the script says.", r#""name":{"type":"string"},"value":{"type":["string","number","boolean"],"description":"what it becomes"}"#, r#""name""#),
@@ -92,6 +93,15 @@ impl Desk {
                 let first: String = s.lines().take(12).map(|l| l.chars().take(160).collect::<String>() + "\n").collect();
                 self.write(&s);
                 Ok(format!("{}\nThe script has {} lines and begins:\n{first}", self.result(), s.lines().count()))
+            }
+            "narrative" => {
+                let (r, put) = crate::narrative::ask(a)?;
+                if put {
+                    let s = crate::narrative::put(&self.text(), a.get("library").and_then(Json::str).unwrap_or("library"), r.get("csv").and_then(Json::str).unwrap_or(""));
+                    self.write(&s);
+                    return Ok(format!("{}\n{}", self.result(), crate::narrative::told(&r)));
+                }
+                Ok(crate::narrative::told(&r))
             }
             "texts" => {
                 let r = self.narrate(a)?;

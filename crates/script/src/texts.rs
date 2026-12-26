@@ -107,7 +107,7 @@ impl Texts {
         let (sep, rows) = csv::raw(src);
         let mut rows = rows.into_iter().filter(|r| r.iter().any(|c| !c.trim().is_empty()));
         let cols: Vec<String> = rows.next().ok_or("texts need a heading, such as part,score,en,lt")?.iter().map(|c| c.trim().to_string()).collect();
-        let known = |c: &str| { let b = c.split(['-', '_']).next().unwrap_or(c); (2..=3).contains(&b.len()) && lilavati_core::lang::find(&[], c).is_some_and(|l| l.code.split('-').next() == Some(&b.to_lowercase())) };
+        let known = lilavati_core::lang::known;
         let roles: Vec<Role> = cols.iter().map(|c| match &*c.to_lowercase() { "id" => Role::Id, "note" | "notes" | "comment" => Role::Note, _ if known(c) => Role::Language, _ => Role::When }).collect();
         if !roles.contains(&Role::Language) {
             return Err(format!("texts need a column for a language, such as en or lt. There are {}", cols.join(", ")));

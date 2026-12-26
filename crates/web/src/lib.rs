@@ -165,6 +165,15 @@ impl App {
                     None => text(lilavati_script::port::port(of("name")?, of("text")?, &near)?),
                 }
             }
+            "@narrative" => {
+                let a = Json::parse(arg)?;
+                let (r, put) = lilavati_script::narrative::ask(&a)?;
+                if put {
+                    let s = lilavati_script::narrative::put(&self.desk.text(), a.get("library").and_then(Json::str).unwrap_or("library"), r.get("csv").and_then(Json::str).unwrap_or(""));
+                    self.desk.write(&s);
+                }
+                text(r.to_string())
+            }
             "@write" => {
                 self.desk.write(arg);
                 text(self.told().to_string())

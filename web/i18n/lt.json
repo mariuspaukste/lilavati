@@ -631,5 +631,11 @@
  "italic": "kursyvas",
  "bold italic": "pusjuodis kursyvas",
  "Name of a font": "Šrifto pavadinimas",
- "There is no font of this name in the collection": "Kolekcijoje tokio šrifto nėra"
+ "There is no font of this name in the collection": "Kolekcijoje tokio šrifto nėra",
+ "Bring texts over": "Perkelti tekstus",
+ "Rules": "Taisyklės",
+ "Name of the library": "Bibliotekos pavadinimas",
+ "Look again": "Žiūrėti iš naujo",
+ "Take them over": "Perkelti",
+ "The rules say where the texts are and what the way to them means. These were guessed. Change them if a column is wrong, and look again.": "Taisyklės nurodo, kur yra tekstai ir ką reiškia kelias iki jų. Šios atspėtos. Jei kuris stulpelis netinka, pakeiskite jas ir žiūrėkite iš naujo."
 }

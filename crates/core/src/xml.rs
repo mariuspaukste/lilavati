@@ -37,6 +37,16 @@ impl Tag {
             t.all(name, out);
         }
     }
+    pub fn attrs(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.attrs.iter().map(|a| (&*a.0, &*a.1))
+    }
+    /// What is inside, written as XML again.
+    pub fn inner(&self) -> String {
+        self.kids.iter().map(|k| match k {
+            Node::Text(t) => escape(t),
+            Node::Tag(t) => format!("<{0}{1}>{2}</{0}>", t.name, t.attrs().map(|(k, v)| format!(" {k}=\"{}\"", escape(v))).collect::<String>(), t.inner()),
+        }).collect()
+    }
     pub fn text(&self) -> String {
         self.kids.iter().map(|k| match k { Node::Text(t) => t.clone(), Node::Tag(t) => t.text() }).collect()
     }
@@ -69,6 +79,9 @@ fn plain(s: &str) -> String {
     }
     out + rest
 }
+
+/// `&amp;`, `&nbsp;` and all others that HTML has.
+pub fn unescape(s: &str) -> String { crate::dom::decode(s) }
 
 /// The outermost element.
 pub fn parse(src: &str) -> Result<Tag, String> {

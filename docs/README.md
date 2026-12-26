@@ -7,6 +7,8 @@
 | [CHARTS.md](CHARTS.md) | Charts by ECharts and drawings with D3, and how they get into a PDF |
 | [NARRATIVE.md](NARRATIVE.md) | Texts chosen by score, translation, and why they are kept the way they are |
 | [IMPORT.md](IMPORT.md) | What becomes of Markdown, notebooks, LaTeX, web pages and CSV |
+| [MIGRATE.md](MIGRATE.md) | Moving reports over from another system: narratives in any form, payloads, matching PDFs |
+| [COMPARE.md](COMPARE.md) | Comparing PDFs, one pair or hundreds |
 | [BREAKS.md](BREAKS.md) | Where lines and pages end: the standards, the rules, how they are tested |
 | [TABLES.md](TABLES.md) | Tables of data and in HTML: widths, borders, spans, page ends |
 | [FONTS.md](FONTS.md) | Bringing in fonts, where they go, what is accepted |

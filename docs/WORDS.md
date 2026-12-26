@@ -1027,6 +1027,16 @@ Listening,tip,1-3,Say back what you heard.,"Pakartokite, ką išgirdote."
 text(say("skills", { skill = "Listening", part = "line", score = 8, name = "Rasa" }))
 ```
 
+### Bringing reports over
+Reports of another system come over in this order: narratives, payload, layout, fonts, comparison.
+The tool `narrative`, `POST /api/narrative`, Import under Texts and `lilavati narrative FILES` read texts from JSON, XML, CSV or Excel of any shape, in one file or one for each language. Without rules they guess them and show every way that leads to a text. Then put the rules right:
+- `take` (list) Ways to the texts, keys with `/` between. `{score}` is any key and becomes a column, `{lang}` a language, `{driver=title,score=from..to}` takes fields of what stands there, `text_{lang}_{score}` parts of a key, `*` any key, `**` any number. `{ from = way, part = "tip" }` adds a column.
+- `skip` (list) Ways that hold no texts.
+- `values` (table) New names for values, such as `{ score: { low: "1-3" } }`.
+- `names` (table) What a program fills in, such as `{ "[First]": "name" }`. `{{x}}`, `%x%`, `${x}` and `«x»` are found without it.
+- `html` (flag) Tags become marks. `join` puts lines together that an editor broke. `main` is the first language, `lang` the only one.
+Words are never changed. Keep the rules with the narratives: the next version comes over the same way. The payload of the old system stays as it is: put one into `sample{ … }` and read `payload.person.name`. To put things exactly where they were, give elements `x`, `y` and `w`, and bring in the fonts of the old report, or else lines end elsewhere.
+
 ### say
 `say("…", { part = "", score = 8 })`
 

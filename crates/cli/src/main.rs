@@ -29,6 +29,10 @@ OUT ends in .pdf, .html, .png, .lua, .lila or .json. Give -o more than once for 
 lilavati import FILE [-o OUT.lua]  make a script of a document of another tool:
                                    .docx, .psd, .xlsx, .md, .ipynb, .tex,
                                    .html, .csv
+lilavati narrative FILES [--rules FILE] [-o OUT.csv | --into TEMPLATE.lua --name NAME]
+                                   texts of another system (JSON, XML, CSV, Excel, one
+                                   file or one a language) as a library. Without rules
+                                   they are guessed and shown
 lilavati texts FILE.lua [NAME]     look over texts chosen by data: gaps, languages.
                                    --xliff LANG or --csv with -o OUT for translators,
                                    --take FILE to put back what they send
@@ -197,6 +201,25 @@ fn run(args: Vec<String>) -> Result<(), String> {
             match args.iter().position(|a| a == "-o").and_then(|i| args.get(i + 1)) {
                 Some(to) => std::fs::write(to, s).map_err(|e| format!("{to}: {e}"))?,
                 None => print!("{s}"),
+            }
+            return Ok(());
+        }
+        // Texts of other systems, as rows.
+        Some("narrative") => {
+            let opts = ["--rules", "--into", "--name", "-o"];
+            let ask = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1));
+            let files: Vec<(String, Vec<u8>)> = args.iter().enumerate().skip(1).filter(|(i, a)| !a.starts_with('-') && !opts.contains(&&*args[i - 1])).map(|(_, f)| Ok((f.clone(), read(f)?))).collect::<Result<_, String>>()?;
+            if files.is_empty() { return Err("narrative needs FILES".into()) }
+            let rules = ask("--rules").map(|f| Json::parse(&text(f)?).map_err(|e| format!("{f}: {e}"))).transpose()?;
+            let r = lilavati_script::narrative::read(&files, rules.as_ref())?;
+            eprintln!("{} texts in {}", r.rows, r.languages.join(", "));
+            if rules.is_none() { eprintln!("Rules that were guessed. Put them right and give them as --rules:\n{}\nThe ways there are:", r.rules) }
+            if rules.is_none() { r.shapes.iter().take(40).for_each(|(s, n, t)| eprintln!("  {n:5} {s}   {t}")) }
+            r.notes.iter().for_each(|n| eprintln!("- {n}"));
+            match (ask("--into"), ask("-o")) {
+                (Some(t), to) => std::fs::write(to.unwrap_or(t), lilavati_script::narrative::put(&text(t)?, ask("--name").map_or("library", |n| n), &r.csv)).map_err(|e| e.to_string())?,
+                (None, Some(to)) => std::fs::write(to, &r.csv).map_err(|e| format!("{to}: {e}"))?,
+                _ => print!("{}", r.csv),
             }
             return Ok(());
         }

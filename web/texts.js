@@ -13,7 +13,7 @@ export function texts({ E, sheet, done, toast, pick, download, changed, limited 
 
   function open(which) {
     const all = E.call('@state').texts;
-    if (!all.length) return sheet('Texts', 'This document has no library of texts yet. In a script, texts("name", [==[ … ]==]) holds sentences with the scores they are for, and say(…) takes the one that fits. The guide has an example.', el('div', { className: 'row' }, el('button', { className: 'main', onclick: done }, 'Close')));
+    if (!all.length) return sheet('Texts', 'This document has no library of texts yet. In a script, texts("name", [==[ … ]==]) holds sentences with the scores they are for, and say(…) takes the one that fits. The guide has an example.', el('div', { className: 'row' }, el('button', { onclick: done }, 'Close'), limited() ? null : el('button', { className: 'main', onclick: () => pick('.json,.xml,.csv,.xlsx', bring, true) }, 'Bring texts over')));
     name = all.some(x => x.name === which) ? which : all.some(x => x.name === name) ? name : all[0].name;
     box = el('div', { className: 'texts' });
     sheet.kind = 'full';
@@ -80,10 +80,27 @@ export function texts({ E, sheet, done, toast, pick, download, changed, limited 
       el('div', { className: 'scroll' }, table),
       el('div', { className: 'row' }, ...(limited() || r.from ? [] : [el('button', { onclick: () => edit(r, r.rows.length) }, 'Add a text')]),
         el('button', { onclick: () => translate(r, langs) }, 'For translators'), el('button', { onclick: () => download(ask('csv'), file('.csv'), 'text/csv') }, 'Export CSV'),
-        ...(limited() || r.from ? [] : [el('button', { onclick: () => pick('.xlf,.xliff,.csv,.xml', async f => { const text = await f.text(), x = change({ do: 'take', file: text }); if (x) told(x); }) }, 'Import')])),
+        ...(limited() || r.from ? [] : [el('button', { onclick: () => pick('.xlf,.xliff,.csv,.xml,.json,.xlsx', async fs => { if (fs.length > 1 || /\.(json|xlsx)$/i.test(fs[0].name)) return bring(fs); const text = await fs[0].text(), x = change({ do: 'take', file: text }); if (x) told(x); }, true) }, 'Import')])),
       r.from ? el('p', { className: 'hint' }, `${t('These texts are in the document')} “${r.from}”. ${t('Change them there')}.`) : '');
     said();
     if (focus?.startsWith('texts-')) box.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+  }
+  /** Texts that another system keeps: what was found by the rules, which can be put right. */
+  async function bring(list) {
+    const files = {};
+    for (const f of list) if (/\.xlsx$/i.test(f.name)) { const b = new Uint8Array(await f.arrayBuffer()); let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); files[f.name] = btoa(s); } else files[f.name] = await f.text();
+    const rules = el('textarea', { rows: 7, spellcheck: false, autocapitalize: 'off', ariaLabel: t('Rules') }), called = el('input', { value: name || 'library', autocapitalize: 'off' }), found = el('div', {});
+    const all = put => JSON.parse(E.text('@narrative', JSON.stringify({ files, rules: rules.value.trim() || undefined, library: called.value.trim() || 'library', do: put ? 'put' : 'look' })));
+    const look = () => {
+      let r;
+      try { r = all(false); } catch (e) { return found.replaceChildren(el('p', { className: 'bad' }, e.message)); }
+      if (!rules.value.trim()) rules.value = JSON.stringify(r.rules, null, 1);
+      found.replaceChildren(el('p', {}, `${r.rows} ${t('texts')}: ${r.languages.join(', ')}`), el('ul', { className: 'warn' }, ...r.notes.slice(0, 30).map(n => el('li', {}, n))), el('pre', { className: 'scroll' }, r.csv.slice(0, 1200)));
+    };
+    rules.onchange = look;
+    sheet('Bring texts over', 'The rules say where the texts are and what the way to them means. These were guessed. Change them if a column is wrong, and look again.', el('div', { className: 'fields' }, el('label', { className: 'full' }, 'Rules', rules), el('label', {}, 'Name of the library', called)), found,
+      el('div', { className: 'row' }, el('button', { onclick: () => done() }, 'Cancel'), el('button', { onclick: look }, 'Look again'), el('button', { className: 'main', onclick: () => { try { all(true); name = called.value.trim() || 'library'; changed(); open(name); } catch (e) { toast(e.message); } } }, 'Take them over')));
+    look();
   }
   function told(x) {
     toast(`${x.changed} ${t('texts changed')}.`);

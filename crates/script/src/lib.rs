@@ -6,6 +6,7 @@ mod format;
 pub mod guide;
 mod hook;
 mod literal;
+pub mod narrative;
 pub mod port;
 pub mod texts;
 mod tools;
