@@ -540,7 +540,9 @@ html[[<style>.tile { padding: 14px; border-radius: 10px; background: #eef3f8 }</
 ### web
 `web[[ <style>   … </style> <div> </div> ]]`
 
-A real web page inside the document, with everything browsers can do: grid, variables, gradients, `@media`, animations, fonts, SVG, canvas and modules. It is as tall as its content, and its styles are kept apart from the rest. In a PDF it becomes a picture.
+A real web page inside the document, with everything browsers can do: grid, variables, gradients, `@media`, animations, fonts, SVG, canvas and modules. It is as tall as its content, and its styles are kept apart from the rest. In a PDF it becomes a picture. If all it shows is one SVG drawing, that goes into the PDF as it is, sharp and with words to select.
+
+`<script src="d3"></script>` brings the library D3, for drawings of your own kind: `d3.select("svg").selectAll("circle").data({{ json(rows(sales)) }})`. `lila.still(node)` says which SVG or canvas to print. A PDF that is made by the server and not on the page has no browser, and says so in its place.
 
 `{{ raw(html) }}` puts in tags, and `{{ json(sales) }}` hands data to JavaScript. In its scripts, `lila.set("region", "North")` sets an input of the document and `lila.on(inputs => …)` hears changes. One `web` with `page{ size = "web", margin = 0 }` makes a whole website.
 - `h` (number) A fixed height.
@@ -560,6 +562,29 @@ component("Thermometer", { value = 0.5, label = "" }, function(p)
     <text x="220" y="13" font-size="12" font-weight="bold" text-anchor="end">{{ fmt(p.value * 100) }} %</text></svg>]])
 end)
 row{ Thermometer{ label = "Vilnius", value = 0.8 }, Thermometer{ label = "Alytus", value = 0.35 } }
+```
+
+### echarts
+`echarts({   xAxis = { type = "category", data = sales.city },   yAxis = {},   series = { { type = "bar", data = sales.amount } }, }, { h = 300 })`
+
+Any chart of Apache ECharts: sankey, sunburst, calendar, radar, gauge, boxplot, candlestick, graph, tree, themeRiver and all others. The first value is its option, written as a Lua table the way its documentation at echarts.apache.org/en/option.html has it in JavaScript. For everyday charts `chart` is shorter.
+
+On the page it is alive, with tooltips, legends to press and zooming. In a PDF the same chart is drawn with lines and words, so it stays sharp and its words can be selected. Functions can't go into an option: a formatter is text such as `"{b}: {c}"`, and everything else is worked out in Lua before. Colors and letters come from `theme` unless the option has its own.
+- `h` (number) Height in pixels. 300 unless said.
+- `pick` (text) Name of an input that gets the name of what someone presses, such as a city. Other elements can use it as `input.city`.
+- `field` (text) What to put into that input instead of the name: a field of the item, such as `"value"`.
+- `alt` (text) What the chart shows, for people who can't see it.
+```lua
+echarts({
+  series = { { type = "sankey", lineStyle = { color = "gradient" },
+    data = { { name = "Applied" }, { name = "Interview" }, { name = "Offer" }, { name = "Left" } },
+    links = {
+      { source = "Applied", target = "Interview", value = 60 },
+      { source = "Applied", target = "Left", value = 140 },
+      { source = "Interview", target = "Offer", value = 22 },
+      { source = "Interview", target = "Left", value = 38 },
+    } } },
+}, { h = 240, alt = "How many people went on, and how many left" })
 ```
 
 ### raw

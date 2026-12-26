@@ -62,7 +62,7 @@ The engine: documents, layout, drawing, PDF. It has no script language of its ow
 | [`reflow/phone.rs`](../crates/core/src/reflow/phone.rs) | Phone layout for documents made by a script. The script said which things belong together, in rows, cards and columns, so nothing has to be guessed from where they ended up on the wide page. |
 | [`render.rs`](../crates/core/src/render.rs) | Display lists: flat arrays of 32-bit words that a page can draw without calling back. Numbers are f32 bits; counts, colors and codes are u32. |
 | [`rich.rs`](../crates/core/src/rich.rs) | Text with styles inside it: templates, light markup and line breaking. |
-| [`svg.rs`](../crates/core/src/svg.rs) | Inline SVG as drawing marks, so icons stay sharp in a PDF. Shapes, paths, groups, transforms, gradients, words, styles, copies made with `use`, and clipping by a simple shape are drawn. Filters, masks, patterns and turned words are not: a browser shows those, and gives a picture of them for a PDF. |
+| [`svg.rs`](../crates/core/src/svg.rs) | Inline SVG as drawing marks, so icons stay sharp in a PDF. Shapes, paths, groups, transforms, gradients, words, styles, copies made with `use`, and clipping by a simple shape are drawn, also shadows, and words at an angle. Other filters, masks and patterns are not: a browser shows those, and gives a picture of them for a PDF. |
 | [`weave.rs`](../crates/core/src/weave.rs) | Bringing two changed versions of one text together, line by line. |
 | [`xml.rs`](../crates/core/src/xml.rs) | XML as a tree: what Word, Excel and translation programs write. Names keep their prefix, such as w:p. No entities of its own are read, so a small file can't become a huge one. |
 | [`zip.rs`](../crates/core/src/zip.rs) | Reads ZIP files, which is what .docx and .xlsx are. |
@@ -139,6 +139,7 @@ The page.
 | File | What it is for |
 |---|---|
 | [`app.js`](../web/app.js) | The page: starts the engine, passes it what hands and keys do, and shows the panels, menus and dialogs around the document. |
+| [`charts.js`](../web/charts.js) | Charts by Apache ECharts, for the page and for the server. The engine lays a chart out and asks for its drawing; this makes it as SVG, which stays sharp in a PDF. While someone looks, the same option runs as a live chart. |
 | [`claude.js`](../web/claude.js) | Claude on the page, editing through the same commands as Lua and MCP. Inside claude.ai it asks as the signed-in viewer. Anywhere else it uses your own Claude API key, sent only to api.anthropic.com. |
 | [`code.js`](../web/code.js) | The script of the document, beside what it makes. |
 | [`dom.js`](../web/dom.js) | Small helpers for building the page, and its icons. |

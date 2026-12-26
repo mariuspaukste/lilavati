@@ -164,6 +164,11 @@ impl Editor {
                             shapes.push(Shape { at: Rect { x0: x + dx, y0: y + dy, x1: x + w - dx, y1: y + h - dy }, fill: ink.fill, order });
                         }
                         // What lies under words on a picture or a free shape can't be told here.
+                        Prim::Shade { pts, by } => {
+                            let r = pts.iter().fold(Rect::EMPTY, |r, p| r.union(&Rect::new(*p, *p)));
+                            let c = by.at([(r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0]);
+                            if c.visible() { shapes.push(Shape { at: r, fill: Color(c.0 & 0xFFFF_FF00 | (c.0 & 255).min(229)), order }) }
+                        }
                         Prim::Image { x, y, w, h, .. } => shapes.push(Shape { at: Rect { x0: x, y0: y, x1: x + w, y1: y + h }, fill: Color(0), order }),
                         Prim::Path { pts, ink, closed: true } if ink.fill.visible() => {
                             let r = pts.iter().fold(Rect::EMPTY, |r, p| r.union(&Rect { x0: p[0], y0: p[1], x1: p[0], y1: p[1] }));
@@ -185,7 +190,7 @@ impl Editor {
         for (i, w) in words.iter().enumerate() {
             let own = area(&w.at).max(1.0);
             let sheet = page.rect(page.at(w.at.y0));
-            if w.s.contains("[line ") || w.s.strip_prefix("line ").is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()) && r.contains(": ")) {
+            if w.s.contains("[line ") || w.s.starts_with("echarts: ") || w.s.strip_prefix("line ").is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()) && r.contains(": ")) {
                 tell(w, "error", w.s.to_string());
                 continue;
             }

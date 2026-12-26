@@ -262,10 +262,58 @@ pub struct Data {
     pub library: Rc<Vec<(Rc<str>, Result<Rc<str>, String>)>>,
     /// How tall web content turned out in a browser.
     pub tall: Rc<Heights>,
-    /// Pictures of live elements, taken by the page just before printing.
-    pub shots: Rc<Vec<(u32, Rc<str>)>>,
+    /// Live elements as the page saw them just before printing: a picture, and
+    /// SVG if all of it is one.
+    pub shots: Rc<Vec<(u32, Rc<str>, Rc<str>)>>,
+    /// Drawings that a library outside makes. All copies share them.
+    pub charts: Rc<std::cell::RefCell<Charts>>,
     /// Changes whenever anything above, except `props`, does.
     pub rev: u64,
+}
+
+/// Charts that ECharts draws, which only the host can run: what it was asked
+/// for, and the SVG that came back or why there is none.
+#[derive(Default)]
+pub struct Charts {
+    drawn: std::collections::HashMap<(u64, u32, u32), Result<Rc<str>, String>>,
+    wants: Vec<(Rc<str>, u32, u32)>,
+}
+impl Charts {
+    /// The element that stands for one, in HTML that does nothing elsewhere.
+    pub const TAG: &str = "<script type=\"application/json\" data-chart=\"echarts\" data-h=\"";
+    /// Its height, and what it shows as JSON.
+    pub fn spec(html: &str) -> Option<(f32, &str)> {
+        let (h, rest) = html.strip_prefix(Self::TAG)?.split_once("\">")?;
+        Some((h.parse().ok()?, rest.strip_suffix("</script>")?))
+    }
+    fn key(spec: &str, w: u32, h: u32) -> (u64, u32, u32) {
+        use std::hash::{Hash, Hasher};
+        let mut s = std::hash::DefaultHasher::new();
+        spec.hash(&mut s);
+        (s.finish(), w, h)
+    }
+    /// The drawing, if it is there. Otherwise the host is asked for it.
+    pub fn get(&mut self, spec: &str, w: f32, h: f32) -> Option<Result<Rc<str>, String>> {
+        let (w, h) = (w.round().max(1.0) as u32, h.round().max(1.0) as u32);
+        let d = self.drawn.get(&Self::key(spec, w, h)).cloned();
+        if d.is_none() && self.wants.len() < 200 && !self.wants.iter().any(|x| *x.0 == *spec && x.1 == w && x.2 == h) {
+            self.wants.push((spec.into(), w, h));
+        }
+        d
+    }
+    pub fn waiting(&self) -> usize {
+        self.wants.len()
+    }
+    /// What to draw. Asking takes them off the list.
+    pub fn wants(&mut self) -> Vec<(Rc<str>, u32, u32)> {
+        std::mem::take(&mut self.wants)
+    }
+    pub fn learn(&mut self, spec: &str, w: u32, h: u32, svg: Result<Rc<str>, String>) {
+        if self.drawn.len() > 400 {
+            self.drawn.clear();
+        }
+        self.drawn.insert(Self::key(spec, w, h), svg);
+    }
 }
 
 /// Heights that a browser measured, by what was shown and how wide it was.

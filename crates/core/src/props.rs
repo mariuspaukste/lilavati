@@ -249,7 +249,7 @@ pub(crate) fn blank(kind: &str) -> Option<Node> {
         }
         "html" => {
             let html = "<h3>Web content</h3>\n<p>Everyday HTML looks the <b>same on paper</b>. Scripts and videos run here and get a stand-in in the PDF.</p>";
-            (Kind::Html(Web { html: html.into(), paper: "".into(), live: 0, run: "".into(), cut: [0.0; 2], paging: Default::default() }), 360.0, 200.0, ink, none, 0.0)
+            (Kind::Html(Web { html: html.into(), paper: "".into(), live: 0, run: "".into(), chart: "".into(), cut: [0.0; 2], paging: Default::default() }), 360.0, 200.0, ink, none, 0.0)
         }
         "video" => (Kind::Video { src: "".into(), poster: u32::MAX, title: "".into() }, 480.0, 270.0, none, none, 0.0),
         "input" => {

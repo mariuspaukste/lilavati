@@ -259,6 +259,27 @@ fn shape(o: &mut String, p: &Prim, tip: &str, assets: &[std::rc::Rc<str>]) {
             let _ = writeln!(o, ">{}</text>", esc(s));
             return;
         }
+        Prim::Turned { at, turn, s, size, face, color } => {
+            let _ = write!(o, "<g transform=\"translate({} {}) rotate({})\">", n(at[0]), n(at[1]), n(turn.to_degrees()));
+            shape(o, &Prim::Text { x: 0.0, y: 0.0, s: s.clone(), size: *size, face: *face, color: *color, align: 0 }, tip, assets);
+            o.push_str("</g>");
+            return;
+        }
+        Prim::Shade { pts, by } => {
+            let kind = if by.round { "radialGradient" } else { "linearGradient" };
+            let mut g = if by.round { format!(" cx=\"{}\" cy=\"{}\" r=\"{}\">", n(by.from[0]), n(by.from[1]), n(by.long())) } else { format!(" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\">", n(by.from[0]), n(by.from[1]), n(by.to[0]), n(by.to[1])) };
+            for (t, c) in &by.stops {
+                let _ = write!(g, "<stop offset=\"{t:.4}\" stop-color=\"#{:06x}\" stop-opacity=\"{}\"/>", c.0 >> 8, n((c.0 & 255) as f32 / 255.0));
+            }
+            // The same colors have the same name, wherever they are.
+            let id = { use std::hash::{Hash, Hasher}; let mut h = std::hash::DefaultHasher::new(); (kind, &g).hash(&mut h); h.finish() };
+            let _ = write!(o, "<{kind} id=\"g{id:x}\" gradientUnits=\"userSpaceOnUse\"{g}</{kind}><path fill=\"url(#g{id:x})\" d=\"");
+            for (k, p) in pts.iter().enumerate() {
+                let _ = write!(o, "{}{} {}", if k == 0 { "M" } else { "L" }, n(p[0]), n(p[1]));
+            }
+            o.push_str("Z\"");
+            "path"
+        }
         Prim::Image { x, y, w, h, asset } => {
             let src = assets.get(*asset as usize).map_or("", |s| &**s);
             let _ = write!(o, "<image x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" href=\"{}\"", n(*x), n(*y), n(*w), n(*h), esc(src));

@@ -1,5 +1,6 @@
 // The documentation beside the script. All of it comes from guide.md, which
 // Claude's help and the suggestions while writing read as well.
+import { loadFor } from './charts.js';
 import { t as say } from './i18n.js';
 import { OURS, paint, safe } from './paint.js';
 
@@ -56,8 +57,9 @@ export function pane({ el, sketch, insert, tables, close }) {
   let now = '', own = [];
   // Pictures are made when they come into view, and kept.
   const made = new Map(), seen = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { seen.unobserve(e.target); draw(e.target); } }, { root: body, rootMargin: '200px' });
-  function draw(img) {
+  async function draw(img) {
     const code = img.dataset.code;
+    await loadFor(code);
     if (!made.has(code)) { try { made.set(code, URL.createObjectURL(new Blob([sketch(code)], { type: 'image/png' }))); } catch { made.set(code, ''); } }
     if (made.get(code)) img.src = made.get(code); else img.remove();
   }

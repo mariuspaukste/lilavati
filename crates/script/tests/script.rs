@@ -1688,3 +1688,24 @@ fn elements_of_others() {
     d.customize("notes", &Json::Arr(vec![])).unwrap();
     assert!(d.ed.doc.nodes().is_empty());
 }
+
+#[test]
+fn charts_of_a_library_are_asked_for_and_drawn() {
+    let mut d = lilavati_script::Desk::default();
+    d.open("page{ w = 400, h = 400, margin = 0 }\necharts({ series = { { type = \"pie\", data = {}, label = { formatter = \"{{b}} </script>\" } } } }, { h = 200, pick = \"city\", alt = \"Shares\" })\n").unwrap();
+    let all = d.ed.charts();
+    let [Json::Str(spec), Json::Num(w), Json::Num(h)] = all.arr().unwrap()[0].arr().unwrap() else { panic!("{}", all.to_string()) };
+    assert_eq!((*w, *h), (400.0, 200.0));
+    assert!(spec.contains("\"data\":[]") && !spec.contains("</") && !spec.contains("{{"), "{spec}");
+    assert_eq!(Json::parse(spec).unwrap().get("option").unwrap().get("series").unwrap().arr().unwrap()[0].get("label").unwrap().get("formatter").unwrap().str(), Some("{{b}} </script>"));
+    let svg = "<svg width=\"400\" height=\"200\" viewBox=\"0 0 400 200\"><text x=\"10\" y=\"20\">Drawn</text></svg>";
+    d.ed.drawn(&Json::Arr(vec![Json::Arr(vec![spec.clone().into(), (*w).into(), (*h).into(), svg.into(), Json::Null])]));
+    assert_eq!(d.ed.charts().arr().unwrap().len(), 0, "it is asked for once");
+    let words = |d: &lilavati_script::Desk| d.ed.doc.nodes()[0].art.iter().filter_map(|m| if let lilavati_core::art::Prim::Text { s, .. } = &m.prim { Some(s.to_string()) } else { None }).collect::<Vec<_>>();
+    assert_eq!(words(&d), ["Drawn"]);
+    // The script runs again, and the drawing is still known.
+    d.choose("input", &Json::obj().with("name", "city").with("value", "A")).unwrap();
+    assert_eq!(words(&d), ["Drawn"]);
+    let e = lilavati_script::Desk::default().open("echarts({ series = { { type = \"bar\", label = { formatter = function() end } } } })").unwrap_err();
+    assert!(e.contains("no functions"), "{e}");
+}

@@ -5,6 +5,7 @@
 import { el, icon, ICONS, $ } from './dom.js';
 import { t } from './i18n.js';
 import { server } from './server.js';
+import { loadFor } from './charts.js';
 
 const KEEP = 6;
 function shelf(mode, use) {
@@ -84,7 +85,7 @@ export function home({ E, give, feed, open, now, title, blank, sheet, done, toas
   find.setAttribute('aria-label', 'Search templates');
   let all = [];
   const here = el('div', { className: 'move', hidden: true }, el('p', {}, 'These are still only in this browser:'), el('button', { className: 'main', onclick: () => far.move() }, 'Move all to the database'));
-  const cover = async i => { try { const s = await text_of(i); await feed(s); return URL.createObjectURL(new Blob([E.bytes('@cover', s).slice()], { type: 'image/png' })); } catch { return null; } };
+  const cover = async i => { try { const s = await text_of(i); await feed(s); await loadFor(s); return URL.createObjectURL(new Blob([E.bytes('@cover', s).slice()], { type: 'image/png' })); } catch { return null; } };
   const covers = new Map(), text_of = async i => typeof i.body === 'function' ? i.body() : i.body;
   /** One on a list: its first page, its name, and a menu. */
   function tile(i, menu) {

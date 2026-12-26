@@ -93,6 +93,20 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     let l = &mut s.lua;
     l.set_native("_line", |l, _| Ok(Value::Int(l.at as i64).into()));
     l.set_native("_json", |_, a| Ok(Value::from(crate::to_json(a.first().unwrap_or(&Value::Nil), 0)?.to_string()).into()));
+    // The option of a chart, for a library that tells lists from objects.
+    l.set_native("_option", |_, a| {
+        fn tidy(j: Json, name: &str) -> Json {
+            match j {
+                Json::Obj(o) if o.is_empty() && matches!(name, "data" | "links" | "nodes" | "edges" | "children" | "source" | "categories" | "indicator") => Json::Arr(vec![]),
+                Json::Obj(o) => Json::Obj(o.into_iter().map(|(k, v)| { let v = tidy(v, &k); (k, v) }).collect()),
+                Json::Arr(a) => Json::Arr(a.into_iter().map(|v| tidy(v, "")).collect()),
+                j => j,
+            }
+        }
+        let j = crate::to_json(a.first().unwrap_or(&Value::Nil), 0).map_err(|e| if e.starts_with("a function") { "\u{1}echarts gets values and text, but no functions. A formatter is text such as \"{b}: {c}\"; work out anything else in Lua before".to_string() } else { e })?;
+        // Nothing in it may end the tag that it stands in, or look like a value to fill in.
+        Ok(Value::from(tidy(j, "").to_string().replace('<', "\\u003c").replace("{{", "{\\u007b").replace("{%", "{\\u0025")).into())
+    });
     l.set_native("_texts", |l, a| {
         let of = |i: usize| a.get(i).map_or(String::new(), |v| v.show().to_string());
         Ok(match crate::texts::Texts::read(&of(1)) {
@@ -260,6 +274,7 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     let mut ed = crate::editor();
     ed.doc.data.lang = data.lang.clone();
     ed.doc.data.tall = data.tall.clone();
+    ed.doc.data.charts = data.charts.clone();
     ed.doc.data.reader = data.reader.clone();
     ed.doc.data.library = data.library.clone();
     ed.gaps = gaps;

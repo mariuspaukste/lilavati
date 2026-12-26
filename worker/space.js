@@ -19,15 +19,18 @@ const text = (t, isError = false) => ({ content: [{ type: 'text', text: typeof t
 const uses = t => [...[...String(t).matchAll(/^[ \t]*use\s*\(?\s*(["'])(.*?)\1/gm)].map(m => m[2]), ...[...String(t).matchAll(/(?<![\p{L}\p{N}_.])query\s*=\s*(["'])(.*?)\1/gu)].map(m => QUERY + m[2])];
 /** What is before the name of a query among the names of documents. */
 const QUERY = 'query:';
+/** Tools that only tell something, and those after which a chart may be wrong. */
+const LOOKS = new Set(['look', 'check', 'picture']), WRITES = new Set(['write_script', 'edit_script', 'import', 'customize', 'payload']);
 const clean = n => String(n ?? '').trim().replace(/[\s/\\]+/g, ' ').slice(0, 80);
 
 export class Space {
   /**
    * store: get(key), put(key, value), delete(key), list(prefix) with strings and bytes. send(name, message).
+   * settle(engine): draws the charts that it waits for, and says whether there were any.
    * links: give(name, o), given(name) and cancel(name, id). tables: does one thing to the owner's tables.
    */
-  constructor(engine, store, send, address, { example = async () => null, links = null, tables = async () => { throw new Error('this server has no tables'); } } = {}) {
-    Object.assign(this, { example, links, tables });
+  constructor(engine, store, send, address, { settle = () => false, example = async () => null, links = null, tables = async () => { throw new Error('this server has no tables'); } } = {}) {
+    Object.assign(this, { settle, example, links, tables });
     this.E = engine;
     this.store = store;
     this.send = send;
@@ -149,9 +152,13 @@ export class Space {
 
   /** What is open, in one of its forms. */
   made(ext) {
-    if (ext === 'html') return this.E.text('@html');
     if (ext === 'lua') return this.E.text('@save');
-    const b = this.E.bytes('@pdf'), head = new DataView(b.buffer, b.byteOffset).getUint32(0, true);
+    const make = () => ext === 'html' ? this.E.text('@html') : this.E.bytes('@pdf');
+    this.settle(this.E);
+    let b = make();
+    if (this.settle(this.E)) b = make();
+    if (ext === 'html') return b;
+    const head = new DataView(b.buffer, b.byteOffset).getUint32(0, true);
     return b.slice(4 + head);
   }
   files(n, ext) {
@@ -190,7 +197,12 @@ export class Space {
         if (this.info(at)) this.load(at); else this.create(at);
         if (a.script) this.feed(a.script, at);
         for (const e of Array.isArray(a.edits) ? a.edits : []) this.feed(e?.new ?? '', at);
-        const r = JSON.parse(this.E.text('@mcp', JSON.stringify(m)));
+        this.settle(this.E);
+        const say = JSON.stringify(m), ask = () => JSON.parse(this.E.text('@mcp', say));
+        let r = ask();
+        // Only now it is known which charts there are, or how wide they are on a phone.
+        if (this.settle(this.E) && LOOKS.has(n)) { r = ask(); if (this.settle(this.E)) r = ask(); }
+        else if (WRITES.has(n)) r = this.also(r);
         this.keep('Claude');
         return r;
       } catch (e) {
@@ -204,6 +216,13 @@ export class Space {
     if (m?.method === 'initialize' && j.result) j.result.instructions = HELP;
     if (m?.method === 'tools/list' && j.result) j.result.tools = [...OWN, ...j.result.tools];
     return j;
+  }
+  /** An answer, and what ECharts had to say about the charts that came with it. */
+  also(r) {
+    const c = JSON.parse(this.E.text('@mcp', JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'tools/call', params: { name: 'check', arguments: {} } }))).result?.content?.[0]?.text ?? '';
+    const all = [...new Set(c.match(/echarts: (?:[^"\\]|\\.)*/g) ?? [])];
+    if (all.length && r.result?.content) r.result.content.push({ type: 'text', text: `Charts that can't be drawn: ${all.join('; ')}` });
+    return r;
   }
   remove(name) {
     const n = clean(name);

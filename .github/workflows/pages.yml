@@ -21,7 +21,7 @@ jobs:
         run: |
           mkdir dist
           cp web/*.html web/*.css web/*.js web/sample.lua crates/core/fonts/OFL.txt dist/
-          cp -r web/examples web/i18n dist/
+          cp -r web/examples web/i18n web/lib dist/
           rm dist/engine-native.js
           cp target/wasm32-unknown-unknown/release/lilavati_web.wasm dist/lilavati.wasm
           ls -l dist
@@ -67,6 +67,8 @@ jobs:
         run: node tests/private.mjs dist dist/lilavati.wasm
       - name: Signing in, and templates in the database
         run: node tests/login.mjs dist dist/lilavati.wasm
+      - name: Charts by ECharts and drawings with D3
+        run: node tests/charts.mjs dist dist/lilavati.wasm
       - name: The library of texts
         run: node tests/texts.mjs dist
       - name: MCP over HTTP
@@ -109,7 +111,8 @@ jobs:
           cd site
           # Everything Cloudflare needs, in a folder of its own.
           cp -r ../source/worker worker
-          cp lilavati.wasm engine.js worker/
+          cp lilavati.wasm engine.js charts.js worker/
+          cp -r lib worker/
           cp ../source/wrangler.jsonc .
           git init -qb dist
           git config user.name github-actions

@@ -24,7 +24,7 @@ const modules = () => {
   const parts = [['crates/core/src', 'The engine: documents, layout, drawing, PDF. It has no script language of its own, reads no files and opens no network.'], ['crates/lua/src', 'A Lua interpreter with limits on time and memory. It can be used by itself.'], ['crates/script/src', 'Scripts that make documents, on top of the two above.'], ['crates/mcp/src', 'The Model Context Protocol.'], ['crates/cli/src', 'The program `lilavati`.'], ['crates/web/src', 'The engine for a browser or a server that runs WebAssembly.'], ['web', 'The page.'], ['worker', 'The server on Cloudflare.']];
   let s = '# Modules\n\nMade by `docs/make.mjs` from the first lines of each file. Change them there.\n\nArrows show who knows whom. Nothing below knows what stands above it.\n\n```text\nweb page   worker   cli   mcp (program)\n      \\      |      |     /\n     crates/web   crates/mcp\n            \\     /\n         crates/script\n          /         \\\n   crates/lua     crates/core\n```\n';
   for (const [dir, what] of parts) {
-    const own = files.filter(f => f.startsWith(dir + '/') && /\.(rs|js|lua)$/.test(f) && !/examples|sample|lib_|test/.test(f) || f.startsWith(dir + '/lib_')).sort();
+    const own = files.filter(f => f.startsWith(dir + '/') && /\.(rs|js|lua)$/.test(f) && !/examples|sample|lib_|\/lib\/|test/.test(f) || f.startsWith(dir + '/lib_')).sort();
     s += `\n## ${dir.replace('/src', '')}\n\n${what}\n\n| File | What it is for |\n|---|---|\n${own.map(f => `| [\`${f.slice(dir.length + 1)}\`](../${f}) | ${cell(about(f))} |`).join('\n')}\n`;
   }
   return s;

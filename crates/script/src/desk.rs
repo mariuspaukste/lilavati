@@ -355,6 +355,7 @@ impl Desk {
         let mut d = Desk { payload: if *self.payload == Json::Null { self.ed.doc.data.payload.clone() } else { self.payload.clone() }, ..Desk::default() };
         d.ed.set_today(self.ed.doc.data.today);
         d.ed.doc.data.library = self.ed.doc.data.library.clone();
+        d.ed.doc.data.charts = self.ed.doc.data.charts.clone();
         d.share(THIS, Ok(self.script.clone().unwrap_or_default().into()));
         let w = part.get("w").and_then(Json::num).unwrap_or(360.0).clamp(80.0, 1200.0);
         if !d.write(&format!("page{{ w = {}, h = 40, margin = 12, flow = \"taller\" }}\nuse({})\n{name}({})\n", w + 24.0, quoted(THIS), literal(&Json::Obj(all)))) {

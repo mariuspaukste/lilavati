@@ -14,6 +14,7 @@ register('data:text/javascript,' + encodeURIComponent(`
   export async function resolve(s, c, next) {
     if (s === 'cloudflare:workers') return { url: 'data:text/javascript,export class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }', shortCircuit: true };
     if (s.endsWith('.wasm')) return { url: 'data:text/javascript,' + encodeURIComponent('import { readFileSync } from "node:fs"; export default new WebAssembly.Module(readFileSync(new URL("' + wasm + '")));'), shortCircuit: true };
+    if (s === './charts.js') return { url: engine.replace('engine.js', 'charts.js'), shortCircuit: true };
     if (s === './engine.js') return { url: engine, shortCircuit: true };
     return next(s, c);
   }`));

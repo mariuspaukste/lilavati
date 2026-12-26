@@ -2,3 +2,5 @@ target/
 dist/
 worker/lilavati.wasm
 worker/engine.js
+worker/charts.js
+worker/lib/

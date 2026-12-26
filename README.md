@@ -2,7 +2,7 @@
 
 A template engine with a drag-and-drop editor, for reports, dashboards and websites. Design a page once, fill it with any data, and get an interactive page, a plain website or a clean PDF.
 
-Written in Rust with **no third-party crates**, compiled to WASM, and drawn on a canvas. You can edit it by hand, with Lua, through MCP, or by asking Claude on the page.
+Written in Rust with **no third-party crates**, compiled to WASM, and drawn on a canvas. The page brings two JavaScript libraries for those who want them, [ECharts and D3](docs/CHARTS.md); they are fetched only by documents that use them. You can edit it by hand, with Lua, through MCP, or by asking Claude on the page.
 
 ## How it works
 
@@ -381,7 +381,7 @@ Use TeX for a journal that asks for its class file, and Jupyter to find things o
 ## Limits
 
 - PDF text covers Latin (including Lithuanian), Greek and Cyrillic. Other scripts show on the page but not in PDFs. Export warns when that happens.
-- Pictures must be PNG, JPEG or SVG. SVG stays sharp in a PDF; filters, masks and patterns in it need a browser, which gives a picture of them.
+- Pictures must be PNG, JPEG or SVG. SVG stays sharp in a PDF; other filters than shadows, masks and patterns in it need a browser, which gives a picture of them.
 - Live HTML always lies above other elements. Inside a component only its still form shows. The command line has no browser, so there it can't take pictures of scripts.
 - Growing layouts show at most 300 pages on screen. PDFs go up to 5000.
 

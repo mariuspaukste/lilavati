@@ -23,4 +23,4 @@ curl https://lilavati.example.workers.dev/api/documents/Offer/pdf \
 
 Mistakes come as `{ "error": "…", "line": 12 }`: 400 for a body that can't be read, 401 without the key, 404 for what isn't there, 422 if the script can't work with the payload.
 
-There is no browser on the server. A drawing that needs one, such as an SVG with filters or an element with JavaScript, shows its still form in the PDF. The page itself puts a picture of it there.
+Charts of `echarts` are drawn on the server as well, see [CHARTS.md](CHARTS.md). Otherwise there is no browser there. A drawing that needs one, such as an SVG with a mask or an element with JavaScript, shows its still form in the PDF. The page itself puts a picture of it there.

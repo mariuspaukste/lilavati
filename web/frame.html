@@ -29,7 +29,7 @@ if (self.origin === 'null' && parent !== self) {
     set: (name, value) => tell({ set: ['' + name, value] }),
     /** Call f(inputs) now and whenever an input changes. */
     on: f => { heard.push(f); f(inputs); },
-    /** The picture for PDFs: a canvas, a data URL, or a function that returns one. */
+    /** The picture for PDFs: a canvas, an SVG element, a data URL, or a function that returns one. */
     still: x => { shot = x; },
   };
   const load = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
@@ -63,8 +63,25 @@ if (self.origin === 'null' && parent !== self) {
     g.drawImage(i, 0, 0, w, h);
     return c;
   };
+  // A drawing goes into the PDF as it is, sharp and with words to select, if there is nothing beside it.
+  const vector = x => {
+    const all = [...document.querySelectorAll('svg')].filter(s => !s.parentElement.closest('svg') && s.getBoundingClientRect().width), s = x instanceof SVGSVGElement ? x : !x && all.length === 1 ? all[0] : null;
+    if (!s) return '';
+    if (!x) { const w = document.createTreeWalker(document.body, 4); while (w.nextNode()) if (w.currentNode.data.trim() && !w.currentNode.parentElement.closest('svg, script, style') && w.currentNode.parentElement.offsetWidth) return ''; if (document.querySelector('canvas, img, video, input, button')) return ''; }
+    const c = s.cloneNode(true), r = s.getBoundingClientRect(), from = [s, ...s.querySelectorAll('*')], to = [c, ...c.querySelectorAll('*')];
+    // What styles make of it, written on each shape.
+    const base = getComputedStyle(document.body);
+    from.forEach((e, i) => { const l = getComputedStyle(e); for (const k of ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-opacity', 'fill-opacity', 'opacity', 'font-size', 'font-weight', 'font-style', 'font-family', 'text-anchor', 'dominant-baseline', 'display', 'visibility']) { const v = l.getPropertyValue(k); if (v && (e === s ? v !== base.getPropertyValue(k) || /^font|fill|stroke/.test(k) : v !== getComputedStyle(e.parentElement).getPropertyValue(k) || e.hasAttribute(k) || e.style.getPropertyValue(k))) to[i].setAttribute(k, v.replaceAll('"', "'")); if (k !== 'display') to[i].style?.removeProperty(k); } to[i].removeAttribute('class'); });
+    c.querySelectorAll('style, script').forEach(x => x.remove());
+    if (!c.hasAttribute('viewBox')) c.setAttribute('viewBox', `0 0 ${r.width} ${r.height}`);
+    c.setAttribute('width', r.width); c.setAttribute('height', r.height);
+    c.setAttribute('style', `display:block;margin-left:${Math.max(0, r.left)}px;margin-top:${Math.max(0, r.top + scrollY)}px`);
+    c.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    return c.outerHTML;
+  };
   const picture = async back => {
     let x = typeof shot === 'function' ? await shot() : shot;
+    if (x instanceof SVGElement) x = null;
     if (!x) { const all = [...document.querySelectorAll('canvas')].filter(c => c.offsetWidth); if (all.length === 1 && document.body.innerText.trim() === '') x = all[0]; }
     x ||= await photo();
     if (x?.toDataURL) {
@@ -108,7 +125,7 @@ if (self.origin === 'null' && parent !== self) {
     const d = e.data;
     if (d.values && values) { document.documentElement.style.cssText = d.look; bind(d.values); }
     if (d.inputs) { inputs = d.inputs; heard.forEach(f => f(inputs)); }
-    if (d.still) { let r = null; try { r = await picture(d.back); } catch { /* a canvas with pictures from elsewhere can't be read */ } tell({ still: d.still, src: r }); }
+    if (d.still) { let r = null, svg = ''; try { r = await picture(d.back); svg = vector(typeof shot === 'function' ? await shot() : shot); } catch { /* a canvas with pictures from elsewhere can't be read */ } tell({ still: d.still, src: r, svg }); }
     if (d.html == null || window.filled) return;
     window.filled = true;
     const doc = new DOMParser().parseFromString(d.html, 'text/html');
@@ -130,6 +147,7 @@ if (self.origin === 'null' && parent !== self) {
       const s = document.createElement('script');
       for (const a of old.attributes) s.setAttribute(a.name, a.value);
       s.text = old.text;
+      if (s.getAttribute('src') === 'd3') { s.removeAttribute('src'); s.text = d.d3 ?? ''; }
       const wait = s.src && !s.async && new Promise(ok => { s.onload = s.onerror = ok; });
       old.replaceWith(s);
       if (wait) await wait;

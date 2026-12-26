@@ -1,8 +1,8 @@
 //! Inline SVG as drawing marks, so icons stay sharp in a PDF. Shapes, paths,
 //! groups, transforms, gradients, words, styles, copies made with `use`, and
-//! clipping by a simple shape are drawn. Filters, masks, patterns and turned
-//! words are not: a browser shows those, and gives a picture of them for a PDF.
-use crate::art::{Ink, Mark, Prim};
+//! clipping by a simple shape are drawn, also shadows, and words at an angle.
+//! Other filters, masks and patterns are not: a browser shows those, and gives a picture of them for a PDF.
+use crate::art::{between, Ink, Mark, Prim, Shade};
 use crate::css::{color, declarations, length, Said};
 use crate::dom::{El, Item};
 use crate::font::Face;
@@ -241,6 +241,10 @@ struct Pen {
     face: Face,
     anchor: u8,
     ink: Color,
+    /// How far below its place a line of words stands, in parts of its size.
+    drop: f32,
+    /// A shadow: where to, how soft, and its color.
+    shadow: Option<([f32; 2], f32, Color)>,
 }
 
 /// What shapes refer to, and how classes look.
@@ -257,7 +261,7 @@ pub(crate) fn draw(e: &El, x: f32, y: f32, w: f32, h: f32, ink: Color, out: &mut
     let (k, dx, dy) = fit(e, w, h);
     let mut page = Page { ids: HashMap::new(), looks: vec![], out, whole: true };
     page.learn(e, 0);
-    let pen = Pen { fill: Paint::Plain(Color(0xff)), stroke: Paint::Plain(Color(0)), width: 1.0, dash: 0.0, alpha: 1.0, fade: [1.0; 2], size: 16.0, face: Face { font: 0, bold: false, italic: false }, anchor: 0, ink };
+    let pen = Pen { fill: Paint::Plain(Color(0xff)), stroke: Paint::Plain(Color(0)), width: 1.0, dash: 0.0, alpha: 1.0, fade: [1.0; 2], size: 16.0, face: Face { font: 0, bold: false, italic: false }, anchor: 0, ink, drop: 0.0, shadow: None };
     page.walk(e, [k[0], 0.0, 0.0, k[1], x + dx, y + dy], &pen, &None, 0);
     page.whole
 }
@@ -390,9 +394,22 @@ impl<'a> Page<'a> {
         }
         pen.alpha *= num(self, "opacity", 1.0).clamp(0.0, 1.0);
         pen.fade = [num(self, "fill-opacity", pen.fade[0]).clamp(0.0, 1.0), num(self, "stroke-opacity", pen.fade[1]).clamp(0.0, 1.0)];
+        if let Some((before, size, name)) = self.said(e, "font").as_deref().and_then(|f| {
+            // All about letters in one: "italic bold 12px/1.4 Arial".
+            let at = f.split(' ').position(|p| p.starts_with(|c: char| c.is_ascii_digit()) && length(p.split('/').next().unwrap_or(""), 0.0, 0.0).is_some() && p.contains(|c: char| c.is_ascii_alphabetic() || c == '%'))?;
+            let p: Vec<&str> = f.split(' ').collect();
+            Some((p[..at].join(" "), length(p[at].split('/').next()?, pen.size, pen.size)?, p[at + 1..].join(" ")))
+        }) {
+            pen.size = size;
+            pen.face = Face { font: family(&name), bold: before.contains("bold") || before.split(' ').any(|w| w.parse::<u32>().is_ok_and(|w| w >= 600)), italic: before.contains("italic") };
+        }
+        if let Some(b) = self.said(e, "dominant-baseline") {
+            // As far as in the fonts of browsers.
+            pen.drop = match &*b { "central" => 0.3465, "middle" => 0.26, "hanging" => 0.724, "text-before-edge" | "text-top" => 0.905, "text-after-edge" | "text-bottom" | "ideographic" => -0.212, _ => 0.0 };
+        }
         pen.size = self.said(e, "font-size").and_then(|v| length(&v, pen.size, pen.size)).unwrap_or(pen.size);
         if let Some(f) = self.said(e, "font-family") {
-            pen.face.font = if f.contains("mono") || f.contains("Courier") { 2 } else if f.contains("serif") && !f.contains("sans") || f.contains("Times") || f.contains("Georgia") { 1 } else { 0 };
+            pen.face.font = family(&f);
         }
         if let Some(w) = self.said(e, "font-weight") {
             pen.face.bold = w.starts_with("bold") || w.parse::<u32>().is_ok_and(|w| w >= 600);
@@ -404,7 +421,20 @@ impl<'a> Page<'a> {
             pen.anchor = match &*a { "middle" => 1, "end" => 2, _ => 0 };
         }
         let mut m = self.said(e, "transform").map_or(m, |t| times(m, transform(&t)));
-        if ["filter", "mask"].iter().any(|k| self.said(e, k).is_some_and(|v| v != "none")) {
+        pen.shadow = None;
+        if let Some(f) = self.said(e, "filter").filter(|v| v != "none") {
+            let id = f.trim_start_matches("url(").trim_end_matches(')').trim_matches(['"', '\'', '#', ' ']).to_string();
+            let parts: Vec<&El> = self.ids.get(&*id).map(|g| g.els().collect()).unwrap_or_default();
+            match &parts[..] {
+                [d] if d.tag == "fedropshadow" && !matches!(&*e.tag, "g" | "svg" | "use" | "text" | "a") => {
+                    let n = |k: &str, or: f32| self.said(d, k).and_then(|v| Numbers(v.as_bytes()).next()).unwrap_or(or);
+                    let c = self.said(d, "flood-color").and_then(|c| color(&c)).unwrap_or(Color(0xff));
+                    pen.shadow = Some(([n("dx", 2.0), n("dy", 2.0)], n("stddeviation", 2.0), faded(c, n("flood-opacity", 1.0) * pen.alpha)));
+                }
+                _ => self.whole = false,
+            }
+        }
+        if self.said(e, "mask").is_some_and(|v| v != "none") {
             self.whole = false;
         }
         let mut clip = clip.clone();
@@ -445,7 +475,7 @@ impl<'a> Page<'a> {
                 }
                 self.walk(of, m, &pen, &clip, depth + 1);
             }
-            "title" | "desc" | "metadata" | "defs" | "style" | "symbol" | "clippath" | "lineargradient" | "radialgradient" | "marker" => {}
+            "title" | "desc" | "metadata" | "defs" | "style" | "symbol" | "clippath" | "lineargradient" | "radialgradient" | "marker" | "filter" | "mask" | "pattern" => {}
             "text" => {
                 let mut at = [0.0, 0.0];
                 self.words(e, &m, &pen, &mut at, true);
@@ -497,6 +527,10 @@ impl<'a> Page<'a> {
             if let Some(c) = clip {
                 all = if all.len() > 3 { inside(&all, c) } else { vec![] };
             }
+            let full = pen.fade[0] * match &pen.fill { Paint::Plain(c) => (c.0 & 255) as f32 / 255.0, _ => 1.0 };
+            if let (Some((by, soft, c)), Some((p, _))) = (pen.shadow, shapes.first()) {
+                self.shadow(p, [m[0] * by[0] + m[2] * by[1], m[1] * by[0] + m[3] * by[1]], soft * (m[0] * m[3] - m[1] * m[2]).abs().sqrt(), faded(c, full));
+            }
             if all.len() > 3 {
                 match &pen.fill {
                     Paint::Plain(c) => self.area(all, faded(*c, pen.alpha * pen.fade[0])),
@@ -507,20 +541,98 @@ impl<'a> Page<'a> {
                 }
             }
         }
-        let ink = match &pen.stroke {
-            Paint::Plain(c) => *c,
-            // A line takes the color from the middle of a gradient.
-            Paint::Blend(id) => { let s = self.stops(id, 0); s.get(s.len() / 2).map_or(Color(0), |s| s.1) }
-        };
-        let stroke = faded(ink, pen.alpha * pen.fade[1]);
         let k = (m[0] * m[3] - m[1] * m[2]).abs().sqrt();
-        if stroke.visible() && pen.width * k > 0.0 {
-            if clip.is_some() {
-                self.whole = false;
+        let alpha = pen.alpha * pen.fade[1];
+        if pen.width * k <= 0.0 {
+            return;
+        }
+        // Only what is inside of a shape that cuts things off.
+        let shapes: Lines = match clip { Some(c) => shapes.into_iter().flat_map(|(mut p, closed)| { if closed { p.push(p[0]); } within(&p, c) }).map(|p| (p, false)).collect(), None => shapes };
+        let ink = |stroke: Color| Ink { fill: Color(0), stroke, width: pen.width * k, dash: pen.dash * k };
+        match &pen.stroke {
+            Paint::Plain(c) => {
+                let c = faded(*c, alpha);
+                if c.visible() {
+                    self.out.extend(shapes.into_iter().map(|(p, closed)| Prim::Path { pts: p.into(), closed, ink: ink(c) }.into()));
+                }
             }
-            for (p, closed) in shapes {
-                self.out.push(Prim::Path { pts: p.into(), closed, ink: Ink { fill: Color(0), stroke, width: pen.width * k, dash: pen.dash * k } }.into());
+            // A line in many short pieces, each with its color.
+            Paint::Blend(id) => {
+                let pts: Vec<[f32; 2]> = own.iter().flat_map(|s| s.0.iter().copied()).collect();
+                let Some(at) = self.ramp(id, bounds(&pts), m) else { return };
+                for (mut p, closed) in shapes {
+                    if closed {
+                        p.push(p[0]);
+                    }
+                    let far = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+                    let piece = (p.windows(2).map(|w| far(w[0], w[1])).sum::<f32>() / 60.0).max(2.0);
+                    let mut now: Option<(Color, Vec<[f32; 2]>)> = None;
+                    for w in p.windows(2) {
+                        let n = (far(w[0], w[1]) / piece).ceil().max(1.0) as usize;
+                        let on = |i: usize| { let t = i as f32 / n as f32; [w[0][0] + (w[1][0] - w[0][0]) * t, w[0][1] + (w[1][1] - w[0][1]) * t] };
+                        for i in 0..n {
+                            let (a, b) = (on(i), on(i + 1));
+                            let c = faded(at([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]), alpha);
+                            match &mut now {
+                                Some((d, line)) if *d == c => line.push(b),
+                                _ => {
+                                    if let Some((d, line)) = now.replace((c, vec![a, b])) {
+                                        self.out.push(Prim::Path { pts: line.into(), closed: false, ink: ink(d) }.into());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some((d, line)) = now {
+                        self.out.push(Prim::Path { pts: line.into(), closed: false, ink: ink(d) }.into());
+                    }
+                }
             }
+        }
+    }
+    /// The color of a linear gradient at a point of the page. In the middle of
+    /// others, one color for all.
+    fn ramp(&self, id: &str, b: [f32; 4], m: &Matrix) -> Option<impl Fn([f32; 2]) -> Color> {
+        let stops = self.stops(id, 0);
+        let g = *self.ids.get(id)?;
+        let num = |k: &str, or: f32| g.get(k).and_then(number).unwrap_or(or);
+        let to = if g.get("gradientunits") == Some("userSpaceOnUse") { *m } else { times(*m, [b[2] - b[0], 0.0, 0.0, b[3] - b[1], b[0], b[1]]) };
+        let (p, q) = (put(&to, [num("x1", 0.0), num("y1", 0.0)]), put(&to, [num("x2", 1.0), num("y2", 0.0)]));
+        let (d, middle) = ([q[0] - p[0], q[1] - p[1]], stops.get(stops.len() / 2)?.1);
+        let long = d[0] * d[0] + d[1] * d[1];
+        let flat = g.tag != "lineargradient" || long < 1e-6;
+        Some(move |v: [f32; 2]| if flat { middle } else { between(&stops, ((v[0] - p[0]) * d[0] + (v[1] - p[1]) * d[1]) / long) })
+    }
+    /// A soft shadow, as thin areas that reach further and further.
+    fn shadow(&mut self, p: &[[f32; 2]], by: [f32; 2], soft: f32, c: Color) {
+        let b = bounds(p);
+        let mut line: Vec<[f32; 2]> = vec![];
+        for v in p {
+            if line.last().is_none_or(|l| (l[0] - v[0]).hypot(l[1] - v[1]) > 0.05) {
+                line.push(*v);
+            }
+        }
+        while line.len() > 1 && (line[0][0] - line[line.len() - 1][0]).hypot(line[0][1] - line[line.len() - 1][1]) < 0.05 {
+            line.pop();
+        }
+        let n = line.len();
+        if n < 3 || !c.visible() {
+            return;
+        }
+        let round = (0..n).map(|i| { let (a, b) = (line[i], line[(i + 1) % n]); a[0] * b[1] - b[0] * a[1] }).sum::<f32>().signum();
+        let edge = |i: usize| { let (a, b) = (line[i % n], line[(i + 1) % n]); let l = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-6); [(b[1] - a[1]) / l * round, (a[0] - b[0]) / l * round] };
+        // Where an even share of a blurred edge lies.
+        const SHARES: [f32; 6] = [1.38, 0.67, 0.21, -0.21, -0.67, -1.38];
+        let small = (b[2] - b[0]).min(b[3] - b[1]) * 0.4;
+        let thin = 1.0 - (1.0 - (c.0 & 255) as f32 / 255.0).powf(1.0 / SHARES.len() as f32);
+        for s in SHARES {
+            let d = (s * soft).max(-small);
+            let pts = (0..n).map(|i| {
+                let (a, b) = (edge(i + n - 1), edge(i));
+                let k = d / (1.0 + a[0] * b[0] + a[1] * b[1]).max(0.5);
+                [line[i][0] + (a[0] + b[0]) * k + by[0], line[i][1] + (a[1] + b[1]) * k + by[1]]
+            }).collect();
+            self.area(pts, faded(Color(c.0 | 255), thin));
         }
     }
     fn area(&mut self, pts: Vec<[f32; 2]>, c: Color) {
@@ -553,13 +665,7 @@ impl<'a> Page<'a> {
         if let Some(t) = ask("gradienttransform") {
             to = times(to, transform(&t));
         }
-        let color_at = |t: f32| {
-            let k = stops.iter().position(|s| s.0 >= t).unwrap_or(stops.len() - 1);
-            let (a, z) = (stops[k.saturating_sub(1)], stops[k]);
-            let f = if z.0 > a.0 { ((t - a.0) / (z.0 - a.0)).clamp(0.0, 1.0) } else { 1.0 };
-            let mix = |s: u32| { let (p, q) = ((a.1 .0 >> s & 255) as f32, (z.1 .0 >> s & 255) as f32); ((p + (q - p) * f).round() as u32) << s };
-            faded(Color(mix(24) | mix(16) | mix(8) | mix(0)), alpha)
-        };
+        let color_at = |t: f32| faded(between(&stops, t), alpha);
         // As many steps as there are shades between the colors.
         let far: u32 = stops.windows(2).map(|w| (0..4).map(|i| ((w[0].1 .0 >> (8 * i) & 255) as i32 - (w[1].1 .0 >> (8 * i) & 255) as i32).unsigned_abs()).max().unwrap_or(0)).sum();
         let n = (far / 3).clamp(2, 72);
@@ -574,17 +680,17 @@ impl<'a> Page<'a> {
             if whole.abs() < 1e-6 {
                 return self.area(all, color_at(last.0));
             }
-            let at = |v: [f32; 2]| ((v[0] - p[0]) * normal[0] + (v[1] - p[1]) * normal[1]) / whole;
-            for i in 0..=n + 1 {
-                let from = if i == 0 { f32::MIN } else { step(i - 1) };
-                let mut part = if i == 0 { all.clone() } else { cut(&all, |v| at(v) - from) };
-                if !seen && i <= n {
-                    part = cut(&part, |v| step(i) - at(v));
-                }
-                self.area(part, color_at(if i == 0 { first.0 } else if i > n { last.0 } else { (step(i - 1) + step(i)) / 2.0 }));
-            }
+            // To the place at right angles to the lines of one color.
+            let far = whole / (normal[0] * normal[0] + normal[1] * normal[1]);
+            self.shade(all, Shade { from: p, to: [p[0] + normal[0] * far, p[1] + normal[1] * far], round: false, stops }, alpha);
         } else {
             let (c, r) = ([num("cx", 0.5), num("cy", 0.5)], num("r", 0.5));
+            let (o, x, y) = (put(&to, c), put(&to, [c[0] + r, c[1]]), put(&to, [c[0], c[1] + r]));
+            let (a, b) = ((x[0] - o[0]).hypot(x[1] - o[1]), (y[0] - o[0]).hypot(y[1] - o[1]));
+            // A circle stays one unless it is stretched.
+            if (a - b).abs() < 0.01 * a.max(b) {
+                return self.shade(all, Shade { from: o, to: x, round: true, stops }, alpha);
+            }
             if !seen {
                 self.whole = false;
             }
@@ -597,6 +703,10 @@ impl<'a> Page<'a> {
                 }
             }
         }
+    }
+
+    fn shade(&mut self, pts: Vec<[f32; 2]>, by: Shade, alpha: f32) {
+        self.out.push(Prim::Shade { pts: pts.into(), by: std::rc::Rc::new(by.moved(|p| p, alpha)) }.into());
     }
 
     /// Words, one after another, also those in a tspan.
@@ -617,11 +727,13 @@ impl<'a> Page<'a> {
                 pen.anchor = match &*a { "middle" => 1, "end" => 2, _ => 0 };
             }
         }
-        let k = m[3].abs();
-        if m[1].abs() > 1e-3 || m[2].abs() > 1e-3 || m[0] <= 0.0 || m[3] <= 0.0 {
+        let k = m[2].hypot(m[3]);
+        // Words may be turned, but not mirrored or slanted.
+        if m[0] * m[3] - m[1] * m[2] <= 0.0 || (m[0] * m[2] + m[1] * m[3]).abs() > 0.02 * k * k {
             self.whole = false;
             return;
         }
+        let turn = m[1].atan2(m[0]);
         let ink = match &pen.fill { Paint::Plain(c) => *c, Paint::Blend(id) => { let s = self.stops(id, 0); s.get(s.len() / 2).map_or(Color(0), |s| s.1) } };
         let ink = faded(ink, pen.alpha * pen.fade[0]);
         // Where a line is centered, all of it counts.
@@ -643,11 +755,42 @@ impl<'a> Page<'a> {
                 continue;
             }
             let lead = t.len() - t.trim_start().len();
-            let p = put(m, [at[0] + pen.face.width(&t[..lead], pen.size), at[1]]);
-            self.out.push(Prim::Text { x: p[0], y: p[1], s: t.trim().into(), size: pen.size * k, face: pen.face, color: ink, align: 0 }.into());
+            let p = put(m, [at[0] + pen.face.width(&t[..lead], pen.size), at[1] + pen.drop * pen.size]);
+            let (s, size): (std::rc::Rc<str>, f32) = (t.trim().into(), pen.size * k);
+            self.out.push(if turn.abs() < 1e-3 { Prim::Text { x: p[0], y: p[1], s, size, face: pen.face, color: ink, align: 0 } } else { Prim::Turned { at: p, turn, s, size, face: pen.face, color: ink } }.into());
             at[0] += pen.face.width(&t, pen.size);
         }
     }
+}
+/// Which of the fonts here is nearest to a list of names.
+fn family(f: &str) -> u8 {
+    if f.contains("mono") || f.contains("Courier") { 2 } else if f.contains("serif") && !f.contains("sans") || f.contains("Times") || f.contains("Georgia") { 1 } else { 0 }
+}
+/// The parts of a line inside of an outline without dents.
+fn within(p: &[[f32; 2]], by: &[[f32; 2]]) -> Vec<Vec<[f32; 2]>> {
+    let turn: f32 = (0..by.len()).map(|i| { let (a, b) = (by[i], by[(i + 1) % by.len()]); a[0] * b[1] - b[0] * a[1] }).sum();
+    let mut out: Vec<Vec<[f32; 2]>> = vec![];
+    let mut on = false;
+    for w in p.windows(2) {
+        let (mut from, mut to) = (0.0f32, 1.0f32);
+        for i in 0..by.len() {
+            let (a, b) = (by[i], by[(i + 1) % by.len()]);
+            let side = |v: [f32; 2]| ((b[0] - a[0]) * (v[1] - a[1]) - (b[1] - a[1]) * (v[0] - a[0])) * turn.signum();
+            let (s, e) = (side(w[0]), side(w[1]));
+            if s < 0.0 && e < 0.0 { to = -1.0; } else if s < 0.0 { from = from.max(s / (s - e)); } else if e < 0.0 { to = to.min(s / (s - e)); }
+        }
+        if from > to {
+            on = false;
+            continue;
+        }
+        let at = |t: f32| [w[0][0] + (w[1][0] - w[0][0]) * t, w[0][1] + (w[1][1] - w[0][1]) * t];
+        if !(on && from == 0.0) {
+            out.push(vec![at(from)]);
+        }
+        out.last_mut().unwrap().push(at(to));
+        on = to == 1.0;
+    }
+    out
 }
 fn faded(c: Color, k: f32) -> Color {
     Color(c.0 & 0xFFFF_FF00 | ((c.0 & 255) as f32 * k).round() as u32)
@@ -678,19 +821,34 @@ mod tests {
         assert!(t[0].0 > 18.0 && t[0].0 < 25.0 && t[1].0 > 45.0, "{t:?}");
     }
     #[test]
-    fn gradients_are_areas_over_areas() {
+    fn gradients_stay_gradients() {
         let (m, whole) = made(r##"<svg viewBox="0 0 10 10"><linearGradient id="g"><stop offset="0" stop-color="#000"/><stop offset="100%" stop-color="#fff"/></linearGradient><rect width="10" height="10" fill="url(#g)"/></svg>"##);
-        assert!(whole && m.len() > 40);
-        let last = m.last().unwrap();
-        let Prim::Path { pts, ink, .. } = &last.prim else { panic!() };
-        assert!(ink.fill.0 >> 24 > 0xf0 && pts.iter().all(|p| p[0] > 95.0), "{:?} {pts:?}", ink.fill);
-        assert!(made(r##"<svg><radialGradient id="g"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></radialGradient><circle r="5" cx="5" cy="5" fill="url(#g)"/></svg>"##).1);
+        let Prim::Shade { by, .. } = &m[0].prim else { panic!() };
+        assert!(whole && m.len() == 1 && !by.round);
+        assert_eq!((by.at([0.0, 50.0]).0, by.at([50.0, 0.0]).0, by.at([100.0, 9.0]).0), (0xff, 0x8080_80ff, 0xffff_ffff));
+        let (m, whole) = made(r##"<svg viewBox="0 0 10 10"><radialGradient id="g"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></radialGradient><circle r="5" cx="5" cy="5" fill="url(#g)"/></svg>"##);
+        assert!(whole && matches!(&m[0].prim, Prim::Shade { by, .. } if by.round && by.from == [50.0, 50.0]));
         assert!(!made(r##"<svg><rect filter="url(#f)" width="9" height="9"/></svg>"##).1);
+        // A line takes on the colors that it goes through.
+        let (m, _) = made(r##"<svg viewBox="0 0 10 10"><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" x2="10"><stop stop-color="#000"/><stop offset="1" stop-color="#fff"/></linearGradient><path d="M0 5H10" fill="none" stroke="url(#g)"/></svg>"##);
+        assert!(m.len() > 20);
+    }
+    #[test]
+    fn turned_words_and_shadows() {
+        let (m, whole) = made(r##"<svg viewBox="0 0 100 100"><text transform="translate(50 50) rotate(90)" style="font: bold 10px serif" dominant-baseline="central" fill="lightsteelblue">Up</text></svg>"##);
+        let Prim::Turned { at, turn, size, face, color, .. } = &m[0].prim else { panic!() };
+        assert!(whole && (turn - std::f32::consts::FRAC_PI_2).abs() < 1e-3 && (at[0] - 46.5).abs() < 0.1 && *size == 10.0);
+        assert_eq!((face.bold, face.font, color.0), (true, 1, 0xb0c4_deff));
+        assert!(!made(r##"<svg><text transform="scale(-1 1)">Mirror</text></svg>"##).1);
+        let (m, whole) = made(r##"<svg viewBox="0 0 100 100"><filter id="f"><feDropShadow dx="0" dy="4" stdDeviation="3" flood-color="#000" flood-opacity=".4"/></filter><circle cx="50" cy="50" r="20" fill="red" filter="url(#f)"/></svg>"##);
+        assert!(whole && m.len() == 7);
     }
     #[test]
     fn clipped() {
         let (m, whole) = made(r##"<svg viewBox="0 0 10 10"><clipPath id="c"><rect width="10" height="4"/></clipPath><g clip-path="url(#c)"><circle cx="5" cy="5" r="5"/></g></svg>"##);
         let Prim::Path { pts, .. } = &m[0].prim else { panic!() };
         assert!(whole && pts.iter().all(|p| p[1] <= 40.01));
+        let (m, whole) = made(r##"<svg viewBox="0 0 10 10"><clipPath id="c"><rect width="10" height="4"/></clipPath><path clip-path="url(#c)" d="M1 2L5 9L9 2" fill="none" stroke="red"/></svg>"##);
+        assert!(whole && m.len() == 2, "a line that leaves and comes back is two lines");
     }
 }

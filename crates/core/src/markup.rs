@@ -103,7 +103,7 @@ pub(crate) fn still(html: &str, w: f32, ink: Color, paper: Option<Rc<Lang>>, ass
     // Pictures have numbers that mean something else in another document.
     if assets.len() == had && !s.art.iter().any(|m| matches!(m.prim, Prim::Image { .. })) {
         LAST.with_borrow_mut(|l| {
-            l.truncate(5);
+            l.truncate(23);
             l.insert(0, (html.into(), w, ink, paper, s.clone()));
         });
     }

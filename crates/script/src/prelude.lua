@@ -179,6 +179,22 @@ function raw(s) return { _raw = tostring(s) } end
 function json(v) if type(v) == "table" and rawlen(v) == 0 and #v > 0 then v = rows(v) end return raw((_json(v):gsub("{{", "{\\u007b"):gsub("[<>&]", { ["<"] = "\\u003c", [">"] = "\\u003e", ["&"] = "\\u0026" }))) end
 plain = _esc
 function _esc(v) if type(v) == "table" and v._raw then return v._raw end return (plain(v):gsub("{", "&#123;")) end
+-- A chart that Apache ECharts draws, from an option as its documentation has it.
+function echarts(a, b)
+  local t = type(a) == "table" and b == nil and a.option and merge(a) or merge(b or {}, { option = a })
+  if type(t.option) ~= "table" then fail('echarts needs an option, such as echarts({ xAxis = { type = "category", data = { "A", "B" } }, yAxis = {}, series = { { type = "bar", data = { 3, 5 } } } }, { h = 300 })') end
+  local o = merge(t.option)
+  if o.color == nil then o.color = look.colors or _series(look.accent, false) end
+  local serif = tostring(look.font or "") == "serif"
+  o.textStyle = merge({ fontFamily = serif and "Times New Roman, Liberation Serif, serif" or "Arial, Liberation Sans, sans-serif", color = look.color }, o.textStyle or {})
+  if t.pick ~= nil and not tostring(t.pick):match("^[%a_][%w_]*$") then fail('echarts: pick is the name of an input, such as pick = "city"') end
+  t.h = t.h or 300
+  if type(t.h) ~= "number" or t.h < 20 or t.h > 4000 then fail("echarts: h is a height in pixels, from 20 to 4000") end
+  t.html = '<script type="application/json" data-chart="echarts" data-h="' .. t.h .. '">' .. _option{ option = o, pick = t.pick, field = t.field } .. "</script>"
+  t.name = t.name or t.alt
+  t.option, t.pick, t.field, t.alt = nil, nil, nil, nil
+  return put(t, "html")
+end
 function image(a, b) return put(args("image", "src", a, b), "image") end
 function video(a, b) return put(args("video", "video", a, b), "video") end
 function draw(a, b) return put(args("draw", "code", a, b), "custom") end
@@ -622,5 +638,5 @@ end
 
 -- Words that data can't take for its name.
 taken = {}
-for _, w in ipairs{ "page", "title", "theme", "customized", "setting", "panel", "slot", "data", "sample", "text", "heading", "note", "words", "texts", "say", "says", "language", "component", "library", "use", "html", "web", "svg", "raw", "json", "image", "video", "draw", "line", "box", "chart", "table", "control", "input", "filter", "row", "column", "card", "kpi", "space", "newpage", "footer", "header", "contents", "mix", "scales", "gauge", "bell", "heatmap", "grid", "funnel", "spread", "waterfall", "treemap", "facts", "formula", "figure", "ref", "cite", "sources", "code", "quote",
+for _, w in ipairs{ "page", "title", "theme", "customized", "setting", "panel", "slot", "data", "sample", "text", "heading", "note", "words", "texts", "say", "says", "language", "component", "library", "use", "html", "web", "svg", "echarts", "raw", "json", "image", "video", "draw", "line", "box", "chart", "table", "control", "input", "filter", "row", "column", "card", "kpi", "space", "newpage", "footer", "header", "contents", "mix", "scales", "gauge", "bell", "heatmap", "grid", "funnel", "spread", "waterfall", "treemap", "facts", "formula", "figure", "ref", "cite", "sources", "code", "quote",
   "sum", "avg", "min", "max", "count", "unique", "groupby", "sortby", "top", "bottom", "without", "where", "map", "grouped", "pivot", "rows", "fmt", "money", "datefmt", "today", "days", "adddays", "addmonths", "plural", "tr", "lang", "paper", "payload", "string", "math" } do taken[w] = true end

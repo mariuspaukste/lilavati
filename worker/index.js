@@ -3,6 +3,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import module from './lilavati.wasm';
 import { fromWasm } from './engine.js';
+import { load, settle } from './charts.js';
 import { Space } from './space.js';
 import { api, openapi } from './api.js';
 import { keyring, PARTS } from './links.js';
@@ -74,7 +75,9 @@ export class SpaceObject extends DurableObject {
       const tables = async o => { const r = await (await this.env.SPACE.get(this.env.SPACE.idFromName('data')).fetch(new Request('https://space/data', { method: 'POST', body: JSON.stringify(o) }))).json(); if (r.error) throw new Error(r.error); return r.is; };
       this.ring = ring;
       this.owner = new Owner(store, ring.mark);
-      this.ready = new Space(await fromWasm(module), store, send, n => n === null ? ring.shelf(here(), page) : ring.links(here(), page, n), { links, tables, example: async n => { const r = await fetch(`${page}examples/${n}.lua`); return r.ok ? r.text() : null; } });
+      // Without charts everything else still works.
+      await load().catch(e => console.error(e));
+      this.ready = new Space(await fromWasm(module), store, send, n => n === null ? ring.shelf(here(), page) : ring.links(here(), page, n), { settle, links, tables, example: async n => { const r = await fetch(`${page}examples/${n}.lua`); return r.ok ? r.text() : null; } });
     }
     const d = new Date().toLocaleDateString('sv', { timeZone: this.env.TIMEZONE || 'UTC' });
     if (d !== this.day) this.ready.E.text('@today', this.day = d);

@@ -1,6 +1,6 @@
 // The engine is built from Rust by the repository's own workflow, which leaves it
 // on the branch `dist`. Elsewhere, wait for the build of this very commit.
-import { copyFileSync, existsSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 const here = f => new URL(f, import.meta.url), git = (...a) => execFileSync('git', a, { maxBuffer: 1e8, stdio: ['ignore', 'pipe', 'inherit'] });
 if (!existsSync(here('./lilavati.wasm'))) {
@@ -16,4 +16,4 @@ if (!existsSync(here('./lilavati.wasm'))) {
   }
   writeFileSync(here('./lilavati.wasm'), git('show', 'FETCH_HEAD:lilavati.wasm'));
 }
-if (!existsSync(here('./engine.js'))) copyFileSync(here('../web/engine.js'), here('./engine.js'));
+for (const f of ['engine.js', 'charts.js', 'lib/echarts.js']) if (!existsSync(here('./' + f))) { mkdirSync(here('./lib'), { recursive: true }); copyFileSync(here('../web/' + f), here('./' + f)); }

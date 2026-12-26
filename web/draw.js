@@ -86,6 +86,22 @@ export function draw(ctx, { u, f, b }, look, asset, loaded) {
       if (p.complete && p.naturalWidth) ctx.drawImage(p, x, y, w, h);
       break;
     }
+    case 14:
+      ctx.save();
+      ctx.transform(f[i], f[i + 1], f[i + 2], f[i + 3], f[i + 4], f[i + 5]);
+      i += 6;
+      break;
+    case 15: ctx.restore(); break;
+    case 16: {
+      const x = f[i++], y = f[i++], to = f[i++], down = f[i++], round = u[i++], n = u[i++];
+      const g = round ? ctx.createRadialGradient(x, y, 0, x, y, Math.hypot(to - x, down - y)) : ctx.createLinearGradient(x, y, to, down);
+      for (let k = 0; k < n; k++, i += 2) g.addColorStop(f[i], color(u[i + 1]));
+      ctx.beginPath();
+      for (let k = u[i++]; k > 0; k--, i += 2) ctx.lineTo(f[i], f[i + 1]);
+      ctx.fillStyle = g;
+      ctx.fill();
+      break;
+    }
     case 8: {
       const x = f[i++], y = f[i++], w = f[i++], h = f[i++], c = u[i++];
       ctx.setTransform(1, 0, 0, 1, 0, 0);

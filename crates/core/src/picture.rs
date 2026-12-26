@@ -25,6 +25,13 @@ impl Canvas {
     /// Fill shapes that may lie over each other.
     fn fill(&mut self, shapes: &[Vec<P>], c: Color, opacity: f32) {
         let a = (c.0 & 255) as f32 / 255.0 * opacity;
+        let c = [24, 16, 8].map(|k| (c.0 >> k & 255) as f32);
+        if a > 0.0 {
+            self.fill_by(shapes, &|_, _| (c, a));
+        }
+    }
+    /// The same, with a color and how much of it shows for each dot.
+    fn fill_by(&mut self, shapes: &[Vec<P>], of: &dyn Fn(f32, f32) -> ([f32; 3], f32)) {
         let (mut top, mut low) = (f32::MAX, f32::MIN);
         for p in shapes.iter().flatten() {
             if !p[0].is_finite() || !p[1].is_finite() {
@@ -32,7 +39,7 @@ impl Canvas {
             }
             (top, low) = (top.min(p[1]), low.max(p[1]));
         }
-        if a <= 0.0 || low <= 0.0 || top >= self.h as f32 {
+        if low <= 0.0 || top >= self.h as f32 {
             return;
         }
         let (y0, y1) = (top.max(0.0) as usize, (low.ceil().max(0.0) as usize).min(self.h));
@@ -55,7 +62,6 @@ impl Canvas {
             }
         }
         let mut on: Vec<(f32, f32, f32, i32)> = vec![];
-        let c = [24, 16, 8].map(|k| (c.0 >> k & 255) as f32);
         for y in y0..y1 {
             let (mut left, mut right) = (self.w, 0);
             for k in 0..FINE {
@@ -81,8 +87,10 @@ impl Canvas {
                 on.iter_mut().for_each(|e| e.0 += e.1);
             }
             for x in left..right {
-                let v = std::mem::take(&mut self.cover[x]).min(1.0) * a;
+                let v = std::mem::take(&mut self.cover[x]).min(1.0);
                 if v > 0.0 {
+                    let (c, a) = of(x as f32 + 0.5, y as f32 + 0.5);
+                    let v = v * a;
                     for (o, c) in self.rgb[(y * self.w + x) * 3..][..3].iter_mut().zip(c) {
                         *o = (*o as f32 + (c - *o as f32) * v + 0.5) as u8;
                     }
@@ -170,6 +178,15 @@ impl Canvas {
                     x += f.advance(c) * size;
                 }
                 self.fill(&all, *color, opacity);
+            }
+            Prim::Turned { at: o, turn, s, size, face, color } => {
+                let (sin, cos) = turn.sin_cos();
+                let text = Prim::Text { x: 0.0, y: 0.0, s: s.clone(), size: *size, face: *face, color: *color, align: 0 };
+                self.prim(&text, &|p| at([o[0] + cos * p[0] - sin * p[1], o[1] + sin * p[0] + cos * p[1]]), k, opacity, assets);
+            }
+            Prim::Shade { pts, by } => {
+                let by = by.moved(at, opacity);
+                self.fill_by(&[pts.iter().map(|p| at(*p)).collect()], &|x, y| { let c = by.at([x, y]); ([24, 16, 8].map(|k| (c.0 >> k & 255) as f32), (c.0 & 255) as f32 / 255.0) });
             }
             Prim::Image { x, y, w, h, asset } => {
                 let src = assets.get(*asset as usize).map_or("", |s| &**s);

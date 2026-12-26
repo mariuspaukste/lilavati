@@ -18,6 +18,8 @@ OUT ends in .pdf, .html, .png, .lua, .lila or .json. Give -o more than once for 
   --filter COLUMN=VAL  show only the rows with this value
   --each COLUMN        repeat the PDF for every value of a column
   --today 2026-12-24   pretend it is another day
+  --charts COMMAND     a program that draws the charts of echarts( ), such as
+                       node web/charts.mjs. Without it they are left out
   --check              look for overlapping, cut off or tiny words
   --settings           list what the template lets you change
   --split              with a .lua output, put tables of 50 rows or more in .csv
@@ -235,7 +237,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
     let mut desk = lilavati_script::Desk::default();
     desk.ed.set_today(lilavati_script::today());
     let (mut from, mut outs, mut steps, mut each, mut list, mut check) = (None, vec![], vec![], None, false, false);
-    let (mut payload, mut split) = (None, false);
+    let (mut payload, mut split, mut charts) = (None, false, None);
     let mut a = args.into_iter();
     while let Some(arg) = a.next() {
         let mut next = || a.next().ok_or_else(|| format!("{arg} needs a value"));
@@ -247,6 +249,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             "-o" => outs.push(next()?),
             "--payload" => payload = Some(next()?),
             "--split" => split = true,
+            "--charts" => charts = Some(next()?),
             "--each" => each = Some(next()?),
             "--settings" => list = true,
             "--check" => check = true,
@@ -320,7 +323,10 @@ fn run(args: Vec<String>) -> Result<(), String> {
         if let Some(j) = job {
             desk.send(j.clone()).map_err(|e| format!("payload {}: {e}", n + 1))?;
         }
-        write(&mut desk, outs, &each, list && n == 0, check, split)?;
+        if let Some(c) = &charts {
+            drawn(&mut desk.ed, c)?;
+        }
+        write(&mut desk, outs, &each, list && n == 0, check, split, &charts)?;
     }
     Ok(())
 }
@@ -374,7 +380,29 @@ fn named(o: &str, n: usize, j: Option<&Json>) -> Result<String, String> {
     Ok(out + rest)
 }
 
-fn write(desk: &mut lilavati_script::Desk, outs: Vec<String>, each: &Option<String>, list: bool, check: bool, split: bool) -> Result<(), String> {
+/// Has a program outside draw the charts that wait. Whether there were any.
+fn drawn(ed: &mut lilavati_core::editor::Editor, command: &str) -> Result<bool, String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut any = false;
+    for _ in 0..4 {
+        if ed.doc.data.charts.borrow().waiting() == 0 {
+            break;
+        }
+        any = true;
+        let say = |e: std::io::Error| format!("{command}: {e}");
+        let mut words = command.split_whitespace();
+        let mut p = Command::new(words.next().unwrap_or("node")).args(words).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().map_err(say)?;
+        let ask = ed.charts().to_string();
+        p.stdin.take().unwrap().write_all(ask.as_bytes()).map_err(say)?;
+        let r = p.wait_with_output().map_err(say)?;
+        let r = Json::parse(&String::from_utf8_lossy(&r.stdout)).map_err(|_| format!("{command} gave no drawings"))?;
+        ed.drawn(&r);
+    }
+    Ok(any)
+}
+
+fn write(desk: &mut lilavati_script::Desk, outs: Vec<String>, each: &Option<String>, list: bool, check: bool, split: bool, charts: &Option<String>) -> Result<(), String> {
     let ed = &mut desk.ed;
     for t in ed.doc.data.tables.iter().filter(|t| !t.error.is_empty()) {
         return Err(format!("table {}: {}", t.name, t.error));
@@ -385,7 +413,12 @@ fn write(desk: &mut lilavati_script::Desk, outs: Vec<String>, each: &Option<Stri
         }
     }
     if check {
-        let found = ed.check();
+        let mut found = ed.check();
+        if let Some(c) = charts {
+            if drawn(ed, c)? {
+                found = ed.check();
+            }
+        }
         for p in &found {
             println!("{} {}, {}: {}", p.layout, p.page, p.what, p.text.replace('\n', " "));
         }
@@ -397,7 +430,8 @@ fn write(desk: &mut lilavati_script::Desk, outs: Vec<String>, each: &Option<Stri
         return Err(format!("nothing to write. Add -o\n\n{HELP}"));
     }
     for to in outs {
-        let bytes = match to.rsplit('.').next() {
+        let bytes = loop {
+          let made = match to.rsplit('.').next() {
             Some("pdf") => {
                 let pdf = match each {
                     Some(c) => ed.pdf_each(c)?,
@@ -424,6 +458,12 @@ fn write(desk: &mut lilavati_script::Desk, outs: Vec<String>, each: &Option<Stri
             Some("lua") => lilavati_script::save(ed).into_bytes(),
             Some("lila") => ed.pack(),
             _ => return Err(format!("{to}: end the name in .pdf, .html, .lua, .lila or .json")),
+          };
+          // On paper a chart may be wider, and is drawn once more.
+          match charts {
+              Some(c) if drawn(ed, c)? => continue,
+              _ => break made,
+          }
         };
         std::fs::write(&to, bytes).map_err(|e| format!("{to}: {e}"))?;
     }

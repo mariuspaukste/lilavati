@@ -116,12 +116,13 @@ def table(t, say):
 
 
 def archive(name, path):
-    """PDF/A-2b as pikepdf sees it. It doesn't know the mark of PDF/UA and expects B where we say A."""
+    """PDF/A-2b as pikepdf sees it. It doesn't know the mark of PDF/UA and expects B where we say A.
+    Gradients it can't judge and says so; veraPDF does."""
     try:
         from pikepdf import pdfa
     except ImportError:
         return
-    known = ("pdfaExtension", "pdfaSchema", "pdfaProperty", "pdfuaid", "expected 'B'")
+    known = ("pdfaExtension", "pdfaSchema", "pdfaProperty", "pdfuaid", "expected 'B'", "shadings are not supported", "shadings (sh) are not supported")
     for f in pdfa.validate_written(path, "2b").findings:
         if not any(k in str(f) for k in known): bad.append(f"{name}: {f}")
 
@@ -151,7 +152,7 @@ for src in sorted(glob.glob(f"{HERE}/../web/examples/*.lua") + glob.glob(f"{HERE
     name = os.path.basename(src)[:-4]
     if args.names and name not in args.names: continue
     path, own = f"{out}/{name}.pdf", f"{out}/{name}.png"
-    r = run(args.lilavati, src, "--today", "2026-12-24", "-o", path, "-o", own)
+    r = run(args.lilavati, src, "--today", "2026-12-24", "--charts", f"node {HERE}/../web/charts.mjs", "-o", path, "-o", own)
     if r.returncode:
         bad.append(f"{name}: {r.stderr[:300]}")
         continue

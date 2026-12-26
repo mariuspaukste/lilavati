@@ -736,8 +736,8 @@ fn push(l: &mut Lua<Host>, g: &Get, prim: Prim) -> Result<Vals> {
         v => {
             let area = match &prim {
                 Prim::Rect { x, y, w, h, .. } | Prim::Ellipse { x, y, w, h, .. } | Prim::Image { x, y, w, h, .. } => Rect::new([*x, *y], [x + w, y + h]),
-                Prim::Path { pts, .. } => pts.iter().fold(Rect::EMPTY, |r, p| r.union(&Rect::new(*p, *p))),
-                Prim::Text { x, y, size, .. } => Rect::new([*x, y - size], [x + size, *y]),
+                Prim::Path { pts, .. } | Prim::Shade { pts, .. } => pts.iter().fold(Rect::EMPTY, |r, p| r.union(&Rect::new(*p, *p))),
+                Prim::Text { x, y, size, .. } | Prim::Turned { at: [x, y], size, .. } => Rect::new([*x, y - size], [x + size, *y]),
             };
             Some(Rc::new(Tip { text: v.show().into(), pick: None, link: "".into(), area }))
         }

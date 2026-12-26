@@ -89,6 +89,8 @@ pub struct Web {
     pub live: u8,
     /// `html` with its values filled in, if it needs a browser. Derived.
     pub run: Rc<str>,
+    /// What a chart in it shows, as JSON, if it is one. Derived.
+    pub chart: Rc<str>,
     /// The part of it that this shows, like that of a text.
     pub cut: [f32; 2],
     /// Where a page may end in it. Derived.

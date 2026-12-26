@@ -77,7 +77,7 @@ impl App {
         let arg = &*String::from_utf8_lossy(if name == "@unpack" { &[] } else { raw });
         // The phone layout is only for looking at. Everything else works on the
         // document itself, and the layout is made again from the result.
-        let flowed = !matches!(name, "@live" | "@measured" | "@playing" | "@view" | "@boxes" | "@tip" | "@state" | "@asset" | "@font" | "@tools" | "@guide" | "@sketch") && self.desk.ed.unflow();
+        let flowed = !matches!(name, "@live" | "@charts" | "@drawn" | "@measured" | "@playing" | "@view" | "@boxes" | "@tip" | "@state" | "@asset" | "@font" | "@tools" | "@guide" | "@sketch") && self.desk.ed.unflow();
         let r = if name == "@unpack" { self.desk.unpack(raw).map(|_| vec![]) } else { self.answer(name, arg) };
         if flowed {
             self.desk.ed.reflow();
@@ -102,6 +102,7 @@ impl App {
             "@sketch" => {
                 let mut d = lilavati_script::Desk::default();
                 d.ed.set_today(self.desk.ed.doc.data.today);
+                d.ed.doc.data.charts = self.desk.ed.doc.data.charts.clone();
                 d.open(&lilavati_script::guide::staged(arg, 460.0))?;
                 Ok(d.ed.shot(lilavati_core::picture::View::Page, 0, 920.0, 0.0, 1600.0).png)
             }
@@ -110,6 +111,7 @@ impl App {
                 let mut d = lilavati_script::Desk::default();
                 d.ed.set_today(self.desk.ed.doc.data.today);
                 d.ed.doc.data.library = self.desk.ed.doc.data.library.clone();
+                d.ed.doc.data.charts = self.desk.ed.doc.data.charts.clone();
                 d.open(arg)?;
                 Ok(d.ed.shot(lilavati_core::picture::View::Page, 0, 360.0, 0.0, 460.0).png)
             }
@@ -179,6 +181,13 @@ impl App {
                 self.desk.ed.set_today(lilavati_core::date::parse(arg).unwrap_or(0));
                 Ok(vec![])
             }
+            // Charts for a library that only the host can run, and what it drew.
+            "@charts" if arg == "?" => text(self.desk.ed.doc.data.charts.borrow().waiting().to_string()),
+            "@charts" => text(self.desk.ed.charts().to_string()),
+            "@drawn" => {
+                self.desk.ed.drawn(&Json::parse(arg)?);
+                Ok(vec![])
+            }
             "@live" => text(self.desk.ed.live().to_string()),
             "@view" => {
                 let v = self.desk.ed.view();
@@ -190,8 +199,11 @@ impl App {
             }
             "@shots" => {
                 let Json::Obj(o) = Json::parse(arg)? else { return Err("shots must be an object".into()) };
-                let ok = |s: &str| s.starts_with("data:image/png;base64,") || s.starts_with("data:image/jpeg;base64,");
-                self.desk.ed.set_shots(o.iter().filter_map(|(k, v)| Some((k.parse().ok()?, v.str().filter(|s| ok(s))?.into()))).collect());
+                let ok = |s: &&str| s.starts_with("data:image/png;base64,") || s.starts_with("data:image/jpeg;base64,");
+                self.desk.ed.set_shots(o.iter().filter_map(|(k, v)| {
+                    let of = |i: usize| v.arr().and_then(|a| a.get(i)).and_then(Json::str);
+                    Some((k.parse().ok()?, of(0).filter(ok)?.into(), of(1).filter(|s| s.starts_with("<svg")).unwrap_or("").into()))
+                }).collect());
                 Ok(vec![])
             }
             // Texts chosen by data: look through them, try them, give them to translators and take them back.

@@ -115,7 +115,8 @@ pub(crate) fn split(art: &[Mark], at: f32) -> (Vec<Mark>, Vec<Mark>) {
     for m in art {
         let middle = match &m.prim {
             Prim::Text { y, size, .. } => y - size * 0.3,
-            Prim::Path { pts, .. } => pts.iter().map(|p| p[1]).sum::<f32>() / pts.len() as f32,
+            Prim::Turned { at, turn, s, size, face, .. } => at[1] + turn.sin() * face.width(s, *size) / 2.0,
+            Prim::Path { pts, .. } | Prim::Shade { pts, .. } => pts.iter().map(|p| p[1]).sum::<f32>() / pts.len() as f32,
             Prim::Rect { x, y, w, h, r, ink } if *y < at - 0.5 && y + h > at + 0.5 => {
                 let part = |y: f32, h: f32| Mark { prim: Prim::Rect { x: *x, y, w: *w, h, r: *r, ink: *ink }, tip: m.tip.clone() };
                 a.push(part(*y, at - y));

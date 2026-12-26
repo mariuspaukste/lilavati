@@ -33,6 +33,11 @@ pub const GUIDE: u32 = 11;
 pub const MARQUEE: u32 = 12;
 /// Nothing outside these boxes shows from here on: a count, then x, y, w, h of each.
 const TRIM: u32 = 13;
+/// A matrix for what follows, until `BACK`.
+const TURN: u32 = 14;
+const BACK: u32 = 15;
+/// Around or along, two points, stops, outline.
+const SHADE: u32 = 16;
 
 #[derive(Default)]
 pub struct List {
@@ -72,6 +77,20 @@ impl List {
                     b[..c.len()].copy_from_slice(c);
                     self.words.push(u32::from_le_bytes(b));
                 }
+            }
+            // The page turns, and the words are level on it.
+            Prim::Turned { at, turn, s, size, face, color } => {
+                let (sin, cos) = turn.sin_cos();
+                self.op(TURN, &[cos, sin, -sin, cos, at[0], at[1]]);
+                self.prim(&Prim::Text { x: 0.0, y: 0.0, s: s.clone(), size: *size, face: *face, color: *color, align: 0 });
+                self.op(BACK, &[]);
+            }
+            Prim::Shade { pts, by } => {
+                self.op(SHADE, &[by.from[0], by.from[1], by.to[0], by.to[1]]);
+                self.words.extend([by.round as u32, by.stops.len() as u32]);
+                by.stops.iter().for_each(|s| self.words.extend([s.0.to_bits(), s.1 .0]));
+                self.words.push(pts.len() as u32);
+                self.words.extend(pts.iter().flatten().map(|v| v.to_bits()));
             }
             Prim::Image { x, y, w, h, asset } => {
                 self.op(IMAGE, &[*x, *y, *w, *h]);
@@ -257,6 +276,7 @@ impl Editor {
         let list = self.doc.nodes.iter().filter(|n| n.shown && page(n)).filter_map(|n| {
             let j = Json::obj().with("id", n.id).with("x", n.x).with("y", n.y).with("w", n.w).with("h", n.h).with("rot", n.rot).with("opacity", n.opacity);
             match &n.kind {
+                Kind::Html(t) if !t.chart.is_empty() => Some(j.with("chart", &*t.chart)),
                 Kind::Html(t) if !t.run.is_empty() => Some(j.with("html", &*t.run).with("color", n.fill.css()).with("back", self.behind(n).map_or(Json::Null, |c| c.css().into()))),
                 Kind::Video { src, title, .. } if !src.is_empty() => Some(j.with("video", &**src).with("title", &**title)),
                 _ => None,
@@ -270,6 +290,27 @@ impl Editor {
             self.live = ids;
             self.mark(crate::editor::FULL);
         }
+    }
+    /// Charts that a library should draw: [[what, width, height], ...].
+    pub fn charts(&self) -> Json {
+        let all = self.doc.data.charts.borrow_mut().wants();
+        Json::from(all.into_iter().map(|(s, w, h)| Json::Arr(vec![(*s).into(), w.into(), h.into()])).collect::<Vec<_>>())
+    }
+    /// They are drawn: [[what, width, height, svg or null, why not], ...].
+    pub fn drawn(&mut self, j: &Json) {
+        for x in j.arr().unwrap_or(&[]) {
+            if let Some([Json::Str(s), Json::Num(w), Json::Num(h), svg, why]) = x.arr() {
+                let r = match svg.str().filter(|s| s.starts_with("<svg ")) {
+                    Some(s) => Ok(s.replacen("<svg ", "<svg style=\"display:block\" ", 1).into()),
+                    None => Err(why.str().unwrap_or("it can't be drawn").chars().take(300).collect()),
+                };
+                self.doc.data.charts.borrow_mut().learn(s, *w as u32, *h as u32, r);
+            }
+        }
+        self.unflow();
+        self.refresh();
+        self.reflow();
+        self.mark(crate::editor::FULL);
     }
     /// A browser says how tall web content is. Whether that is news.
     pub fn measured(&mut self, id: Id, h: f32) -> bool {
@@ -291,7 +332,7 @@ impl Editor {
         true
     }
     /// Pictures of running elements, used in the next PDFs.
-    pub fn set_shots(&mut self, shots: Vec<(Id, std::rc::Rc<str>)>) {
+    pub fn set_shots(&mut self, shots: Vec<(Id, std::rc::Rc<str>, std::rc::Rc<str>)>) {
         self.doc.data.shots = std::rc::Rc::new(shots);
     }
 

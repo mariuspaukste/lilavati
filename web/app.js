@@ -4,6 +4,7 @@ import { LANGS, choose, reader, t, translate, ui } from './i18n.js';
 import { draw, FAMILY, forgetPictures } from './draw.js';
 import { $, el, icon, ICONS } from './dom.js';
 import { fromWasm } from './engine.js';
+import * as charts from './charts.js';
 import { chat } from './claude.js';
 import { live } from './live.js';
 import { together } from './together.js';
@@ -17,7 +18,7 @@ import { theme, THEMES } from './theme.js';
 // ---- start the engine
 
 const native = new URLSearchParams(location.search).has('native');
-const E = native ? (await import('./engine-native.js')).connect() : await fromWasm(await fetch('lilavati.wasm'));
+const E = charts.charted(native ? (await import('./engine-native.js')).connect() : await fromWasm(await fetch('lilavati.wasm')));
 await Promise.all(FAMILY.map(async (_, i) => document.fonts.add(await new FontFace('lila' + i, E.bytes('@font', '' + i).slice().buffer).load())));
 
 const scene = $('scene'), overlay = $('overlay'), stage = $('stage');
@@ -40,15 +41,20 @@ function toast(msg) {
 function attempt(f) { try { return f(); } catch (e) { toast(e.message); } }
 const cmd = (name, arg = {}) => { const r = attempt(() => E.call(name, arg)); if (name === 'setting' && shared?.may === 'fill') shared.customize(arg.name, arg.value); changed(); return r; };
 
+/** Charts that the engine waits for. The library comes when the first one is there. */
+function drawCharts() {
+  if (charts.ready()) { if (charts.settle(E)) changed(); } else if (E.text('@charts', '?') !== '0') charts.load().then(() => repaint(1), () => toast('The library for charts didn’t load.'));
+}
 let flags = 0;
 function repaint(f = 3) {
   flags |= f;
   frame ||= requestAnimationFrame(() => {
-    frame = 0;
-    if (flags & 1) draw(sc, E.paint(0), look, i => E.text('@asset', '' + i), full);
-    if (flags & 1) layer.follow();
-    if (flags & 2) draw(oc, E.paint(1), look);
-    flags = 0;
+    // Drawing may ask for another frame.
+    const f = flags;
+    frame = flags = 0;
+    if (f & 1) draw(sc, E.paint(0), look, i => E.text('@asset', '' + i), full);
+    if (f & 1) { layer.follow(); drawCharts(); }
+    if (f & 2) draw(oc, E.paint(1), look);
     if (framed.length) outline(framed);
   });
 }
@@ -1144,7 +1150,8 @@ $('menu').onclick = () => {
 };
 const example = async () => load(await (await fetch('examples/script.lua')).text(), 'the example');
 const BLANK = 'page{ size = "A4", title = "Untitled" }\n\nheading("Hello")\ntext("Write here. **Guide** has every word, with examples to put in.")\n';
-const EXAMPLES = [['examples/paper.lua', 'Annual programme on paper', 'Merged cells, and rules for where pages end'], ['examples/audiences.lua', 'One assessment, three reports', 'For the candidate, the manager and the interviewer, in two languages'], ['examples/trips.lua', 'Trips in three languages', 'Components and words from a shared brand kit'], ['examples/brand.lua', 'Brand kit', 'Components that other documents use'], ['examples/shortlist.lua', 'Shortlist', 'Weigh the skills, and the ranking follows'], ['examples/board.lua', 'Monthly review', 'Trends, steps to profit, sentences that write themselves'], ['examples/web.lua', 'Web page with your own CSS', 'HTML, CSS and scripts, filled in by Lua'], ['examples/script.lua', 'Sales, as a script', 'Start here: settings, cards, loops'], ['examples/talent.lua', 'Assessment report', 'Scores against a norm, strengths, interview questions'], ['examples/insights.lua', 'Assessment insights', 'Nine-box grid, heat map, funnel, by department'], ['examples/offer.lua', 'Offer from a payload', 'Totals, two languages, a discount rule'], ['examples/studio.lua', 'Dance studio website', 'Cards from data, a filter, one tall page'], ['examples/pulse.lua', 'Support dashboard', 'The script follows a slider'], ['sample.lua', 'Sales report', 'Filters, live text, a goal slider'], ['examples/finance.lua', 'Annual results', 'Four pages, pivot table, contents'], ['examples/operations.lua', 'Deliveries dashboard', 'Heat map, targets, worst days'],
+const EXAMPLES = [['examples/teashop.lua', 'Sales dashboard with ECharts', 'Rings, flows and a calendar. Press a city and all follow'], ['examples/hiring.lua', 'Hiring report with ECharts', 'Three pages for paper, charts stay sharp'], ['examples/atlas.lua', 'Drawings with D3', 'Chords, circles and ridges of your own'],
+  ['examples/paper.lua', 'Annual programme on paper', 'Merged cells, and rules for where pages end'], ['examples/audiences.lua', 'One assessment, three reports', 'For the candidate, the manager and the interviewer, in two languages'], ['examples/trips.lua', 'Trips in three languages', 'Components and words from a shared brand kit'], ['examples/brand.lua', 'Brand kit', 'Components that other documents use'], ['examples/shortlist.lua', 'Shortlist', 'Weigh the skills, and the ranking follows'], ['examples/board.lua', 'Monthly review', 'Trends, steps to profit, sentences that write themselves'], ['examples/web.lua', 'Web page with your own CSS', 'HTML, CSS and scripts, filled in by Lua'], ['examples/script.lua', 'Sales, as a script', 'Start here: settings, cards, loops'], ['examples/talent.lua', 'Assessment report', 'Scores against a norm, strengths, interview questions'], ['examples/insights.lua', 'Assessment insights', 'Nine-box grid, heat map, funnel, by department'], ['examples/offer.lua', 'Offer from a payload', 'Totals, two languages, a discount rule'], ['examples/studio.lua', 'Dance studio website', 'Cards from data, a filter, one tall page'], ['examples/pulse.lua', 'Support dashboard', 'The script follows a slider'], ['sample.lua', 'Sales report', 'Filters, live text, a goal slider'], ['examples/finance.lua', 'Annual results', 'Four pages, pivot table, contents'], ['examples/operations.lua', 'Deliveries dashboard', 'Heat map, targets, worst days'],
   ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/languages.lua', 'Invoice in six languages', 'Words, dates and money follow the customer'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator'], ['examples/template.lua', 'Price sheet template', 'Branding settings, reusable cards'], ['examples/project.lua', 'Project plan', 'Gantt chart, dates, tabs'], ['examples/explorer.lua', 'Café explorer', 'Tap to drill down'], ['examples/loan.lua', 'Loan calculator', 'Sliders and a full schedule'], ['examples/certificate.lua', 'Certificates', 'One page for each person'], ['examples/shop.lua', 'Bookshop website', 'Loops, menu, categories'], ['examples/letters.lua', 'Letters', 'Text with loops and conditions'], ['examples/inspection.lua', 'Inspection report', 'Grows on to new pages'], ['examples/branches.lua', 'Library branches', 'A panel for each branch'], ['examples/slides.lua', 'Talk with slides', 'Live charts, Present mode'], ['examples/lesson.lua', 'Lesson', 'HTML, a live experiment, a video'], ['examples/assessment.lua', 'Assessment report', 'Competencies, tests, interview questions'], ['examples/feedback360.lua', '360° feedback', 'Radar, gaps, comments'], ['examples/newsletter.lua', 'Newsletter to assemble', 'Others search for elements and fill them in, in Customize'], ['examples/drivers.lua', 'Motivation report, 11 pages', 'Cover, summary, a ruled table for each driver'], ['examples/motivation.lua', 'Motivation report', 'Top 3 and lowest 5 from a payload'], ['examples/leadership.lua', 'Leadership style', 'Nine-square map from a payload'], ['examples/workstyle.lua', 'Work style summary', 'Statements chosen by score'], ['examples/factsheet.lua', 'Fund factsheet', 'Returns and risk from monthly prices']];
 const library = texts({ E, sheet, done, toast, pick, download, changed: () => { forgetPictures(); changed(); if (mode === 'script') code.told(state.mistake); }, limited: () => limited });
 /** The server of this page, whose owner signs in. On one's own computer it can be told in the address. */

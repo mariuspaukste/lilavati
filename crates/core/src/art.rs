@@ -1,7 +1,7 @@
 //! Turns nodes into drawing primitives. The screen and the PDF writer draw
 //! nothing but these, so every widget works in both.
 use crate::chart::{chart, worded};
-use crate::data::{Cell, Data};
+use crate::data::{Cell, Charts, Data};
 use crate::font::{fit, wrap, Face};
 use crate::grid::table;
 use crate::model::*;
@@ -35,7 +35,48 @@ pub enum Prim {
     Path { pts: Rc<[[f32; 2]]>, closed: bool, ink: Ink },
     /// `y` is the baseline. `align`: 0 starts at x, 1 centered on x, 2 ends at x.
     Text { x: f32, y: f32, s: Rc<str>, size: f32, face: Face, color: Color, align: u8 },
+    /// Words along a line that isn't level, from `at`. `turn` is in radians, clockwise.
+    Turned { at: [f32; 2], turn: f32, s: Rc<str>, size: f32, face: Face, color: Color },
+    /// An area whose color changes.
+    Shade { pts: Rc<[[f32; 2]]>, by: Rc<Shade> },
     Image { x: f32, y: f32, w: f32, h: f32, asset: u32 },
+}
+
+/// The color between the stops of a gradient.
+pub fn between(stops: &[(f32, Color)], t: f32) -> Color {
+    let Some(k) = stops.iter().position(|s| s.0 >= t) else { return stops.last().map_or(Color(0), |s| s.1) };
+    let (a, z) = (stops[k.saturating_sub(1)], stops[k]);
+    let f = if z.0 > a.0 { ((t - a.0) / (z.0 - a.0)).clamp(0.0, 1.0) } else { 1.0 };
+    let mix = |s: u32| { let (p, q) = ((a.1 .0 >> s & 255) as f32, (z.1 .0 >> s & 255) as f32); ((p + (q - p) * f).round() as u32) << s };
+    Color(mix(24) | mix(16) | mix(8) | mix(0))
+}
+/// Colors along a line, or around a point.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Shade {
+    pub from: [f32; 2],
+    pub to: [f32; 2],
+    /// Around `from`, as far as `to` is away.
+    pub round: bool,
+    /// Where each color is, from 0 to 1.
+    pub stops: Vec<(f32, Color)>,
+}
+impl Shade {
+    pub fn long(&self) -> f32 {
+        (self.to[0] - self.from[0]).hypot(self.to[1] - self.from[1])
+    }
+    pub fn at(&self, p: [f32; 2]) -> Color {
+        let (d, v) = ([self.to[0] - self.from[0], self.to[1] - self.from[1]], [p[0] - self.from[0], p[1] - self.from[1]]);
+        let l = self.long().max(1e-6);
+        self.color(if self.round { v[0].hypot(v[1]) / l } else { (v[0] * d[0] + v[1] * d[1]) / l / l })
+    }
+    /// The color at a part of the way.
+    pub fn color(&self, t: f32) -> Color {
+        between(&self.stops, t)
+    }
+    /// The same somewhere else. The way there may turn and size, but not stretch.
+    pub fn moved(&self, at: impl Fn([f32; 2]) -> [f32; 2], fade: f32) -> Shade {
+        Shade { from: at(self.from), to: at(self.to), round: self.round, stops: self.stops.iter().map(|s| (s.0, Color(s.1 .0 & 0xFFFF_FF00 | ((s.1 .0 & 255) as f32 * fade).round() as u32))).collect() }
+    }
 }
 
 /// Page numbers are only known when a page is drawn: "{page} of {pages}".
@@ -252,6 +293,23 @@ pub fn build(n: &mut Node, env: &mut Env) {
         },
         Kind::Input(i) if i.label.contains("{{") => control(&Input { label: expand(&i.label, data, script, false), ..i.clone() }, w, h, data),
         Kind::Input(i) => control(i, w, h, data),
+        Kind::Html(t) if Charts::spec(&t.html).is_some() => {
+            let (h, spec) = Charts::spec(&t.html).unwrap();
+            let got = data.charts.borrow_mut().get(spec, w, h);
+            let chart: Rc<str> = spec.into();
+            if let Kind::Html(t) = &mut n.kind {
+                (t.chart, t.run, t.paging) = (chart, "".into(), Default::default());
+            }
+            n.h = h;
+            let mut m = vec![];
+            match got {
+                Some(Ok(svg)) => m = still(&svg, w, n.fill, None, env.assets).art.clone(),
+                Some(Err(e)) => note(&format!("echarts: {e}"), 0.0, 0.0, w, h, "", &mut m),
+                // Nobody here can draw it, or not yet.
+                None => note("Chart: open the web page to see it", 0.0, 0.0, w, h, "", &mut m),
+            }
+            m
+        }
         Kind::Html(t) => {
             let src = if data.paper && !t.paper.is_empty() { &t.paper } else { &t.html };
             let html = expand(src, data, script, true);
@@ -269,7 +327,8 @@ pub fn build(n: &mut Node, env: &mut Env) {
             }
             let h = n.h;
             match shot {
-                Some((_, p)) => vec![Prim::Image { x: 0.0, y: 0.0, w, h, asset: asset(env.assets, p) }.into()],
+                Some((_, _, svg)) if !svg.is_empty() && !still(svg, w, n.fill, None, env.assets).foreign => still(svg, w, n.fill, None, env.assets).art.clone(),
+                Some((_, p, _)) => vec![Prim::Image { x: 0.0, y: 0.0, w, h, asset: asset(env.assets, p) }.into()],
                 // Nothing here can be drawn without a browser, so at least say what it is.
                 None if live && data.paper && s.art.is_empty() => {
                     let mut m = vec![];
@@ -533,6 +592,8 @@ pub(crate) fn place(m: &Mark, n: &Node) -> Mark {
         Prim::Ellipse { x, y, w, h, ink } => Prim::Ellipse { x: x + dx, y: y + dy, w: *w, h: *h, ink: tint(ink) },
         Prim::Path { pts, closed, ink } => path(pts.to_vec(), *closed, ink),
         Prim::Text { x, y, s, size, face, color, align } => Prim::Text { x: x + dx, y: y + dy, s: s.clone(), size: *size, face: *face, color: fade(*color), align: *align },
+        Prim::Turned { at, turn, s, size, face, color } => Prim::Turned { at: n.to_world(*at), turn: turn + n.rot.to_radians(), s: s.clone(), size: *size, face: *face, color: fade(*color) },
+        Prim::Shade { pts, by } => Prim::Shade { pts: pts.iter().map(|p| n.to_world(*p)).collect(), by: Rc::new(by.moved(|p| n.to_world(p), n.opacity)) },
         Prim::Image { x, y, w, h, asset } => Prim::Image { x: x + dx, y: y + dy, w: *w, h: *h, asset: *asset },
     };
     let tip = m.tip.as_ref().map(|t| {

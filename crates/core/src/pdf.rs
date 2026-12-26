@@ -110,6 +110,8 @@ struct Ctx {
     used: [BTreeMap<u16, char>; 7],
     missing: Vec<char>,
     alphas: Vec<u8>,
+    /// Changing colors, and how much shows through if that changes too.
+    shades: Vec<(String, Option<String>)>,
     images: Vec<u32>,
     /// The next text gets a space at its end, which nobody sees, so that words
     /// don't run together when they are read or copied.
@@ -171,6 +173,55 @@ impl Ctx {
         }
     }
 
+    /// Words from `at` on, turned by an angle in radians.
+    #[allow(clippy::too_many_arguments)]
+    fn word(&mut self, o: &mut String, [x, y]: [f32; 2], turn: f32, s: &str, size: f32, face: Face, color: Color, opacity: f32) {
+        let (sin, cos) = turn.sin_cos();
+        let lean = if face.italic { SLANT } else { 0.0 };
+        let [r, g, b] = rgb(color);
+        self.alpha(o, (color.0 & 255) as f32 / 255.0 * opacity);
+        let f = face.font();
+        // A character that no font has is drawn as a box and says what it is.
+        let gone = s.chars().any(|c| f.glyph(c) == 0);
+        let mut boxes = vec![];
+        if gone {
+            let _ = writeln!(o, "/Span <</ActualText{}>> BDC", text_string(s));
+        }
+        let _ = write!(o, "BT {r:.3} {g:.3} {b:.3} rg /F{} {size:.3} Tf {:.4} {:.4} {:.4} {:.4} {x:.3} {y:.3} Tm [<", face.file(), cos, sin, lean * cos + sin, lean * sin - cos);
+        let mut done = 0.0;
+        for c in s.chars() {
+            let g = f.glyph(c);
+            let wide = f.advance(c);
+            done += wide;
+            if g == 0 {
+                if !self.missing.contains(&c) {
+                    self.missing.push(c);
+                }
+                boxes.push((done - wide, wide));
+                let _ = write!(o, "> {:.0} <", -wide * 1000.0);
+                continue;
+            }
+            self.used[face.file()].entry(g).or_insert(c);
+            let _ = write!(o, "{g:04X}");
+            // Line widths were computed with a guess for missing glyphs. Keep to it.
+            let gap = (f.glyph_width(g) - wide) * 1000.0;
+            if gap.abs() > 0.5 {
+                let _ = write!(o, "> {gap:.0} <");
+            }
+        }
+        if std::mem::take(&mut self.space) {
+            let g = f.glyph(' ');
+            self.used[face.file()].entry(g).or_insert(' ');
+            let _ = write!(o, "{g:04X}");
+        }
+        o.push_str(">] TJ ET\n");
+        for (at, wide) in boxes {
+            let _ = writeln!(o, "{r:.3} {g:.3} {b:.3} RG {:.3} w {:.3} {:.3} {:.3} {:.3} re S", size * 0.05, x + (at + wide * 0.12) * size, y - size * 0.68, wide * size * 0.76, size * 0.68);
+        }
+        if gone {
+            o.push_str("EMC\n");
+        }
+    }
     fn prim(&mut self, o: &mut String, p: &Prim, opacity: f32) {
         let mut d = String::new();
         match p {
@@ -209,52 +260,33 @@ impl Ctx {
                 }
                 self.paint(o, ink, *closed, opacity, &d);
             }
-            Prim::Text { x, y, s, size, face, color, align } => {
-                let w = face.width(s, *size);
-                let x = x - [0.0, w / 2.0, w][*align as usize];
-                let [r, g, b] = rgb(*color);
-                self.alpha(o, (color.0 & 255) as f32 / 255.0 * opacity);
-                let f = face.font();
-                // A character that no font has is drawn as a box and says what it is.
-                let gone = s.chars().any(|c| f.glyph(c) == 0);
-                let mut boxes = vec![];
-                if gone {
-                    let _ = writeln!(o, "/Span <</ActualText{}>> BDC", text_string(s));
+            Prim::Text { x, y, s, size, face, color, align } => self.word(o, [x - face.width(s, *size) * *align as f32 / 2.0, *y], 0.0, s, *size, *face, *color, opacity),
+            Prim::Turned { at, turn, s, size, face, color } => self.word(o, *at, *turn, s, *size, *face, *color, opacity),
+            Prim::Shade { pts, by } => {
+                let [a, b] = [by.from, by.to];
+                let coords = if by.round { format!("/ShadingType 3/Coords[{0:.3} {1:.3} 0 {0:.3} {1:.3} {2:.3}]", a[0], a[1], by.long()) } else { format!("/ShadingType 2/Coords[{:.3} {:.3} {:.3} {:.3}]", a[0], a[1], b[0], b[1]) };
+                // Every stop at a place of its own, from 0 to 1.
+                let mut stops = by.stops.clone();
+                if stops[0].0 > 0.0 { stops.insert(0, (0.0, stops[0].1)); }
+                if stops[stops.len() - 1].0 < 1.0 { stops.push((1.0, stops[stops.len() - 1].1)); }
+                let last = stops.len() - 1;
+                for i in 1..=last { stops[i].0 = stops[i].0.max(stops[i - 1].0 + 1e-4).min(1.0 - (last - i) as f32 * 1e-4); }
+                let along = |space: &str, of: &dyn Fn(Color) -> String| {
+                    let parts: String = stops.windows(2).map(|w| format!("<</FunctionType 2/Domain[0 1]/N 1/C0[{}]/C1[{}]>>", of(w[0].1), of(w[1].1))).collect();
+                    let bounds: String = stops[1..last].iter().map(|s| format!("{:.4} ", s.0)).collect();
+                    format!("<<{coords}/ColorSpace/{space}/Extend[true true]/Function<</FunctionType 3/Domain[0 1]/Functions[{parts}]/Bounds[{bounds}]/Encode[{}]>>>>", "0 1 ".repeat(last))
+                };
+                let color = along("DeviceRGB", &|c| rgb(c).map(|v| format!("{v:.3}")).join(" "));
+                let see = |c: Color| (c.0 & 255) as f32 / 255.0 * opacity;
+                let even = stops.iter().all(|s| s.1 .0 & 255 == stops[0].1 .0 & 255);
+                let s = (color, (!even).then(|| along("DeviceGray", &|c| format!("{:.3}", see(c)))));
+                let i = self.shades.iter().position(|x| *x == s).unwrap_or_else(|| { self.shades.push(s); self.shades.len() - 1 });
+                o.push_str("q\n");
+                if even { self.alpha(o, see(stops[0].1)); } else { let _ = writeln!(o, "/M{i} gs"); }
+                for (i, p) in pts.iter().enumerate() {
+                    let _ = writeln!(o, "{:.3} {:.3} {}", p[0], p[1], if i == 0 { 'm' } else { 'l' });
                 }
-                let _ = write!(o, "BT {r:.3} {g:.3} {b:.3} rg /F{} {size:.3} Tf 1 0 {:.3} -1 {x:.3} {y:.3} Tm [<", face.file(), if face.italic { SLANT } else { 0.0 });
-                let mut done = 0.0;
-                for c in s.chars() {
-                    let g = f.glyph(c);
-                    let wide = f.advance(c);
-                    done += wide;
-                    if g == 0 {
-                        if !self.missing.contains(&c) {
-                            self.missing.push(c);
-                        }
-                        boxes.push((done - wide, wide));
-                        let _ = write!(o, "> {:.0} <", -wide * 1000.0);
-                        continue;
-                    }
-                    self.used[face.file()].entry(g).or_insert(c);
-                    let _ = write!(o, "{g:04X}");
-                    // Line widths were computed with a guess for missing glyphs. Keep to it.
-                    let gap = (f.glyph_width(g) - wide) * 1000.0;
-                    if gap.abs() > 0.5 {
-                        let _ = write!(o, "> {gap:.0} <");
-                    }
-                }
-                if std::mem::take(&mut self.space) {
-                    let g = f.glyph(' ');
-                    self.used[face.file()].entry(g).or_insert(' ');
-                    let _ = write!(o, "{g:04X}");
-                }
-                o.push_str(">] TJ ET\n");
-                for (at, wide) in boxes {
-                    let _ = writeln!(o, "{r:.3} {g:.3} {b:.3} RG {:.3} w {:.3} {:.3} {:.3} {:.3} re S", size * 0.05, x + (at + wide * 0.12) * size, y - size * 0.68, wide * size * 0.76, size * 0.68);
-                }
-                if gone {
-                    o.push_str("EMC\n");
-                }
+                let _ = writeln!(o, "W n /S{i} sh Q");
             }
             Prim::Image { x, y, w, h, asset } => {
                 if !self.images.contains(asset) {
@@ -269,7 +301,7 @@ impl Ctx {
 
 /// The words of something drawn, in the order they are drawn.
 fn words(art: &[Prim]) -> String {
-    let all: Vec<&str> = art.iter().filter_map(|p| if let Prim::Text { s, .. } = p { Some(s.trim()).filter(|s| !s.is_empty()) } else { None }).collect();
+    let all: Vec<&str> = art.iter().filter_map(|p| if let Prim::Text { s, .. } | Prim::Turned { s, .. } = p { Some(s.trim()).filter(|s| !s.is_empty()) } else { None }).collect();
     all.join(" ")
 }
 
@@ -338,6 +370,7 @@ impl Ctx {
         let (role, alt) = match &n.kind {
             Kind::Text(_) | Kind::Input(_) | Kind::Component(_) => (head.map_or("P", |l| H[(l.clamp(1, 6) - 1) as usize]), String::new()),
             Kind::Chart(c) => ("Figure", format!("{} chart. {text}", CHARTS[c.ty as usize])),
+            Kind::Html(t) if !t.chart.is_empty() => ("Figure", format!("{} {text}", if n.name.is_empty() { "Chart." } else { &n.name })),
             Kind::Html(_) if !text.is_empty() => ("P", String::new()),
             _ if !n.name.is_empty() => ("Figure", format!("{} {text}", n.name)),
             _ => ("Figure", if text.is_empty() { "Picture".into() } else { text }),
@@ -689,7 +722,19 @@ impl Editor {
             }
         }
         let gs: String = cx.alphas.iter().map(|a| format!("/A{a}<</ca {0:.3}/CA {0:.3}>>", *a as f32 / 255.0)).collect();
-        out.obj(res, &format!("<</Font<<{fonts}>>/XObject<<{images}>>/ExtGState<<{gs}>>>>"));
+        let (mut gs, mut shades) = (gs, String::new());
+        for (i, (color, see)) in cx.shades.iter().enumerate() {
+            let id = out.id();
+            out.obj(id, color);
+            let _ = write!(shades, "/S{i} {id} 0 R ");
+            if let Some(see) = see {
+                // A picture in gray of how much shows.
+                let m = out.id();
+                out.stream(m, &format!("/Type/XObject/Subtype/Form/BBox[-30000 -30000 30000 30000]/Group<</S/Transparency/CS/DeviceGray>>/Resources<</Shading<</S {see}>>>>"), b"/S sh");
+                let _ = write!(gs, "/M{i}<</ca 1/SMask<</S/Luminosity/G {m} 0 R>>>>");
+            }
+        }
+        out.obj(res, &format!("<</Font<<{fonts}>>/XObject<<{images}>>/ExtGState<<{gs}>>{}>>", if shades.is_empty() { String::new() } else { format!("/Shading<<{shades}>>") }));
         let mut kids = String::new();
         let ids: Vec<usize> = pages.iter().map(|_| out.id()).collect();
         let notes: Vec<Vec<usize>> = pages.iter().map(|p| p.1.iter().map(|_| out.id()).collect()).collect();
