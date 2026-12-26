@@ -1,0 +1,14 @@
+{
+  "result": { "%": "written for this test",
+    "text_en_below": "Income stayed below the plan by [Gap]. The kitchen was closed for eleven days in spring, and the summer did not make up for it.",
+    "text_en_near": "Income was close to what was planned. Small losses in one place were balanced by small gains in another.",
+    "text_en_above": "Income was [Gap] above the plan. Most of it comes from the evening courses, which were full in every month." },
+  "cost": { 
+    "text_en_below": "Costs were lower than planned. Two repairs were put off, and they will come next year.",
+    "text_en_near": "Costs went as planned, apart from heating, which rose by a tenth.",
+    "text_en_above": "Costs were higher than planned by [Gap]. The new oven came earlier than expected, and the wages of two helpers were paid for the whole year." },
+  "advice": { 
+    "text_en_below": "We advise to look at prices before summer and to keep a reserve of three months.",
+    "text_en_near": "We advise to go on as before and to decide about the second room in autumn.",
+    "text_en_above": "We advise to put a third of the surplus aside, and to use the rest for the second room." }
+}

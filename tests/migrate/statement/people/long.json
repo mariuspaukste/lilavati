@@ -1,0 +1,73 @@
+{
+ "name": "Association of the Bakers of the Old Town",
+ "year": 2026,
+ "income": [
+  [
+   "Bread and rolls",
+   19007,
+   19073
+  ],
+  [
+   "Cakes to order",
+   29468,
+   32011
+  ],
+  [
+   "Evening courses",
+   21915,
+   23443
+  ],
+  [
+   "Coffee and tea",
+   13922,
+   15445
+  ],
+  [
+   "Deliveries to offices",
+   7517,
+   8267
+  ],
+  [
+   "Market on Saturdays",
+   47310,
+   47789
+  ]
+ ],
+ "costs": [
+  [
+   "Flour, butter, eggs",
+   51045,
+   49050
+  ],
+  [
+   "Wages",
+   57398,
+   52523
+  ],
+  [
+   "Rent",
+   22596,
+   22772
+  ],
+  [
+   "Heating and power",
+   19966,
+   18858
+  ],
+  [
+   "Repairs",
+   3705,
+   3449
+  ],
+  [
+   "Insurance",
+   6313,
+   6329
+  ],
+  [
+   "Advertising",
+   63469,
+   58486
+  ]
+ ]
+}

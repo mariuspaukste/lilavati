@@ -61,7 +61,7 @@ def words(path):
                 c["foot"] = page.height - m[5]
                 # A leaning letter reaches out of its place, so go by how far it moves on.
                 if abs(m[1]) < 1e-6: c["x0"], c["x1"] = m[4], m[4] + c["adv"] * m[0]
-                if now and (abs(c["foot"] - now[-1]["foot"]) > 0.6 or not -0.4 < (c["x0"] - now[-1]["x1"]) / max(c["size"], 1) < 0.22): done()
+                if now and (abs(c["foot"] - now[-1]["foot"]) > 0.6 or not -0.4 < (c["x0"] - now[-1]["x1"]) / max(c["size"], 1) < 0.12): done()
                 now.append(c)
             done()
     return pages, out

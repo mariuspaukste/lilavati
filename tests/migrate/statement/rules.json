@@ -1,0 +1,1 @@
+{ "take": "{part}/text_{lang}_{is}", "skip": ["result/%"], "names": { "[Gap]": "gap" } }

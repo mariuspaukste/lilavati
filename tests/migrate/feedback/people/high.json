@@ -1,0 +1,41 @@
+{
+ "name": "Visi Aukšti",
+ "lang": "LT",
+ "asked": 14,
+ "skills": [
+  {
+   "id": "Clear words",
+   "name": "Aiškūs žodžiai",
+   "self": 3,
+   "others": 5.0
+  },
+  {
+   "id": "Keeping promises",
+   "name": "Pažadų laikymasis",
+   "self": 4,
+   "others": 5.0
+  },
+  {
+   "id": "Asking for help",
+   "name": "Pagalbos prašymas",
+   "self": 2,
+   "others": 5.0
+  },
+  {
+   "id": "Giving praise",
+   "name": "Pagyrimai",
+   "self": 5,
+   "others": 5.0
+  },
+  {
+   "id": "Fair decisions",
+   "name": "Teisingi sprendimai",
+   "self": 5,
+   "others": 5.0
+  }
+ ],
+ "quotes": [
+  "Naują grafiką paaiškino du kartus, antrą kartą su piešiniu. Tai padėjo.",
+  "Norėčiau anksčiau išgirsti, kai kas nors keičiasi."
+ ]
+}

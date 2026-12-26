@@ -1,0 +1,73 @@
+{
+ "name": "Corner Oven",
+ "year": 2026,
+ "income": [
+  [
+   "Bread and rolls",
+   51048,
+   43952
+  ],
+  [
+   "Cakes to order",
+   28028,
+   23846
+  ],
+  [
+   "Evening courses",
+   19787,
+   16852
+  ],
+  [
+   "Coffee and tea",
+   11472,
+   9497
+  ],
+  [
+   "Deliveries to offices",
+   17916,
+   16082
+  ],
+  [
+   "Market on Saturdays",
+   3733,
+   3022
+  ]
+ ],
+ "costs": [
+  [
+   "Flour, butter, eggs",
+   31221,
+   36221
+  ],
+  [
+   "Wages",
+   19278,
+   22034
+  ],
+  [
+   "Rent",
+   43367,
+   49239
+  ],
+  [
+   "Heating and power",
+   23368,
+   25315
+  ],
+  [
+   "Repairs",
+   45056,
+   49174
+  ],
+  [
+   "Insurance",
+   27952,
+   33710
+  ],
+  [
+   "Advertising",
+   42516,
+   49368
+  ]
+ ]
+}

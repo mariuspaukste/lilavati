@@ -1,0 +1,42 @@
+{
+ "name": "Rita Example",
+ "lang": "EN",
+ "asked": 13,
+ "skills": [
+  {
+   "id": "Clear words",
+   "name": "Clear words",
+   "self": 1,
+   "others": 2.9
+  },
+  {
+   "id": "Keeping promises",
+   "name": "Keeping promises",
+   "self": 3,
+   "others": 1.1
+  },
+  {
+   "id": "Asking for help",
+   "name": "Asking for help",
+   "self": 2,
+   "others": 3.7
+  },
+  {
+   "id": "Giving praise",
+   "name": "Giving praise",
+   "self": 4,
+   "others": 4.9
+  },
+  {
+   "id": "Fair decisions",
+   "name": "Fair decisions",
+   "self": 3,
+   "others": 2.3
+  }
+ ],
+ "quotes": [
+  "She explained the new shifts to us twice, the second time with a drawing. That helped.",
+  "I would like to hear earlier when something changes.",
+  "The best meetings are those that begin with a question. More of these, please, and fewer of those that begin with a table of numbers that nobody has seen before."
+ ]
+}

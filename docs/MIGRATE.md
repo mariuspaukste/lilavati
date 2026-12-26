@@ -19,6 +19,20 @@ For reports that exist elsewhere, by the dozen or by the hundred, and have to co
 6. **Compare.** Run the comparison, look at the worst page, change the script, run again, until all pairs are `same`.
 7. **All of them.** The same comparison over some hundred payloads finds the rare branches: a text for a score that nobody had yet, a table with one row more.
 
+## Five that were moved
+
+They are in `tests/migrate`, with their old systems, payloads and old PDFs, and every push compares them again.
+
+| Report | Old system | Narratives | Result |
+|---|---|---|---|
+| `bigfive`, 11 or 12 pages, five languages | HTML printed by Chrome | JSON, a file for each language | 8 of 8 the same |
+| `profile`, 2 pages | ReportLab, with coordinates | XML | 6 of 6 |
+| `interview`, 2 pages | Word template, LibreOffice | Excel | 5 of 5, without an edit by hand |
+| `statement`, 1 page | LaTeX | JSON with keys such as `text_en_below` | 5 of 5 |
+| `feedback`, 1 page, two languages | wkhtmltopdf | CSV, a column for each language and band | 5 of 5 |
+
+What helped each time: `page{ like = "browser" }` or `"office"`, which end lines and pages as those programs do; the font files of the old report; and the list of steps in the comparison, which names the word from which everything is lower.
+
 ## Rules for narratives
 
 Call it without rules first. It guesses them, shows every way that leads to a text, and tells what it didn't take.

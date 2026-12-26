@@ -1,0 +1,38 @@
+{
+ "name": "All Low",
+ "lang": "EN",
+ "asked": 7,
+ "skills": [
+  {
+   "id": "Clear words",
+   "name": "Clear words",
+   "self": 3,
+   "others": 1.0
+  },
+  {
+   "id": "Keeping promises",
+   "name": "Keeping promises",
+   "self": 1,
+   "others": 1.0
+  },
+  {
+   "id": "Asking for help",
+   "name": "Asking for help",
+   "self": 1,
+   "others": 1.0
+  },
+  {
+   "id": "Giving praise",
+   "name": "Giving praise",
+   "self": 5,
+   "others": 1.0
+  },
+  {
+   "id": "Fair decisions",
+   "name": "Fair decisions",
+   "self": 2,
+   "others": 1.0
+  }
+ ],
+ "quotes": []
+}

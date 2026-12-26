@@ -1,0 +1,73 @@
+{
+ "name": "Bakery & Sons",
+ "year": 2026,
+ "income": [
+  [
+   "Bread and rolls",
+   21206,
+   24286
+  ],
+  [
+   "Cakes to order",
+   57740,
+   70345
+  ],
+  [
+   "Evening courses",
+   56910,
+   70430
+  ],
+  [
+   "Coffee and tea",
+   25305,
+   28132
+  ],
+  [
+   "Deliveries to offices",
+   40605,
+   46823
+  ],
+  [
+   "Market on Saturdays",
+   26323,
+   31087
+  ]
+ ],
+ "costs": [
+  [
+   "Flour, butter, eggs",
+   12551,
+   9927
+  ],
+  [
+   "Wages",
+   19249,
+   14876
+  ],
+  [
+   "Rent",
+   62149,
+   53230
+  ],
+  [
+   "Heating and power",
+   62648,
+   51713
+  ],
+  [
+   "Repairs",
+   20576,
+   15708
+  ],
+  [
+   "Insurance",
+   20032,
+   16592
+  ],
+  [
+   "Advertising",
+   58723,
+   46883
+  ]
+ ]
+}

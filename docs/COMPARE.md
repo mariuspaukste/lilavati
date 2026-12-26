@@ -45,3 +45,20 @@ It needs Python with numpy, OpenCV and pdfplumber, and poppler's programs. `comp
 A side is a `folder` with PDFs named like the payloads, a `template` that the `lilavati` program fills, or an address that is asked. `{field}` in an address is a field of the payload. `$NAMES` in headers are taken from the environment, so no key stands in the plan. To compare against a server of Lilavati, give its address: `"url": "https://…workers.dev/api/documents/Motivation/pdf"`, `"body": { "payload": "$payload" }`.
 
 `ignore` are words that may differ, such as the date of today, and `areas` are places that may: page (0 for all), left, top, width and height in points.
+
+## Many at once
+
+`tools/load.py` makes hundreds of people out of a few payloads and has a PDF made for each, by the program or by a server:
+
+```sh
+python3 tools/load.py tests/migrate/bigfive/report.lua tests/migrate/bigfive/people 1000
+python3 tools/load.py https://…/api/documents/Report/pdf people 200 --header "Authorization: Bearer $KEY" --workers 4
+```
+
+On two processor cores, in December 2026:
+
+| Report | PDFs a second | Memory |
+|---|---|---|
+| 11 pages, five languages (`bigfive`) | 54 | 37 MB |
+| 2 pages from Word (`interview`) | 166 | 40 MB |
+| 1 page (`feedback`) | 287 | 38 MB |

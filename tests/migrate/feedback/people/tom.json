@@ -1,0 +1,44 @@
+{
+ "name": "Tom Sample",
+ "lang": "EN",
+ "asked": 4,
+ "skills": [
+  {
+   "id": "Clear words",
+   "name": "Clear words",
+   "self": 3,
+   "others": 3.0
+  },
+  {
+   "id": "Keeping promises",
+   "name": "Keeping promises",
+   "self": 2,
+   "others": 3.9
+  },
+  {
+   "id": "Asking for help",
+   "name": "Asking for help",
+   "self": 4,
+   "others": 4.6
+  },
+  {
+   "id": "Giving praise",
+   "name": "Giving praise",
+   "self": 5,
+   "others": 3.7
+  },
+  {
+   "id": "Fair decisions",
+   "name": "Fair decisions",
+   "self": 2,
+   "others": 3.3
+  }
+ ],
+ "quotes": [
+  "She explained the new shifts to us twice, the second time with a drawing. That helped.",
+  "I would like to hear earlier when something changes.",
+  "The best meetings are those that begin with a question. More of these, please, and fewer of those that begin with a table of numbers that nobody has seen before.",
+  "Always there when the oven breaks.",
+  "Sometimes too fast for the new people."
+ ]
+}

@@ -405,7 +405,7 @@ impl<'a> Page<'a> {
             let drawn = out.len();
             let thing = solid(k);
             let room = w - b.margin[1] - b.margin[3];
-            let bw = if thing || b.role == Role::Table && b.width.is_none() { self.wants(k, &s, &b, room, path).min(if thing || self.loose { ENDLESS } else { room }) } else { b.wide().unwrap_or_else(|| b.bound(room)).min(if self.loose { ENDLESS } else { room }) }.max(1.0);
+            let bw = if thing || b.role == Role::Table && b.width.is_none() { self.wants(k, &s, &b, room, path).min(if thing || self.loose { ENDLESS } else { room }) } else { b.wide().unwrap_or_else(|| b.bound(room)).min(if self.loose || crate::fonts::like() > 0 && b.wide().is_some() { ENDLESS } else { room }) }.max(1.0);
             let bw = if b.role == Role::Table && b.width.is_some() && bw < room { bw.max(self.narrowest(k, &s, &b, path).min(room)) } else { bw };
             let free = if self.loose { 0.0 } else { (room - bw).max(0.0) };
             let bx = x + b.margin[3] + match (b.auto[3], b.auto[1]) { (true, true) => free / 2.0, (true, false) => free, _ => 0.0 };

@@ -1,0 +1,73 @@
+{
+ "name": "Northfield Bakery",
+ "year": 2026,
+ "income": [
+  [
+   "Bread and rolls",
+   16369,
+   15918
+  ],
+  [
+   "Cakes to order",
+   48165,
+   47464
+  ],
+  [
+   "Evening courses",
+   11056,
+   10421
+  ],
+  [
+   "Coffee and tea",
+   2198,
+   2167
+  ],
+  [
+   "Deliveries to offices",
+   61059,
+   59258
+  ],
+  [
+   "Market on Saturdays",
+   51045,
+   47892
+  ]
+ ],
+ "costs": [
+  [
+   "Flour, butter, eggs",
+   35000,
+   35179
+  ],
+  [
+   "Wages",
+   19032,
+   19777
+  ],
+  [
+   "Rent",
+   55089,
+   52051
+  ],
+  [
+   "Heating and power",
+   14950,
+   15877
+  ],
+  [
+   "Repairs",
+   2580,
+   2698
+  ],
+  [
+   "Insurance",
+   53764,
+   51959
+  ],
+  [
+   "Advertising",
+   18709,
+   17906
+  ]
+ ]
+}

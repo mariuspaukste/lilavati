@@ -1,0 +1,38 @@
+{
+ "name": "Tiny Tarts",
+ "year": 2026,
+ "income": [
+  [
+   "Bread and rolls",
+   45150,
+   46615
+  ],
+  [
+   "Cakes to order",
+   2091,
+   1977
+  ],
+  [
+   "Evening courses",
+   21981,
+   22712
+  ]
+ ],
+ "costs": [
+  [
+   "Flour, butter, eggs",
+   51706,
+   54389
+  ],
+  [
+   "Wages",
+   57350,
+   62736
+  ],
+  [
+   "Rent",
+   41565,
+   43891
+  ]
+ ]
+}
