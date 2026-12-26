@@ -1,0 +1,47 @@
+{
+ "person": {
+  "first": "Jonas",
+  "name": "Jonas Sample"
+ },
+ "job": "Driver",
+ "date": "24 December 2026",
+ "steps": [
+  {
+   "minutes": 10,
+   "what": "What the job is, and what is hard about it",
+   "who": "Head of the team"
+  },
+  {
+   "minutes": 30,
+   "what": "Questions from the next part. Two or three are enough, if you listen to the end and ask how it went on",
+   "who": "Both, in turns"
+  },
+  {
+   "minutes": 10,
+   "what": "Questions of the guest",
+   "who": "Head of the team"
+  }
+ ],
+ "scales": [
+  {
+   "id": "order",
+   "name": "Keeping order",
+   "score": 4
+  },
+  {
+   "id": "trust",
+   "name": "Trusting others",
+   "score": 1
+  },
+  {
+   "id": "pace",
+   "name": "Pace",
+   "score": 2
+  },
+  {
+   "id": "voice",
+   "name": "Speaking up",
+   "score": 3
+  }
+ ]
+}

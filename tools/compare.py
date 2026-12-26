@@ -49,8 +49,8 @@ def words(path):
             pages.append((float(page.width), float(page.height)))
             now, last = [], None
             def done():
-                # ﬁ and fi are the same letters, and a soft hyphen is none.
-                t = unicodedata.normalize("NFKC", "".join(c["text"] for c in now)).replace("\u00ad", "").strip()
+                # ﬁ and fi are the same letters, a soft hyphen is none, and Word has a dot of its own.
+                t = unicodedata.normalize("NFKC", "".join(c["text"] for c in now)).replace("\u00ad", "").replace("\uf0b7", "•").strip()
                 if t:
                     c = now[0]
                     out.append(Word(n, c["x0"], c["foot"] - c["size"], now[-1]["x1"], c["foot"], t, c["size"], bool(re.search("bold|black|heavy|semi", c["fontname"], re.I)), color(c["non_stroking_color"] or 0)))

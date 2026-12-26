@@ -1,0 +1,57 @@
+{
+ "person": {
+  "first": "Hi",
+  "name": "Hi Highest"
+ },
+ "job": "Director",
+ "date": "24 December 2026",
+ "steps": [
+  {
+   "minutes": 5,
+   "what": "Arrive, water, who is who",
+   "who": "Both"
+  },
+  {
+   "minutes": 10,
+   "what": "What the job is, and what is hard about it",
+   "who": "Head of the team"
+  },
+  {
+   "minutes": 30,
+   "what": "Questions from the next part. Two or three are enough, if you listen to the end and ask how it went on",
+   "who": "Both, in turns"
+  },
+  {
+   "minutes": 10,
+   "what": "Questions of the guest",
+   "who": "Head of the team"
+  },
+  {
+   "minutes": 5,
+   "what": "What happens next, and when",
+   "who": "Human resources"
+  }
+ ],
+ "scales": [
+  {
+   "id": "order",
+   "name": "Keeping order",
+   "score": 10
+  },
+  {
+   "id": "trust",
+   "name": "Trusting others",
+   "score": 10
+  },
+  {
+   "id": "pace",
+   "name": "Pace",
+   "score": 10
+  },
+  {
+   "id": "voice",
+   "name": "Speaking up",
+   "score": 10
+  }
+ ]
+}

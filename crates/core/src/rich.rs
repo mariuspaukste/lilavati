@@ -177,6 +177,8 @@ pub(crate) struct Column {
     pub align: u8,
     pub tall: Tall,
     pub wrap: Wrap,
+    /// How far to the left the sign of a list stands, if somebody said it.
+    pub hang: f32,
 }
 /// How lines are chosen where both edges needn't be straight.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -298,7 +300,7 @@ impl Ready {
         if let Some(b) = bullet {
             let look = Look { link: "".into(), skin: None, ..base.clone() };
             let w = look.width(b);
-            set.line.push((Bit::Text(b.into(), look), -(w + base.size * 0.5).max(base.size * 0.85)));
+            set.line.push((Bit::Text(b.into(), look), if at.hang > 0.0 { -at.hang } else { -(w + base.size * 0.5).max(base.size * 0.85) }));
         }
         // The first of each line.
         let first = if at.align == JUSTIFY { evenly(units, at.width) } else { fair(units, at.width, at.wrap) };
@@ -795,8 +797,9 @@ fn paragraphs(s: &str, t: &Text, color: Color, width: f32, lang: &str, parts: &m
             (_, Some(n)) => base.width(n) + size * 0.5,
             _ => size * 1.1,
         };
-        let indent = if bullet.is_some() { indent + size * 1.1 * (deep / 2) as f32 } else { 0.0 };
-        let at = Column { x: indent, width: width - indent, align: t.align, tall: Tall::Times(t.leading), wrap: if scale > 1.0 && t.wrap == Wrap::Pretty { Wrap::Balance } else { t.wrap } };
+        let hang = if bullet.is_some() { t.indent } else { 0.0 };
+        let indent = if hang > 0.0 { hang * (1 + deep / 2) as f32 } else if bullet.is_some() { indent + size * 1.1 * (deep / 2) as f32 } else { 0.0 };
+        let at = Column { hang, x: indent, width: width - indent, align: t.align, tall: Tall::Times(t.leading), wrap: if scale > 1.0 && t.wrap == Wrap::Pretty { Wrap::Balance } else { t.wrap } };
         y = paragraph(body, &base, t.align == JUSTIFY, lang).set(&base, &at, y, bullet, lang, &mut out).end;
         if scale > 1.0 {
             y += size * 0.15;
@@ -919,7 +922,7 @@ mod speed {
         let all: Vec<String> = (0..500).map(|i| format!("{i} {}", words.repeat(1 + i % 3))).collect();
         let letters: usize = all.iter().map(|s| s.chars().count()).sum();
         for (name, align) in [("left", 0), ("justified", super::JUSTIFY)] {
-            let t = super::Text { text: "".into(), size: 14.0, face: super::Face::default(), align, md: true, leading: 1.4, wrap: super::Wrap::Pretty, cut: [0.0; 2] };
+            let t = super::Text { text: "".into(), size: 14.0, face: super::Face::default(), align, md: true, leading: 1.4, wrap: super::Wrap::Pretty, indent: 0.0, cut: [0.0; 2] };
             let run = |what: &str, widths: &[f32]| {
                 let at = std::time::Instant::now();
                 let mut n = 0;

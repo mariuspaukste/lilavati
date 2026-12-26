@@ -374,6 +374,12 @@ local function told(a, b)
     r.text = r.text:gsub("{([%w_%.]+)}", function(k)
       local v = facts
       for part in k:gmatch("[^%.]+") do v = type(v) == "table" and v[part] or nil end
+      -- What isn't told here may be in what was sent.
+      if v == nil and type(payload) == "table" then
+        v = payload
+        for part in k:gmatch("[^%.]+") do v = type(v) == "table" and v[part] or nil end
+        if type(v) == "table" then v = nil end
+      end
       return v ~= nil and tostring(v) or nil
     end)
   end

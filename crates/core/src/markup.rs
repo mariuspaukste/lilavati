@@ -369,7 +369,7 @@ impl<'a> Page<'a> {
     /// at its top were taken by the caller, and those at its bottom are given back.
     fn fill(&mut self, e: &'a El, st: &Style, at: Spot, open: [bool; 2], out: &mut Vec<Mark>, path: &mut Vec<&'a El>) -> Took {
         let Spot { x, w, .. } = at;
-        let mut f = Flow { col: Column { x, width: w, align: if self.loose { 0 } else { st.align }, tall: st.tall, wrap: st.wrap }, y: at.y, gap: Gap::default(), first: open[0], right: x, stays: None, bits: vec![] };
+        let mut f = Flow { col: Column { hang: 0.0, x, width: w, align: if self.loose { 0 } else { st.align }, tall: st.tall, wrap: st.wrap }, y: at.y, gap: Gap::default(), first: open[0], right: x, stays: None, bits: vec![] };
         let mut nr = e.get("start").and_then(|s| s.parse::<i32>().ok()).unwrap_or(1);
         for k in &e.kids {
             let k = match k {
@@ -420,7 +420,7 @@ impl<'a> Page<'a> {
                     let mark = marker(&s.mark, nr);
                     nr = nr.saturating_add(1);
                     if let Some(mark) = mark {
-                        let c = Column { x: bx, width: bw, align: 0, tall: s.tall, wrap: Default::default() };
+                        let c = Column { hang: 0.0, x: bx, width: bw, align: 0, tall: s.tall, wrap: Default::default() };
                         set_lines(vec![], &s.look, &c, f.y + b.pad[0] + b.border[0].0, Some(&mark), &self.lang, out);
                     }
                 }

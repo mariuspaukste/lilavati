@@ -54,6 +54,8 @@ pub struct Text {
     /// Line height as a multiple of the size.
     pub leading: f32,
     pub wrap: crate::rich::Wrap,
+    /// How far the words of a list stand from its signs' edge. 0 goes by the letters.
+    pub indent: f32,
     /// The part of it that this shows, from one height to another. 0 is up to
     /// the end. Long texts go on, on the next page.
     pub cut: [f32; 2],
@@ -514,6 +516,7 @@ impl Node {
                 .with("md", t.md)
                 .with("leading", t.leading)
                 .with("wrap", WRAPS[t.wrap as usize])
+                .with_some("indent", (t.indent > 0.0).then_some(t.indent))
                 .with("cut", t.cut.map(Json::from).to_vec()),
             Kind::Image { asset } => match assets.get(*asset as usize) {
                 Some(src) => j.with("src", &**src),

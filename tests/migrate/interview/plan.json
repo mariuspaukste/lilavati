@@ -1,0 +1,18 @@
+{
+ "payloads": "people/*.json",
+ "old": {
+  "command": [
+   "python3",
+   "old.py"
+  ]
+ },
+ "new": {
+  "template": "report.lua",
+  "options": [
+   "--font",
+   "Carlito-Regular.ttf",
+   "--font",
+   "Carlito-Bold.ttf"
+  ]
+ }
+}

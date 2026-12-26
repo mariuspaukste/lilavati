@@ -194,6 +194,7 @@ heading("A smaller part", { level = 3 })
 Words, with simple marks: `**bold**`, `*italic*`, `[a link](https://example.com)`, `[to page 2](#2)`, `[colored]{#c5352b}`, and lists whose lines begin with `- ` or `1. `. A backslash before `*`, `[`, `` ` `` or `$` keeps the sign itself.
 - `orphans` (number) Least lines before the end of a page. 2 unless you say otherwise.
 - `widows` (number) Least lines on the next page.
+- `indent` (number) How far the words of a list stand from the left. The sign stands at the edge.
 - `wrap` ("pretty" | "balance" | "plain") How lines are chosen. `pretty` leaves no short word alone on the last line, `balance` makes all lines about as wide, as headings do. Neither adds a line.
 + writing, anywhere, paper
 ```lua
@@ -985,7 +986,7 @@ Words are never changed. Keep the rules with the narratives: the next version co
 
 ## say
 > say("|", { part = "", score = 8 })
-The text that fits these facts best, in the language of the moment. A row that asks for more wins over one that asks for less, so a row for this very driver and score goes before a general one. Names in `{ }` are filled from the facts. If several fit equally well, the first is taken, or with `seed = payload.name` one that differs from person to person and stays the same for each.
+The text that fits these facts best, in the language of the moment. A row that asks for more wins over one that asks for less, so a row for this very driver and score goes before a general one. Names in `{ }` are filled from the facts, or else from the payload, such as `{person.first}`. If several fit equally well, the first is taken, or with `seed = payload.name` one that differs from person to person and stays the same for each.
 ```lua
 texts("mood", [==[
 score,en

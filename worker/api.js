@@ -77,6 +77,7 @@ export async function api(space, request, path) {
   };
   try {
     const m = request.method;
+    if (what === 'documents' && n && form === 'versions' && m === 'GET') { if (!space.info(n)) throw new Wrong(404, `there is no document "${n}"`); return answer(space.versions(n)); }
     if (what === 'documents' && !n && m === 'GET') return answer(space.all());
     if (what === 'documents' && n && !form) {
       if (m === 'GET') { load(); const s = E.call('@state'); return answer({ name: n, pages: s.page.count, settings: s.settings.filter(s => s.type !== 'panel'), payload: E.call('payload', {}) ?? undefined }); }
@@ -90,7 +91,6 @@ export async function api(space, request, path) {
         if (n && !form && m === 'DELETE') { space.dropFont(n); return answer({ name: n }); }
       } catch (e) { throw new Wrong(422, e.message); }
     }
-    if (what === 'documents' && n && form === 'versions' && m === 'GET') { if (!space.info(n)) throw new Wrong(404, `there is no document "${n}"`); return answer(space.versions(n)); }
     if (what === 'tables') {
       if (!n && m === 'GET') return answer(await space.table({ does: 'list' }));
       try {

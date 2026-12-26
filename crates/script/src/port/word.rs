@@ -17,18 +17,30 @@ fn r(v: f32) -> String {
     s.strip_suffix(".0").map(String::from).unwrap_or(s)
 }
 
+/// The same, finer: a tenth of a pixel more in each line moves words to the next.
+fn r2(v: f32) -> String {
+    let s = format!("{v:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+/// The font here that has the same widths, or its own name, and how tall a line of it is.
+fn letters(f: &str) -> (String, f32) {
+    let known = [("Arial", "sans", 1.15), ("Helvetica", "sans", 1.15), ("Liberation Sans", "sans", 1.15), ("Times New Roman", "serif", 1.15), ("Times", "serif", 1.15), ("Liberation Serif", "serif", 1.15), ("Courier New", "mono", 1.133), ("Liberation Mono", "mono", 1.133),
+        ("Calibri", "Carlito", 1.2207), ("Carlito", "Carlito", 1.2207), ("Cambria", "Caladea", 1.172), ("Caladea", "Caladea", 1.172), ("Georgia", "Georgia", 1.136), ("Verdana", "Verdana", 1.215), ("Aptos", "Aptos", 1.2797), ("Segoe UI", "Segoe UI", 1.33), ("Tahoma", "Tahoma", 1.207)];
+    known.iter().find(|k| k.0.eq_ignore_ascii_case(f)).map_or((f.to_string(), 1.2), |k| (k.1.into(), k.2))
+}
+
 /// How words and paragraphs look, as far as somebody said it.
 #[derive(Clone, Default, Debug)]
 struct Look {
     bold: Option<bool>, italic: Option<bool>, caps: Option<bool>, hidden: Option<bool>, under: Option<bool>,
     size: Option<f32>, color: Option<String>, font: Option<String>, back: Option<String>, rise: Option<String>,
     align: Option<String>, before: Option<f32>, after: Option<f32>, lines: Option<f32>, level: Option<u32>, indent: Option<f32>,
-    list: Option<(String, usize)>, fresh: Option<bool>, keep: Option<bool>, fill: Option<String>, line: Option<String>,
+    list: Option<(String, usize)>, fresh: Option<bool>, keep: Option<bool>, close: Option<bool>, fill: Option<String>, line: Option<String>,
 }
 impl Look {
     fn over(self, o: &Look) -> Look {
         macro_rules! pick { ($($f:ident)*) => { Look { $($f: o.$f.clone().or(self.$f)),* } } }
-        pick!(bold italic caps hidden under size color font back rise align before after lines level indent list fresh keep fill line)
+        pick!(bold italic caps hidden under size color font back rise align before after lines level indent list fresh keep close fill line)
     }
     fn words(&mut self, p: Option<&Tag>) {
         let Some(p) = p else { return };
@@ -71,6 +83,7 @@ impl Look {
                 }
                 "w:pageBreakBefore" => self.fresh = on,
                 "w:keepNext" => self.keep = on,
+                "w:contextualSpacing" => self.close = on,
                 "w:shd" => self.fill = t.get("w:fill").filter(|f| f.len() == 6 && *f != "FFFFFF").map(|f| format!("#{}", f.to_lowercase())),
                 "w:pBdr" => self.line = t.child("w:bottom").filter(|b| b.get("w:val") != Some("nil")).map(|b| b.get("w:color").filter(|c| c.len() == 6).map_or("#888888".into(), |c| format!("#{}", c.to_lowercase()))),
                 _ => {}
@@ -88,6 +101,8 @@ struct Word<'a> {
     base: Look,
     /// For each list and level: numbered, or with dots.
     lists: HashMap<(String, usize), bool>,
+    /// How far the words of each level stand from the left.
+    hangs_by: HashMap<(String, usize), f32>,
     count: HashMap<(String, usize), usize>,
     rels: HashMap<String, String>,
     folder: String,
@@ -106,6 +121,15 @@ struct Word<'a> {
     row: Option<String>,
     /// Texts that are asked for: the library, the lists around, and the field for each column.
     asked: Vec<(String, Vec<String>, Vec<(String, String)>)>,
+    /// What was written last: the space it wants below, its style, and whether it stands close to its like.
+    last: (f32, String, bool),
+    /// How tall a line of the usual font is, in letter sizes.
+    natural: f32,
+    /// Size of the letters at the edge of a page.
+    edge: Option<f32>,
+    /// Tables reach out to the left, so that their words stand below those of the text. Newer files don't do it.
+    hangs: bool,
+    within: bool,
     beside: Beside<'a>,
 }
 
@@ -118,7 +142,7 @@ pub fn word(stem: &str, bytes: &[u8], beside: Beside) -> Result<String, String> 
     let main = zip.names().find(|n| n.ends_with("word/document.xml")).or(zip.names().find(|n| n.starts_with("word/document") && n.ends_with(".xml"))).ok_or("there is no Word document in this file")?.to_string();
     let doc = xml::parse(&zip.text(&main).ok_or("the Word document can't be unpacked")?)?;
     let folder = main.rsplit_once('/').map_or("", |f| f.0).to_string();
-    let mut w = Word { zip, styles: HashMap::new(), base: Look::default(), lists: HashMap::new(), count: HashMap::new(), rels: HashMap::new(), folder, notes: HashMap::new(), loops: vec![], sample: Json::obj(), width: 600.0, size: 14.0, says: false, each: false, sheet: None, inside: Look::default(), row: None, asked: vec![], beside };
+    let mut w = Word { zip, styles: HashMap::new(), base: Look::default(), lists: HashMap::new(), hangs_by: HashMap::new(), count: HashMap::new(), rels: HashMap::new(), folder, notes: HashMap::new(), loops: vec![], sample: Json::obj(), width: 600.0, size: 14.0, says: false, each: false, sheet: None, inside: Look::default(), row: None, asked: vec![], last: (0.0, "nothing".into(), false), natural: 1.17, edge: None, hangs: true, within: false, beside };
     w.learn();
     let file = main.rsplit('/').next().unwrap_or("document.xml").to_string();
     w.rels = w.relations(&file);
@@ -129,16 +153,20 @@ pub fn word(stem: &str, bytes: &[u8], beside: Beside) -> Result<String, String> 
     let of = |t: &str, a: &str| section.and_then(|s| s.child(t)).and_then(|t| t.get(a)).and_then(px);
     let (pw, ph) = (of("w:pgSz", "w:w").unwrap_or(794.0), of("w:pgSz", "w:h").unwrap_or(1123.0));
     let (left, right, top) = (of("w:pgMar", "w:left").unwrap_or(96.0), of("w:pgMar", "w:right").unwrap_or(96.0), of("w:pgMar", "w:top").unwrap_or(96.0));
-    // A page has one margin here, so the text keeps its width and the top follows.
-    let margin = ((left + right) / 2.0).round();
-    w.width = pw - 2.0 * margin;
+    let bottom = of("w:pgMar", "w:bottom").unwrap_or(96.0);
+    let edges = [top, right, bottom, left];
+    let margin = if edges.iter().all(|e| (e - left).abs() < 0.6) { r(left) } else { format!("{{ {} }}", edges.map(r2).join(", ")) };
+    w.width = pw - left - right;
+    let font = letters(w.base.font.as_deref().unwrap_or("Times New Roman"));
+    w.natural = font.1;
+    w.hangs = w.zip.text(&w.path("settings.xml")).and_then(|t| xml::parse(&t).ok()).and_then(|t| { let mut all = vec![]; t.all("w:compatSetting", &mut all); all.iter().find(|s| s.get("w:name") == Some("compatibilityMode")).and_then(|s| s.get("w:val")?.parse::<u32>().ok()) }).is_none_or(|v| v < 15);
     let cols = section.and_then(|s| s.child("w:cols")).and_then(|c| c.get("w:num")).and_then(|n| n.parse::<u32>().ok()).filter(|n| *n > 1);
     let named = [(794.0, 1123.0, "A4"), (816.0, 1056.0, "Letter"), (1123.0, 794.0, "A4 landscape")].into_iter().find(|n| (n.0 - pw).abs() < 3.0 && (n.1 - ph).abs() < 3.0);
-    w.size = (w.base.size.unwrap_or(13.3) * 10.0).round() / 10.0;
+    w.size = w.base.size.unwrap_or(13.333);
     let title = w.zip.text("docProps/core.xml").and_then(|s| xml::parse(&s).ok()).and_then(|t| t.child("dc:title").map(Tag::text)).filter(|t| !t.trim().is_empty()).unwrap_or(stem.into());
 
-    let mut out = format!("page{{ {}, margin = {}, gap = {}, title = {}{} }}\n", named.map_or(format!("w = {}, h = {}", r(pw), r(ph)), |n| format!("size = \"{}\"", n.2)), r(margin), r(w.base.after.unwrap_or(10.7).clamp(0.0, 24.0)), lua(title.trim()), cols.map_or(String::new(), |c| format!(", columns = {c}")));
-    out += &format!("theme{{ size = {}, leading = {:.2}, color = \"{}\"{} }}\n", r(w.size), w.base.lines.unwrap_or(1.0).clamp(0.8, 3.0) * 1.17, w.base.color.clone().unwrap_or("#000000".into()), if w.base.font.as_deref().is_some_and(serif) { ", font = \"serif\"" } else { "" });
+    let mut out = format!("page{{ {}, margin = {}, gap = {}, title = {}{}{}, like = \"office\" }}\n", named.map_or(format!("w = {}, h = {}", r(pw), r(ph)), |n| format!("size = \"{}\"", n.2)), margin, r2(w.base.after.unwrap_or(0.0).clamp(0.0, 40.0)), lua(title.trim()), if font.0 == "sans" { String::new() } else { format!(", font = {}", lua(&font.0)) }, cols.map_or(String::new(), |c| format!(", columns = {c}")));
+    out += &format!("theme{{ size = {}, leading = {}, color = \"{}\" }}\n", r2(w.size), r2(w.base.lines.unwrap_or(1.0).clamp(0.8, 3.0) * w.natural), w.base.color.clone().unwrap_or("#000000".into()));
     let mut edge = String::new();
     if let Some(s) = section {
         let (up, down) = (s.child("w:pgMar").and_then(|m| m.get("w:header")).and_then(px).unwrap_or(48.0), s.child("w:pgMar").and_then(|m| m.get("w:footer")).and_then(px).unwrap_or(48.0));
@@ -154,12 +182,9 @@ pub fn word(stem: &str, bytes: &[u8], beside: Beside) -> Result<String, String> 
             w.rels = was;
             if h.trim().is_empty() || h.replace("<p style=\"margin:0\">&nbsp;</p>", "").trim().is_empty() { continue; }
             let lines = h.matches("<p").count().max(1) as f32;
-            let y = if word == "header" { up } else { ph - down - lines * w.size * 1.35 };
-            edge += &format!("{word}{{ html = {}, y = {}{first} }}\n", lua(&format!("<div style=\"font-size:{}px\">{h}</div>", r(w.size))), r(y));
+            let y = if word == "header" { up } else { ph - down - lines * w.edge.take().unwrap_or(w.size) * w.natural };
+            edge += &format!("{word}{{ html = {}, y = {}{first} }}\n", lua(&format!("<div style=\"font-size:{}px;line-height:{};color:{}\">{h}</div>", r2(w.size), r2(w.natural), w.base.color.as_deref().unwrap_or("#000000"))), r2(y));
         }
-    }
-    if (top - margin).abs() > 12.0 && top > margin {
-        edge += &format!("space({})\n", r(top - margin));
     }
     let mut blocks = w.blocks(&body.kids);
     while w.loops.pop().is_some() { blocks += "end\n"; }
@@ -184,9 +209,6 @@ pub fn word(stem: &str, bytes: &[u8], beside: Beside) -> Result<String, String> 
         out += "-- The facts of an item, and more.\nlocal function with(a, b) local o = {} for _, t in ipairs{ type(a) == \"table\" and a or {}, b } do for k, v in pairs(t) do o[k] = v end end return o end\n";
     }
     Ok(out + &texts + &edge + "\n" + &blocks)
-}
-fn serif(f: &str) -> bool {
-    ["Times", "Georgia", "Garamond", "Cambria", "Serif", "Book", "Palatino", "Baskerville", "Roman"].iter().any(|n| f.contains(n)) && !f.contains("Sans")
 }
 pub(super) fn literal(j: &Json, deep: usize) -> String {
     let pad = "  ".repeat(deep + 1);
@@ -246,14 +268,14 @@ impl Word<'_> {
             self.sheet = Some(std::rc::Rc::new(t));
         }
         if let Some(t) = read(&self.zip, "numbering.xml") {
-            let mut kinds: HashMap<String, Vec<(usize, bool)>> = HashMap::new();
+            let mut kinds: HashMap<String, Vec<(usize, bool, Option<f32>)>> = HashMap::new();
             for a in t.tags().filter(|t| t.name == "w:abstractNum") {
-                let l = a.tags().filter(|t| t.name == "w:lvl").map(|l| (l.get("w:ilvl").and_then(|v| v.parse().ok()).unwrap_or(0), l.child("w:numFmt").and_then(|f| f.get("w:val")).is_some_and(|f| f != "bullet" && f != "none"))).collect();
+                let l = a.tags().filter(|t| t.name == "w:lvl").map(|l| (l.get("w:ilvl").and_then(|v| v.parse().ok()).unwrap_or(0), l.child("w:numFmt").and_then(|f| f.get("w:val")).is_some_and(|f| f != "bullet" && f != "none"), l.at(&["w:pPr", "w:ind"]).and_then(|i| i.get("w:left").or(i.get("w:start"))).and_then(px))).collect();
                 kinds.insert(a.get("w:abstractNumId").unwrap_or("").into(), l);
             }
             for n in t.tags().filter(|t| t.name == "w:num") {
                 let (Some(id), Some(of)) = (n.get("w:numId"), n.child("w:abstractNumId").and_then(|a| a.get("w:val"))) else { continue };
-                for (l, numbered) in kinds.get(of).into_iter().flatten() { self.lists.insert((id.into(), *l), *numbered); }
+                for (l, numbered, left) in kinds.get(of).into_iter().flatten() { self.lists.insert((id.into(), *l), *numbered); if let Some(v) = left { self.hangs_by.insert((id.into(), *l), *v); } }
             }
         }
         if let Some(t) = read(&self.zip, "footnotes.xml") {
@@ -551,7 +573,7 @@ impl Word<'_> {
             if l.italic == Some(true) { css += "font-style:italic;"; }
             if l.under == Some(true) { css += "text-decoration:underline;"; }
             if let Some(c) = l.color.as_ref().filter(|_| l.color != base.color) { css += &format!("color:{c};"); }
-            if let Some(z) = l.size.filter(|z| base.size.is_none_or(|b| (b - z).abs() > 0.4)) { css += &format!("font-size:{}px;", r(z)); }
+            if let Some(z) = l.size.filter(|z| base.size.is_none_or(|b| (b - z).abs() > 0.4)) { css += &format!("font-size:{}px;", r2(z)); }
             if let Some(b) = l.back.as_ref().filter(|b| b.starts_with('#') || b.chars().all(|c| c.is_ascii_alphabetic())) { css += &format!("background:{b};"); }
             if !css.is_empty() && !t.trim().is_empty() { t = format!("<span style=\"{css}\">{t}</span>"); }
             if !link.is_empty() { t = format!("<a href=\"{}\">{t}</a>", esc(&link)); }
@@ -597,6 +619,10 @@ impl Word<'_> {
                     }
                     let list = l.list.clone().filter(|n| n.0 != "0");
                     if open.is_some() && list.is_none() { out += if open == Some(true) { "</ol>" } else { "</ul>" }; open = None; }
+                    // If all of its words have another size, the paragraph has it.
+                    let mut l = l;
+                    if let Some(z) = runs.first().and_then(|f| f.look.size).filter(|z| runs.iter().all(|r| r.look.size == Some(*z))) { l.size = Some(z); }
+                    self.edge = l.size;
                     let h = self.html(&runs, &l);
                     if let Some(n) = list {
                         let numbered = self.lists.get(&n).copied().unwrap_or(false);
@@ -607,7 +633,8 @@ impl Word<'_> {
                     let mut css = format!("margin:{}px 0 {}px", r(l.before.unwrap_or(0.0)), r(l.after.unwrap_or(0.0)));
                     if css == "margin:0px 0 0px" { css = "margin:0".into(); }
                     if let Some(a) = l.align.as_ref().filter(|a| *a != "left") { css += &format!(";text-align:{a}"); }
-                    if let Some(z) = l.size.filter(|z| (z - self.size).abs() > 0.4) { css += &format!(";font-size:{}px", r(z)); }
+                    if let Some(z) = l.size.filter(|z| (z - self.size).abs() > 0.4) { css += &format!(";font-size:{}px", r2(z)); }
+                    if let Some(n) = l.lines.filter(|n| (n - 1.0).abs() > 0.01) { css += &format!(";line-height:{}", r2(n * self.natural)); }
                     if l.bold == Some(true) { css += ";font-weight:bold"; }
                     if let Some(c) = l.color.as_ref().filter(|c| self.base.color.as_ref() != Some(c)) { css += &format!(";color:{c}"); }
                     if let Some(c) = &l.fill { css += &format!(";background:{c}"); }
@@ -630,7 +657,7 @@ impl Word<'_> {
         let line = |b: Option<&Tag>, side: &str| -> Option<String> {
             let e = b?.child(&format!("w:{side}"))?;
             if matches!(e.get("w:val"), Some("nil" | "none")) { return Some("0".into()); }
-            Some(format!("{}px solid #{}", r((e.get("w:sz").and_then(|s| s.parse::<f32>().ok()).unwrap_or(4.0) / 6.0).clamp(0.7, 6.0)), e.get("w:color").filter(|c| c.len() == 6).unwrap_or("444444")))
+            Some(format!("{}px solid #{}", r((e.get("w:sz").and_then(|s| s.parse::<f32>().ok()).unwrap_or(4.0) / 6.0).clamp(0.7, 6.0)), e.get("w:color").filter(|c| c.len() == 6).unwrap_or("000000")))
         };
         let own = pr.and_then(|p| p.child("w:tblBorders"));
         // A table's style has lines, colors and bold headings, and may build on another.
@@ -652,7 +679,9 @@ impl Word<'_> {
         let place = |row: &Tag| { let mut c = row.child("w:trPr").and_then(|p| p.child("w:gridBefore")).and_then(|b| b.get("w:val")).and_then(|v| v.parse().ok()).unwrap_or(0usize); cells(row).map(|t| { let p = t.child("w:tcPr"); let span = p.and_then(|p| p.child("w:gridSpan")).and_then(|s| s.get("w:val")).and_then(|v| v.parse().ok()).unwrap_or(1usize); let down = p.and_then(|p| p.child("w:vMerge")).map(|m| m.get("w:val") == Some("restart")); let at = c; c += span; (at, span, down) }).collect::<Vec<_>>() };
         let all: Vec<_> = rows.iter().map(|r| place(r)).collect();
         let deep = self.loops.len();
-        let mut out = format!("<table style=\"border-collapse:collapse;width:{}\">", if whole > 0.0 && whole < self.width * 0.97 { format!("{}px", r(whole)) } else { "100%".into() });
+        // Not inside of another table, and not where it has a place of its own.
+        let outside = self.hangs && self.row.is_none() && !self.within && pr.is_none_or(|p| p.child("w:tblInd").is_none_or(|i| i.get("w:w") == Some("0")) && p.child("w:jc").is_none_or(|j| matches!(j.get("w:val"), Some("left" | "start"))));
+        let mut out = format!("<table style=\"border-collapse:collapse;width:{};font-size:{}px;line-height:{};color:{}{}\">", if whole > 0.0 { format!("{}px", r2(whole)) } else { "100%".into() }, r2(self.size), r2(self.natural), self.base.color.as_deref().unwrap_or("#000000"), if outside { format!(";margin-left:-{}px", r(pad("w:left", 7.2))) } else { String::new() });
         for (y, row) in rows.iter().enumerate() {
             let words = row.text();
             // A row that repeats has the beginning in its first cell and the end in its last.
@@ -688,10 +717,12 @@ impl Word<'_> {
                 if let Some(f) = p.and_then(|p| p.child("w:shd")).or(parts.iter().find_map(|s| s.at(&["w:tcPr", "w:shd"]))).and_then(|s| s.get("w:fill")).filter(|f| f.len() == 6 && *f != "FFFFFF") { css += &format!(";background:#{f}"); }
                 css += match p.and_then(|p| p.child("w:vAlign")).and_then(|v| v.get("w:val")) { Some("center") => ";vertical-align:middle", Some("bottom") => ";vertical-align:bottom", _ => ";vertical-align:top" };
                 let wide: f32 = grid.iter().skip(*at).take(*span).sum();
-                if whole > 0.0 && wide > 0.0 { css += &format!(";width:{}%", r(wide / whole * 100.0)); }
+                if whole > 0.0 && wide > 0.0 { css += &format!(";width:{}%", r2(wide / whole * 100.0)); }
                 if let Some(h) = tall { css += &format!(";height:{}px", r(h)); }
                 let was = (std::mem::replace(&mut self.inside, inside), std::mem::replace(&mut self.row, open.as_ref().map(|o| o.1.clone())));
+                let within = std::mem::replace(&mut self.within, true);
                 let inner = self.cell(cell);
+                self.within = within;
                 (self.inside, self.row) = was;
                 out += &format!("<td style=\"{css}\"{}{}>{inner}</td>", if *span > 1 { format!(" colspan=\"{span}\"") } else { String::new() }, if deep > 1 { format!(" rowspan=\"{deep}\"") } else { String::new() });
             }
@@ -739,14 +770,15 @@ impl Word<'_> {
         let mut out = String::new();
         // Items of one list are one text.
         let mut list: Vec<String> = vec![];
+        let mut above = String::new();
         let pad = |s: &Self| "  ".repeat(s.loops.len());
         for (i, k) in kids.iter().enumerate() {
             let Node::Tag(t) = k else { continue };
-            if t.name != "w:p" && !list.is_empty() { out += &format!("{}text({})\n", pad(self), lua(&list.join("\n"))); list.clear(); }
+            if t.name != "w:p" && !list.is_empty() { out += &format!("{}text({}{})\n", pad(self), lua(&list.join("\n")), std::mem::take(&mut above)); list.clear(); }
             match &*t.name {
                 "w:tbl" => match self.library(t) {
                     Some(csv) => out += &format!("texts([==[\n{csv}]==])\n"),
-                    None => { let h = self.table(t); out += &format!("{}html({})\n", pad(self), lua(&h)); }
+                    None => { let gap = self.gap(&Look { after: Some(0.0), before: Some(0.0), ..Look::default() }, "a table"); let h = self.table(t); out += &format!("{}html({}{})\n", pad(self), lua(&h), gap.map_or(String::new(), |g| format!(", {{ {g} }}"))); }
                 },
                 "w:sdt" => if let Some(c) = t.child("w:sdtContent") { out += &self.blocks(&c.kids) },
                 "w:p" => {
@@ -755,7 +787,7 @@ impl Word<'_> {
                     self.runs(&t.kids, &l, "", &mut runs, &mut art);
                     let words: String = runs.iter().map(|r| &*r.text).collect();
                     let item = l.list.clone().filter(|n| n.0 != "0" && !words.trim().is_empty() && l.level.is_none());
-                    if (item.is_none() || Word::turn(&words).is_some()) && !list.is_empty() { out += &format!("{}text({})\n", pad(self), lua(&list.join("\n"))); list.clear(); }
+                    if (item.is_none() || Word::turn(&words).is_some()) && !list.is_empty() { out += &format!("{}text({}{})\n", pad(self), lua(&list.join("\n")), std::mem::take(&mut above)); list.clear(); }
                     if l.fresh == Some(true) || words.starts_with('\u{c}') { out += &format!("{}newpage()\n", pad(self)); }
                     for a in art { out += &format!("{}{a}\n", pad(self)); }
                     if let Some((c, n)) = Word::turn(&words) {
@@ -763,7 +795,7 @@ impl Word<'_> {
                         continue;
                     }
                     let (begins, ends) = Word::apart(&mut runs, None);
-                    if !begins.is_empty() && !list.is_empty() { out += &format!("{}text({})\n", pad(self), lua(&list.join("\n"))); list.clear(); }
+                    if !begins.is_empty() && !list.is_empty() { out += &format!("{}text({}{})\n", pad(self), lua(&list.join("\n")), std::mem::take(&mut above)); list.clear(); }
                     for (c, n) in begins { let p = pad(self); out += &format!("{p}{}\n", self.begin(c, &n)); }
                     if words.trim().is_empty() {
                         // Empty lines make room, except at the end.
@@ -783,8 +815,13 @@ impl Word<'_> {
                         *k += 1;
                         let sign = if numbered { format!("{k}.") } else { "-".into() };
                         let m = self.markup(&runs, &l).replace('\n', " ");
+                        // Items with space between them stand by themselves.
+                        let gap = self.gap(&l, &style);
+                        let near = l.close == Some(true) || l.after.unwrap_or(0.0).max(l.before.unwrap_or(0.0)) < 0.5;
+                        if !near && !list.is_empty() { out += &format!("{}text({}{})\n", pad(self), lua(&list.join("\n")), std::mem::take(&mut above)); list.clear(); }
+                        if list.is_empty() { above = [gap, l.indent.or(self.hangs_by.get(&n).copied()).filter(|i| n.1 == 0 && *i > 0.0).map(|i| format!("indent = {}", r2(i)))].into_iter().flatten().collect::<Vec<_>>().join(", "); if !above.is_empty() { above = format!(", {{ {above} }}"); } }
                         list.push(format!("{deep}{sign} {}", m.trim()));
-                        if ends > 0 { out += &format!("{}text({})\n", pad(self), lua(&list.join("\n"))); list.clear(); }
+                        if ends > 0 { out += &format!("{}text({}{})\n", pad(self), lua(&list.join("\n")), std::mem::take(&mut above)); list.clear(); }
                         for _ in 0..ends { if self.loops.pop().is_some() { out += &format!("{}end\n", pad(self)); } }
                         continue;
                     }
@@ -793,11 +830,11 @@ impl Word<'_> {
                     let base = level.map_or(Look { bold: Some(false), italic: Some(false), ..l.clone() }, |_| l.clone());
                     let m = self.markup(&runs, &Look { bold: if level.is_some() { l.bold } else { Some(false) }, ..base });
                     let m = m.trim_end();
-                    if let Some(z) = l.size.filter(|z| (z - self.size).abs() > 0.4) { o.push(format!("size = {}", r(z))); }
+                    if let Some(z) = l.size.filter(|z| (z - self.size).abs() > 0.4) { o.push(format!("size = {}", r2(z))); }
                     if let Some(c) = l.color.as_ref().filter(|c| self.base.color.as_ref() != Some(c) && !(self.base.color.is_none() && *c == "#000000")) { o.push(format!("color = \"{c}\"")); }
                     if let Some(a) = l.align.as_ref().filter(|a| *a != "left") { o.push(format!("align = \"{a}\"")); }
-                    if let (Some(n), None) = (l.lines.filter(|n| (n - self.base.lines.unwrap_or(1.0)).abs() > 0.05), level) { o.push(format!("leading = {:.2}", n * 1.17)); }
-                    if let Some(b) = l.before.filter(|b| *b > 1.0) { o.push(format!("before = {}", r(b))); }
+                    if let Some(n) = l.lines.filter(|n| level.is_some() || (n - self.base.lines.unwrap_or(1.0)).abs() > 0.01) { o.push(format!("leading = {}", r2(n * self.natural))); }
+                    if let Some(g) = self.gap(&l, &style) { o.push(g); }
                     if l.keep == Some(true) && level.is_none() { o.push("stick = true".into()); }
                     if let Some(n) = l.indent.filter(|n| *n > 8.0 && level.is_none()) { o.push(format!("w = {}, place = \"right\"", r(self.width - n))); }
                     let o = |more: &str| { let mut o = o.clone(); if !more.is_empty() { o.insert(0, more.into()); } if o.is_empty() { String::new() } else { format!(", {{ {} }}", o.join(", ")) } };
@@ -815,10 +852,20 @@ impl Word<'_> {
                 _ => {}
             }
         }
-        if !list.is_empty() { out += &format!("{}text({})\n", pad(self), lua(&list.join("\n"))); }
+        if !list.is_empty() { out += &format!("{}text({}{above})\n", pad(self), lua(&list.join("\n"))); }
         out
     }
+    /// The space above a paragraph, as far as it isn't the usual one. Of two that meet, the larger counts.
+    fn gap(&mut self, l: &Look, style: &str) -> Option<String> {
+        let close = l.close == Some(true);
+        let (after, was, like) = std::mem::replace(&mut self.last, (l.after.unwrap_or(0.0), style.to_string(), close));
+        let first = was == "nothing";
+        let gap = if close && like && was == style { 0.0 } else { after.max(l.before.unwrap_or(0.0)) };
+        let more = if first { l.before.unwrap_or(0.0) } else { gap - self.base.after.unwrap_or(0.0) };
+        (more.abs() > 0.2).then(|| format!("before = {}", r2(more)))
+    }
 }
+
 fn symbol(c: &Tag) -> String {
     let n = c.get("w:char").and_then(|c| u32::from_str_radix(c, 16).ok()).unwrap_or(0) & 0xff;
     match n { 0xfc => "✓", 0xfb | 0x4f => "✗", 0xa8 | 0x6f => "☐", 0xfe => "☑", 0xe0 | 0xe8 => "→", _ => "•" }.into()
