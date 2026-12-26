@@ -48,7 +48,7 @@ export function live(box, { E, set, pan, say, repaint, tall }) {
     x.html = n.html;
     x.next?.remove();
     x.next = f;
-    f.go = async () => f.contentWindow.postMessage({ html: n.html, d3: await wanted(n.html), color: n.color, inputs: JSON.parse(sent || '{}') }, '*');
+    f.go = async () => f.contentWindow.postMessage({ html: n.html, fit: n.fit, d3: await wanted(n.html), color: n.color, inputs: JSON.parse(sent || '{}') }, '*');
     // The old one stays until its successor is ready, so nothing flickers.
     f.done = () => { if (x.next !== f) return; x.next = null; x.frame?.remove(); x.frame = f; f.style.visibility = ''; x.ready = true; running(); };
     x.box.append(f);
@@ -151,7 +151,7 @@ export function live(box, { E, set, pan, say, repaint, tall }) {
     const got = await Promise.all(list.map(n => new Promise(ok => {
       const f = el('iframe', { src: 'frame.html' }), end = h => { clearTimeout(t); removeEventListener('message', hear); ok(h && [n.id, n.w, h, n.html]); };
       const t = setTimeout(end, 4000);
-      const hear = e => { if (e.source !== f.contentWindow || e.data?.lilavati !== 1) return; if (e.data.hello) wanted(n.html).then(d3 => f.contentWindow.postMessage({ d3, html: n.html, color: n.color, inputs: JSON.parse(sent || '{}') }, '*')); else if (e.data.tall) end(e.data.tall); };
+      const hear = e => { if (e.source !== f.contentWindow || e.data?.lilavati !== 1) return; if (e.data.hello) wanted(n.html).then(d3 => f.contentWindow.postMessage({ d3, fit: true, html: n.html, color: n.color, inputs: JSON.parse(sent || '{}') }, '*')); else if (e.data.tall) end(e.data.tall); };
       addEventListener('message', hear);
       f.setAttribute('sandbox', 'allow-scripts');
       f.style.cssText = `border:0;width:${n.w}px;height:100px`;

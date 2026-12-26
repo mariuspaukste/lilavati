@@ -68,7 +68,7 @@ jobs:
       - name: Signing in, and templates in the database
         run: node tests/login.mjs dist dist/lilavati.wasm
       - name: Charts by ECharts and drawings with D3
-        run: node tests/charts.mjs dist dist/lilavati.wasm
+        run: BARS=1 node tests/charts.mjs dist dist/lilavati.wasm
       - name: The library of texts
         run: node tests/texts.mjs dist
       - name: MCP over HTTP

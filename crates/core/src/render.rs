@@ -277,7 +277,7 @@ impl Editor {
             let j = Json::obj().with("id", n.id).with("x", n.x).with("y", n.y).with("w", n.w).with("h", n.h).with("rot", n.rot).with("opacity", n.opacity);
             match &n.kind {
                 Kind::Html(t) if !t.chart.is_empty() => Some(j.with("chart", &*t.chart)),
-                Kind::Html(t) if !t.run.is_empty() => Some(j.with("html", &*t.run).with("color", n.fill.css()).with("back", self.behind(n).map_or(Json::Null, |c| c.css().into()))),
+                Kind::Html(t) if !t.run.is_empty() => Some(j.with("html", &*t.run).with("fit", t.live == 3).with("color", n.fill.css()).with("back", self.behind(n).map_or(Json::Null, |c| c.css().into()))),
                 Kind::Video { src, title, .. } if !src.is_empty() => Some(j.with("video", &**src).with("title", &**title)),
                 _ => None,
             }

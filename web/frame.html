@@ -128,6 +128,8 @@ if (self.origin === 'null' && parent !== self) {
     if (d.still) { let r = null, svg = ''; try { r = await picture(d.back); svg = vector(typeof shot === 'function' ? await shot() : shot); } catch { /* a canvas with pictures from elsewhere can't be read */ } tell({ still: d.still, src: r, svg }); }
     if (d.html == null || window.filled) return;
     window.filled = true;
+    // It gets as tall as it needs. A scroll bar until then would make it narrower, and so too short for good.
+    if (d.fit) document.documentElement.style.overflow = 'hidden';
     const doc = new DOMParser().parseFromString(d.html, 'text/html');
     if (d.form) {
       mine = d.form.own ?? '';

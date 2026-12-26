@@ -26,7 +26,7 @@ const program = () => [process.env.CHROME, 'google-chrome', 'google-chrome-stabl
 
 export async function chrome() {
   const dir = mkdtempSync(join(tmpdir(), 'lilavati-'));
-  const p = spawn(program(), ['--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--force-color-profile=srgb', '--no-first-run', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--lang=en-US', '--remote-debugging-port=0', `--user-data-dir=${dir}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const p = spawn(program(), ['--headless=new', '--no-sandbox', '--disable-gpu', ...(process.env.BARS ? [] : ['--hide-scrollbars']), '--force-color-profile=srgb', '--no-first-run', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--lang=en-US', '--remote-debugging-port=0', `--user-data-dir=${dir}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   const url = await new Promise((done, fail) => {
     let said = '';
     p.stderr.on('data', d => { const m = /ws:\/\/\S+/.exec(said += d); if (m) done(m[0]); });

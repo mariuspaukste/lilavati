@@ -64,6 +64,9 @@ const checks = {
     await open('atlas', { width: 1180, height: 1000 });
     await page.until(() => document.querySelectorAll('#live iframe').length === 3);
     await sleep(1500);
+    // As tall as at its full width: 440 of 480 for the first two.
+    const [w, h] = await page.run(() => { const f = document.querySelector('#live iframe').parentElement; return [f.offsetWidth, f.offsetHeight]; });
+    assert.ok(h >= w * 440 / 480 - 1 && h < w, `${w} x ${h}`);
     const p = await pdf();
     assert.equal(p.pictures, 0);
     assert.doesNotMatch(p.raw, /see the web version/);
