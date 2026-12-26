@@ -206,6 +206,22 @@ pub struct Env<'a> {
 }
 
 /// Recompute a node's derived parts. Text boxes also take the height of their text.
+/// Words in charts, tables and drawings whose font lacks a letter, in pieces
+/// of fonts that have it. Wrapped text comes in such pieces already.
+pub(crate) fn lettered(marks: Vec<Mark>) -> Vec<Mark> {
+    if !marks.iter().any(|m| matches!(&m.prim, Prim::Text { s, face, .. } if !s.is_ascii() && crate::fonts::split(s, *face).is_some())) { return marks; }
+    marks.into_iter().flat_map(|m| match &m.prim {
+        Prim::Text { x, y, s, size, face, color, align } => match crate::fonts::split(s, *face) {
+            Some(parts) => {
+                let all: f32 = parts.iter().map(|(s, f)| f.width(s, *size)).sum();
+                let mut at = x - all * *align as f32 / 2.0;
+                parts.into_iter().map(|(s, face)| { let x = at; at += face.width(&s, *size); Mark { prim: Prim::Text { x, y: *y, s: s.into(), size: *size, face, color: *color, align: 0 }, ..m.clone() } }).collect()
+            }
+            None => vec![m],
+        },
+        _ => vec![m],
+    }).collect()
+}
 pub fn build(n: &mut Node, env: &mut Env) {
     for (k, e) in n.bind.clone().iter() {
         // A link that can't be followed leaves the last good value.
@@ -403,7 +419,7 @@ pub fn build(n: &mut Node, env: &mut Env) {
     if n.shadow > 0.0 && !matches!(n.kind, Kind::Text(_) | Kind::Path { .. }) {
         marks.splice(0..0, shadow(n));
     }
-    n.art = marks.into();
+    n.art = lettered(marks).into();
 }
 
 /// Inputs and tables are drawn in the usual blue. Give them the element's own color.

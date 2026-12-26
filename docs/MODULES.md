@@ -172,6 +172,7 @@ The page.
 | [`texts.js`](../web/texts.js) | The narrative library of a document: every text by score, a try-out with any facts, what is missing, and the way to translators and back. |
 | [`theme.js`](../web/theme.js) | How the tool itself looks: pixel art, in four seasons of light. Documents keep their own looks. Its pictures are SVG, painted here dot by dot. |
 | [`together.js`](../web/together.js) | A document that lives on a server, open in several places at once. Changes travel as whole documents and are joined element by element by the engine. |
+| [`zip.js`](../web/zip.js) | Several files in one: a .zip without packing, since PDFs are packed already. |
 
 ## worker
 

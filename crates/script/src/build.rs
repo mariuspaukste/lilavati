@@ -37,6 +37,28 @@ pub struct Mistake {
     pub line: u32,
     pub what: String,
 }
+/// The word that somebody meant who called one that isn't there.
+fn meant(wrong: &str) -> Option<&'static str> {
+    let far = |a: &str, b: &str| {
+        let b: Vec<char> = b.chars().collect();
+        let mut row: Vec<usize> = (0..=b.len()).collect();
+        for (i, x) in a.chars().enumerate() {
+            let mut last = std::mem::replace(&mut row[0], i + 1);
+            for (j, y) in b.iter().enumerate() {
+                let new = (last + (x != *y) as usize).min(row[j] + 1).min(row[j + 1] + 1);
+                last = std::mem::replace(&mut row[j + 1], new);
+            }
+        }
+        // Two letters that changed places are one slip.
+        let letters = |s: &mut dyn Iterator<Item = char>| { let mut v: Vec<char> = s.collect(); v.sort(); v };
+        if row[b.len()] == 2 && letters(&mut a.chars()) == letters(&mut b.iter().copied()) { 1 } else { row[b.len()] }
+    };
+    let w = wrong.to_lowercase();
+    let words = || include_str!("guide.md").lines().filter_map(|l| l.strip_prefix("## ")).map(|l| l.split([' ', '{']).next().unwrap_or("")).filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_lowercase() || c == '_'));
+    let begun = |a: &str, b: &str| a.len() > 2 && b.starts_with(a);
+    let longer = words().filter(|n| begun(&w, n)).min_by_key(|n| n.len());
+    longer.or_else(|| words().map(|n| (far(&w, n), n)).filter(|(d, n)| *d <= 1 + (n.len() > 4) as usize && *d < n.len().min(w.len())).min().map(|n| n.1)).or_else(|| words().filter(|n| begun(n, &w)).max_by_key(|n| n.len()))
+}
 fn mistake(e: String, at: u32) -> Mistake {
     // Mistakes in the use of our own words are told where they were used.
     if let Some((_, m)) = e.split_once('\u{1}') {
@@ -45,6 +67,10 @@ fn mistake(e: String, at: u32) -> Mistake {
     if e.contains("stack overflow") {
         return Mistake { line: at, what: "this never ends: a function or a component makes itself again and again".into() };
     }
+    let e = match e.split_once("attempt to call '").and_then(|(a, r)| Some((a, r.strip_suffix("', which is nil")?))) {
+        Some((a, w)) => format!("{a}there is no word {w}.{}", meant(w).map_or(String::new(), |m| format!(" Did you mean {m}?"))),
+        None => e,
+    };
     let n = e.strip_prefix("line ").and_then(|r| r.split_once(": ")).and_then(|(n, m)| Some((n.parse().ok()?, m.to_string())));
     n.map_or(Mistake { line: 0, what: e.clone() }, |(line, what)| Mistake { line, what })
 }
@@ -979,4 +1005,12 @@ struct Part {
     y: f32,
     h: f32,
     dx: f32,
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_word_that_was_meant() {
+        for (w, m) in [("date", Some("datefmt")), ("heding", Some("heading")), ("Text", Some("text")), ("tabel", Some("table")), ("newPage", Some("newpage")), ("zzz", None), ("qrcodes", None)] { assert_eq!(super::meant(w), m, "{w}"); }
+    }
 }

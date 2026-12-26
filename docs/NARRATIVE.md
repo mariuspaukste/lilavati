@@ -74,9 +74,22 @@ What it can't see: whether a text is true, and fields that aren't in the example
 
 ## Texts in the page
 
-**Texts** in the menu shows the library by score or as a list. Move the score, choose a driver, and it shows what would be said, best match first. It says for which scores there is nothing, what isn't translated, and where a language forgot a `{name}`. A tap on a text changes it. It is changed in the script itself, so nothing else has to be saved.
+**Texts** in the menu has four views of the same library: **By score**, **List**, **Translate** and **Languages**. A tap on a text changes it, in all languages at once. It is changed in the script itself, so nothing else has to be saved. *Try it* takes any score and tells what would be said, best match first. A phone shows cards where a computer has a table. In the script, a tap into a table of texts offers *Open as a table*.
 
-**Show: Translate** puts original and translation side by side, on a phone below each other. *To do* leaves only what is missing. Ctrl+Enter goes to the next one. A name in `{ }` that is missing is one tap away, and so is the translation of the same words elsewhere. **Add a language** makes an empty column. The tables of `words[==[ … ]==]` are there too.
+### Many languages
+
+| | |
+|---|---|
+| Which are there, and how far | **Languages**: a line for each, with what is left, what to look at, and how much longer it is than the original |
+| Add some | **Add languages**: tap several, or write codes. Each becomes a column |
+| See the document in one | **See it**, or the button with the code (`DE ▾`) below the script. Nothing is written into the document for that, and its payload may say something else |
+| PDFs | Menu › Export › **PDF in each language** gives one .zip |
+| Send out and take back | **For translators** gives one file for each language, together in a .zip. **Import** takes several files at once |
+| Letters of other scripts | If a font lacks a letter, it comes from another font that was brought in, see [FONTS.md](FONTS.md) |
+
+A reader's language is found in this order: what is chosen on the page, `payload.language`, the browser, the first one. `pt-BR` finds `pt` if it isn't there itself.
+
+**Translate** puts original and translation side by side, on a phone below each other. *To do* leaves only what is missing. Ctrl+Enter goes to the next one. A name in `{ }` that is missing is one tap away, and so is the translation of the same words elsewhere. The tables of `words[==[ … ]==]` are there too.
 
 Below a translation stands what a second reader would ask:
 

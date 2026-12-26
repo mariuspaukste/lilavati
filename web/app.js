@@ -1,6 +1,7 @@
 // The page: starts the engine, passes it what hands and keys do, and shows the panels,
 // menus and dialogs around the document.
-import { LANGS, choose, reader, t, translate, ui } from './i18n.js';
+import { LANGS, choose, nameOf, reader, t, translate, ui } from './i18n.js';
+import { zip } from './zip.js';
 import { draw, FAMILY, forgetPictures } from './draw.js';
 import { $, el, icon, ICONS } from './dom.js';
 import { fromWasm } from './engine.js';
@@ -110,12 +111,16 @@ function turn(i) {
 // ---- panels that follow the document
 
 /** Call after anything that may have changed the document. */
+let spoken = '';
 function changed() {
   repaint(3);
   if (typeof code !== 'undefined' && mode === 'script') code.parts(E.text('@parts'));
   layer.sync(viewing);
   device.changed();
   state = E.call('@state');
+  // Another document may not know the language that was on show.
+  if (spoken && !state.speaks.includes(spoken)) { spoken = ''; E.text('@reader', reader); state = E.call('@state'); }
+  if (typeof code !== 'undefined') code.speech(state.speaks.length > 1 ? spoken || state.speaking : '');
   document.title = `${state.title} – Lilavati`;
   if (document.activeElement !== $('title')) $('title').value = state.title;
   $('undo').disabled = mode !== 'script' && !state.undo;
@@ -960,6 +965,22 @@ async function exportPdf(column = '') {
     toast(info.missing ? `Saved, but the PDF fonts lack these characters: ${info.missing}` : `Saved a ${info.pages}-page PDF.`);
   });
 }
+/** One PDF for each language, together in one file. */
+async function eachTongue() {
+  await layer.shoot().catch(() => {});
+  const was = spoken, files = [];
+  try {
+    for (const c of choice()) {
+      E.text('@reader', '!' + c);
+      const b = E.bytes('@pdf', ''), n = new DataView(b.buffer, b.byteOffset).getUint32(0, true);
+      files.push([fileName(`.${c}.pdf`), b.slice(4 + n)]);
+      await new Promise(f => setTimeout(f));
+    }
+    download(zip(files), fileName('.zip'), 'application/zip');
+    toast(`${files.length} ${t('PDFs in one file')}: ${choice().join(', ')}`);
+  } catch (e) { toast(e.message); }
+  speak(was);
+}
 function exportPng() {
   const v = state.view, page = Math.max(0, Math.min(state.page.count - 1, Math.floor(((scene.height / 2 - v.y) / v.zoom) / (state.page.h + 40))));
   const k = Math.min(2, 8000 / Math.max(state.page.w, state.page.h)), c = el('canvas', { width: Math.round(state.page.w * k), height: Math.round(state.page.h * k) });
@@ -974,8 +995,17 @@ function sheet(title, hint, ...body) {
   const d = $('sheet');
   d.dataset.kind = sheet.kind ?? '';
   sheet.kind = '';
-  d.replaceChildren(el('h2', {}, title), hint ? el('p', { className: 'hint' }, hint) : '', ...body);
+  // Always in reach, however long it is: closing it, or one step back.
+  const back = sheet.back, x = el('button', { type: 'button', className: 'icon', ariaLabel: back ? 'Back' : 'Close', onclick: () => back ? back() : done() }, icon(ICONS[back ? 'prev' : 'close']));
+  sheet.back = null;
+  d.oncancel = e => { if (back) { e.preventDefault(); back(); } };
+  d.replaceChildren(el('header', {}, el('h2', {}, title), x), hint ? el('p', { className: 'hint' }, hint) : '', ...body);
   if (!d.open) d.showModal();
+  // Ready to type with a keyboard. On a phone the keys would cover what there is to read.
+  const first = matchMedia('(pointer: coarse)').matches ? null : d.querySelector(':scope > :not(header) :is(input, select, textarea, button), :scope > :is(input, button)'), name = d.querySelector('h2');
+  name.tabIndex = -1;
+  (first ?? name).focus({ preventScroll: true });
+  d.scrollTop = 0;
   return d;
 }
 const done = () => $('sheet').close();
@@ -1081,6 +1111,8 @@ const code = editor($('code'), {
     typing = false;
     return m;
   },
+  library: n => library.open(n),
+  tongue(b) { const r = b.getBoundingClientRect(); pop([r.right, r.top], tongues(), true); },
   look() { phone = !small(); if (device.now) seeAs(''); else shapeUp(); },
   /** The cursor is on this line. Show what it makes, and go there if it is out of sight. */
   at(n, text) {
@@ -1140,6 +1172,11 @@ function setMode(m) {
   requestAnimationFrame(() => { resize(); shapeUp(); });
 }
 /** Look at the result as on another screen, or on paper. '' is this one. */
+/** The language that the document is shown in, whatever its payload says. Nothing is written anywhere. */
+function speak(c) { spoken = c; E.text('@reader', c ? '!' + c : reader); forgetPictures(); changed(); if (device.now) seeAs(device.now); }
+// A document with a menu of its own for this needs no second one.
+const choice = () => state.speaks.length > 1 ? state.speaks : [];
+const tongues = () => [['As the document says', () => speak(''), !spoken], ...choice().map(c => [nameOf(c), () => speak(c), spoken === c, c])];
 function seeAs(d) {
   device.choose(d);
   if (!(mode === 'fill' || mode === 'script' && wide.matches)) setMode('view');
@@ -1166,7 +1203,7 @@ $('endshow').onclick = endPresent;
 $('mode').textContent = t('Edit') + ' ▾';
 $('mode').onclick = () => {
   const r = $('mode').getBoundingClientRect();
-  pop([r.right, r.bottom], [...(limited ? [] : [['Script', () => setMode('script'), mode === 'script', 'beside the result'], ...(state.script ? [] : [['Arrange', () => setMode('edit'), mode === 'edit', 'by hand']])]), ['Customize', () => setMode('fill'), mode === 'fill', 'exposed settings'], ['View', () => { device.choose(''); setMode('view'); }, mode === 'view' && !device.now, 'read and filter'], ['Present', present, null, 'full screen'], '-', ...[['', 'This screen'], ...Object.entries(DEVICES).map(([k, d]) => [k, d[0]])].slice(mode === 'view' ? 1 : 0).map(([k, n]) => [n, () => seeAs(k), viewing && device.now === k, { paper: 'as in the PDF' }[k] ?? (DEVICES[k] ? DEVICES[k][1] + ' px' : '')])], true);
+  pop([r.right, r.bottom], [...(limited ? [] : [['Script', () => setMode('script'), mode === 'script', 'beside the result'], ...(state.script ? [] : [['Arrange', () => setMode('edit'), mode === 'edit', 'by hand']])]), ['Customize', () => setMode('fill'), mode === 'fill', 'exposed settings'], ['View', () => { device.choose(''); setMode('view'); }, mode === 'view' && !device.now, 'read and filter'], ['Present', present, null, 'full screen'], '-', ...[['', 'This screen'], ...Object.entries(DEVICES).map(([k, d]) => [k, d[0]])].slice(mode === 'view' ? 1 : 0).map(([k, n]) => [n, () => seeAs(k), viewing && device.now === k, { paper: 'as in the PDF' }[k] ?? (DEVICES[k] ? DEVICES[k][1] + ' px' : '')]), ...(choice().length ? ['-', ...tongues()] : [])], true);
 };
 $('fillbar').onclick = () => { propsOpen = !propsOpen; propsKey = ''; changed(); };
 const talk = chat($('chat'), { engine: E, el, icon: n => icon(ICONS[n]), changed, close: () => { $('chat').hidden = true; changed(); } });
@@ -1174,10 +1211,41 @@ $('ask').onclick = () => { $('chat').hidden = !$('chat').hidden; changed(); if (
 $('menu').onclick = () => {
   const r = $('menu').getBoundingClientRect();
   if (limited) return pop([r.right, r.bottom], [['Fit to screen', fit], ['Export PDF', () => exportPdf()], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua']], true);
-  pop([r.right, r.bottom], [
-    ['Look of the tool', () => pop([r.right, r.bottom], THEMES.map(([k, l]) => [l, () => theme.choose(k), theme.chosen === k]), true), null, THEMES.find(t => t[0] === theme.chosen)[1]], ['Layers', () => { tab = 'layers'; propsOpen = true; propsKey = ''; changed(); }], ['Settings and components', () => { tab = 'settings'; propsOpen = true; propsKey = ''; changed(); }], ['Texts', () => library.open(), null, state.texts.length ? '' + state.texts.length : ''], ['Fonts', () => letters.open()], ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''], ...(state.script ? [] : [['Run a command script', luaSheet]]), ['Check layout', checkSheet], ['Pages', pageSheet], ['Fit to screen', fit], '-',
-    ['Export PDF', () => exportPdf()], ['Export PDF for each…', eachSheet], ['Export web page', async () => { await layer.measure().catch(() => {}); download(await alone(E.text('@html')), fileName('.html'), 'text/html'); }, null, 'HTML'], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua, readable'], ...(state.script ? [] : [['Save packed', () => download(E.bytes('@pack').slice(), fileName('.lila'), 'application/octet-stream'), null, '.lila, small']]), ['Import', () => pick('.docx,.psd,.svg,.xlsx,.csv,.md,.markdown,.qmd,.ipynb,.tex,.bib,.html,.htm,.css,.png,.jpg,.jpeg', takeForeign, true), null, 'Word, Photoshop, SVG, LaTeX'], ['Open', () => pick('.lua,.lila,.csv,.tsv,.json,.html', f => /\.(lua|lila)$/i.test(f.name) ? replaceDoc('Open ' + f.name, () => takeFile(f)) : takeFile(f))], '-',
-    ...(guest || shared ? [['Keep a copy here', async () => { if (await shelf.signed()) { shelf.begin(state.script ? E.text('@save') : E.bytes('@pack').slice(), state.title); return; } const i = await shelf.add(state.title, state.script ? E.text('@save') : E.bytes('@pack').slice()); toast('It is among your templates now.'); if (!shared) { guest = false; shelf.adopt(i); } }]] : []), ...(shared && !limited && shared.may === 'edit' ? [['History', () => versions({ sheet, done, toast }, state.title, { versions: () => shared.history({ versions: true }), compare: (from, to) => shared.history({ from, to }), mark: (rev, label) => shared.history({ rev, label }), restore: async rev => { const { script } = await shared.history({ rev }); E.text('@write', script); changed(); shared.touch(); } }).catch(e => toast(e.message))]] : []), ['All templates', () => $('back').onclick()], ['New document', () => { shelf.leave(); shelf.begin(BLANK); }], ['Examples', examplesSheet], ...(Object.keys(LANGS).length > 1 ? [['Language of this app', () => pop([innerWidth - 220, 60], Object.entries(LANGS).map(([c, n]) => [n, () => choose(c), c === ui])), null, LANGS[ui]]] : []), ['Share or publish', shareSheet],
+  // What is needed most stands first and all of it fits on a phone. The rest is one step further.
+  const at = [r.right, r.bottom], further = (name, items, hint) => [name + ' …', () => pop(at, [['‹ ' + t('Back'), $('menu').onclick], '-', ...items], true), null, hint];
+  pop(at, [
+    ['Texts', () => library.open(), null, state.texts.length ? '' + state.texts.length : ''],
+    ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''],
+    ['Settings and components', () => { tab = 'settings'; propsOpen = true; propsKey = ''; changed(); }],
+    ['Fonts', () => letters.open()],
+    ['Check layout', checkSheet], '-',
+    ['Export PDF', () => exportPdf()],
+    further('Export', [
+      ...(choice().length ? [['PDF in each language', eachTongue, null, '.zip']] : []),
+      ['Export PDF for each…', eachSheet],
+      ['Export web page', async () => { await layer.measure().catch(() => {}); download(await alone(E.text('@html')), fileName('.html'), 'text/html'); }, null, 'HTML'],
+      ['Export picture', exportPng, null, 'PNG'],
+      ['Save', save, null, '.lua, readable'],
+      ...(state.script ? [] : [['Save packed', () => download(E.bytes('@pack').slice(), fileName('.lila'), 'application/octet-stream'), null, '.lila, small']]),
+    ], 'web page, picture, file'),
+    ['Share or publish', shareSheet],
+    ...(guest || shared ? [['Keep a copy here', async () => { if (await shelf.signed()) { shelf.begin(state.script ? E.text('@save') : E.bytes('@pack').slice(), state.title); return; } const i = await shelf.add(state.title, state.script ? E.text('@save') : E.bytes('@pack').slice()); toast('It is among your templates now.'); if (!shared) { guest = false; shelf.adopt(i); } }]] : []),
+    ...(shared && !limited && shared.may === 'edit' ? [['History', () => versions({ sheet, done, toast }, state.title, { versions: () => shared.history({ versions: true }), compare: (from, to) => shared.history({ from, to }), mark: (rev, label) => shared.history({ rev, label }), restore: async rev => { const { script } = await shared.history({ rev }); E.text('@write', script); changed(); shared.touch(); } }).catch(e => toast(e.message))]] : []), '-',
+    ['All templates', () => $('back').onclick()],
+    ['New document', () => { shelf.leave(); shelf.begin(BLANK); }],
+    further('Open or import', [
+      ['Open', () => pick('.lua,.lila,.csv,.tsv,.json,.html', f => /\.(lua|lila)$/i.test(f.name) ? replaceDoc('Open ' + f.name, () => takeFile(f)) : takeFile(f))],
+      ['Import', () => pick('.docx,.psd,.svg,.xlsx,.csv,.md,.markdown,.qmd,.ipynb,.tex,.bib,.html,.htm,.css,.png,.jpg,.jpeg', takeForeign, true), null, 'Word, Photoshop, SVG, LaTeX'],
+      ['Examples', examplesSheet],
+    ], 'file, Word, examples'),
+    further('More', [
+      ['Fit to screen', fit],
+      ['Pages', pageSheet],
+      ['Layers', () => { tab = 'layers'; propsOpen = true; propsKey = ''; changed(); }],
+      ...(state.script ? [] : [['Run a command script', luaSheet]]),
+      ['Look of the tool', () => pop([r.right, r.bottom], THEMES.map(([k, l]) => [l, () => theme.choose(k), theme.chosen === k]), true), null, THEMES.find(t => t[0] === theme.chosen)[1]],
+      ...(Object.keys(LANGS).length > 1 ? [['Language of this app', () => pop([innerWidth - 220, 60], Object.entries(LANGS).map(([c, n]) => [n, () => choose(c), c === ui])), null, LANGS[ui]]] : []),
+    ]),
   ], true);
 };
 const example = async () => load(await (await fetch('examples/script.lua')).text(), 'the example');
@@ -1185,7 +1253,7 @@ const BLANK = 'page{ size = "A4", title = "Untitled" }\n\nheading("Hello")\ntext
 const EXAMPLES = [['examples/narrative.lua', 'Report in sentences', 'Scores choose the words, in two languages. Another person, and pages end elsewhere'], ['examples/teashop.lua', 'Sales dashboard with ECharts', 'Rings, flows and a calendar. Press a city and all follow'], ['examples/hiring.lua', 'Hiring report with ECharts', 'Three pages for paper, charts stay sharp'], ['examples/atlas.lua', 'Drawings with D3', 'Chords, circles and ridges of your own'],
   ['examples/paper.lua', 'Annual programme on paper', 'Merged cells, and rules for where pages end'], ['examples/audiences.lua', 'One assessment, three reports', 'For the candidate, the manager and the interviewer, in two languages'], ['examples/trips.lua', 'Trips in three languages', 'Components and words from a shared brand kit'], ['examples/brand.lua', 'Brand kit', 'Components that other documents use'], ['examples/shortlist.lua', 'Shortlist', 'Weigh the skills, and the ranking follows'], ['examples/board.lua', 'Monthly review', 'Trends, steps to profit, sentences that write themselves'], ['examples/web.lua', 'Web page with your own CSS', 'HTML, CSS and scripts, filled in by Lua'], ['examples/script.lua', 'Sales, as a script', 'Start here: settings, cards, loops'], ['examples/talent.lua', 'Assessment report', 'Scores against a norm, strengths, interview questions'], ['examples/insights.lua', 'Assessment insights', 'Nine-box grid, heat map, funnel, by department'], ['examples/offer.lua', 'Offer from a payload', 'Totals, two languages, a discount rule'], ['examples/studio.lua', 'Dance studio website', 'Cards from data, a filter, one tall page'], ['examples/pulse.lua', 'Support dashboard', 'The script follows a slider'], ['sample.lua', 'Sales report', 'Filters, live text, a goal slider'], ['examples/finance.lua', 'Annual results', 'Four pages, pivot table, contents'], ['examples/operations.lua', 'Deliveries dashboard', 'Heat map, targets, worst days'],
   ['examples/invoice.lua', 'Invoice', 'Adds up lines and VAT'], ['examples/languages.lua', 'Invoice in six languages', 'Words, dates and money follow the customer'], ['examples/website.lua', 'Pottery website', 'Menu, pages, price calculator'], ['examples/template.lua', 'Price sheet template', 'Branding settings, reusable cards'], ['examples/project.lua', 'Project plan', 'Gantt chart, dates, tabs'], ['examples/explorer.lua', 'Café explorer', 'Tap to drill down'], ['examples/loan.lua', 'Loan calculator', 'Sliders and a full schedule'], ['examples/certificate.lua', 'Certificates', 'One page for each person'], ['examples/shop.lua', 'Bookshop website', 'Loops, menu, categories'], ['examples/letters.lua', 'Letters', 'Text with loops and conditions'], ['examples/inspection.lua', 'Inspection report', 'Grows on to new pages'], ['examples/branches.lua', 'Library branches', 'A panel for each branch'], ['examples/slides.lua', 'Talk with slides', 'Live charts, Present mode'], ['examples/lesson.lua', 'Lesson', 'HTML, a live experiment, a video'], ['examples/assessment.lua', 'Assessment report', 'Competencies, tests, interview questions'], ['examples/feedback360.lua', '360° feedback', 'Radar, gaps, comments'], ['examples/newsletter.lua', 'Newsletter to assemble', 'Others search for elements and fill them in, in Customize'], ['examples/drivers.lua', 'Motivation report, 11 pages', 'Cover, summary, a ruled table for each driver'], ['examples/motivation.lua', 'Motivation report', 'Top 3 and lowest 5 from a payload'], ['examples/leadership.lua', 'Leadership style', 'Nine-square map from a payload'], ['examples/workstyle.lua', 'Work style summary', 'Statements chosen by score'], ['examples/factsheet.lua', 'Fund factsheet', 'Returns and risk from monthly prices']];
-const library = texts({ E, sheet, done, toast, pick, download, changed: () => { forgetPictures(); changed(); if (mode === 'script') code.told(state.mistake); }, limited: () => limited, fill: p => sendPayload(p) });
+const library = texts({ E, sheet, done, toast, pick, download, changed: () => { forgetPictures(); changed(); if (mode === 'script') code.told(state.mistake); }, limited: () => limited, fill: p => sendPayload(p), speak });
 /** The server of this page, whose owner signs in. On one's own computer it can be told in the address. */
 const SITE = (m => location.host === m?.dataset.for ? m.content : ['localhost', '127.0.0.1'].includes(location.hostname) ? new URLSearchParams(location.search).get('server') : null)(document.querySelector('meta[name=lilavati-server]'));
 /** Templates and documents, in the database or in this browser. */

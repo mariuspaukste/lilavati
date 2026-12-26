@@ -78,9 +78,35 @@ pub fn file(font: u8, bold: bool, italic: bool) -> (usize, bool) {
     })
 }
 pub fn get(file: usize) -> Option<&'static Font> { known(|k| k.files.get(file.checked_sub(OWN)?).map(|f| f.0)) }
+/// A font with no files is drawn with the built-in sans, also where the
+/// document has another base font.
+const SPARE: &str = "Liberation Sans";
+/// The face for a letter that `face` lacks: that of another font which was
+/// brought in, or the built-in one. None if nobody has it.
+fn stand_in(face: crate::font::Face, c: char) -> Option<crate::font::Face> {
+    let there = known(|k| k.families.iter().position(|f| f.files.iter().flatten().any(|i| k.files[*i as usize].0.glyph(c) != 0)));
+    let of = |font: u8| Some(crate::font::Face { font, ..face }).filter(|f| f.font().glyph(c) != 0);
+    there.and_then(|i| of(FIRST + i as u8)).or_else(|| if crate::font::of_file(face.bold as usize).glyph(c) == 0 { None } else { number(SPARE).ok().and_then(of) })
+}
+/// The pieces of a text by the font that has their letters. One piece, as most
+/// texts are, gives None. So a Japanese name can stand in an English line.
+pub fn split(s: &str, face: crate::font::Face) -> Option<Vec<(String, crate::font::Face)>> {
+    let f = face.font();
+    let lacks = |c: char| c >= '\u{a0}' && f.glyph(c) == 0 && !c.is_control() && !c.is_whitespace() && !matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{fe00}'..='\u{fe0f}');
+    if s.is_ascii() || !s.chars().any(lacks) { return None; }
+    let mut out: Vec<(String, crate::font::Face)> = vec![];
+    let mut last = None;
+    for c in s.chars() {
+        // The same stand-in goes on as long as it can, so that words aren't patched together.
+        let to = if !lacks(c) { face } else { last.filter(|l: &crate::font::Face| l.font().glyph(c) != 0).or_else(|| stand_in(face, c)).unwrap_or(face) };
+        if to != face { last = Some(to); }
+        match out.last_mut() { Some(o) if o.1 == to => o.0.push(c), _ => out.push((c.to_string(), to)) }
+    }
+    (out.len() > 1 || out[0].1 != face).then_some(out)
+}
 /// All families: name, and for each file its number and what it is.
 pub fn list() -> Vec<(&'static str, Vec<(usize, bool, bool)>)> {
-    known(|k| k.families.iter().map(|f| (f.name, f.files.iter().enumerate().filter_map(|(i, n)| Some((OWN + (*n)? as usize, i % 2 == 1, i >= 2))).collect())).collect())
+    known(|k| k.families.iter().filter(|f| f.name != SPARE || f.files.iter().any(Option::is_some)).map(|f| (f.name, f.files.iter().enumerate().filter_map(|(i, n)| Some((OWN + (*n)? as usize, i % 2 == 1, i >= 2))).collect())).collect())
 }
 
 /// What a font file says about itself.
@@ -296,6 +322,22 @@ mod tests {
         assert!(add(b"nothing at all", None).is_err() && add(b"OTTO....", None).unwrap_err().contains(".ttf") && number("a{b}").is_err());
     }
     /// Whatever is broken in a file, it is refused or can be used without harm.
+    /// A letter that a font lacks comes from one that has it.
+    #[test]
+    fn letters_from_another_font() {
+        use crate::font::Face;
+        add(FILES[6], Some("Signs")).unwrap();
+        let sans = Face::default();
+        assert!(split("Plain words, šventė, Ελλάδα", sans).is_none());
+        let p = split("from \u{2197} to \u{2198}\u{2197} here", sans).unwrap();
+        assert_eq!(p.iter().map(|p| &*p.0).collect::<Vec<_>>(), ["from ", "\u{2197}", " to ", "\u{2198}\u{2197}", " here"]);
+        assert!(p[1].1.font().glyph('\u{2197}') != 0 && p[0].1 == sans);
+        // And the built-in font helps out one that was brought in.
+        let signs = Face { font: number("Signs").unwrap(), ..sans };
+        assert!(split("Ж", signs).unwrap()[0].1.font().glyph('Ж') != 0);
+        assert!(split("\u{1f600}", sans).is_none(), "nobody has it");
+        remove("Signs");
+    }
     #[test]
     fn damaged_files() {
         let mut seed = 9u64;

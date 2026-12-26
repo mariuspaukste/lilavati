@@ -21,6 +21,8 @@ export function t(s) {
   for (const [re, v] of forms) { const m = re.exec(s); if (m) return v.replace(/\{(\d)\}/g, (_, i) => m[+i + 1]); }
   return s;
 }
+/** What a language is called by those who speak it, such as Deutsch for de. */
+export function nameOf(code) { try { const n = new Intl.DisplayNames([code], { type: 'language' }).of(code); return n[0].toLocaleUpperCase(code) + n.slice(1); } catch { return code; } }
 export function choose(code) { try { localStorage.setItem('lilavati.ui', code); } catch { /* storage is off */ } location.reload(); }
 /** The parts of the page that stand in index.html. */
 export function translate(root) {

@@ -364,7 +364,7 @@ impl Data {
     pub fn lang(&self) -> Rc<Lang> {
         let look = |p: &str| -> Option<String> {
             if p == "reader" {
-                return Some(self.reader.to_string());
+                return Some(self.reader.trim_start_matches('!').to_string());
             }
             let (what, name) = p.split_once('.')?;
             Some(match what {
@@ -374,9 +374,12 @@ impl Data {
                 _ => return None,
             })
         };
+        // Somebody looks at it in this language, whatever it says itself.
+        let shown = self.reader.strip_prefix('!').and_then(|c| lang::find(&self.languages, c));
         // "input.language or reader or en of en lt": only those after "of" will do.
         let (places, only) = self.lang.split_once(" of ").unwrap_or((&self.lang, ""));
         let fits = |l: &Rc<Lang>| only.is_empty() || only.split_whitespace().any(|c| c.eq_ignore_ascii_case(&l.code) || c.split('-').next() == l.code.split('-').next());
+        if let Some(l) = shown.filter(fits) { return l; }
         places.split(" or ").map(str::trim).find_map(|p| lang::find(&self.languages, look(p).as_deref().unwrap_or(p)).filter(fits)).unwrap_or_else(|| lang::find(&self.languages, "en").expect("English comes along"))
     }
     pub fn table(&self, name: &str) -> Option<&Rc<Table>> {

@@ -1,43 +1,50 @@
 // The narrative library of a document: every text by score, a try-out with any
 // facts, what is missing, and the way to translators and back.
 import { el, icon, ICONS } from './dom.js';
-import { t } from './i18n.js';
+import { nameOf, t } from './i18n.js';
+import { zip } from './zip.js';
 
 const nice = n => n === 0 ? '1' : n < 6 ? Math.round(10 ** n).toLocaleString() : `${(10 ** (n % 1)).toFixed(1)} × 10^${Math.floor(n)}`;
 
 /** E: the engine. sheet, done, toast, pick, download, changed: from the page. */
-export function texts({ E, sheet, done, toast, pick, download, changed, limited, fill }) {
+export function texts({ E, sheet, done, toast, pick, download, changed, limited, fill, speak }) {
   const ask = (what, a = {}) => JSON.parse(E.text('@texts', JSON.stringify({ do: what, name, ...a })));
-  let name = '', lang = '', view = 'bands', find = '', facts = {}, box, only = 'all', many = 40;
+  let name = '', lang = '', view = 'bands', find = '', facts = {}, box, only = 'all', many = 40, tried = false;
+  // Languages that reports are often asked for in. Any other code will do as well.
+  const COMMON = ['en', 'es', 'fr', 'de', 'it', 'pt', 'pt-BR', 'nl', 'pl', 'cs', 'sv', 'nb', 'da', 'fi', 'el', 'uk', 'ro', 'hu', 'tr', 'ja', 'zh', 'ko'];
   const DOUBT = { names: m => `${t('Only one of the two has')} ${m}`, numbers: m => `${t('Different numbers')}: ${m}`, ending: () => 'The sentence ends in another way', markup: () => 'Bold words, links or tags differ', same: () => 'The same as the original', length: m => `${t('An unusual length')}: ${m}`, twice: m => `${t('Said in another way elsewhere')}: ${m}` };
   const doubt = d => DOUBT[d.kind](d.more), order = b => (b.match(/-?\d+(\.\d+)?/) ?? [0])[0];
   const change = a => { try { const r = ask(a.do, a); changed(); draw(); return r; } catch (e) { toast(e.message); } };
 
   function open(which) {
     const all = E.call('@state').texts;
-    if (!all.length) return sheet('Texts', 'This document has no library of texts yet. In a script, texts("name", [==[ … ]==]) holds sentences with the scores they are for, and say(…) takes the one that fits. The guide has an example.', el('div', { className: 'row' }, el('button', { onclick: done }, 'Close'), limited() ? null : el('button', { className: 'main', onclick: () => pick('.json,.xml,.csv,.xlsx', bring, true) }, 'Bring texts over')));
+    if (!all.length) return sheet('Texts', 'This document has no library of texts yet. In a script, texts("name", [==[ … ]==]) holds sentences with the scores they are for, and say(…) takes the one that fits. The guide has an example.', el('div', { className: 'row' }, limited() ? null : el('button', { className: 'main', onclick: () => pick('.json,.xml,.csv,.xlsx', bring, true) }, 'Bring texts over')));
     name = all.some(x => x.name === which) ? which : all.some(x => x.name === name) ? name : (all.find(x => !/^words( \d+)?$/.test(x.name)) ?? all[0]).name;
     many = 40;
     box = el('div', { className: 'texts' });
     sheet.kind = 'full';
-    sheet('Texts', '', box, el('div', { className: 'row' }, el('button', { className: 'main', onclick: done }, 'Close')));
+    sheet('Texts', '', box);
     draw();
   }
+  const small = () => innerWidth <= 640;
   function draw() {
-    const r = ask('report'), langs = r.languages.map(l => l.code), col = n => r.cols.indexOf(n);
+    const r = ask('report'), langs = r.languages.map(l => l.code), col = n => r.cols.indexOf(n), shut = limited() || r.from;
     if (!langs.includes(lang)) lang = langs[0];
     for (const k of Object.keys(facts)) if (!r.when.includes(k)) delete facts[k];
-    const all = E.call('@state').texts, focus = document.activeElement?.dataset?.key;
+    const all = E.call('@state').texts, focus = document.activeElement?.dataset?.key, scale = r.scales[0];
     const key = (e, k) => { e.dataset.key = 'texts-' + k; return e; };
     const choose = (label, values, value, set) => { const s = key(el('select', { onchange: () => { set(s.value); draw(); } }, ...values.map(([v, l]) => el('option', { value: v }, l))), label); s.value = value; return el('label', {}, label, s); };
-    const missing = r.languages.map(l => [l.code, l.missing.length]).filter(x => x[1]);
-    // Numbers first, then what needs a hand.
-    const facts_ = el('p', { className: 'hint' }, `${r.rows.length} ${t('texts')}, ${langs.join(', ')}.${r.when.length ? ` ${t('Different reports that can come of them')}: ${nice(r.reports)}.` : ''}`);
+    // Four ways to look at the same texts. Those that make no sense here aren't offered.
+    const views = [...(scale ? [['bands', 'By score']] : []), ['rows', 'List'], ...(langs.length > 1 ? [['side', 'Translate']] : []), ['langs', 'Languages']];
+    if (!views.some(v => v[0] === view)) view = views[0][0];
+    if (view === 'side' && lang === langs[0]) lang = langs[1];
+    const tabs = el('div', { className: 'pick', role: 'tablist' }, ...views.map(([v, l]) => { const b = key(el('button', { type: 'button', role: 'tab', onclick: () => { view = v; many = 40; draw(); } }, l), 'view-' + v); b.setAttribute('aria-selected', view === v); return b; }));
+
     // The same stretch of a scale is told of once, with how often it is empty.
     const holes = new Map();
     for (const e of r.empty) { const p = e.split(', '), k = p.pop(); holes.set(k, [...(holes.get(k) ?? []), p.join(', ')]); }
-    const warn = [...[...holes].map(([k, w]) => `${t('Nothing is said for')} ${k}${w[0] ? `: ${w.slice(0, 3).join('; ')}${w.length > 3 ? `, ${t('and')} ${w.length - 3} ${t('more')}` : ''}` : ''}`), ...missing.map(([c, n]) => `${c}: ${n} ${t('not translated')}`), ...r.doubts.map(d => `${d.lang}, ${r.rows[d.row].id}: ${t(doubt(d))}`)];
-    const notes = el('details', { className: 'warn', open: warn.length < 4 }, el('summary', {}, `${warn.length} ${t('to look at')}`), el('ul', {}, ...warn.slice(0, 200).map(w => el('li', {}, w))));
+    const warn = [...[...holes].map(([k, w]) => `${t('Nothing is said for')} ${k}${w[0] ? `: ${w.slice(0, 3).join('; ')}${w.length > 3 ? `, ${t('and')} ${w.length - 3} ${t('more')}` : ''}` : ''}`), ...r.languages.filter(l => l.missing.length).map(l => `${nameOf(l.code)}: ${l.missing.length} ${t('not translated')}`), ...r.doubts.map(d => `${d.lang}, ${r.rows[d.row].id}: ${t(doubt(d))}`)];
+    const notes = el('details', { className: 'warn' }, el('summary', {}, `${warn.length} ${t('to look at')}`), el('ul', {}, ...warn.slice(0, 200).map(w => el('li', {}, w))));
 
     // Any facts, and what would be said.
     const tries = r.when.map(w => {
@@ -51,47 +58,74 @@ export function texts({ E, sheet, done, toast, pick, download, changed, limited,
     const answer = el('div', { className: 'said' });
     let hits = new Set();
     const said = () => {
-      const any = Object.keys(facts).length;
-      const f = any ? ask('find', { facts, language: lang }) : [];
+      const any = Object.keys(facts).length, f = any ? ask('find', { facts, language: lang }) : [];
       hits = new Set(f.map(x => x.row));
       answer.replaceChildren(...!any ? [el('p', { className: 'hint' }, 'Choose above to see what would be said, the best match first.')] : f.length ? f.slice(0, 12).map(x => el('p', { className: x.best ? 'first' : '' }, x.text, x.best ? null : el('small', {}, ' ' + t('in general')))) : [el('p', { className: 'bad' }, 'Nothing is said for this.')]);
       box.querySelectorAll('[data-row]').forEach(c => c.classList.toggle('hit', hits.has(+c.dataset.row)));
     };
+    const trial = el('details', { className: 'try', open: tried || !small(), ontoggle: () => { tried = trial.open; } }, el('summary', {}, 'Try it'), el('div', { className: 'tools' }, ...tries), answer);
 
     const words = i => r.rows[i].cells[col(lang)], q = find.toLowerCase();
     const cell = i => { const w = words(i), b = el('button', { type: 'button', className: w ? 'text' : 'text missing', onclick: () => edit(r, i) }, w || r.rows[i].cells[col(langs.find(l => r.rows[i].cells[col(l)]) ?? lang)] || '…'); b.dataset.row = i; return b; };
     const shown = r.rows.map((x, i) => i).filter(i => !q || r.rows[i].cells.some(c => c.toLowerCase().includes(q)));
     let table;
-    if (view === 'side' && langs.length < 2) view = r.when.length ? 'bands' : 'rows';
-    if (view === 'side' && lang === langs[0]) lang = langs[1];
-    const scale = r.scales[0];
-    if (view === 'side') table = side(r, langs, shown);
-    else if (view === 'bands' && scale) {
-      // A row for each other fact, a column for each stretch of the scale.
+    if (view === 'langs') table = overview(r);
+    else if (view === 'side') table = side(r, langs, shown);
+    else if (view === 'bands') {
+      // A row for each other fact, a column for each stretch of the scale. On a phone they stand below each other.
       const limits = b => { const o = r.bands[scale.name] ?? {}, k = Object.keys(o).find(k => k.toLowerCase() === b.toLowerCase()); return k ? '' + o[k] : b; };
-      const c = col(scale.name), others = r.when.filter(w => w !== scale.name), groups = new Map();
+      const c = col(scale.name), others = r.when.filter(w => w !== scale.name), groups = new Map(), called = b => b === '' ? t('Any') : `${scale.name} ${b}${limits(b) !== b ? ` (${limits(b)})` : ''}`;
       const bands = [...new Set(r.rows.map(x => x.cells[c].trim()))].sort((a, b) => (b === '' ? -1 : a === '' ? 1 : order(limits(a)) - order(limits(b))));
       for (const i of shown) { const k = JSON.stringify(others.map(o => r.rows[i].cells[col(o)])); groups.set(k, [...(groups.get(k) ?? []), i]); }
-      let above = null;
-      table = el('table', {}, el('thead', {}, el('tr', {}, ...others.map(o => el('th', {}, o)), ...bands.map(b => el('th', {}, b === '' ? 'Any' : `${scale.name} ${b}${limits(b) !== b ? ` (${limits(b)})` : ''}`)))),
-        el('tbody', {}, ...[...groups].map(([k, rows]) => { const o = JSON.parse(k), same = o[0] === above; above = o[0]; return el('tr', { className: same ? '' : 'new' }, ...o.map((v, n) => el('th', {}, n === 0 && same ? '' : v || '–')), ...bands.map(b => el('td', {}, ...rows.filter(i => r.rows[i].cells[c].trim() === b).map(cell)))); })));
+      const list = [...groups], part = list.slice(0, many * 3), at = (rows, b) => rows.filter(i => r.rows[i].cells[c].trim() === b).map(cell);
+      if (small()) table = el('div', { className: 'stack' }, ...part.map(([k, rows]) => el('section', {}, el('h3', {}, JSON.parse(k).filter(Boolean).join(' · ') || t('Any')), ...bands.flatMap(b => { const x = at(rows, b); return x.length ? [b === '' ? '' : el('small', {}, called(b)), ...x] : []; }))));
+      else {
+        let above = null;
+        table = el('table', {}, el('thead', {}, el('tr', {}, ...others.map(o => el('th', {}, o)), ...bands.map(b => el('th', {}, called(b))))),
+          el('tbody', {}, ...part.map(([k, rows]) => { const o = JSON.parse(k), same = o[0] === above; above = o[0]; return el('tr', { className: same ? '' : 'new' }, ...o.map((v, n) => el('th', {}, n === 0 && same ? '' : v || '–')), ...bands.map(b => el('td', {}, ...at(rows, b)))); })));
+      }
+      if (list.length > part.length) table = el('div', {}, table, more(list.length - part.length));
     } else {
-      table = el('table', {}, el('thead', {}, el('tr', {}, ...r.cols.map(c => el('th', {}, c)))), el('tbody', {}, ...shown.map(i => { const tr = el('tr', {}, ...r.rows[i].cells.map(c => el('td', {}, c)), ); tr.dataset.row = i; tr.onclick = () => edit(r, i); return tr; })));
+      const part = shown.slice(0, many * 3), conds = r.cols.filter(c => !langs.includes(c)), tap = (e, i) => { e.dataset.row = i; e.onclick = () => edit(r, i); return e; };
+      table = small() ? el('div', { className: 'stack' }, ...part.map(i => el('section', {}, el('small', {}, conds.map(c => r.rows[i].cells[col(c)]).filter(Boolean).join(' · ')), cell(i))))
+        : el('table', {}, el('thead', {}, el('tr', {}, ...r.cols.map(c => el('th', {}, c)))), el('tbody', {}, ...part.map(i => tap(el('tr', {}, ...r.rows[i].cells.map(c => el('td', {}, c))), i))));
+      if (shown.length > part.length) table = el('div', {}, table, more(shown.length - part.length));
     }
     const search = key(el('input', { type: 'search', placeholder: 'Search', value: find, oninput: () => { find = search.value; const at = search.selectionStart; draw(); box.querySelector('input[type=search]').setSelectionRange(at, at); } }), 'find');
     search.setAttribute('aria-label', 'Search texts');
-    const file = ext => `${name}${ext}`;
+    const tongue = choose('Language', (view === 'side' ? langs.slice(1) : langs).map(l => [l, nameOf(l)]), lang, v => { lang = v; });
     box.replaceChildren(
-      el('div', { className: 'tools' }, ...(all.length > 1 ? [choose('Library', all.map(a => [a.name, a.name]), name, v => { name = v; facts = {}; })] : []), choose('Language', [...(view === 'side' ? langs.slice(1) : langs).map(l => [l, l]), ...(limited() || r.from ? [] : [['+', 'Add a language …']])], lang, v => { if (v === '+') return another(); lang = v; }), choose('Show', [...(scale ? [['bands', 'By score']] : []), ['rows', 'As a list'], ...(langs.length > 1 ? [['side', 'Translate']] : [])], view === 'bands' && !scale ? 'rows' : view, v => { view = v; many = 40; }), el('label', {}, 'Find', search)),
-      facts_, warn.length ? notes : '', view !== 'side' && r.when.length ? el('fieldset', {}, el('legend', {}, 'Try it'), el('div', { className: 'tools' }, ...tries), answer) : '',
-      view === 'side' ? table : el('div', { className: 'scroll' }, table),
-      el('div', { className: 'row' }, ...(limited() || r.from ? [] : [el('button', { onclick: () => edit(r, r.rows.length) }, 'Add a text')]),
-        r.when.length && view !== 'side' ? el('button', { onclick: tryout }, 'Try with made-up people') : null,
-        el('button', { onclick: () => translate(r, langs) }, 'For translators'), el('button', { onclick: () => download(ask('csv'), file('.csv'), 'text/csv') }, 'Export CSV'),
-        ...(limited() || r.from ? [] : [el('button', { onclick: () => pick('.xlf,.xliff,.csv,.xml,.json,.xlsx', async fs => { if (fs.length > 1 || /\.(json|xlsx)$/i.test(fs[0].name)) return bring(fs); const text = await fs[0].text(), x = change({ do: 'take', file: text }); if (x) told(x); }, true) }, 'Import')])),
+      all.length > 1 ? el('div', { className: 'tools' }, choose('Library', all.map(a => [a.name, a.name]), name, v => { name = v; facts = {}; })) : '', tabs,
+      view === 'langs' ? '' : el('div', { className: 'tools' }, ...(langs.length > 1 ? [tongue] : []), el('label', {}, 'Find', search)),
+      view === 'bands' && warn.length ? notes : '', view === 'bands' && r.when.length ? trial : '',
+      view === 'side' || view === 'langs' || small() ? table : el('div', { className: 'scroll' }, table),
+      el('div', { className: 'row' }, ...(view === 'langs' ? [
+        ...(langs.length > 1 ? [el('button', { onclick: () => translate(r, langs) }, 'For translators')] : []), el('button', { onclick: () => download(ask('csv'), `${name}.csv`, 'text/csv') }, 'Export CSV'),
+        ...(shut ? [] : [el('button', { onclick: () => pick('.xlf,.xliff,.csv,.xml,.json,.xlsx', taken, true) }, 'Import'), el('button', { className: 'main', onclick: another }, 'Add languages')])]
+        : [...(shut || view === 'side' ? [] : [el('button', { onclick: () => pick('.xlf,.xliff,.csv,.xml,.json,.xlsx', taken, true) }, 'Import'), el('button', { onclick: () => edit(r, r.rows.length) }, 'Add a text')]), r.when.length && view !== 'side' ? el('button', { onclick: tryout }, 'Try with made-up people') : null])),
       r.from ? el('p', { className: 'hint' }, `${t('These texts are in the document')} “${r.from}”. ${t('Change them there')}.`) : '');
     said();
     if (focus?.startsWith('texts-')) box.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+  }
+  const more = n => el('button', { onclick: () => { many += 100; draw(); } }, `${t('Show more')} (${n})`);
+  /** What came from a picker: translations of these texts, one file or several, or texts of another system. */
+  async function taken(fs) {
+    if (!fs.every(f => /\.(xlf|xliff)$/i.test(f.name)) && (fs.length > 1 || /\.(json|xlsx)$/i.test(fs[0].name))) return bring(fs);
+    const sum = { changed: 0, notes: [] };
+    for (const f of fs) { const x = change({ do: 'take', file: await f.text() }); if (!x) return; sum.changed += x.changed; sum.notes.push(...x.notes); }
+    told(sum);
+  }
+  /** Each language with how far it is, and a look at the document in it. */
+  function overview(r) {
+    const all = r.rows.length, first = r.languages[0].code;
+    return el('div', { className: 'langs' }, el('p', { className: 'hint' }, `${all} ${t('texts')}.${r.when.length ? ` ${t('Different reports that can come of them')}: ${nice(r.reports)}.` : ''}`),
+      ...r.languages.map(l => {
+        const gone = l.missing.length, odd = r.doubts.filter(d => d.lang === l.code).length, own = l.code === first, bar = el('progress', { max: Math.max(all, 1), value: all - gone }), go = which => { lang = l.code; only = which; view = 'side'; many = 40; draw(); };
+        bar.setAttribute('aria-label', `${nameOf(l.code)}: ${t('Translated')}`);
+        return el('section', {}, el('div', {}, el('b', { lang: l.code }, nameOf(l.code)), el('small', {}, l.code + (own ? ` · ${t('Original')}` : l.words ? ` · ${l.length > 100 ? '+' : l.length < 100 ? '−' : '±'}${Math.abs(Math.round(l.length - 100))} % ${t('long')}` : ''))), bar,
+          el('div', { className: 'acts' }, ...(own ? [] : [gone ? el('button', { className: 'main', onclick: () => go('todo') }, `${t('Translate')} ${gone}`) : el('button', { onclick: () => go('all') }, 'Translate'), odd ? el('button', { onclick: () => go('odd') }, `${t('To look at')} ${odd}`) : null]),
+            !E.call('@state').speaks.includes(l.code) ? null : el('button', { onclick: () => { speak(l.code); done(); toast(`${t('Shown in')} ${nameOf(l.code)}`); } }, 'See it')));
+      }));
   }
   /** Original and translation next to each other, and what a second reader would ask. */
   function side(r, langs, shown) {
@@ -125,13 +159,21 @@ export function texts({ E, sheet, done, toast, pick, download, changed, limited,
     head(r);
     requestAnimationFrame(() => cards.forEach(c => c.fit()));
     return el('div', { className: 'side' }, top, ...cards.map(c => c.e), mine.length ? '' : el('p', { className: 'hint' }, only === 'todo' ? 'Everything is translated.' : 'There is nothing here.'),
-      mine.length > many ? el('button', { onclick: () => { many += 100; draw(); } }, `${t('Show more')} (${mine.length - many})`) : '');
+      mine.length > many ? more(mine.length - many) : '');
   }
   function another() {
-    const code = el('input', { placeholder: 'de', autocapitalize: 'off', spellcheck: false });
-    sheet('Add a language', 'Its code, such as de, fr or pt-BR. Every text gets an empty place for it, and until it is filled in, readers see the original.', el('div', { className: 'fields' }, el('label', {}, 'Code', code)),
-      el('div', { className: 'row' }, el('button', { onclick: () => open(name) }, 'Cancel'), el('button', { className: 'main', onclick: () => { const c = code.value.trim(); if (!c) return code.focus(); try { const x = ask('language', { to: c }); changed(); lang = c; view = 'side'; only = 'todo'; open(name); if (!x.offered) toast('To offer it to readers, add it to langs = { … } in page{ } as well.'); } catch (e) { toast(e.message); } } }, 'Add')));
-    code.focus();
+    const have = ask('report').languages.map(l => l.code), code = el('input', { placeholder: 'ro, sr, zh-TW', autocapitalize: 'off', autocomplete: 'off', spellcheck: false });
+    const chips = COMMON.filter(c => !have.includes(c)).map(c => { const b = el('button', { type: 'button', onclick: () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true') }, nameOf(c)); b.dataset.code = c; b.lang = c; b.setAttribute('aria-pressed', false); return b; });
+    const add = () => {
+      const want = [...chips.filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.dataset.code), ...code.value.split(/[\s,;]+/).filter(Boolean)];
+      if (!want.length) return code.focus();
+      let offered = true;
+      try { for (const c of want) offered &&= ask('language', { to: c }).offered; } catch (e) { changed(); return toast(e.message); }
+      changed(); view = 'langs'; open(name);
+      if (!offered) toast('To offer them to readers, add them to langs = { … } in page{ } as well.');
+    };
+    sheet.back = () => open(name);
+    sheet('Add languages', 'Every text gets an empty place for each. Until it is filled in, readers see the original.', el('div', { className: 'chips' }, ...chips), el('label', {}, 'Others, by their codes', code), el('div', { className: 'row' }, el('button', { className: 'main', onclick: add }, 'Add')));
   }
   /** Few people who together get every text: what is never said, and what breaks. */
   async function tryout() {
@@ -154,8 +196,9 @@ export function texts({ E, sheet, done, toast, pick, download, changed, limited,
       } catch (e) { out.replaceChildren(el('p', { className: 'bad' }, e.message)); }
       go.disabled = false;
     }
+    sheet.back = () => { live = false; open(name); };
     sheet('Try with made-up people', 'Nobody can look at every report that may come of these texts. But a few people whose scores go through all bands get every text to see, in each language.', el('label', { className: 'check' }, pairs, ' ', el('span', {}, 'Also let each two scores meet in all their bands. Takes longer.')), out,
-      el('div', { className: 'row' }, el('button', { onclick: () => { live = false; open(name); } }, 'Back to the texts'), go));
+      el('div', { className: 'row' }, go));
   }
   /** Texts that another system keeps: what was found by the rules, which can be put right. */
   async function bring(list) {
@@ -179,9 +222,16 @@ export function texts({ E, sheet, done, toast, pick, download, changed, limited,
     if (x.notes.length) { sheet('Look at these', `${x.changed} ${t('texts changed')}.`, el('ul', {}, ...x.notes.map(n => el('li', {}, n))), el('div', { className: 'row' }, el('button', { className: 'main', onclick: () => open(name) }, 'Back to the texts'))); }
   }
   function translate(r, langs) {
-    const from = el('select', {}, ...langs.map(l => el('option', {}, l))), to = el('input', { placeholder: 'lt', value: langs.find(l => l !== langs[0]) ?? '', autocapitalize: 'off', spellcheck: false });
-    const go = () => { if (!/^[a-z]{2,3}(-\w+)?$/i.test(to.value.trim())) return to.focus(); try { download(ask('xliff', { from: from.value, to: to.value.trim() }), `${name}.${to.value.trim()}.xlf`, 'application/xliff+xml'); open(name); } catch (e) { toast(e.message); } };
-    sheet('For translators', 'XLIFF opens in every program that translators use. It has the originals, what is translated already, and when each text is used. Import brings it back.', el('div', { className: 'fields' }, el('label', {}, 'From', from), el('label', {}, 'Into, as a code', to)), el('div', { className: 'row' }, el('button', { onclick: () => open(name) }, 'Cancel'), el('button', { className: 'main', onclick: go }, 'Save the file')));
+    const from = el('select', {}, ...langs.map(l => el('option', { value: l }, nameOf(l)))), to = el('select', {}, el('option', { value: '' }, 'All languages, one file each'), ...langs.slice(1).map(l => el('option', { value: l }, nameOf(l))));
+    const go = () => {
+      try {
+        const files = (to.value ? [to.value] : langs.filter(l => l !== from.value)).map(l => [`${name}.${l}.xlf`, ask('xliff', { from: from.value, to: l })]);
+        if (files.length === 1) download(files[0][1], files[0][0], 'application/xliff+xml'); else download(zip(files), `${name}.zip`, 'application/zip');
+        open(name);
+      } catch (e) { toast(e.message); }
+    };
+    sheet.back = () => open(name);
+    sheet('For translators', 'XLIFF opens in every program that translators use. It has the originals, what is translated already, and when each text is used. Import brings it back, also several files at once.', el('div', { className: 'fields' }, el('label', {}, 'From', from), el('label', {}, 'Into', to)), el('div', { className: 'row' }, el('button', { className: 'main', onclick: go }, 'Save the file')));
   }
   /** One text in all languages, with when it is used. */
   function edit(r, i) {
@@ -189,8 +239,9 @@ export function texts({ E, sheet, done, toast, pick, download, changed, limited,
     const old = r.rows[i]?.cells ?? r.cols.map(() => ''), langs = new Set(r.languages.map(l => l.code));
     const ins = r.cols.map((c, n) => langs.has(c) ? el('textarea', { rows: 3, value: old[n] }) : el('input', { value: i < r.rows.length || !(c in facts) ? old[n] : '' + facts[c], autocapitalize: 'off' }));
     const save = () => { let row = i; for (const [n, x] of ins.entries()) if (x.value !== old[n]) { try { ask('set', { row, col: n, value: x.value }); } catch (e) { return toast(e.message); } } changed(); open(name); };
-    sheet(i < r.rows.length ? 'Change a text' : 'A new text', 'Leave a condition empty if it doesn’t matter. Scores can be 7-10, <4 or >=8.', el('div', { className: 'fields' }, ...r.cols.map((c, n) => el('label', { className: langs.has(c) ? 'full' : '' }, c, ins[n]))),
-      el('div', { className: 'row' }, i < r.rows.length ? el('button', { className: 'bad', onclick: () => { ask('set', { row: i, remove: true }); changed(); open(name); } }, 'Delete') : null, el('button', { onclick: () => open(name) }, 'Cancel'), el('button', { className: 'main', onclick: save }, 'Save')));
+    sheet.back = () => open(name);
+    sheet(i < r.rows.length ? 'Change a text' : 'A new text', 'Leave a condition empty if it doesn’t matter. Scores can be 7-10, <4 or >=8.', el('div', { className: 'fields' }, ...r.cols.map((c, n) => el('label', { className: langs.has(c) ? 'full' : '' }, langs.has(c) ? nameOf(c) : c, ins[n]))),
+      el('div', { className: 'row' }, i < r.rows.length ? el('button', { className: 'bad', onclick: () => { ask('set', { row: i, remove: true }); changed(); open(name); } }, 'Delete') : null, el('button', { className: 'main', onclick: save }, 'Save')));
   }
   return { open };
 }

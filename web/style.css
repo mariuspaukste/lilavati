@@ -146,7 +146,7 @@ legend { font-size: 13px; color: var(--soft); padding: 0 4px; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .hint { color: var(--soft); font-size: 13px; margin: 4px 0 0; }
 
-#pop { position: fixed; z-index: 20; min-width: 190px; max-width: calc(100vw - 16px); max-height: 60vh; overflow: auto; padding: 5px; border: 1px solid var(--edge); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow); }
+#pop { position: fixed; z-index: 20; min-width: 190px; max-width: calc(100vw - 16px); max-height: calc(100dvh - 64px); overflow: auto; padding: 5px; border: 1px solid var(--edge); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow); }
 #pop button { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 16px; border: 0; background: none; text-align: left; min-height: 42px; }
 #pop button:hover, #pop button[aria-checked=true] { background: var(--hover); }
 #pop hr { border: 0; border-top: 1px solid var(--edge); margin: 5px 8px; }
@@ -154,7 +154,10 @@ legend { font-size: 13px; color: var(--soft); padding: 0 4px; }
 
 dialog { width: min(680px, calc(100vw - 20px)); max-height: calc(100dvh - 40px); padding: 16px; border: 1px solid var(--edge); border-radius: 14px; background: var(--panel); color: var(--ink); box-shadow: var(--shadow); }
 dialog::backdrop { background: rgb(12 16 34 / .45); }
-dialog h2 { margin: 0 0 4px; font-size: 18px; }
+dialog h2 { margin: 0; font-size: 18px; flex: 1; outline: 0; }
+/* The way out stays in sight while a long sheet is scrolled. */
+#sheet > header { position: sticky; top: -16px; z-index: 5; display: flex; align-items: center; gap: 8px; margin: -16px -16px 0; padding: 8px 8px 4px 16px; background: var(--panel); }
+#sheet > header .icon { border: 0; background: none; min-width: 44px; min-height: 44px; }
 dialog .row { margin-top: 12px; justify-content: flex-end; }
 dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 150px; overflow: auto; margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--hover); font-size: 13px; user-select: text; -webkit-user-select: text; }
 dialog pre.bad { color: var(--bad); }
@@ -245,7 +248,7 @@ body:not(.script) #marks { display: none; }
 [data-theme=dark] #code :is(.s) { color: #7fd6b0; } [data-theme=dark] #code .n { color: #f0a868; } [data-theme=dark] #code .k { color: #d39cf2; } [data-theme=dark] #code .o { color: #8fb4ff; }
 #code .bar { display: flex; align-items: center; gap: 8px; padding: 5px 8px calc(5px + env(safe-area-inset-bottom)); border-top: 1px solid var(--edge); }
 #code .bar button { min-height: 34px; flex: none; }
-#code .said { flex: 1 1 0; min-width: 0; padding: 0 6px; border: 0; background: none; text-align: left; font-size: 13px; color: var(--soft); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 17px; }
+#code .bar .said { flex: 1 1 0; min-width: 0; min-height: 34px; padding: 0 6px; border: 0; background: none; text-align: left; font-size: 13px; color: var(--soft); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 17px; }
 #code .grip { position: absolute; z-index: 4; touch-action: none; top: -9px; left: 0; right: 0; height: 18px; cursor: row-resize; }
 #code .grip::after { content: ''; position: absolute; left: 50%; top: 7px; width: 44px; height: 4px; margin-left: -22px; border-radius: 2px; background: var(--soft); opacity: .55; }
 body.script { grid-template: "top" auto "stage" minmax(0, 1fr) "code" var(--split, 52%) / minmax(0, 1fr); }
@@ -396,8 +399,14 @@ label.check input.switch:checked::before { background: var(--on-accent); }
 .texts .said small { font-weight: 400; font-size: 12px; }
 button.link { display: inline-block; min-height: 32px; padding: 2px 10px; margin: 2px 4px 2px 0; font-size: 13px; }
 /* Original and translation */
-.side .ahead { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 8px 0; background: var(--panel); }
-.side .pick { display: flex; } .side .pick button { border-radius: 0; margin-left: -1px; } .side .pick [aria-pressed=true] { background: var(--accent); color: var(--on-accent, #fff); }
+.side .ahead { position: sticky; top: 40px; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 8px 0; background: var(--panel); }
+.pick { display: flex; } .pick button { border-radius: 0; margin-left: -1px; white-space: nowrap; } .pick button:first-child { border-radius: 8px 0 0 8px; } .pick button:last-child { border-radius: 0 8px 8px 0; } .pick :is([aria-pressed=true], [aria-selected=true]) { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.texts > .pick { margin: 8px 0; } @media (max-width: 640px) { .pick button { flex: 1 1 auto; padding: 0 8px; font-size: 14px; } }
+.stack section { padding: 10px 0; border-top: 1px solid var(--edge); } .stack h3 { margin: 0 0 4px; font-size: 14px; } .stack small { color: var(--soft); } .texts .stack .text { font-size: 15px; padding: 6px 0; }
+.texts .try { border: 1px solid var(--edge); border-radius: 8px; padding: 0 12px; margin: 10px 0; } .texts .try[open] { padding-bottom: 10px; } .texts summary { min-height: 40px; line-height: 40px; cursor: pointer; font-size: 14px; }
+.langs section { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(80px, 1fr) 330px; gap: 6px 14px; align-items: center; padding: 10px 0; border-top: 1px solid var(--edge); } .langs small { display: block; color: var(--soft); font-size: 13px; } .langs .acts { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+@media (max-width: 640px) { .langs section { grid-template-columns: 1fr 1fr; } .langs .acts { grid-column: 1 / -1; justify-content: flex-start; } }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; } .chips [aria-pressed=true] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 progress { flex: 1 1 120px; accent-color: var(--accent); min-width: 80px; }
 .side .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 14px; padding: 10px 0; border-top: 1px solid var(--edge); } .side .pair small { grid-column: 1 / -1; color: var(--soft); }
 .side .pair p { margin: 6px 0; font-size: 15px; line-height: 1.45; user-select: text; white-space: pre-wrap; } .side textarea { width: 100%; resize: none; overflow: hidden; font: inherit; font-size: 16px; line-height: 1.4; }

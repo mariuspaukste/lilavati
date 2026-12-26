@@ -400,6 +400,8 @@ impl App {
             .with("script", self.desk.scripted())
             .with("placed", self.desk.placed.clone())
             .with("texts", self.desk.texts.arr().unwrap_or(&[]).iter().map(|t| Json::obj().with("name", t.get("name").cloned().unwrap_or(Json::Null)).with("line", t.get("line").cloned().unwrap_or(Json::Null))).collect::<Vec<_>>())
+            .with("speaks", self.desk.told.get("langs").cloned().filter(|_| !e.doc.data.inputs.iter().any(|i| &*i.0 == "language")).unwrap_or(Json::Arr(vec![])))
+            .with("speaking", &*e.doc.data.lang().code)
             .with("mistake", self.told())
             .with("lines", self.desk.lines.iter().map(|(i, l)| Json::from(vec![Json::from(*i), Json::from(*l)])).collect::<Vec<_>>())
             .with("notes", e.notes.iter().map(|n| Json::from(&**n)).collect::<Vec<_>>())

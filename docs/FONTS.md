@@ -47,3 +47,9 @@ licence bits forbid embedding (`OS/2.fsType` = 2).
 Code: `crates/core/src/fonts.rs` (registry), `font.rs` (reading, measuring), `pdf.rs` (embedding),
 `web/fonts.js` (page), `worker/space.js` (server). Tests: `fonts::` in core, `tests/fonts.mjs`,
 `tests/server.mjs`, `tests/api.mjs`.
+
+## Letters that a font lacks
+
+A Japanese name in an English line, or a Greek translation in a font that has only Latin: letters that the chosen font lacks are taken from another font that was brought in, and from the built-in sans if none has them. The same one goes on for a whole word. Page, PDF and picture do the same, also in charts and tables. So one font for each script is enough: bring in a Noto font for Japanese, Chinese or Korean, and leave `font` as it is.
+
+What nobody has is told of by *Check layout* as a missing letter. Scripts whose letters join, such as Arabic or Hindi, need more than this and aren't drawn rightly yet. Hebrew runs from right to left.

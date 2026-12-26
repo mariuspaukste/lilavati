@@ -184,7 +184,7 @@ pub fn table(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script
 /// The same, and how tall it is.
 pub fn part(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script, from: usize) -> Result<(Vec<Mark>, Option<usize>, f32), String> {
     let l = lay(v, w, h, data, script, from)?;
-    Ok((paint(v, w, &l), l.next, l.ys.last().copied().unwrap_or(0.0)))
+    Ok((crate::art::lettered(paint(v, w, &l)), l.next, l.ys.last().copied().unwrap_or(0.0)))
 }
 /// Where a table ends on a page, dividing tall rows: the row to go on with, how
 /// many of its lines are shown already, and how tall it is up to there.

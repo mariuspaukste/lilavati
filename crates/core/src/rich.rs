@@ -221,6 +221,11 @@ pub(crate) fn set_lines(bits: Vec<Bit>, base: &Look, at: &Column, y: f32, bullet
     ready(bits, lang, true).set(base, at, y, bullet, lang, out)
 }
 fn ready(bits: Vec<Bit>, lang: &str, strict: bool) -> Ready {
+    // Letters that a font lacks are taken from another one.
+    let bits: Vec<Bit> = bits.into_iter().flat_map(|b| match &b {
+        Bit::Text(s, l) => match crate::fonts::split(s, l.face) { Some(p) => p.into_iter().map(|(s, face)| Bit::Text(s, Look { face, ..l.clone() })).collect(), None => vec![b] },
+        _ => vec![b],
+    }).collect();
     // The rules look at everything around a place, whatever it looks like.
     let all: Vec<char> = bits.iter().flat_map(|b| match b { Bit::Text(s, _) => s.chars().collect::<Vec<_>>(), Bit::Thing(_) => vec!['\u{fffc}'], _ => vec![] }).collect();
     let may = crate::breaks::habits(&all, lang, strict);

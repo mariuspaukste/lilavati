@@ -35,14 +35,14 @@ function inside(src) {
   return depth > 0;
 }
 
-export function editor(box, { el, write, moved, tables, look, at, picture }) {
+export function editor(box, { el, write, moved, tables, look, tongue, library, at, picture }) {
   const area = el('textarea', { spellcheck: false, autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off' }), under = el('pre', {}), nums = el('pre', { className: 'nums' });
   area.setAttribute('aria-label', 'Script');
   under.setAttribute('aria-hidden', 'true');
   nums.setAttribute('aria-hidden', 'true');
   const said = el('button', { className: 'said', onclick: () => { if (wrong) go(wrong); } }), book = el('button', { onclick: () => read(guide.box.hidden), title: 'Every word of the script, with examples to put in (F1)' }, 'Guide'), seek = el('button', { onclick: () => search(box.querySelector('.find').hidden), title: 'Find, replace, and jump (Ctrl+F)' }, 'Find');
   const band = el('div', { className: 'band', hidden: true }), page = el('div', { className: 'sheet' }, band, nums, under, area), view = el('div', { className: 'scroll' }, page), grip = el('div', { className: 'grip' });
-  const shape = el('button', { onclick: () => look() });
+  const shape = el('button', { onclick: () => look() }), speech = el('button', { hidden: true, title: 'Language in which the document is shown', onclick: () => tongue(speech) });
   const strip = el('div', { className: 'strip', hidden: true });
   const what = el('input', { type: 'search', placeholder: 'Find', ariaLabel: 'Find', autocapitalize: 'off', autocomplete: 'off', spellcheck: false }), by = el('input', { placeholder: 'Replace with', ariaLabel: 'Replace with', autocapitalize: 'off', autocomplete: 'off', spellcheck: false });
   const count = el('small', { ariaLive: 'polite' }), parts_ = el('div', { className: 'jump' }), marks = el('div', { className: 'hits' });
@@ -54,7 +54,7 @@ export function editor(box, { el, write, moved, tables, look, at, picture }) {
   // Above the keyboard of a phone: signs that are far away there, and moving by one letter.
   const KEYS = [['⇥', 'Take the suggestion, or two spaces', () => offer ? offer() : type('  ')], ['"', '', () => pair('"')], ['( )', 'Round brackets', () => pair('(')], ['{ }', 'Curly brackets', () => pair('{')], ['=', '', () => type(area.value[area.selectionStart - 1] === ' ' ? '= ' : ' = ')], [',', '', () => type(', ')], ['←', 'Back by one letter', () => by_one(-1)], ['→', 'On by one letter', () => by_one(1)], ['↶', 'Undo', () => back(past, ahead)]];
   const hold = e => e.preventDefault(), light = el('b', { className: 'light' }), keys = el('div', { className: 'keys' }, ...KEYS.map(([k, name, f]) => { const b = el('button', { onclick: f }, k); b.onpointerdown = b.onmousedown = hold; if (name) b.setAttribute('aria-label', say(name)); return b; }), el('button', { className: 'main', onclick: () => area.blur() }, light, 'Done'));
-  box.append(grip, view, guide.box, strip, keys, find, el('div', { className: 'bar' }, book, seek, said, shape));
+  box.append(grip, view, guide.box, strip, keys, find, el('div', { className: 'bar' }, book, seek, said, speech, shape));
   let timer = 0, wrong = 0, marked = 0, last = null;
 
   function show() {
@@ -210,12 +210,21 @@ export function editor(box, { el, write, moved, tables, look, at, picture }) {
     show();
     values(n);
   }
+  /** A table of texts is easier to change as a table than between commas. */
+  function table_of(at) {
+    const t = area.value.slice(0, at), all = [...t.matchAll(/^[ \t]*(?:texts\s*\(\s*"([^"]+)"\s*,\s*|words\s*\(?\s*)\[(=*)\[/gm)], m = all.at(-1);
+    if (!m || t.slice(m.index).includes(`]${m[2]}]`)) return null;
+    return el('button', { className: 'first', onpointerdown: e => e.preventDefault(), onclick: () => library(m[1] ?? 'words') }, 'Open as a table', el('small', {}, m[1] ?? 'words'));
+  }
   /** What fits where the cursor is. Tab takes the first. */
   let offer = null;
   function help() {
     offer = null;
     const at = area.selectionStart, t = area.value;
-    if (at !== area.selectionEnd || t.length > 300000) return;
+    if (at !== area.selectionEnd) return;
+    const table = table_of(at);
+    if (table) { strip.replaceChildren(table); strip.hidden = false; return; }
+    if (t.length > 300000) return;
     const { out, open } = parts(t.slice(0, at)), last = out.at(-1), fn = open.at(-1)?.fn, before = out.at(-2);
     if (!last || last.to !== at) { if (!last || last.s !== '=') return values(0); }
     const chips = [], take = (label, from, s, small) => chips.push({ label, small, do: () => { const c = s.indexOf('|'), z = area.selectionStart; put(from, s.endsWith('"') && area.value[z] === '"' ? z + 1 : z, s.replace('|', ''), c < 0 ? undefined : c); area.focus({ preventScroll: true }); help(); } });
@@ -283,6 +292,8 @@ export function editor(box, { el, write, moved, tables, look, at, picture }) {
     for (const p of own) if (out.some((o, i) => o.kind === 'word' && o.s === p.name && out[i + 1]?.s !== '=') && (p.from || p.line < a || p.line > z)) chips.push(el('button', { onclick: () => go(p.line, true) }, p.name, el('small', {}, p.from ? `component from ${p.from}` : `component, line ${p.line}`)));
     if (/^(card|row|column|text|heading|kpi|image|box|chart|draw|web|html)\b/.test(lines[a - 1])) chips.push(el('button', { onclick: () => reuse(a, z) }, 'Make reusable'));
     if (document.activeElement === area) chips.unshift(...meaning());
+    const table = table_of(document.activeElement === area ? area.selectionStart : from + (lines[a - 1].match(/^.*?\[=*\[/)?.[0].length ?? 0));
+    if (table) chips.unshift(table);
     strip.replaceChildren(...chips);
     strip.hidden = !chips.length;
     strip.scrollLeft = 0;
@@ -453,6 +464,8 @@ export function editor(box, { el, write, moved, tables, look, at, picture }) {
   const api = {
     parts(json) { if (json !== api.last) { api.last = json; learn(json); guide.learn(own); if (area.value === last) { last = null; show(); } } },
     /** Whether the result is shown as pages or as on a phone. */
+    /** The language on show, or nothing if there is no choice. */
+    speech(code) { speech.hidden = !code; speech.textContent = `${code.toUpperCase()} ▾`; },
     shape(phone) { shape.textContent = say(phone ? 'Phone' : 'Page'); shape.title = say(phone ? 'Shown as on a phone. Press for the page' : 'Shown as pages. Press for the phone layout'); },
     flush, go, seen, told: tell, undo: () => back(past, ahead), redo: () => back(ahead, past),
     get focused() { return document.activeElement === area; },

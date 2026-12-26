@@ -156,7 +156,7 @@ impl Texts {
         let mut rows = rows.into_iter().filter(|r| r.iter().any(|c| !c.trim().is_empty()));
         let cols: Vec<String> = rows.next().ok_or("texts need a heading, such as part,score,en,lt")?.iter().map(|c| c.trim().to_string()).collect();
         let known = lilavati_core::lang::known;
-        let roles: Vec<Role> = cols.iter().map(|c| match &*c.to_lowercase() { "id" | "key" => Role::Id, "note" | "notes" | "comment" => Role::Note, _ if known(c) => Role::Language, _ => Role::When }).collect();
+        let mut roles: Vec<Role> = cols.iter().map(|c| match &*c.to_lowercase() { "id" | "key" => Role::Id, "note" | "notes" | "comment" => Role::Note, _ if known(c) => Role::Language, _ => Role::When }).collect();
         if !roles.contains(&Role::Language) {
             return Err(format!("texts need a column for a language, such as en or lt. There are {}", cols.join(", ")));
         }
@@ -166,6 +166,11 @@ impl Texts {
             }
         }
         let rows: Vec<Vec<String>> = rows.map(|mut r| { r.resize(cols.len(), String::new()); r }).collect();
+        // An id that comes up again names no row. Then it is what the text is about, such as a skill.
+        if let Some(c) = roles.iter().position(|r| *r == Role::Id) {
+            let mut met = HashSet::new();
+            if rows.iter().map(|r| r[c].trim()).filter(|s| !s.is_empty()).any(|s| !met.insert(s)) { roles[c] = Role::When; }
+        }
         // Each condition is read once: a library has many rows and few of these.
         let named: Vec<Vec<(String, String)>> = cols.iter().map(|c| match bands.get(c) { Some(Json::Obj(o)) => o.iter().map(|(k, v)| (k.to_lowercase(), v.str().map_or_else(|| v.to_string(), String::from))).collect(), _ => vec![] }).collect();
         if let Json::Obj(o) = bands {
@@ -519,6 +524,12 @@ mod tests {
         assert_eq!(say(&t, &[("driver", "Goals"), ("part", "line"), ("score", "8.6"), ("gender", "f")]), [5, 0, 4]);
         assert_eq!(say(&t, &[("driver", "Goals"), ("part", "line"), ("score", "5")]), [4]);
         assert_eq!(say(&t, &[("driver", "Goals"), ("part", "tip"), ("score", "7")]), [2, 3]);
+    }
+    #[test]
+    fn an_id_that_repeats_is_a_condition() {
+        let t = Texts::read("id,part,en\ncalm,name,Calm\ncalm,tip,Breathe.\nplan,name,Planning\n").unwrap();
+        assert_eq!(say(&t, &[("id", "plan"), ("part", "name")]), [2]);
+        assert_eq!(Texts::read("id,part,en\na,name,Calm\nb,name,Planning\n").unwrap().ids(), ["a", "b"]);
     }
     #[test]
     fn conditions() {

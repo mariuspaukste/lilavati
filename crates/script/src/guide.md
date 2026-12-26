@@ -959,7 +959,7 @@ Words in the language of the moment: `tr("hello", { name = "Ieva" })` from `word
 
 ## texts
 > texts("|", [==[\npart,score,en,lt\n]==])
-A library of texts chosen by data, for reports that write themselves. Each row is a whole sentence. Columns with the code of a language hold it in that language, `note` is for translators, `id` keeps a name for it, and all others say when it is used. In them `7-10`, `<4`, `>=8`, `a|b` and `!a` are understood, and an empty cell means that it doesn't matter. `7-10` also takes 6.7, which rounds to 7.
+A library of texts chosen by data, for reports that write themselves. Each row is a whole sentence. Columns with the code of a language hold it in that language, `note` is for translators, `id` keeps a name for it (if one comes up twice, it is a condition like the others), and all others say when it is used. In them `7-10`, `<4`, `>=8`, `a|b` and `!a` are understood, and an empty cell means that it doesn't matter. `7-10` also takes 6.7, which rounds to 7.
 
 Bands can have names, so that a limit stands in one place: `texts("skills", [==[ … ]==], { bands = { score = { low = "1-3", high = "8-10" } } })`, and then `low` in the column `score`.
 
