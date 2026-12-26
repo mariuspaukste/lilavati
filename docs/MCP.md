@@ -47,13 +47,14 @@ Links to the open document for other people. Without do: all there are. do = new
 
 ## tables
 
-The owner's private SQL tables, kept apart from all documents. Documents and links never get them, only the answers of queries. Without do: names, columns and numbers of rows. do = put adds or replaces one from CSV with a heading.
+The owner's private SQL tables, to look after and to work on. They are kept apart from all documents, which get only the answers of queries. Without do: names, columns and numbers of rows. do = put makes or replaces a whole table from CSV with a heading. do = add puts more rows from CSV at its end, columns found by name. do = change runs one INSERT, UPDATE or DELETE and says how many rows it touched. do = undo brings back the rows from before the last put, add or change. To look at rows, use queries with do = try. Before you delete or overwrite rows that you didn't make, say which and how many, and ask.
 
 | Argument | Type | |
 |---|---|---|
-| `do` | `list`, `put`, `remove` |  |
+| `do` | `list`, `put`, `add`, `change`, `undo`, `remove` |  |
 | `name` | string | letters, digits and _ |
 | `csv` | string |  |
+| `sql` | string | for change |
 
 ## queries
 

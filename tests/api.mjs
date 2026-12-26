@@ -85,7 +85,9 @@ const checks = {
     const put = await ask('PUT', '/api/tables/sales', 'city,amount\nVilnius,10\nKaunas,5\n', { type: 'text/csv' });
     assert.deepEqual(put.got, { name: 'sales', rows: 2, columns: ['city', 'amount'] });
     assert.equal((await ask('PUT', '/api/tables/bad name', 'a\n1', { type: 'text/csv' })).status, 422);
-    assert.equal((await ask('GET', '/api/tables')).got[0].rows, 2);
+    assert.equal((await ask('POST', '/api/tables/sales', 'amount,city\n7,Alytus\n', { type: 'text/csv' })).got.rows, 3);
+    assert.equal((await ask('POST', '/api/tables/sales', 'town\nAlytus\n', { type: 'text/csv' })).status, 422);
+    assert.equal((await ask('GET', '/api/tables')).got[0].rows, 3);
     assert.equal((await ask('PUT', '/api/queries/Total', { sql: 'select sum(amount) as total from sales', documents: ['*'] })).got.rows, 1);
     assert.match((await ask('PUT', '/api/queries/Total', { sql: 'delete from sales' })).got.error, /SELECT/);
     assert.equal((await ask('GET', '/api/queries')).got.length, 1);

@@ -3,7 +3,7 @@
 //   node tests/private.mjs dist dist/lilavati.wasm
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { question, rowsOf, csvOf } from '../worker/tables.js';
+import { question, order, rowsOf, csvOf } from '../worker/tables.js';
 import { Owner } from '../worker/owner.js';
 import { chrome, site, sleep, suite } from './chrome.mjs';
 
@@ -78,6 +78,25 @@ const checks = {
     await use('tables', { do: 'remove', name: 'people' });
     assert.match((await use('queries'))[0].error, /no such table/);
     await use('tables', { do: 'put', name: 'people', csv: `name,team,score\n${SECRET},A,10\n` });
+  },
+  async 'rows are added and changed one step at a time, and brought back'() {
+    for (const s of ['insert into t values (1)', 'UPDATE "my t" SET a = 1', 'delete from t where a = \';\'', 'insert or replace into t(a) values (2)']) assert.ok(order(s).name);
+    for (const s of ['select 1', 'drop table t', 'delete from t; drop table t', 'update t set a = 1 -- x', 'insert into sqlite_master values (1)', 'create table x (a)', 'with a as (select 1) delete from t', 'alter table t rename to u']) assert.throws(() => order(s), undefined, s);
+    await use('tables', { do: 'put', name: 'stock', csv: 'item,left\nCups,4\nPlates,9\n' });
+    const rows = async () => (await use('queries', { do: 'try', sql: 'select * from stock order by item' })).begins.trim();
+    assert.equal((await use('tables', { do: 'add', name: 'stock', csv: 'LEFT,item\n2,Bowls\n' })).rows, 3);
+    assert.ok((await call('tables', { do: 'add', name: 'stock', csv: 'colour\nred\n' })).bad);
+    const c = await use('tables', { do: 'change', sql: "update stock set left = left - 1 where item <> 'Cups'" });
+    assert.deepEqual([c.changed, c.rows], [2, 3]);
+    assert.equal(await rows(), 'item,left\nBowls,1\nCups,4\nPlates,8');
+    assert.ok((await call('tables', { do: 'change', sql: 'update stock set nothing = 1' })).bad);
+    await use('tables', { do: 'undo', name: 'stock' });
+    assert.equal(await rows(), 'item,left\nBowls,2\nCups,4\nPlates,9');
+    assert.equal((await use('tables', { do: 'change', sql: 'delete from stock' })).rows, 0);
+    assert.equal((await use('tables', { do: 'undo', name: 'stock' })).rows, 3);
+    assert.ok((await call('tables', { do: 'change', sql: 'delete from _before_stock' })).bad);
+    assert.deepEqual((await use('tables')).map(t => t.name).sort(), ['people', 'stock']);
+    await use('tables', { do: 'remove', name: 'stock' });
   },
   async 'one link is given, ends and is cancelled, and the others go on'() {
     await use('open', { name: 'Report' });

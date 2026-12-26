@@ -409,6 +409,44 @@
      }
     }
    },
+   "post": {
+    "operationId": "addRows",
+    "summary": "Add rows to a table",
+    "description": "Columns are found by name.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "text/csv": {
+       "schema": {
+        "type": "string",
+        "description": "CSV with a heading"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "They are there",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Table"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "They don’t fit",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
    "delete": {
     "operationId": "removeTable",
     "summary": "Delete a table",

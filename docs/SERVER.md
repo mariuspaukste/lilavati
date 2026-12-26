@@ -63,6 +63,8 @@ chart{ "sales", x = "month", y = "amount" }
 - The answer goes to everyone who has the document open, all of it, also what the page doesn't draw. So add things up, and leave out names.
 - When a table is replaced, the answers follow, also in open pages.
 
+Claude and programs work on the tables too. The tool `tables` makes them from CSV, adds rows, changes them with one `INSERT`, `UPDATE` or `DELETE`, and goes back by one step with `do = undo`. `POST /api/tables/{name}` adds rows. Everyone who has the address for Claude can do that, so it is as secret as a password.
+
 At most 50,000 rows and 90 columns a table, and 20,000 rows an answer. On the command line, the answer is a file beside the document: `Sales by month.csv`.
 
 ## Requests of the list
