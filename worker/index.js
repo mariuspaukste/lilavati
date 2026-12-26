@@ -77,7 +77,7 @@ export class SpaceObject extends DurableObject {
       this.owner = new Owner(store, ring.mark);
       // Without charts everything else still works.
       await load().catch(e => console.error(e));
-      this.ready = new Space(await fromWasm(module), store, send, n => n === null ? ring.shelf(here(), page) : ring.links(here(), page, n), { settle, links, tables, example: async n => { const r = await fetch(`${page}examples/${n}.lua`); return r.ok ? r.text() : null; } });
+      this.ready = new Space(await fromWasm(module), store, send, n => n === null ? ring.shelf(here(), page) : ring.links(here(), page, n), { settle, lib: new URL('lib/', page ?? 'https://mariuspaukste.github.io/lilavati/').href, links, tables, example: async n => { const r = await fetch(`${page}examples/${n}.lua`); return r.ok ? r.text() : null; } });
     }
     const d = new Date().toLocaleDateString('sv', { timeZone: this.env.TIMEZONE || 'UTC' });
     if (d !== this.day) this.ready.E.text('@today', this.day = d);

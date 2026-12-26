@@ -1,12 +1,18 @@
 // Documents that Claude and people work on together. This part knows nothing
 // of Cloudflare: it gets the engine, a place to keep things and a way to send.
+import { VIEW } from './view.js';
 const KEEP = 20;
-const HELP = 'Reports, dashboards and small websites, kept online. Each is one Lua script. Open one by name (this also starts a new one), read help once, then write_script or edit_script. Everyone who has the link sees each change at once and can edit too. Things that repeat go into component(…); a document that says library() shares its components, and others use("its name"). Expose what others may change, such as brand color, logo and names, as settings: the customize link shows only those, with controls you may draw in HTML. Where others should add things themselves, put a slot(…) and components they can search. Data that nobody else may see goes into tables, and a document gets only the answers of queries that it may ask. For a link to one person, which ends or can be cancelled, there is share. Look at the picture after a change, fix what the check finds, and give the person the edit link.';
+const HELP = 'Reports, dashboards and small websites, kept online. Each is one Lua script. Open one by name (this also starts a new one), read help once, then write_script or edit_script. Everyone who has the link sees each change at once and can edit too. Things that repeat go into component(…); a document that says library() shares its components, and others use("its name"). Expose what others may change, such as brand color, logo and names, as settings: the customize link shows only those, with controls you may draw in HTML. Where others should add things themselves, put a slot(…) and components they can search. Data that nobody else may see goes into tables, and a document gets only the answers of queries that it may ask. For a link to one person, which ends or can be cancelled, there is share. Look at the picture after a change, fix what the check finds, then use show, so that the person sees the page and its script in the chat, and give the edit link.';
 const tool = (name, description, properties = {}, required = [], hints = {}) => ({ name, title: name[0].toUpperCase() + name.slice(1).replaceAll('_', ' '), description, inputSchema: { type: 'object', properties, required }, annotations: { readOnlyHint: false, ...hints } });
 const name = { type: 'string', description: 'name of the document' };
+const PANEL = 'ui://lilavati/view';
 const OWN = [
   tool('documents', 'The documents in this space, newest first, and which one is open. templates_page is a link for the owner alone: it puts all of them on the list of templates in the page.', {}, [], { readOnlyHint: true }),
   tool('open', 'Open a document by name. Makes an empty one if there is none with this name, unless existing is true. Everything after this is about it. With from, a new document begins as a copy: of another document here, or of an example such as drivers, talent, insights, web, website, invoice, paper, slides or board.', { name, existing: { type: 'boolean' }, from: { type: 'string', description: 'name of a document or an example' } }, ['name']),
+  { ...tool('show', 'Show a document to the person right here in the chat: its page, how it looks on a phone and on paper, and its script, which they can change there. Use it when they ask to see a document or its script, and after you finished one. You don\'t see it yourself; picture is for that. Where a chat can\'t show it, give the links instead.', { name: { type: 'string', description: 'name of the document. The open one if left out' }, view: { type: 'string', enum: ['page', 'phone', 'paper', 'script'], description: 'what to begin with' } }, [], { readOnlyHint: true }), _meta: { ui: { resourceUri: PANEL }, 'ui/resourceUri': PANEL } },
+  // Only what is shown there may use these.
+  { ...tool('panel_read', 'For the view in the chat: a part of a document.', { name, part: { type: 'string', enum: ['page', 'phone', 'paper', 'script'] } }, ['name', 'part'], { readOnlyHint: true }), _meta: { ui: { visibility: ['app'] } } },
+  { ...tool('panel_save', 'For the view in the chat: the script that the person changed.', { name, script: { type: 'string' }, rev: { type: 'integer' } }, ['name', 'script', 'rev']), _meta: { ui: { visibility: ['app'] } } },
   tool('links', 'Addresses of the open document: edit (script and result side by side), customize (only the settings), look, PDF, web page, and the script as a file.', {}, [], { readOnlyHint: true }),
   tool('earlier', `Bring back the open document as it was some changes ago. The last ${KEEP} are kept, and this counts as a change too.`, { back: { type: 'integer', minimum: 1 } }, ['back'], { destructiveHint: true }),
   tool('share', 'Links to the open document for other people. Without do: all there are. do = new makes one that can be cancelled alone and may end by itself. do = cancel takes away one by its id, or with all = true every link of this document, also those of the tool links, which are other ones from then on. Ask the person before cancelling.', { do: { type: 'string', enum: ['list', 'new', 'cancel'] }, may: { type: 'string', enum: ['view', 'fill', 'edit'], description: 'fill changes only the settings' }, label: { type: 'string', description: 'for whom' }, days: { type: 'integer', minimum: 0, description: 'until it ends. 0 for no end' }, id: { type: 'string' }, all: { type: 'boolean' } }),
@@ -15,6 +21,8 @@ const OWN = [
   tool('remove_document', 'Delete a document for good. Ask the person first.', { name }, ['name'], { destructiveHint: true }),
 ];
 const text = (t, isError = false) => ({ content: [{ type: 'text', text: typeof t === 'string' ? t : JSON.stringify(t) }], isError });
+/** Text that is long and repeats itself, packed for the way. */
+const packed = async s => { const b = new Uint8Array(await new Response(new Blob([s]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()); let t = ''; for (let i = 0; i < b.length; i += 8192) t += String.fromCharCode(...b.subarray(i, i + 8192)); return btoa(t); };
 /** Names that a script gives to use("…"). */
 const uses = t => [...[...String(t).matchAll(/^[ \t]*use\s*\(?\s*(["'])(.*?)\1/gm)].map(m => m[2]), ...[...String(t).matchAll(/(?<![\p{L}\p{N}_.])query\s*=\s*(["'])(.*?)\1/gu)].map(m => QUERY + m[2])];
 /** What is before the name of a query among the names of documents. */
@@ -29,8 +37,8 @@ export class Space {
    * settle(engine): draws the charts that it waits for, and says whether there were any.
    * links: give(name, o), given(name) and cancel(name, id). tables: does one thing to the owner's tables.
    */
-  constructor(engine, store, send, address, { settle = () => false, example = async () => null, links = null, tables = async () => { throw new Error('this server has no tables'); } } = {}) {
-    Object.assign(this, { settle, example, links, tables });
+  constructor(engine, store, send, address, { settle = () => false, lib = 'https://mariuspaukste.github.io/lilavati/lib/', example = async () => null, links = null, tables = async () => { throw new Error('this server has no tables'); } } = {}) {
+    Object.assign(this, { settle, lib, example, links, tables });
     this.E = engine;
     this.store = store;
     this.send = send;
@@ -157,10 +165,12 @@ export class Space {
     this.settle(this.E);
     let b = make();
     if (this.settle(this.E)) b = make();
-    if (ext === 'html') return b;
+    if (ext === 'html') return this.linked(b);
     const head = new DataView(b.buffer, b.byteOffset).getUint32(0, true);
     return b.slice(4 + head);
   }
+  /** Where web content uses the library D3, it is fetched from the page's own address. */
+  linked(h) { return h.replaceAll('&lt;script src=&quot;d3&quot;', `&lt;script src=&quot;${this.lib}d3.js&quot;`); }
   files(n, ext) {
     const type = { pdf: 'application/pdf', html: 'text/html; charset=utf-8', lua: 'text/x-lua; charset=utf-8' }[ext];
     if (!type) return null;
@@ -170,7 +180,7 @@ export class Space {
   /** Names and times, newest first. */
   all() { return this.store.list('doc:').map(k => k.slice(4)).map(name => ({ name, time: this.info(name).time })).sort((a, b) => b.time - a.time).map(d => ({ name: d.name, changed: new Date(d.time).toISOString() })); }
   /** Another script for a document, new or not, if `check` lets it pass. Gives its number of pages. */
-  save(name, script, check) {
+  save(name, script, check, by = 'program') {
     const n = clean(name);
     if (!n) throw new Error('a document needs a name');
     this.feed(script, n);
@@ -180,7 +190,7 @@ export class Space {
     check();
     if (this.info(n)) this.load(n); else this.create(n);
     this.E.text('@write', script);
-    this.keep('program');
+    this.keep(by);
     return this.E.call('@state').page.count;
   }
 
@@ -210,10 +220,18 @@ export class Space {
         return answer(text(e.message, true));
       }
     }
+    // What `show` shows is a page of its own, which the chat fetches once.
+    if (m?.method === 'resources/list') return answer({ resources: [{ uri: PANEL, name: 'Document', description: 'A document and its script', mimeType: 'text/html;profile=mcp-app' }] });
+    if (m?.method === 'resources/templates/list') return answer({ resourceTemplates: [] });
+    if (m?.method === 'resources/read') {
+      if (m.params?.uri !== PANEL) return { jsonrpc: '2.0', id: m.id, error: { code: -32002, message: `there is no ${m.params?.uri}` } };
+      const from = new URL(this.lib).origin;
+      return answer({ contents: [{ uri: PANEL, mimeType: 'text/html;profile=mcp-app', text: VIEW, _meta: { ui: { csp: { resourceDomains: [from], connectDomains: [] }, prefersBorder: true } } }] });
+    }
     const r = this.E.text('@mcp', JSON.stringify(m));
     if (!r) return null;
     const j = JSON.parse(r);
-    if (m?.method === 'initialize' && j.result) j.result.instructions = HELP;
+    if (m?.method === 'initialize' && j.result) { j.result.instructions = HELP; j.result.capabilities.resources = {}; }
     if (m?.method === 'tools/list' && j.result) j.result.tools = [...OWN, ...j.result.tools];
     return j;
   }
@@ -330,6 +348,27 @@ export class Space {
         this.store.put('last', want);
         if (session) this.store.put('session:' + session, want);
         return { open: want, ...await this.address(want), script_lines: o.text.split('\n').length };
+      }
+      case 'show': {
+        const want = clean(a.name) || at;
+        if (!this.info(want)) throw new Error(`there is no document "${want}". There are: ${names().join(', ') || 'none yet'}`);
+        this.store.put('last', want);
+        if (session) this.store.put('session:' + session, want);
+        return { shown: want, view: a.view ?? null, note: 'If the person sees nothing, their app can’t show it: give them the look link', look: (await this.address(want)).look };
+      }
+      case 'panel_read': {
+        const o = this.load(clean(a.name)), { edit, pdf } = await this.address(o.name), about = { name: o.name, rev: o.rev, edit, pdf };
+        if (a.part === 'script') return { ...about, gz: await packed(o.text) };
+        const make = p => { this.settle(this.E); let s = this.E.text('@layer', p); if (this.settle(this.E)) s = this.E.text('@layer', p); return s; };
+        const own = make(a.part), s = own || make('page');
+        return { ...about, part: own ? a.part : 'page', title: this.E.call('@state').title, gz: await packed(this.linked(s)) };
+      }
+      case 'panel_save': {
+        const n = clean(a.name), i = this.info(n);
+        if (!i) throw new Error(`there is no document "${n}"`);
+        if (i.rev !== a.rev) return { late: true };
+        try { this.save(n, String(a.script ?? ''), () => { const m = this.E.call('@state').mistake; if (m) throw Object.assign(new Error(m.what), { line: m.line }); }, 'person'); } catch (e) { this.open = null; return { mistake: e.message, line: e.line || null }; }
+        return { rev: this.info(n).rev };
       }
       case 'links': if (!this.info(at)) throw new Error('nothing is open yet'); return this.address(at);
       case 'earlier': {

@@ -73,6 +73,8 @@ jobs:
         run: node tests/views.mjs dist
       - name: The library of texts
         run: node tests/texts.mjs dist
+      - name: What Claude shows in a chat
+        run: node tests/app.mjs dist/lilavati.wasm
       - name: MCP over HTTP
         run: node tests/mcp.mjs dist/lilavati.wasm
       - name: HTTP for programs, against its OpenAPI description

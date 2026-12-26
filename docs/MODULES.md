@@ -171,3 +171,4 @@ The server on Cloudflare.
 | [`shelf.js`](../worker/shelf.js) | What the owner's page on the list asks for: documents, links, tables and queries, and signing in. The key in the address is the owner's, and once there is a passkey, a word from it has to come along. |
 | [`space.js`](../worker/space.js) | Documents that Claude and people work on together. This part knows nothing of Cloudflare: it gets the engine, a place to keep things and a way to send. |
 | [`tables.js`](../worker/tables.js) | The owner's own data, in a database apart from the documents. Reports never see it. They get the answers to queries that the owner has written, and each query says which documents may ask it. |
+| [`view.js`](../worker/view.js) | What Claude shows in a chat: a document and its script. This is a page of its own that runs inside the chat, by the rules of MCP Apps. It gets everything through the chat, and fetches nothing itself but the library D3. |

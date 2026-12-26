@@ -83,3 +83,9 @@ The address is `/me/shelf`, with `Authorization: Bearer` and the word from signi
 | `GET`, `POST /me/queries` | The queries, tries the `sql` in the body |
 | `PUT`, `DELETE /me/queries/{name}` | Keeps `sql` and `documents`, deletes it |
 | `GET /me/owner` | The window for the passkey |
+
+## A document right in the chat
+
+Ask Claude to **show** a document. In apps that support [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) it appears in the conversation, with four views: the page, the page as on a phone, the sheets of paper, and the script. **Larger** fills the screen. In **Script** you can change lines and press **Run**: the document is saved for everyone, and a mistake is told with its line. If somebody else changed the document in the meantime, nothing is overwritten.
+
+The view is one page, `worker/view.js`, that the server gives as the resource `ui://lilavati/view`. It runs apart from the chat and talks only through it, with two tools that Claude itself doesn't get, `panel_read` and `panel_save`. Charts by ECharts are drawn there, but don't answer to the finger as they do in the editor; **Open editor** leads there.

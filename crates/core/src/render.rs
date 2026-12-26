@@ -265,7 +265,7 @@ impl Editor {
         });
     }
     /// Do something while the document is laid out for paper.
-    fn on_paper<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+    pub(crate) fn on_paper<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         let flowed = self.unflow();
         let screen = self.to_paper();
         self.spread(300);

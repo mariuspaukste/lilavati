@@ -244,6 +244,7 @@ impl App {
                 Ok(vec![])
             }
             "@sheets" => text(self.desk.ed.sheets().to_string()),
+            "@layer" => text(self.desk.ed.part(arg)),
             "@html" => text(self.desk.ed.html()),
             "@pack" => Ok(self.desk.ed.pack()),
             "@lua" if self.desk.scripted() => Err("The script makes this document, so change it there".into()),

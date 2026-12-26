@@ -20,6 +20,34 @@ Open a document by name. Makes an empty one if there is none with this name, unl
 | `existing` | boolean |  |
 | `from` | string | name of a document or an example |
 
+## show
+
+Show a document to the person right here in the chat: its page, how it looks on a phone and on paper, and its script, which they can change there. Use it when they ask to see a document or its script, and after you finished one. You don't see it yourself; picture is for that. Where a chat can't show it, give the links instead.
+
+| Argument | Type | |
+|---|---|---|
+| `name` | string | name of the document. The open one if left out |
+| `view` | `page`, `phone`, `paper`, `script` | what to begin with |
+
+## panel_read
+
+For the view in the chat: a part of a document.
+
+| Argument | Type | |
+|---|---|---|
+| `name` (needed) | string | name of the document |
+| `part` (needed) | `page`, `phone`, `paper`, `script` |  |
+
+## panel_save
+
+For the view in the chat: the script that the person changed.
+
+| Argument | Type | |
+|---|---|---|
+| `name` (needed) | string | name of the document |
+| `script` (needed) | string |  |
+| `rev` (needed) | integer |  |
+
 ## links
 
 Addresses of the open document: edit (script and result side by side), customize (only the settings), look, PDF, web page, and the script as a file.

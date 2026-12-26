@@ -64,7 +64,7 @@ export function settle(E) {
   return any;
 }
 /** What only gives an answer can be asked again, once the charts in it are there. */
-const AGAIN = new Set(['@pdf', '@html', '@part', '@sketch', '@cover', '@sheets']);
+const AGAIN = new Set(['@pdf', '@html', '@part', '@sketch', '@cover', '@sheets', '@layer']);
 export function charted(E) {
   const twice = f => (name, arg) => { const r = f(name, arg); return AGAIN.has(name) && settle(E) ? f(name, arg) : r; };
   return { ...E, bytes: twice(E.bytes), text: twice(E.text) };

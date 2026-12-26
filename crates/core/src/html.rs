@@ -90,25 +90,8 @@ impl Editor {
                 self.doc.data.lang().code, esc(&self.doc.title), FRAME.replace("<meta charset=\"utf-8\">", "")
             );
         }
-        let was = (self.view, self.scale, self.viewing, self.current);
-        let flowed = self.unflow();
         let single = self.doc.page.single && self.doc.page.count > 1;
-        let spread = self.spread(300);
-        let wide = self.layer("wide");
-        if spread {
-            self.unflow();
-        }
-        // Borrow the phone layout for a moment.
-        self.viewing = true;
-        self.scale = 1.0;
-        self.view.w = 390.0;
-        self.reflow();
-        let phone = if self.wide.is_some() { self.layer("phone") } else { String::new() };
-        self.unflow();
-        (self.view, self.scale, self.viewing, self.current) = was;
-        if flowed {
-            self.reflow();
-        }
+        let (wide, phone) = (self.part("page"), self.part("phone"));
         let color = self.doc.page.color;
         let mut css = format!(
             "body{{margin:0;background:{}}}svg{{display:block;width:100%;height:auto;margin:0 auto}}.wide svg{{max-width:{}px}}text{{white-space:pre;font-kerning:none}}a:hover{{opacity:.8}}",
@@ -131,6 +114,34 @@ impl Editor {
             self.doc.data.lang().code,
             esc(&self.doc.title)
         )
+    }
+
+    /// Only the drawing of it, as SVG: the "page", as on a "phone" if that is
+    /// another one, or the sheets of "paper".
+    pub fn part(&mut self, what: &str) -> String {
+        if what == "paper" {
+            return self.on_paper(|e| e.layer("wide"));
+        }
+        let was = (self.view, self.scale, self.viewing, self.current);
+        let flowed = self.unflow();
+        let mut o = String::new();
+        if what == "phone" {
+            // Borrow the phone layout for a moment.
+            (self.viewing, self.scale, self.view.w) = (true, 1.0, 390.0);
+            self.reflow();
+            if self.wide.is_some() {
+                o = self.layer("phone");
+            }
+        } else {
+            self.spread(300);
+            o = self.layer("wide");
+        }
+        self.unflow();
+        (self.view, self.scale, self.viewing, self.current) = was;
+        if flowed {
+            self.reflow();
+        }
+        o
     }
 
     fn layer(&self, class: &str) -> String {
