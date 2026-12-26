@@ -18,32 +18,53 @@ A side is one of
     { "command": ["python3", "old.py"] }   a program, which gets the payload and the PDF to write
     { "url", "headers", "method", "body" }   asked by HTTP. The body is the payload, or "body" with
                                         "$payload" in it. $NAMES in headers come from the environment
-Needs poppler (pdftotext, pdftoppm, pdfinfo, pdffonts), numpy and OpenCV. Writes index.html and
+Needs poppler (pdftoppm, pdfinfo, pdffonts), pdfplumber, numpy and OpenCV. Writes index.html and
 results.json, and ends with 1 if a pair isn't the same. See docs/COMPARE.md.
 """
 import argparse, collections, concurrent.futures, glob, html, json, os, re, shutil, subprocess, sys, tempfile, time, unicodedata, urllib.request
 
 import cv2
 import numpy as np
+import pdfplumber
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 run = lambda *a: subprocess.run(a, capture_output=True, text=True, errors="replace")
-Word = collections.namedtuple("Word", "page x0 y0 x1 y1 text")
+Word = collections.namedtuple("Word", "page x0 y0 x1 y1 text size bold color")
+
+
+def color(c):
+    """Any color as red, green and blue from 0 to 255."""
+    c = [float(v) for v in (c if isinstance(c, (list, tuple)) else [c]) if isinstance(v, (int, float))]
+    if len(c) == 4: c = [(1 - v) * (1 - c[3]) for v in c[:3]]
+    return tuple(round(v * 255) for v in (c * 3 if len(c) == 1 else c)[:3]) or (0, 0, 0)
 
 
 def words(path):
-    """Every word with its place in points, and the size of each page."""
-    r = run("pdftotext", "-bbox", path, "-")
-    if r.returncode: raise ValueError(f"{path} can't be read: {r.stderr.strip()[:200]}")
+    """Every word with its place, and the size of each page, in points. y1 is the line that its letters stand on."""
     pages, out = [], []
-    for line in r.stdout.splitlines():
-        if m := re.search(r'<page width="([\d.]+)" height="([\d.]+)"', line): pages.append((float(m[1]), float(m[2])))
-        elif m := re.search(r'<word xMin="([-\d.]+)" yMin="([-\d.]+)" xMax="([-\d.]+)" yMax="([-\d.]+)">(.*)</word>', line):
-            # ﬁ and fi are the same letters, and a soft hyphen is none.
-            t = unicodedata.normalize("NFKC", html.unescape(m[5])).replace("\u00ad", "").strip()
-            if t: out.append(Word(len(pages), *map(float, m.groups()[:4]), t))
+    try: pdf = pdfplumber.open(path)
+    except Exception as e: raise ValueError(f"{path} can't be read: {type(e).__name__} {e}")
+    with pdf:
+        for n, page in enumerate(pdf.pages, 1):
+            pages.append((float(page.width), float(page.height)))
+            now, last = [], None
+            def done():
+                # ﬁ and fi are the same letters, and a soft hyphen is none.
+                t = unicodedata.normalize("NFKC", "".join(c["text"] for c in now)).replace("\u00ad", "").strip()
+                if t:
+                    c = now[0]
+                    out.append(Word(n, c["x0"], c["foot"] - c["size"], now[-1]["x1"], c["foot"], t, c["size"], bool(re.search("bold|black|heavy|semi", c["fontname"], re.I)), color(c["non_stroking_color"] or 0)))
+                now.clear()
+            for c in page.chars:
+                if not c["text"].strip(): done(); continue
+                m = c["matrix"]
+                c["foot"] = page.height - m[5]
+                # A leaning letter reaches out of its place, so go by how far it moves on.
+                if abs(m[1]) < 1e-6: c["x0"], c["x1"] = m[4], m[4] + c["adv"] * m[0]
+                if now and (abs(c["foot"] - now[-1]["foot"]) > 0.6 or not -0.4 < (c["x0"] - now[-1]["x1"]) / max(c["size"], 1) < 0.22): done()
+                now.append(c)
+            done()
     return pages, out
-
 
 
 def skipped(ws, ignore, areas):
@@ -96,7 +117,7 @@ def steps(pairs, tolerance):
     out = []
     by = collections.defaultdict(list)
     for a, b in pairs:
-        if a.page == b.page: by[a.page].append((a.y0, b.y0 - a.y0, b.x0 - a.x0, a.text))
+        if a.page == b.page: by[a.page].append((a.y1, b.y1 - a.y1, b.x0 - a.x0, a.text))
     for page, l in sorted(by.items()):
         l.sort()
         was = 0
@@ -148,12 +169,15 @@ def compare(old, new, out=None, name="pair", tolerance=2.0, ignore=(), areas=(),
     a, b = skipped(a, ignore, areas), skipped(b, ignore, areas)
     pairs, missing, added = pair(a, b)
     here = [(p, q) for p, q in pairs if p.page == q.page]
-    # A box around a word has the height of its font, which programs understand differently: what counts is its foot.
-    off = [max(abs(q.x0 - p.x0), abs(q.x1 - p.x1), abs((q.y0 + q.y1) - (p.y0 + p.y1)) / 2) for p, q in here]
+    off = [max(abs(q.x0 - p.x0), abs(q.x1 - p.x1), abs(q.y1 - p.y1)) for p, q in here]
+    # Letters of the same size, weight and color.
+    styled = [abs(p.size - q.size) < 0.4 and p.bold == q.bold and max(abs(a - b) for a, b in zip(p.color, q.color)) <= 12 for p, q in pairs]
+    odd = collections.Counter((round(p.size, 1), p.bold, p.color, round(q.size, 1), q.bold, q.color) for (p, q), ok in zip(pairs, styled) if not ok)
     r = {
         "name": name, "pages": [len(pa), len(pb)], "same_size": pa == pb or len(pa) == len(pb) and all(abs(x - y) < 1 for p, q in zip(pa, pb) for x, y in zip(p, q)),
         "words": [len(a), len(b)], "text": round(100 * (2 * len(pairs) / max(len(a) + len(b), 1)) if missing or added else 100.0, 2),
         "placed": round(100 * sum(d <= tolerance for d in off) / max(len(pairs), 1), 2) if pairs else 100.0,
+        "styled": round(100 * sum(styled) / max(len(styled), 1), 2), "styles": [[*k, n] for k, n in odd.most_common(12)],
         "moved": round(float(np.median(off)), 2) if off else 0.0,
         "missing": [[w.page, round(w.x0), round(w.y0), w.text] for w in missing[:200]], "added": [[w.page, round(w.x0), round(w.y0), w.text] for w in added[:200]],
         "other_page": len(pairs) - len(here), "steps": steps(pairs, tolerance), "old": facts(old), "new": facts(new), "look": [],
@@ -174,8 +198,8 @@ def compare(old, new, out=None, name="pair", tolerance=2.0, ignore=(), areas=(),
                         if w.page == i + 1: cv2.rectangle(img, (int(w.x0 * s) - 1, int(w.y0 * s) - 1), (int(w.x1 * s) + 1, int(w.y1 * s) + 1), (0, 140, 255), 2)
                 cv2.imwrite(f"{out}/{name}-{i + 1}.png", np.hstack([x, np.full((x.shape[0], 12, 3), 200, np.uint8), y]))
     all_look = sum(r["look"]) / max(len(r["look"]), 1)
-    r["is"] = "same" if r["pages"][0] == r["pages"][1] and r["same_size"] and not missing and not added and r["placed"] >= 99 and all_look >= 97 else "close" if r["pages"][0] == r["pages"][1] and r["text"] >= 99 and r["placed"] >= 90 else "different"
-    r["score"] = round(0.5 * r["text"] + 0.3 * r["placed"] + 0.2 * all_look, 1)
+    r["is"] = "same" if r["pages"][0] == r["pages"][1] and r["same_size"] and not missing and not added and r["placed"] >= 99 and r["styled"] >= 99 and all_look >= 97 else "close" if r["pages"][0] == r["pages"][1] and r["text"] >= 99 and r["placed"] >= 90 else "different"
+    r["score"] = round(0.4 * r["text"] + 0.3 * r["placed"] + 0.1 * r["styled"] + 0.2 * all_look, 1)
     return r
 
 
@@ -200,7 +224,8 @@ def make(side, file, name, to, folder):
         r = subprocess.run([*side["command"], file, os.path.abspath(to)], cwd=folder, capture_output=True, text=True)
         if r.returncode or not os.path.exists(to): raise ValueError(f"{side['command'][0]}: {r.stderr.strip()[-300:]}")
     elif "template" in side:
-        r = run(side.get("program") or os.environ.get("LILAVATI") or os.path.join(HERE, "../target/release/lilavati"), at(side["template"]), "--payload", file, "-o", to, *side.get("options", []))
+        # What the options name stands beside the plan.
+        r = subprocess.run([os.path.abspath(side.get("program") or os.environ.get("LILAVATI") or f"{HERE}/../target/release/lilavati"), at(side["template"]), "--payload", os.path.abspath(file), "-o", os.path.abspath(to), *side.get("options", [])], cwd=folder, capture_output=True, text=True)
         if r.returncode or not os.path.exists(to): raise ValueError(f"lilavati: {r.stderr.strip()[:300]}")
     else:
         payload = json.load(open(file, encoding="utf-8"))
@@ -246,6 +271,7 @@ def told(r):
     for k, what in (("missing", "Words that are gone"), ("added", "Words that weren't there")):
         if r[k]: o.append(f"<p><b>{what}</b> ({len(r[k])}): " + " ".join(f"<code title='page {p}, {x} from the left, {y} from the top'>{e(t)}</code>" for p, x, y, t in r[k][:80]) + "</p>")
     if r["other_page"]: o.append(f"<p>{r['other_page']} words are on another page.</p>")
+    for a, ab, ac, b, bb, bc, n in r["styles"]: o.append(f"<p>{n} words were {a} pt{' bold' if ab else ''} <span style='background:rgb{ac};color:transparent'>██</span> and are {b} pt{' bold' if bb else ''} <span style='background:rgb{bc};color:transparent'>██</span></p>")
     for s in r["steps"][:20]: o.append(f"<p>Page {s['page']}: from “{e(s['word'])}” ({s['y']} from the top) on, everything is {abs(s['lower'])} pt {'lower' if s['lower'] > 0 else 'higher'} than before.</p>")
     for i, l in enumerate(r["look"]): o.append(f"<p>Page {i + 1}: {l} % looks alike</p><img loading=lazy src='{e(urllib.request.quote(r['name']))}-{i + 1}.png' alt='Page {i + 1}, old and new'>")
     return "".join(o)
@@ -255,8 +281,8 @@ def report(results, out, seconds):
     e, count = html.escape, collections.Counter(r["is"] for r in results)
     ms = lambda i: [r["took"][i] * 1000 for r in results if r.get("took", [None, None])[i] is not None] if results else []
     speed = "".join(f"<p>{who}: {np.median(t):.0f} ms for half of them, {np.percentile(t, 95):.0f} ms for 95 %.</p>" for who, t in (("Old", ms(0)), ("New", ms(1))) if t)
-    rows = "".join(f"<tr><td><a href='#{e(r['name'])}'>{e(r['name'])}</a><td class={r['is']}>{r['is']}<td>{r['score']}" + (f"<td>{r['pages'][0]} → {r['pages'][1]}<td>{r['text']} %<td>{r['placed']} %<td>{r['moved']} pt<td>{min(r['look'] or [0])} %" if "text" in r else "<td colspan=5>") for r in results)
-    open(f"{out}/index.html", "w", encoding="utf-8").write(f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>PDFs compared</title><style>{STYLE}</style><h1>PDFs compared</h1><p>{len(results)} pairs in {seconds:.1f} s: " + ", ".join(f"<b class={k}>{v} {k}</b>" for k, v in count.items()) + f".</p>{speed}<table><tr><th>Document<th>Is<th>Score<th>Pages<th>Words alike<th>In place<th>Usually moved<th>Worst page looks alike</tr>{rows}</table>"
+    rows = "".join(f"<tr><td><a href='#{e(r['name'])}'>{e(r['name'])}</a><td class={r['is']}>{r['is']}<td>{r['score']}" + (f"<td>{r['pages'][0]} → {r['pages'][1]}<td>{r['text']} %<td>{r['placed']} %<td>{r['styled']} %<td>{r['moved']} pt<td>{min(r['look'] or [0])} %" if "text" in r else "<td colspan=6>") for r in results)
+    open(f"{out}/index.html", "w", encoding="utf-8").write(f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>PDFs compared</title><style>{STYLE}</style><h1>PDFs compared</h1><p>{len(results)} pairs in {seconds:.1f} s: " + ", ".join(f"<b class={k}>{v} {k}</b>" for k, v in count.items()) + f".</p>{speed}<table><tr><th>Document<th>Is<th>Score<th>Pages<th>Words alike<th>In place<th>Same letters<th>Usually moved<th>Worst page looks alike</tr>{rows}</table>"
         + "".join(f"<details id='{e(r['name'])}'><summary>{e(r['name'])}: <span class={r['is']}>{r['is']}</span></summary>{told(r)}</details>" for r in results))
     json.dump(results, open(f"{out}/results.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
@@ -284,13 +310,13 @@ def main():
     else: p.error("give two PDFs, two folders, or --plan")
     if not jobs: p.error("there is nothing to compare")
     t = time.perf_counter()
-    with concurrent.futures.ThreadPoolExecutor(a.workers or plan.get("workers", os.cpu_count())) as pool:
+    with concurrent.futures.ProcessPoolExecutor(a.workers or plan.get("workers", os.cpu_count())) as pool:
         results = list(pool.map(one, jobs[:a.limit]))
     results.sort(key=lambda r: r["score"])
     seconds = time.perf_counter() - t
     report(results, a.out, seconds)
     for r in results[:40]:
-        print(f"{r['name'][:36]:36} {r['is']:9} " + (r["error"][:150] if "error" in r else f"{r['score']:5} text {r['text']:6} placed {r['placed']:6} moved {r['moved']:5} look {min(r['look'] or [0]):6} pages {r['pages'][0]}/{r['pages'][1]}"))
+        print(f"{r['name'][:36]:36} {r['is']:9} " + (r["error"][:150] if "error" in r else f"{r['score']:5} text {r['text']:6} placed {r['placed']:6} styled {r['styled']:6} moved {r['moved']:5} look {min(r['look'] or [0]):6} pages {r['pages'][0]}/{r['pages'][1]}"))
     count = collections.Counter(r["is"] for r in results)
     print(f"{len(results)} pairs in {seconds:.1f} s: " + ", ".join(f"{v} {k}" for k, v in count.items()) + f". See {a.out}/index.html")
     return count["same"] != len(results)

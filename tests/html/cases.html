@@ -157,3 +157,22 @@ One<br>Two<br><br>Four<p>Next<br></p>After
 
 <!-- quotes and marks -->
 <blockquote>Said by someone, with enough words for two lines in the narrow room</blockquote><p>H<sub>2</sub>O and x<sup>2</sup></p><dl><dt>Term</dt><dd>What it means</dd></dl>
+
+<!-- positions: from the edges -->
+<style>.b { position: relative; height: 120px; border: 4px solid #888; padding: 10px } .b span { position: absolute }</style><div class="b">In the flow<span style="top:5px;right:8px">top right</span><span style="bottom:6px;left:20px">bottom left</span><span style="right:10%;bottom:25%">shares</span></div><p>After</p>
+
+<!-- positions: between two edges -->
+<div style="position:relative;height:100px;width:400px"><div style="position:absolute;left:20px;right:30px;top:10px;text-align:right">stretched to the right</div><div style="position:absolute;left:0;right:0;width:200px;margin:0 auto;top:50px">in the middle</div><div style="position:absolute;inset:70px 0 0 100px">inset</div></div><p>After</p>
+
+<!-- positions: where it would have been -->
+<div style="position:relative"><p>First words</p><div style="position:absolute">not in the flow, so what follows stands on it</div><p style="margin-top:40px">Second words</p></div>
+
+<!-- positions: moved from its place -->
+<p>One</p><p style="position:relative;top:10px;left:25px">moved</p><p style="position:relative;bottom:4px;right:-12px">up a little</p><p>Four</p>
+
+<!-- positions: without a box of its own -->
+<div style="padding:20px">Words<div style="position:absolute;top:3px;left:200px">from the page</div></div>
+
+<!-- positions: in rows and lines -->
+<div style="display:flex;position:relative;gap:10px;padding:8px"><div>left</div><div style="position:absolute;right:0;top:0">badge</div><div style="position:relative;top:6px">lower</div><div>right</div></div><p style="position:relative">A line with <b style="position:absolute;right:0">a note</b> beside it</p>
+

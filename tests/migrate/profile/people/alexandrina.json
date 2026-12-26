@@ -1,0 +1,38 @@
+{
+ "candidate": {
+  "first": "Alexandrina",
+  "last": "Longname-Placeholder",
+  "themself": "herself"
+ },
+ "job": {
+  "title": "Head of customer service and complaints",
+  "place": "Tallinn"
+ },
+ "date": "24 December 2026",
+ "results": [
+  {
+   "id": "CUST",
+   "stars": 3
+  },
+  {
+   "id": "PLAN",
+   "stars": 5
+  },
+  {
+   "id": "TEAM",
+   "stars": 2
+  },
+  {
+   "id": "LEAD",
+   "stars": 2
+  },
+  {
+   "id": "LEARN",
+   "stars": 4
+  },
+  {
+   "id": "CALM",
+   "stars": 5
+  }
+ ]
+}

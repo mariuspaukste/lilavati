@@ -1,0 +1,38 @@
+{
+ "candidate": {
+  "first": "Hi",
+  "last": "Highest",
+  "themself": "herself"
+ },
+ "job": {
+  "title": "Director",
+  "place": "Bergen"
+ },
+ "date": "24 December 2026",
+ "results": [
+  {
+   "id": "CUST",
+   "stars": 5
+  },
+  {
+   "id": "PLAN",
+   "stars": 5
+  },
+  {
+   "id": "TEAM",
+   "stars": 5
+  },
+  {
+   "id": "LEAD",
+   "stars": 5
+  },
+  {
+   "id": "LEARN",
+   "stars": 5
+  },
+  {
+   "id": "CALM",
+   "stars": 5
+  }
+ ]
+}

@@ -160,13 +160,22 @@ pub(super) struct Shape {
     pub before: Option<bool>,
     pub after: Option<bool>,
     pub whole: bool,
+    pub place: Place,
+    /// Top, right, bottom and left: how far, and whether that is a share.
+    pub from: [Option<(f32, bool)>; 4],
+    pub layer: i32,
+    /// A height as a part of the box around it, for what is taken out of the flow.
+    pub high_share: Option<f32>,
 }
+/// CSS Positioned Layout.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub(super) enum Place { #[default] Flow, Moved, Apart }
 impl Shape {
     pub fn new(show: Show) -> Shape {
         Shape {
             show, role: Role::None, share: None, steady: false, base: false, hidden: [false; 4], within: false, margin: [0.0; 4], auto: [false; 4], pad: [0.0; 4], border: [(0.0, Color(0)); 4], back: Color(0), radius: 0.0, whole_box: false, part: false,
             width: None, least: None, most: None, height: None, low: 0.0, opacity: 1.0, grow: 0.0, shrink: 1.0, basis: None, gap: [0.0; 2], upright: false, turned: false, order: 0, areas: vec![], area: None, down: false, wraps: false,
-            justify: Fit::Start, items: Fit::Stretch, own: None, cols: vec![], rows: vec![], cell: [(0, 1); 2], fall: None, closed: false, clips: false, before: None, after: None, whole: false,
+            justify: Fit::Start, items: Fit::Stretch, own: None, cols: vec![], rows: vec![], cell: [(0, 1); 2], fall: None, closed: false, clips: false, before: None, after: None, whole: false, place: Place::Flow, from: [None; 4], layer: 0, high_share: None,
         }
     }
     /// The space between the cells of a table, if they don't share their borders.
@@ -206,6 +215,11 @@ impl Shape {
 /// Top, right, bottom and left from one to four values.
 fn four(v: &str) -> Option<[&str; 4]> {
     Some(match parts(v)[..] { [a] => [a; 4], [a, b] => [a, b, a, b], [a, b, c] => [a, b, c, b], [a, b, c, d] => [a, b, c, d], _ => return None })
+}
+/// How far from an edge. A share is settled when the box around it is known.
+fn far(v: &str, size: f32) -> Option<(f32, bool)> {
+    if let Some(p) = v.strip_suffix('%') { return Some((p.trim().parse::<f32>().ok()? / 100.0, true)) }
+    length(v, size, 0.0).map(|l| (l, false))
 }
 /// What a rule about the end of a page asks for.
 fn breaks(v: &str) -> Option<bool> {
@@ -527,7 +541,7 @@ impl<'a> Page<'a> {
             }
             "min-width" => b.least = len(v).filter(|_| b.role == Role::None || !v.ends_with('%')),
             "max-width" => b.most = len(v),
-            "height" => b.height = length(v, size, 0.0).filter(|_| !v.contains('%')),
+            "height" => { b.high_share = v.strip_suffix('%').and_then(|p| p.trim().parse::<f32>().ok()).map(|p| p / 100.0); b.height = length(v, size, 0.0).filter(|_| !v.contains('%')) }
             "min-height" => b.low = length(v, size, 0.0).unwrap_or(0.0),
             "flex" => {
                 let p = parts(v);
@@ -618,7 +632,11 @@ impl<'a> Page<'a> {
             "direction" => { st.rtl = v == "rtl"; if st.rtl { st.align = 2; } }
             "font-variant-numeric" | "font-kerning" | "text-size-adjust" | "-webkit-text-size-adjust" | "-webkit-font-smoothing" | "cursor" | "print-color-adjust" | "-webkit-print-color-adjust" | "overflow-wrap" | "word-break" | "word-wrap" => {}
             "hyphens" => st.hyphens = v == "auto",
-            "position" => return v == "static" || v == "relative",
+            // What would stay while the page moves has no meaning on paper, and is where it begins.
+            "position" => b.place = match v { "static" => Place::Flow, "relative" | "sticky" => Place::Moved, "absolute" | "fixed" => Place::Apart, _ => return false },
+            "top" | "right" | "bottom" | "left" => { let i = SIDES.iter().position(|s| *s == k).unwrap_or(0); b.from[i] = far(v, size); }
+            "inset" => if let Some(f) = four(v) { b.from = f.map(|v| far(v, size)) },
+            "z-index" => b.layer = v.parse().unwrap_or(0),
             "break-inside" | "page-break-inside" => b.whole = v.starts_with("avoid"),
             "break-before" | "page-break-before" => b.before = breaks(v),
             "break-after" | "page-break-after" => b.after = breaks(v),

@@ -77,14 +77,17 @@ impl Editor {
         self.doc.extra = other.doc.extra.clone();
         self.doc.groups = other.doc.groups.clone();
         self.doc.heads = other.doc.heads.clone();
+        self.doc.scripted = other.doc.scripted;
 
         let gone: Vec<Id> = self.doc.nodes.iter().map(|n| n.id).filter(|id| other.doc.pos(*id).is_none()).collect();
         for id in gone {
             self.apply(Op::Del(id));
         }
+        // With other letters nothing looks as it did, even where the script says the same.
+        let fresh = std::mem::replace(&mut self.letters, crate::fonts::rev()) != crate::fonts::rev();
         for (i, n) in other.doc.nodes.iter().enumerate() {
             let old = self.doc.node(n.id);
-            if old.is_none_or(|o| self.written(o) != other.written(n)) {
+            if fresh || old.is_none_or(|o| self.written(o) != other.written(n)) {
                 let new = old.is_none();
                 let mut n = n.clone();
                 // Drawn anew, since the drawing holds numbers of pictures.

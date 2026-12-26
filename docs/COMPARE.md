@@ -8,21 +8,22 @@ python3 tools/compare.py old/ new/ --out compared             # files of the sam
 python3 tools/compare.py --plan plan.json --out compared      # makes both, for each payload
 ```
 
-It needs Python with numpy and OpenCV, and poppler's programs. `compared/index.html` shows all pairs, the worst first, with both pages side by side and what differs in boxes. `compared/results.json` has the same for programs. It ends with 1 unless all pairs are the same.
+It needs Python with numpy, OpenCV and pdfplumber, and poppler's programs. `compared/index.html` shows all pairs, the worst first, with both pages side by side and what differs in boxes. `compared/results.json` has the same for programs. It ends with 1 unless all pairs are the same.
 
 ## What is measured
 
 | | How |
 |---|---|
 | **Words alike** | Every word of one that the other has too. Ligatures and soft hyphens don't count, and words that are cut in pieces differently on the same line don't either |
-| **In place** | Words on the same page whose left, right and height are off by no more than the tolerance, 2 points as usual |
+| **In place** | Words on the same page whose left, right and foot are off by no more than the tolerance, 2 points as usual |
+| **Same letters** | Words of the same size (0.4 points), weight and color |
 | **Looks alike** | Share of what is drawn that is also drawn in the other, within three quarters of the tolerance, at 72 dots per inch. It sees colors, lines, charts and pictures |
 | **From where on** | The word at which everything below begins to stand higher or lower. That is where to look in the script |
 | Also | Number and size of pages, fonts, words that went to another page, size of the file, how long each took |
 
 | It is | If |
 |---|---|
-| `same` | Pages and their size agree, no word is missing or added, 99 % are in place, and pages look alike to 97 % |
+| `same` | Pages and their size agree, no word is missing or added, 99 % are in place and in the same letters, and pages look alike to 97 % |
 | `close` | As many pages, 99 % of words alike, 90 % in place |
 | `different` | Anything else |
 | `failed` | One of them couldn't be made or read. The reason is told |

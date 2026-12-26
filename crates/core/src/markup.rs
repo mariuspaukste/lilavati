@@ -17,7 +17,7 @@ use crate::model::*;
 use crate::rich::{set_lines, Bit, Column, Look, Skin, Tall, Thing};
 use std::collections::HashMap;
 use std::rc::Rc;
-use style::{Role, Shape, Show, Style, White};
+use style::{Place, Role, Shape, Show, Style, White};
 
 pub use stand::qr;
 pub(crate) use stand::{film, note};
@@ -44,7 +44,12 @@ struct Page<'a> {
     /// before. Without them boxes inside boxes take twice as long each time.
     sizes: HashMap<(*const El, u32, bool), f32>,
     done: HashMap<Key, Done>,
+    /// What has a place of its own, until the box that it is placed in is known.
+    apart: Vec<Apart<'a>>,
+    /// Where the content of the box begins that is laid out now.
+    here: [f32; 2],
 }
+struct Apart<'a> { e: &'a El, st: Style, path: Vec<&'a El>, at: [f32; 2] }
 type Key = (*const El, [u32; 5], bool);
 type Done = (Rc<Vec<Mark>>, Took);
 
@@ -112,7 +117,7 @@ pub(crate) fn still(html: &str, w: f32, ink: Color, paper: Option<Rc<Lang>>, ass
 fn laid_out(html: &str, w: f32, ink: Color, paper: Option<Rc<Lang>>, assets: &mut Vec<Rc<str>>) -> Still {
     let root = parse(html);
     let lang = root.els().find(|e| e.tag == "html").and_then(|e| e.get("lang")).unwrap_or("en").to_string();
-    let mut p = Page { assets, paper, lang, rules: vec![], foreign: false, paging: Paging::default(), quiet: 0, loose: false, work: 0, skins: 0, sizes: HashMap::new(), done: HashMap::new() };
+    let mut p = Page { assets, paper, lang, rules: vec![], foreign: false, paging: Paging::default(), quiet: 0, loose: false, work: 0, skins: 0, sizes: HashMap::new(), done: HashMap::new(), apart: vec![], here: [0.0; 2] };
     p.collect(&root, w);
     p.rules.sort_by_key(|r| r.weight);
     let base = Style {
@@ -126,6 +131,7 @@ fn laid_out(html: &str, w: f32, ink: Color, paper: Option<Rc<Lang>>, assets: &mu
     let mut art = vec![];
     // Margins vanish at the edges of the page.
     let took = p.fill(&root, &base, Spot { x: 0.0, y: 0.0, w, h: None }, [true, true], &mut art, &mut vec![&root]);
+    p.placed(0, [0.0, 0.0, w, took.h], 0, &mut art);
     Still { art, height: took.h, foreign: p.foreign, paging: Rc::new(p.paging) }
 }
 
@@ -182,7 +188,7 @@ impl<'a> Page<'a> {
                 Item::Text(_) => break,
                 Item::El(k) => {
                     let (s, b) = self.style(k, st, w, path);
-                    if b.show == Show::None {
+                    if b.show == Show::None || b.place == Place::Apart {
                         continue;
                     }
                     if b.within || b.show == Show::Inline && !self.holds_blocks(k) {
@@ -220,6 +226,8 @@ impl<'a> Page<'a> {
         let sides = b.sides();
         let high = at.h.or(b.high());
         let inside = Spot { x: at.x + pad[3] + edge[3], y: at.y + pad[0] + edge[0], w: (at.w - sides[0]).max(1.0), h: high.map(|h| (h - sides[1]).max(0.0)) };
+        let mark = self.apart.len();
+        self.here = [inside.x, inside.y];
         path.push(e);
         let mut took = match &*e.tag {
             "hr" => Took { h: 1.0, ..Took::default() },
@@ -231,6 +239,9 @@ impl<'a> Page<'a> {
         took.h = high.unwrap_or(took.h + sides[1]).max(b.lowest());
         took.right = b.wide().map_or(took.right + pad[1] + edge[1], |w| at.x + w);
         let w = if self.loose { took.right - at.x } else { at.w };
+        if b.place != Place::Flow {
+            self.placed(mark, [at.x + edge[3], at.y + edge[0], w - edge[1] - edge[3], took.h - edge[0] - edge[2]], from, out);
+        }
         self.frame(b, at.x, at.y, w, took.h, from, out);
         if e.tag == "hr" && edge == [0.0; 4] && !b.back.visible() {
             out.push(Prim::Rect { x: at.x, y: at.y, w: at.w, h: 1.0, r: 0.0, ink: Ink::fill(0xb8bc_c4ff) }.into());
@@ -239,6 +250,52 @@ impl<'a> Page<'a> {
             faded(&mut out[from..], b.opacity);
         }
         took
+    }
+    /// Something that isn't in the flow. `at` is where it would have been.
+    fn aside(&mut self, e: &'a El, st: &Style, path: &[&'a El], at: [f32; 2]) {
+        // What is laid out twice counts once.
+        self.apart.retain(|a| !std::ptr::eq(a.e, e));
+        self.apart.push(Apart { e, st: st.clone(), path: path.to_vec(), at });
+    }
+    /// CSS Positioned Layout: everything set aside since `mark` finds its place
+    /// in this box, above what is in the flow, or below it (since `from`).
+    fn placed(&mut self, mark: usize, [x, y, w, h]: [f32; 4], from: usize, out: &mut Vec<Mark>) {
+        if self.apart.len() <= mark { return }
+        let all = self.apart.split_off(mark);
+        if self.loose { return }
+        self.quiet += 1;
+        let mut done: Vec<(i32, Vec<Mark>)> = vec![];
+        for Apart { e, st, mut path, at } in all {
+            let (s, mut b) = self.style(e, &st, w, &path);
+            if b.show == Show::Inline { b.show = Show::Block }
+            (b.within, b.closed) = (false, true);
+            let of = |i: usize| b.from[i].map(|(v, share)| if share { v * if i % 2 == 0 { h } else { w } } else { v });
+            let sides = [b.margin[1] + b.margin[3], b.margin[0] + b.margin[2]];
+            let room = (w - of(3).unwrap_or(0.0) - of(1).unwrap_or(0.0) - sides[0]).max(1.0);
+            let mut art = vec![];
+            let high = b.high().or(b.high_share.map(|p| p * h)).or(of(0).zip(of(2)).map(|(a, c)| (h - a - c - sides[1]).max(0.0)));
+            let (bw, bh) = if solid(e) {
+                b.height = b.height.or(high);
+                if b.width.is_none() && of(1).is_some() && of(3).is_some() { b.width = Some(room) }
+                let [bw, bh] = self.solid(e, &s, &b, w, &mut art);
+                (bw, bh)
+            } else {
+                let bw = b.wide().unwrap_or_else(|| if of(1).is_some() && of(3).is_some() { room } else { self.wants(e, &s, &b, room, &mut path).min(room) + 0.02 });
+                let took = self.boxed(e, &s, &b, Spot { x: 0.0, y: 0.0, w: bw, h: high }, &mut art, &mut path);
+                (bw, took.h)
+            };
+            // Between two edges, margins that are auto put it into the middle.
+            let free = |a: f32, c: f32, all: f32, own: f32, i: usize| if b.auto[i] && b.auto[(i + 2) % 4] { ((all - a - c - own) / 2.0).max(0.0) } else { 0.0 };
+            let left = match (of(3), of(1)) { (Some(l), r) => x + l + b.margin[3] + r.map_or(0.0, |r| free(l, r, w, bw, 3)), (None, Some(r)) => x + w - r - b.margin[1] - bw, _ => at[0] + b.margin[3] };
+            let top = match (of(0), of(2)) { (Some(t), c) => y + t + b.margin[0] + c.map_or(0.0, |c| free(t, c, h, bh, 0)), (None, Some(c)) => y + h - c - b.margin[2] - bh, _ => at[1] + b.margin[0] };
+            shift(&mut art, left, top);
+            done.push((b.layer, art));
+        }
+        self.quiet -= 1;
+        done.sort_by_key(|d| d.0);
+        let (below, above): (Vec<_>, Vec<_>) = done.into_iter().partition(|d| d.0 < 0);
+        out.splice(from..from, below.into_iter().flat_map(|d| d.1));
+        out.extend(above.into_iter().flat_map(|d| d.1));
     }
     /// Background and borders go under what was drawn since `at`.
     fn frame(&self, b: &Shape, x: f32, y: f32, w: f32, h: f32, at: usize, out: &mut Vec<Mark>) {
@@ -271,10 +328,12 @@ impl<'a> Page<'a> {
         if let Some(w) = self.sizes.get(&key) {
             return *w;
         }
+        let kept = self.apart.len();
         let was = (self.loose, self.quiet, self.foreign);
         (self.loose, self.quiet) = (true, self.quiet + 1);
         let took = if solid(e) { Took { right: self.solid(e, st, b, room.min(600.0), &mut vec![])[0], ..Took::default() } } else { self.boxed(e, st, b, Spot { x: 0.0, y: 0.0, w: room, h: None }, &mut vec![], path) };
         (self.loose, self.quiet, self.foreign) = was;
+        self.apart.truncate(kept);
         let w = b.bound(took.right.clamp(0.0, ENDLESS));
         self.sizes.insert(key, w);
         w
@@ -324,6 +383,10 @@ impl<'a> Page<'a> {
             if b.show == Show::None {
                 continue;
             }
+            if b.place == Place::Apart {
+                self.aside(k, st, path, [x, f.y + if f.first { 0.0 } else { f.gap.size() }]);
+                continue;
+            }
             // Decided by its display, or by what is in it.
             let line = b.within || b.show == Show::Inline && !FILMS.contains(&&*k.tag) && !self.holds_blocks(k);
             if line {
@@ -339,6 +402,7 @@ impl<'a> Page<'a> {
             self.begins(f.y, &mut f.stays, &b);
             // The space above it is dropped where a page ends.
             if self.quiet == 0 && start - was > 0.5 { self.paging.gaps.push([was, start]) }
+            let drawn = out.len();
             let thing = solid(k);
             let room = w - b.margin[1] - b.margin[3];
             let bw = if thing || b.role == Role::Table && b.width.is_none() { self.wants(k, &s, &b, room, path).min(if thing || self.loose { ENDLESS } else { room }) } else { b.wide().unwrap_or_else(|| b.bound(room)).min(if self.loose { ENDLESS } else { room }) }.max(1.0);
@@ -368,6 +432,7 @@ impl<'a> Page<'a> {
                 }
                 took
             };
+            if b.place == Place::Moved { let [dx, dy] = moved(&b, w, at.h); shift(&mut out[drawn..], dx, dy) }
             f.y += took.h;
             f.right = f.right.max(took.right + b.margin[1]);
             f.gap = took.below.and(Gap::of(b.margin[2]));
@@ -545,7 +610,10 @@ impl<'a> Page<'a> {
                     if s.look.skin.is_none() {
                         s.look.skin = st.look.skin.clone();
                     }
-                    if kb.show != Show::None {
+                    if kb.place == Place::Apart {
+                        let at = self.here;
+                        self.aside(k, &st, path, at);
+                    } else if kb.show != Show::None {
                         self.inline(k, &s, &kb, w, bits, path);
                     }
                 }
@@ -731,6 +799,11 @@ fn faded(art: &mut [Mark], opacity: f32) {
 }
 fn solid(e: &El) -> bool {
     THINGS.contains(&&*e.tag) || FILMS.contains(&&*e.tag)
+}
+/// How far a box is moved from its place, while others stay as if it weren't.
+fn moved(b: &Shape, w: f32, h: Option<f32>) -> [f32; 2] {
+    let of = |i: usize| b.from[i].and_then(|(v, share)| if !share { Some(v) } else if i % 2 == 1 { Some(v * w) } else { h.map(|h| h * v) });
+    [of(3).or(of(1).map(|v| -v)).unwrap_or(0.0), of(0).or(of(2).map(|v| -v)).unwrap_or(0.0)]
 }
 /// Whether nothing at all is in a block, so that margins go right through it.
 fn hollow(e: &El, b: &Shape) -> bool {

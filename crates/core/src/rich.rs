@@ -115,6 +115,11 @@ impl Look {
         Look { face, size, color, link: "".into(), under: false, strike: false, rise: 0.0, spacing: 0.0, solid: false, skin: None }
     }
     fn width(&self, s: &str) -> f32 {
+        // The number of a page isn't known yet. Most have one digit or two.
+        if let Some(i) = s.find("{page") {
+            let end = s[i..].find('}').map_or(s.len(), |e| i + e + 1);
+            return self.width(&s[..i]) + self.width("8") + self.width(&s[end..]);
+        }
         if self.spacing == 0.0 { return self.face.width(s, self.size) }
         // Each letter is placed by itself.
         let f = self.face.font();

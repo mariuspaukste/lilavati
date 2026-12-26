@@ -1,0 +1,38 @@
+{
+ "candidate": {
+  "first": "Lo",
+  "last": "Lowest",
+  "themself": "himself"
+ },
+ "job": {
+  "title": "Clerk",
+  "place": "Oslo"
+ },
+ "date": "24 December 2026",
+ "results": [
+  {
+   "id": "CUST",
+   "stars": 1
+  },
+  {
+   "id": "PLAN",
+   "stars": 1
+  },
+  {
+   "id": "TEAM",
+   "stars": 1
+  },
+  {
+   "id": "LEAD",
+   "stars": 1
+  },
+  {
+   "id": "LEARN",
+   "stars": 1
+  },
+  {
+   "id": "CALM",
+   "stars": 1
+  }
+ ]
+}

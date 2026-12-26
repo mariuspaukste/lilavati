@@ -57,6 +57,8 @@ pub struct Editor {
     pub(crate) lenient: bool,
     pub doc: Doc,
     /// The same document laid out for paper, where some things are only for one of the two.
+    /// The letters that everything was drawn with, see `fonts::rev`.
+    pub(crate) letters: u32,
     pub sheet: Option<Box<Doc>>,
     pub(crate) sel: Vec<Id>,
     pub(crate) view: View,
@@ -108,7 +110,7 @@ impl Editor {
             gaps: vec![],
             lenient: false,
             doc: Doc::default(),
-            sheet: None,
+            letters: 0, sheet: None,
             sel: vec![],
             view: View { x: 0.0, y: 0.0, zoom: 1.0, w: 800.0, h: 600.0 },
             script,

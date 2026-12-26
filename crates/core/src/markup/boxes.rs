@@ -1,5 +1,5 @@
 //! Boxes side by side: flexible rows and columns, and grids.
-use super::style::{Fit, Shape, Show, Style, Track};
+use super::style::{Fit, Place, Shape, Show, Style, Track};
 use super::{shift, solid, Page, Spot, Took, ENDLESS};
 use crate::art::{Mark, Prim};
 use crate::dom::{El, Item};
@@ -40,6 +40,11 @@ impl<'a> Page<'a> {
                 Item::El(k) => {
                     let (s, mut b) = self.style(k, st, w, path);
                     if b.show == Show::None {
+                        continue;
+                    }
+                    if b.place == Place::Apart {
+                        let at = self.here;
+                        self.aside(k, st, path, at);
                         continue;
                     }
                     if b.show == Show::Inline {
@@ -97,7 +102,8 @@ impl<'a> Page<'a> {
         };
         let from = out.len();
         out.extend(art.iter().cloned());
-        shift(&mut out[from..], at.x, at.y);
+        let [dx, dy] = if b.place == Place::Moved { super::moved(b, at.w, at.h) } else { [0.0; 2] };
+        shift(&mut out[from..], at.x + dx, at.y + dy);
         Took { right: took.right + at.x, ..took }
     }
     fn child_wants(&mut self, c: &Child<'a>, room: f32, path: &mut Vec<&'a El>) -> f32 {

@@ -1,0 +1,38 @@
+{
+ "candidate": {
+  "first": "Peter",
+  "last": "Example",
+  "themself": "himself"
+ },
+ "job": {
+  "title": "Night shift lead",
+  "place": "Riga"
+ },
+ "date": "24 December 2026",
+ "results": [
+  {
+   "id": "CUST",
+   "stars": 4
+  },
+  {
+   "id": "PLAN",
+   "stars": 5
+  },
+  {
+   "id": "TEAM",
+   "stars": 1
+  },
+  {
+   "id": "LEAD",
+   "stars": 5
+  },
+  {
+   "id": "LEARN",
+   "stars": 1
+  },
+  {
+   "id": "CALM",
+   "stars": 4
+  }
+ ]
+}

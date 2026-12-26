@@ -1,0 +1,13 @@
+{
+ "take": [
+  "competency/{competency=@id}/statement/{kind=@kind,stars=@from..@to}/#text",
+  {
+   "from": "competency/{competency=@id}/@name",
+   "kind": "name"
+  }
+ ],
+ "names": {
+  "%FIRSTNAME%": "first",
+  "%THEMSELF%": "themself"
+ }
+}

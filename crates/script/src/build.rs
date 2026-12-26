@@ -317,6 +317,7 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
         }
     }
     ed.doc.heads = heads;
+    ed.doc.scripted = true;
     Ok(Built { ed, lines, asked, starts, parts, placed, texts })
 }
 

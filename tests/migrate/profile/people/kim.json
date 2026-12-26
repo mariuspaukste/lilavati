@@ -1,0 +1,38 @@
+{
+ "candidate": {
+  "first": "Kim",
+  "last": "Test",
+  "themself": "themself"
+ },
+ "job": {
+  "title": "Buyer",
+  "place": "Kaunas"
+ },
+ "date": "24 December 2026",
+ "results": [
+  {
+   "id": "CUST",
+   "stars": 5
+  },
+  {
+   "id": "PLAN",
+   "stars": 4
+  },
+  {
+   "id": "TEAM",
+   "stars": 4
+  },
+  {
+   "id": "LEAD",
+   "stars": 2
+  },
+  {
+   "id": "LEARN",
+   "stars": 2
+  },
+  {
+   "id": "CALM",
+   "stars": 2
+  }
+ ]
+}

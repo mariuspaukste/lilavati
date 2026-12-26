@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Written for this test. As an old system might have exported it. -->
+<library version="3">
+ <competency id="CUST" name="Serving customers">
+  <statement from="1" to="2" kind="fit">May see a customer's question as an interruption. %FIRSTNAME% is likely to need a clear routine for replies, and somebody who checks that they went out.</statement>
+  <statement from="3" to="3" kind="fit">Deals with customers in a friendly and correct way, and asks for help when a case is unusual.</statement>
+  <statement from="4" to="5" kind="fit">Finds out what customers need before they have said it twice. %FIRSTNAME% is likely to keep promises even when that takes an extra hour, and to tell colleagues what was learned.</statement>
+  <statement from="1" to="3" kind="ask">Tell me about a customer who was not satisfied. What did you do first?</statement>
+  <statement from="4" to="5" kind="ask">When did you last say no to a customer, and how did you say it?</statement>
+ </competency>
+ <competency id="PLAN" name="Planning work">
+  <statement from="1" to="2" kind="fit">Prefers to begin and see. Without a plan from outside, deadlines may come as a surprise &amp; other people may have to wait.</statement>
+  <statement from="3" to="3" kind="fit">Plans the week and keeps to most of it. Large tasks are easier when someone helps to cut them into parts.</statement>
+  <statement from="4" to="5" kind="fit">Knows on Monday what has to be done by Friday. %FIRSTNAME% notices early when something will be late, and says so while there is still time to act.</statement>
+  <statement from="1" to="3" kind="ask">Which task took much longer than you thought? How did you notice?</statement>
+  <statement from="4" to="5" kind="ask">What do you do when someone else's plan breaks yours?</statement>
+ </competency>
+ <competency id="TEAM" name="Working with others">
+  <statement from="1" to="2" kind="fit">Works best alone. In a team %FIRSTNAME% may keep problems to %THEMSELF% longer than is good for the result.</statement>
+  <statement from="3" to="3" kind="fit">Helps when asked, and takes part in what the team decides.</statement>
+  <statement from="4" to="5" kind="fit">Brings people together who would not have talked to each other. Gives credit to others, by name and in front of them.</statement>
+  <statement from="1" to="3" kind="ask">Whose help made a difference to your work last month?</statement>
+  <statement from="4" to="5" kind="ask">Describe a time when the team was wrong and you were right. What happened next?</statement>
+ </competency>
+ <competency id="LEAD" name="Leading">
+  <statement from="1" to="2" kind="fit">Is likely to leave decisions about people to others. Feedback may come late, or in words that nobody understands.</statement>
+  <statement from="3" to="3" kind="fit">Takes the lead when it is given. Gives tasks to others, though sometimes without saying why they matter.</statement>
+  <statement from="4" to="5" kind="fit">Sets goals that people can repeat in their own words, and lets them choose the way. %FIRSTNAME% speaks about mistakes soon, in private, and without blame.</statement>
+  <statement from="1" to="3" kind="ask">How do you tell somebody that their work was not good enough?</statement>
+  <statement from="4" to="5" kind="ask">What did you stop doing yourself, so that somebody else could learn it?</statement>
+ </competency>
+ <competency id="LEARN" name="Learning">
+  <statement from="1" to="2" kind="fit">Likes what is known and has worked. New tools need time, and a reason that %FIRSTNAME% finds convincing.</statement>
+  <statement from="3" to="3" kind="fit">Learns what the job asks for, best by doing it next to someone who can already do it.</statement>
+  <statement from="4" to="5" kind="fit">Asks why, and then why again. Is likely to bring ideas from other fields and to try them out on a small scale first.</statement>
+  <statement from="1" to="3" kind="ask">What was the last thing you learned that you did not have to?</statement>
+  <statement from="4" to="5" kind="ask">Which of your ideas did not work, and what did it cost?</statement>
+ </competency>
+ <competency id="CALM" name="Staying calm">
+  <statement from="1" to="2" kind="fit">Pressure shows. On hard days short breaks and one task at a time help more than advice.</statement>
+  <statement from="3" to="3" kind="fit">Copes with a normal amount of pressure. When several things go wrong together, %FIRSTNAME% may become quiet.</statement>
+  <statement from="4" to="5" kind="fit">Becomes slower and clearer when others hurry. People come to %FIRSTNAME% when something has gone wrong, because the first question will be what to do now.</statement>
+  <statement from="1" to="3" kind="ask">What does a bad day at work look like, and how does it end?</statement>
+  <statement from="4" to="5" kind="ask">When did calm not help?</statement>
+ </competency>
+</library>

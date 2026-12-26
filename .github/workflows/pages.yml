@@ -93,8 +93,12 @@ jobs:
       - run: cargo build --locked --release -p lilavati-cli -p lilavati-mcp
       - name: MCP over stdin and stdout
         run: node tests/mcp.mjs target/release/lilavati-mcp
-      - run: sudo apt-get install -qq poppler-utils qpdf && pip install -q --break-system-packages pikepdf numpy pillow && docker pull -q verapdf/cli
+      - run: sudo apt-get install -qq poppler-utils qpdf && pip install -q --break-system-packages pikepdf numpy pillow pdfplumber opencv-python-headless && docker pull -q verapdf/cli
       - run: python3 tests/pdf.py target/release/lilavati --keep /tmp/pdf --verapdf "docker run --rm -v /tmp/pdf:/tmp/pdf verapdf/cli"
+      - name: Whether the comparer sees what it should
+        run: python3 tests/compare.py
+      - name: Reports moved over from other systems, against their old PDFs
+        run: python3 tests/migrate/all.py
   # The finished files, for embedding the editor in other sites.
   dist:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

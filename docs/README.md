@@ -17,6 +17,7 @@
 | [HTTP.md](HTTP.md) | The same documents for other programs, with [openapi.json](../web/openapi.json) |
 | [SERVER.md](SERVER.md) | A server of one's own: where documents are kept, and how they get on the list in the page |
 | [LICENCES.md](LICENCES.md) | What comes from others |
+| [TESTING.md](TESTING.md) | What is tested against what, and how to add to it |
 | [MODULES.md](MODULES.md) | What each file of the code is for |
 
 `WORDS.md`, `MCP.md`, `MODULES.md` and `openapi.json` are written by `node docs/make.mjs lilavati.wasm` from the code. The tests refuse a push in which they are out of date.

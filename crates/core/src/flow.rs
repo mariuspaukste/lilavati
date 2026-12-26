@@ -277,6 +277,10 @@ impl Editor {
         if page.flow == Flowing::Off || self.wide.is_some() {
             return false;
         }
+        // A script that gives a place means it. Only what doesn't fit on its page goes on.
+        if self.doc.scripted && self.doc.nodes().iter().all(|n| !matches!(n.kind, Kind::Table(_)) && (n.every || !n.shown || n.y + n.h <= page.rect(page.at(n.y + 1.0)).y1 + 1.0)) {
+            return false;
+        }
         let taller = page.flow == Flowing::Taller;
         let doc = &self.doc;
         let from: Vec<Node> = doc.nodes().to_vec();

@@ -13,7 +13,7 @@ for (let i = 0; ; i++) { try { await fetch(home); break; } catch { if (i > 100) 
 const spec = await (await fetch(home + '/openapi.json')).json(), met = new Set();
 /** Asks, and holds the answer against the description. */
 async function ask(method, path, body, { key = KEY, type = 'application/json' } = {}) {
-  const r = await fetch(home + path, { method, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body), headers: { ...key && { authorization: 'Bearer ' + key }, 'content-type': type } });
+  const r = await fetch(home + path, { method, body: body === undefined ? undefined : typeof body === 'string' || body instanceof Uint8Array ? body : JSON.stringify(body), headers: { ...key && { authorization: 'Bearer ' + key }, 'content-type': type } });
   const parts = path.split('/'), at = Object.keys(spec.paths).find(p => { const q = p.split('/'); return q.length === parts.length && q.every((x, i) => x.startsWith('{') || x === parts[i]); });
   const said = spec.paths[at]?.[method.toLowerCase()];
   const kind = (r.headers.get('content-type') ?? '').split(';')[0], got = kind === 'application/json' ? await r.json() : kind === 'application/pdf' ? Buffer.from(await r.arrayBuffer()) : await r.text();

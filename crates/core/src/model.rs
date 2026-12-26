@@ -662,6 +662,8 @@ pub struct Doc {
     pub heads: Option<Rc<[(Id, u8)]>>,
     /// What a script put into rows, cards and columns. Not saved, since the script says it.
     pub groups: Option<Rc<crate::reflow::Groups>>,
+    /// A script gave the places. Not saved.
+    pub scripted: bool,
     /// Parts of the file that this version doesn't know, kept for saving.
     pub extra: Vec<(String, Json)>,
 }
@@ -682,6 +684,7 @@ impl Default for Doc {
             file: Rc::new(Json::Null),
             extra: vec![],
             groups: None,
+            scripted: false,
             heads: None,
         }
     }

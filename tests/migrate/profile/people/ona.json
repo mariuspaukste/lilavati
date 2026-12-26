@@ -1,0 +1,38 @@
+{
+ "candidate": {
+  "first": "Ona",
+  "last": "Sample",
+  "themself": "herself"
+ },
+ "job": {
+  "title": "Branch manager",
+  "place": "Vilnius"
+ },
+ "date": "24 December 2026",
+ "results": [
+  {
+   "id": "CUST",
+   "stars": 2
+  },
+  {
+   "id": "PLAN",
+   "stars": 5
+  },
+  {
+   "id": "TEAM",
+   "stars": 5
+  },
+  {
+   "id": "LEAD",
+   "stars": 2
+  },
+  {
+   "id": "LEARN",
+   "stars": 3
+  },
+  {
+   "id": "CALM",
+   "stars": 5
+  }
+ ]
+}
