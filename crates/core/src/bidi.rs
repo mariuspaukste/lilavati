@@ -20,6 +20,10 @@ pub fn any(s: &str) -> bool { s.bytes().any(|b| b >= 0xD6 && b <= 0xEF) && s.cha
 /// Whether a paragraph begins on the right: its first letter says so.
 pub fn right(chars: impl Iterator<Item = char>) -> bool { chars.into_iter().find_map(|c| if strong_right(c) || c == RTL { Some(true) } else if c.is_alphabetic() { Some(false) } else { None }).unwrap_or(false) }
 
+/// Languages that are written from the right. All paragraphs of such a document
+/// begin there, also one whose first word is a Latin name.
+pub fn from_right(lang: &str) -> bool { matches!(lang.split(['-', '_']).next().unwrap_or(""), "he" | "iw" | "yi" | "ar" | "fa" | "ur" | "ps" | "sd" | "ug" | "ckb" | "dv") }
+
 /// The level of each sign: odd ones are read from right to left.
 pub fn levels(s: &[char], right: bool) -> Vec<u8> {
     #[derive(Clone, Copy, PartialEq)]

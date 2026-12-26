@@ -303,7 +303,7 @@ impl Ready {
         // What is wider than all of a line has to be cut.
         let cut: Vec<Unit>;
         let units = if self.units.iter().any(|u| u.w > at.width + 0.5) { cut = self.units.iter().flat_map(|u| u.cut(at.width, lang)).collect(); &cut } else { &self.units };
-        let rtl = at.rtl.unwrap_or_else(|| crate::bidi::right(units.iter().flat_map(|u| &u.bits).filter_map(|b| if let Bit::Text(s, _) = b { Some(s) } else { None }).flat_map(|s| s.chars())));
+        let rtl = at.rtl.unwrap_or_else(|| crate::bidi::from_right(lang) || crate::bidi::right(units.iter().flat_map(|u| &u.bits).filter_map(|b| if let Bit::Text(s, _) = b { Some(s) } else { None }).flat_map(|s| s.chars())));
         // Then it begins at the right, and so does the sign of a list.
         let turned = Column { align: if at.align == 0 { 2 } else { at.align }, x: if bullet.is_some() { 0.0 } else { at.x }, tall: at.tall, ..*at };
         let at = if rtl && at.rtl.is_none() { &turned } else { at };

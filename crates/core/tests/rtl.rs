@@ -11,3 +11,9 @@ fn as_it_stands_on_paper() {
     let face = Face::default();
     assert_eq!(face.width("אבג", 10.0), face.width(&format!("{RTL}אבג{END}"), 10.0));
 }
+/// In a Hebrew document a line that begins with a Latin name is Hebrew too.
+#[test]
+fn the_language_decides() {
+    use lilavati_core::bidi::from_right;
+    assert!(from_right("he") && from_right("ar-EG") && !from_right("hu") && !from_right("en"));
+}

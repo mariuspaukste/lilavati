@@ -22,6 +22,8 @@ for own, name in {'sans': 'Sans', 'serif': 'Serif', 'mono': 'Mono'}.items():
         s.subset(font)
         for t in set(font.keys()) - set(old.keys()):
             if t != 'GlyphOrder': del font[t]
+        # A changed font may not be called Liberation, so it keeps the name that it has here.
+        font['name'] = old['name']
         font.save(to)
         new = TTFont(to)
         a, b = old.getBestCmap(), new.getBestCmap()

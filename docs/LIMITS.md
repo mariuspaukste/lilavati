@@ -1,0 +1,30 @@
+# What it can't do yet
+
+Measured or tried, not guessed. December 2026.
+
+## In reports
+
+| | How it is now | What would help |
+|---|---|---|
+| Hindi, Bengali, Tamil, Thai with stacked marks | Right on the page, where the browser draws. In PDFs the letters stand in the wrong order | Shaping by the font's own rules (GSUB with clusters) |
+| Arabic vowel signs | They stand where the font puts them by itself, not where the letter below wants them | Marks by GPOS |
+| `row{ … }` in documents from right to left | Its order stays from left to right. Tables in `html` turn round | A direction for the whole page |
+| Months, plurals and number signs in other than 18 languages | Hebrew, Arabic, Japanese, Romanian and others get plain ones: `2026-12-26` instead of a month's name. `languages = { … }` in `page{ }` can say them | Rules of their own, from CLDR |
+| Forms that are filled in inside a PDF, and signatures | Not made | AcroForm fields, PAdES |
+| Variable fonts, .otf, .woff2 | The regular weight only; the others are refused with a reason | Reading `gvar`, `CFF`, Brotli |
+| HTML in columns that wrap (`flex-flow: column wrap`), `box-decoration-break` | With 28 cases of other renderers' tests in `tests/html/known.json`, each with its reason | |
+| First pages that are one drawing | On a phone their words are tiny, because a drawing is only made smaller | A phone layout of its own for them |
+
+## In work with many reports
+
+| | How it is now | What would help |
+|---|---|---|
+| Size of a script over the connector | 64 KB in one call. Larger libraries come in parts with `texts` and `do = take` | |
+| Editing on a server | One document is changed by one engine, one request after the other | |
+| Speed over the API | 27 PDFs of 11 pages a second, 17 with a library of 1,800 texts in 7 languages, on one core and without a network (`tools/load-api.mjs`). Not measured on Cloudflare itself | Keeping the last document open between requests |
+| Words that differ by a name's grammar | A column for each such condition, such as `gender`. There is no table of cases for names | Forms of a name in the payload |
+| Whether a translation is true | Only names, numbers, marks, endings and lengths are looked at | A person |
+
+## Not tried
+
+A real iPhone (only Chrome with a phone's size and touch), a real screen reader, PDFs of more than 1,000 pages.

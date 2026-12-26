@@ -273,7 +273,8 @@ pub fn build(n: &mut Node, env: &mut Env) {
             let base = t.face.baseline_in(t.size, t.leading);
             let align = if t.align > 2 { 0 } else { t.align };
             // One that is read from the right begins there.
-            let align = if align == 0 && crate::bidi::any(&s) && crate::bidi::right(s.chars()) { 2 } else { align };
+            let own = crate::bidi::from_right(&data.lang().code);
+            let align = if align == 0 && (own || crate::bidi::any(&s) && crate::bidi::right(s.chars())) { 2 } else { align };
             let x = [0.0, w / 2.0, w][align as usize];
             lines
                 .iter()
@@ -281,7 +282,7 @@ pub fn build(n: &mut Node, env: &mut Env) {
                 .filter(|(_, l)| !l.is_empty())
                 .map(|(i, l)| {
                     let y = i as f32 * lh + base;
-                    Prim::Text { x, y, s: crate::font::hyphens(l).into(), size: t.size, face: t.face, color: n.fill, align }.into()
+                    Prim::Text { x, y, s: if own { format!("{}{}{}", crate::bidi::RTL, crate::font::hyphens(l), crate::bidi::END).into() } else { crate::font::hyphens(l).into() }, size: t.size, face: t.face, color: n.fill, align }.into()
                 })
                 .collect()
         }

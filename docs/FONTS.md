@@ -41,7 +41,7 @@ licence bits forbid embedding (`OS/2.fsType` = 2).
 ## Not there yet
 
 - A variable font shows its default weight only.
-- No scripts that need shaping (Arabic joins, Devanagari clusters).
+- Hindi and other scripts whose letters change places aren't drawn rightly in PDFs.
 
 Code: `crates/core/src/fonts.rs` (registry), `font.rs` (reading, measuring), `pdf.rs` (embedding),
 `web/fonts.js` (page), `worker/space.js` (server). Tests: `fonts::` in core, `tests/fonts.mjs`,
@@ -55,7 +55,7 @@ What nobody has is told of by *Check layout* as a missing letter.
 
 ## From right to left
 
-Hebrew works with the built-in fonts. Arabic, Persian and Urdu need a font that has their letters, such as Noto Sans Arabic. A paragraph whose first letter is of these scripts is read from the right: it begins there, and the signs of a list stand there. Numbers and names in Latin letters run from left to right inside it, as UAX #9 says. In `html`, `dir="rtl"` or `direction: rtl` says it, and tables turn round as well.
+Hebrew works with the built-in fonts. Arabic, Persian and Urdu need a font that has their letters, such as Noto Sans Arabic. If the document is shown in one of these languages, every paragraph is read from the right, and in others one whose first letter is of these scripts: it begins there, and the signs of a list stand there. Numbers and names in Latin letters run from left to right inside it, as UAX #9 says. In `html`, `dir="rtl"` or `direction: rtl` says it, and tables turn round as well.
 
 Arabic letters get the shape that they have beside others, from the font's own tables or from the places that Unicode has for them. Copied and searched for in the PDF, they are ordinary letters.
 

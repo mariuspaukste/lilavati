@@ -106,3 +106,12 @@ fn texts_get_a_document_of_their_own() {
     let (lib, script) = w.lend("words", "W").unwrap();
     assert!(lib.ends_with("a,One\n]==]\n") && script == "page{ size = \"A4\" }\nuse(\"W\")\ntext(tr(\"a\"))\n", "{script}");
 }
+/// The example says in which language it wants to be read, wherever it stands.
+#[test]
+fn the_language_of_the_example() {
+    let mut d = Desk::default();
+    d.open("page{ size = \"A4\", langs = { \"en\", \"de\" } }\nsample{ language = \"de\" }\nwords[==[\nkey,en,de\na,One,Eins\n]==]\ntext(tr(\"a\"))\n").unwrap();
+    assert!(shown(&mut d).contains("Eins"));
+    d.send(Json::parse(r#"{"language":"en"}"#).unwrap()).unwrap();
+    assert!(shown(&mut d).contains("One"));
+}

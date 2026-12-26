@@ -174,7 +174,14 @@ getmetatable(data).__call = function(_, a, b, c)
   return data[t.name]
 end
 -- An example of what a program will send. Used until it does.
-function sample(t) if _payload(t) then doc.payload = t end return payload end
+function sample(t)
+  if _payload(t) then
+    doc.payload = t
+    -- It may say in which language it wants to be read.
+    if doc.lang then lang = _language(doc.lang, doc.languages or {}) end
+  end
+  return payload
+end
 
 local notes_of, name, resolve, list_sources, plain
 local marks = {}

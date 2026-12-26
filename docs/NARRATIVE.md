@@ -58,7 +58,7 @@ The second row is for Lithuanian alone, which says "calm" differently of a woman
 
 - Each score takes the middle of each band in turn, one step further from score to score. So as many people as there are bands get **every text**.
 - `--pairs` adds people until each two scores have met in each two bands. Most faults that depend on a mix depend on two things, and this finds pages that break only when two long texts meet.
-- If the example lacks things that the texts know, such as eleven of twelve skills, they are added to its list.
+- If the example lacks things that the texts know, such as eleven of twelve skills, they are added to its list. Of hundreds, 40 stand in one report, and more people share the rest.
 - Scores are fields within a scale of the texts, or from 0 to 100 if none fits. `--vary income,costs` names others.
 - `-o DIR` keeps the payloads. Send the same ones to the old system while moving a report, and compare the PDFs.
 
@@ -75,6 +75,12 @@ What it can't see: whether a text is true, and fields that aren't in the example
 ## Texts in the page
 
 **Texts** in the menu has four views of the same library: **By score**, **List**, **Translate** and **Languages**. A tap on a text changes it, in all languages at once. It is changed in the script itself, so nothing else has to be saved. *Try it* takes any score and tells what would be said, best match first. A phone shows cards where a computer has a table. In the script, a tap into a table of texts offers *Open as a table*.
+
+### One library for many reports
+
+**Share with other reports** moves a library into a document of its own and leaves `use("Its name")` in the script. Other reports bring it in with the same line. What is written, translated or renamed there changes in all of them, and Texts in a report says where they are and leads there. For hundreds of reports that say the same things this is the way: the narratives stand once.
+
+In the script a long table is folded to one line, such as `▸ 360 rows, 238 KB`, and *Show it here* opens it. The document has the whole of it, and so has what is copied. Find looks into it as well.
 
 ### Many languages
 
