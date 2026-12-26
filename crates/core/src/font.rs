@@ -45,7 +45,16 @@ impl Face {
     }
     pub fn width(self, s: &str, size: f32) -> f32 {
         let f = self.font();
-        s.chars().map(|c| f.advance(c)).sum::<f32>() * size
+        let mut w = s.chars().map(|c| f.advance(c)).sum::<f32>();
+        if f.has_pairs() && crate::fonts::kerning() {
+            let mut last = '\n';
+            for c in s.chars() { w += f.between(last, c); last = c }
+        }
+        w * size
+    }
+    /// How much closer the second of two letters stands. Less than nothing if it is closer.
+    pub fn between(self, a: char, b: char) -> f32 {
+        if crate::fonts::kerning() { self.font().between(a, b) } else { 0.0 }
     }
     /// Distance from the top of a line to its baseline.
     pub fn baseline(self, size: f32) -> f32 {
@@ -73,6 +82,7 @@ pub struct Font {
     low: Vec<u16>,
     high: HashMap<u32, u16>,
     adv: Vec<f32>,
+    kern: crate::kern::Kern,
 }
 
 pub(crate) fn u16be(b: &[u8], o: usize) -> u16 {
@@ -111,7 +121,7 @@ impl Font {
             high.entry(c).or_insert(low[32]);
         }
         let bbox = [36, 38, 40, 42].map(|o| i16be(head, o) / units);
-        Font { data, units, ascent: i16be(hhea, 4) / units, descent: i16be(hhea, 6) / units, bbox, low, high, adv }
+        Font { data, units, ascent: i16be(hhea, 4) / units, descent: i16be(hhea, 6) / units, bbox, low, high, adv, kern: crate::kern::Kern::read(table(data, b"kern"), table(data, b"GPOS"), n) }
     }
 
     /// Glyph index, or 0 when the font lacks the character.
@@ -121,6 +131,11 @@ impl Font {
             Some(g) => *g,
             None => self.high.get(&(c as u32)).copied().unwrap_or(0),
         }
+    }
+    pub fn has_pairs(&self) -> bool { !self.kern.is_empty() }
+    #[inline]
+    pub fn between(&self, a: char, b: char) -> f32 {
+        match self.kern.between(self.glyph(a), self.glyph(b)) { 0 => 0.0, v => v as f32 / self.units }
     }
     /// The box around the shape of a letter, in letter sizes: left, bottom, right, top.
     pub fn bounds(&self, c: char) -> [f32; 4] {
@@ -147,9 +162,9 @@ impl Font {
 fn table(data: &'static [u8], tag: &[u8; 4]) -> &'static [u8] {
     for i in 0..u16be(data, 4) as usize {
         let r = 12 + i * 16;
-        if &data[r..r + 4] == tag {
+        if data.get(r..r + 16).is_some_and(|d| &d[..4] == tag) {
             let o = u32be(data, r + 8) as usize;
-            return &data[o..o + u32be(data, r + 12) as usize];
+            return data.get(o..o.saturating_add(u32be(data, r + 12) as usize)).unwrap_or(&[]);
         }
     }
     &[]
@@ -181,7 +196,7 @@ pub fn wrap<'a>(text: &'a str, face: Face, size: f32, width: f32, lang: &str) ->
         // Where the spaces before this one began, and how wide it was there.
         let mut gap: Option<usize> = None;
         for (k, (i, c)) in para.char_indices().enumerate() {
-            let a = if matches!(c, '\u{ad}' | '\u{200b}') { 0.0 } else { f.advance(c) };
+            let a = if matches!(c, '\u{ad}' | '\u{200b}') { 0.0 } else { f.advance(c) + if i > start && k > 0 { face.between(chars[k - 1], c) } else { 0.0 } };
             if c == ' ' {
                 gap.get_or_insert(i);
                 w += a;
@@ -226,8 +241,10 @@ pub fn fit(s: &str, face: Face, size: f32, width: f32) -> String {
     let f = face.font();
     let mut w = f.advance('…') * size;
     let mut out = String::new();
+    let mut last = '\n';
     for c in s.chars() {
-        w += f.advance(c) * size;
+        w += (f.advance(c) + face.between(last, c)) * size;
+        last = c;
         if w > width {
             break;
         }

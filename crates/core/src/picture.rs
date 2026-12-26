@@ -166,7 +166,10 @@ impl Canvas {
                 let mut x = x - [0.0, 0.5, 1.0][*align as usize] * face.width(s, *size);
                 let slant = face.slant();
                 let mut all = vec![];
+                let mut last = '\n';
                 for c in s.chars() {
+                    x += face.between(last, c) * size;
+                    last = c;
                     let g = f.glyph(c);
                     if g == 0 && !c.is_whitespace() {
                         // The fonts don't have it. A browser may.

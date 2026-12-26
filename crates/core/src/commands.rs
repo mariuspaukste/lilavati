@@ -271,6 +271,13 @@ impl Editor {
                 if let Some(v) = a.get("fixed") {
                     p.fixed = flag(v, "fixed")?;
                 }
+                if let Some(v) = a.get("like") {
+                    let v = string(v, "like")?;
+                    p.like = crate::fonts::LIKES.iter().position(|l| *l == v).ok_or("like is own, browser or office")? as u8;
+                }
+                if let Some(v) = a.get("kerning") {
+                    p.kerning = flag(v, "kerning")?;
+                }
                 if let Some(v) = a.get("font") {
                     p.font = crate::fonts::number(&string(v, "font")?)?;
                 }
@@ -599,7 +606,7 @@ impl Editor {
 
     pub(crate) fn list(&self) -> Json {
         let p = &self.doc.page;
-        let page = Json::obj().with("title", &*self.doc.title).with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single).with("fixed", p.fixed).with("flow", FLOWS[p.flow as usize]).with_some("font", (p.font > 0).then(|| crate::fonts::name(p.font)));
+        let page = Json::obj().with("title", &*self.doc.title).with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single).with("fixed", p.fixed).with("flow", FLOWS[p.flow as usize]).with_some("font", (p.font > 0).then(|| crate::fonts::name(p.font))).with_some("kerning", (!p.kerning).then_some(false)).with_some("like", (p.like > 0).then(|| crate::fonts::LIKES[p.like as usize]));
         let tables: Vec<Json> = self
             .doc
             .data

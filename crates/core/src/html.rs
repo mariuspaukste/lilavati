@@ -94,9 +94,10 @@ impl Editor {
         let (wide, phone) = (self.part("page"), self.part("phone"));
         let color = self.doc.page.color;
         let mut css = format!(
-            "body{{margin:0;background:{}}}svg{{display:block;width:100%;height:auto;margin:0 auto}}.wide svg{{max-width:{}px}}text{{white-space:pre;font-kerning:none}}a:hover{{opacity:.8}}",
+            "body{{margin:0;background:{}}}svg{{display:block;width:100%;height:auto;margin:0 auto}}.wide svg{{max-width:{}px}}text{{white-space:pre;font-kerning:{}}}a:hover{{opacity:.8}}",
             if color.visible() { color.css() } else { "#fff".into() },
-            n(self.doc.page.w * if single { 1.25 } else { 1.0 })
+            n(self.doc.page.w * if single { 1.25 } else { 1.0 }),
+            if crate::fonts::kerning() { "normal" } else { "none" }
         );
         if !phone.is_empty() {
             css += ".phone{display:none}@media(max-width:699px){.wide{display:none}.phone{display:block}}";

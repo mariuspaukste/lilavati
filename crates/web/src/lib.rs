@@ -28,7 +28,7 @@ impl App {
     /// Pointer, view and mode changes. Returns flags: 1 repaint the scene,
     /// 2 repaint the overlay, 4 start editing the selected text.
     pub fn input(&mut self, kind: u32, a: f32, b: f32, c: f32) -> u32 {
-        lilavati_core::fonts::set_base(self.desk.ed.doc.page.font);
+        lilavati_core::fonts::of_page(&self.desk.ed.doc.page);
         let e = &mut self.desk.ed;
         match kind {
             0 => e.pointer_down([a, b], c as u32),
@@ -63,7 +63,7 @@ impl App {
 
     /// Fill `out` with a display list: 0 scene, 1 overlay, 2 a page at a scale, 3 a sheet of the PDF.
     pub fn paint(&mut self, which: u32, page: u32, scale: f32) {
-        lilavati_core::fonts::set_base(self.desk.ed.doc.page.font);
+        lilavati_core::fonts::of_page(&self.desk.ed.doc.page);
         match which {
             0 => self.desk.ed.paint(&mut self.list),
             1 => self.desk.ed.paint_overlay(&mut self.list),
@@ -77,7 +77,7 @@ impl App {
     /// Text in, text out. The first byte of the reply is 1 for success.
     /// Commands starting with @ are for the page; the rest are editor commands.
     pub fn exec(&mut self, name: &str, raw: &[u8]) {
-        lilavati_core::fonts::set_base(self.desk.ed.doc.page.font);
+        lilavati_core::fonts::of_page(&self.desk.ed.doc.page);
         let arg = &*String::from_utf8_lossy(if name == "@unpack" { &[] } else { raw });
         // The phone layout is only for looking at. Everything else works on the
         // document itself, and the layout is made again from the result.

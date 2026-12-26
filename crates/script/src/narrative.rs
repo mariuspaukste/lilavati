@@ -428,7 +428,8 @@ pub fn read(files: &[(String, Vec<u8>)], rules: Option<&Json>) -> Result<Found, 
         // The same place in another language is the same text.
         for i in &at { key[*i] = key[*i].replacen(&lang, "\u{1}", 1) }
         let mut t = l.text.to_string();
-        t = if html && is_html(&t) { marks(&t) } else {
+        // In a library of HTML line ends mean nothing, not even in texts without a tag.
+        t = if html { marks(&t.replace('*', "\\*").replace('`', "\\`")) } else {
             let t = if join { joined(&t) } else { t.trim().replace("\r\n", "\n") };
             // Signs that would become marks here.
             t.replace('*', "\\*").replace('`', "\\`")
@@ -523,7 +524,7 @@ mod tests {
     /// A real library, 90 texts in five languages (tests/migrate/bigfive): each word comes over, and nothing has to be said about where it is.
     #[test]
     fn a_real_library() {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/migrate/bigfive");
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/migrate/bigfive/narratives");
         let files: Vec<(String, Vec<u8>)> = ["en", "de", "fr", "es", "no"].iter().map(|l| (format!("{l}.json"), std::fs::read(format!("{dir}/{l}.json")).unwrap())).collect();
         let f = read(&files, None).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!((f.rows, f.languages.len()), (90, 5), "{:?}", f.notes);

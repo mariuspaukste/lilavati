@@ -1,7 +1,9 @@
 -- What a document script can say. Everything lands on the page from top to
 -- bottom, unless it is given an x and a y.
 local doc = { page = { w = 794, h = 1123, flow = "pages" }, data = {}, settings = {}, starts = {} }
+-- Room at the left, and all four in the order of CSS: above, right, below, left.
 local margin, gap = 56, 14
+local edges = { 56, 56, 56, 56 }
 local look = { size = 14, color = "#1f2430", soft = "#667085", accent = "#257de0" }
 local given, count, flow = {}, 0, {}
 local loose = {}
@@ -52,17 +54,37 @@ function page(a, b)
     if t.size == "web" then doc.page.flow = "taller" end
     t.size = nil
   end
-  if t.margin then margin = t.margin t.margin = nil end
+  if t.margin then
+    local m = t.margin
+    if type(m) == "number" then m = { m, m, m, m } end
+    if type(m) == "table" then m = { m.top or m[1] or 56, m.right or m[2] or m[1] or 56, m.bottom or m[3] or m[1] or 56, m.left or m[4] or m[2] or m[1] or 56 } end
+    for i = 1, 4 do if type(m) ~= "table" or type(m[i]) ~= "number" then fail("page: margin is a number, or { above, right, below, left }") end end
+    edges, margin, t.margin = m, m[4], nil
+  end
   if t.gap then gap = t.gap t.gap = nil end
+  if t.like == "office" and t.kerning == nil then t.kerning = false end
   if t.columns then doc.columns, t.columns = t.columns, nil end
   if t.apart then doc.apart, t.apart = t.apart, nil end
   if t.snug ~= nil then doc.snug, t.snug = t.snug, nil end
   if t.numbers ~= nil then doc.numbers, t.numbers = t.numbers, nil end
-  for _, k in ipairs{ "title", "lang", "languages" } do if t[k] ~= nil then doc[k] = t[k] t[k] = nil end end
+  for _, k in ipairs{ "title", "lang" } do if t[k] ~= nil then doc[k] = t[k] t[k] = nil end end
+  if t.languages then doc.languages, t.languages = t.languages, nil end
   if t.langs then
     -- The first of these that someone asks for, or else the first of all.
     if type(t.langs) ~= "table" or not t.langs[1] then fail('page: langs is a list such as { "en", "lt" }') end
-    langs, t.langs = t.langs, nil
+    local all = t.langs
+    langs, t.langs = {}, nil
+    -- Norwegian has two codes that mean the same.
+    for i, c in ipairs(all) do langs[i] = tostring(c):gsub("^no%f[%W]", "nb") end
+    -- Those that have no rules here get plain ones, so that their words can be read. languages = { … } says more.
+    local NAMES = { ro = "Română", el = "Ελληνικά", hu = "Magyar", sk = "Slovenčina", sl = "Slovenščina", hr = "Hrvatski", bg = "Български", tr = "Türkçe", is = "Íslenska", he = "עברית", ar = "العربية", id = "Bahasa Indonesia", ja = "日本語", zh = "中文", ko = "한국어", sr = "Srpski", ca = "Català", vi = "Tiếng Việt" }
+    local DOT = { he = 1, ja = 1, zh = 1, ko = 1, th = 1, ar = 1, hi = 1, ms = 1, mt = 1, ga = 1, cy = 1 }
+    doc.languages = doc.languages or {}
+    for _, c in ipairs(langs) do
+      local base, there = c:match("^%a+"):lower(), _langname(c) ~= c
+      for _, l in ipairs(doc.languages) do if l.code == c then there = true end end
+      if not there then table.insert(doc.languages, { code = c, name = NAMES[base] or c, decimal = DOT[base] and "." or ",", group = DOT[base] and "," or "\u{a0}", long = "YYYY-MM-DD", short = "YYYY-MM-DD" }) end
+    end
     doc.lang = "input.language or payload.language or reader or " .. langs[1] .. " of " .. table.concat(langs, " ")
   end
   for k, v in pairs(t) do doc.page[k] = v end
@@ -154,7 +176,7 @@ function sample(t) if _payload(t) then doc.payload = t end return payload end
 
 local notes_of, name, resolve, list_sources, plain
 local marks = {}
-function text(a, b) local t = args("text", "text", a, b) t.text = tostring(t.text):gsub("[ \n]+$", "") t.size = t.size or look.size t.fill = t.fill or t.color or look.color t.color = nil t.font, t.leading = t.font or look.font, t.leading or look.leading if t.md == nil then t.md = true end if t.md then notes_of(t) end return put(t, "text") end
+function text(a, b) local t = args("text", "text", a, b) t.text = tostring(t.text):gsub("[ \n]+$", "") t.size = t.size or look.size t.fill = t.fill or t.color or look.color t.color = nil t.font, t.leading = t.font or look.font, t.leading or look.leading if t.md == nil then t.md = true end if t.md then notes_of(t) end if t.wrap == nil and doc.page.like and doc.page.like ~= "own" then t.wrap = "plain" end return put(t, "text") end
 local LEVEL, titled = { 30, 20, 15 }, false
 function heading(a, b)
   if type(b) == "number" then b = { level = b } end
@@ -162,7 +184,7 @@ function heading(a, b)
   -- The first one is the title of it all.
   local n = t.level or (titled and 2 or 1) t.level, titled = nil, true
   t._level = n
-  if t.wrap == nil then t.wrap = "balance" end
+  if t.wrap == nil then t.wrap = doc.page.like and doc.page.like ~= "own" and "plain" or "balance" end
   -- "2.1" before the words, if the page asks for numbers.
   local id = t.id
   if doc.numbers and n > 1 and t.number ~= false then
@@ -207,6 +229,27 @@ function raw(s) return { _raw = tostring(s) } end
 function json(v) if type(v) == "table" and rawlen(v) == 0 and #v > 0 then v = rows(v) end return raw((_json(v):gsub("{{", "{\\u007b"):gsub("[<>&]", { ["<"] = "\\u003c", [">"] = "\\u003e", ["&"] = "\\u0026" }))) end
 plain = _esc
 function _esc(v) if type(v) == "table" and v._raw then return v._raw end return (plain(v):gsub("{", "&#123;")) end
+-- A text with marks as HTML: paragraphs, lists, bold, italic and links.
+function prose(s)
+  local function line(l)
+    l = _esc(l):gsub("\\(%p)", function(c) return "&#" .. c:byte() .. ";" end)
+    l = l:gsub("%*%*(.-)%*%*", "<b>%1</b>"):gsub("%*(.-)%*", "<i>%1</i>")
+    return (l:gsub("%[([^%]]*)%]%(([^)%s]*)%)", '<a href="%2">%1</a>'):gsub("\n", "<br>"))
+  end
+  local o = {}
+  for part in (tostring(s or ""):gsub("\r\n", "\n") .. "\n\n"):gmatch("(.-)\n[ \t]*\n+") do
+    if part:match("%S") then
+      local words, list = {}, {}
+      for l in (part .. "\n"):gmatch("(.-)\n") do
+        local item = l:match("^%s*%- (.*)")
+        if item then list[#list + 1] = item elseif #list > 0 then list[#list] = list[#list] .. "\n" .. l else words[#words + 1] = l end
+      end
+      if #words > 0 then o[#o + 1] = "<p>" .. line(table.concat(words, "\n")) .. "</p>" end
+      if #list > 0 then for i, l in ipairs(list) do list[i] = "<li>" .. line(l) .. "</li>" end o[#o + 1] = "<ul>" .. table.concat(list) .. "</ul>" end
+    end
+  end
+  return raw(table.concat(o))
+end
 -- A chart that Apache ECharts draws, from an option as its documentation has it.
 function echarts(a, b)
   local t = type(a) == "table" and b == nil and a.option and merge(a) or merge(b or {}, { option = a })
@@ -260,6 +303,7 @@ function words(a, b)
   local opt, sheets = b or {}, 0
   local function put_in(code, key, s)
     if s == nil or s == "" then return end
+    code = code:gsub("^no%f[%W]", "nb")
     if not book[key] then book[key] = {} order[#order + 1] = key end
     book[key][code] = tostring(s)
     if not spoken[code] then spoken[code] = true spoken[#spoken + 1] = code end
@@ -426,7 +470,7 @@ function contents(a, b)
 end
 local function always(what, a, b, y)
   local t = args(what, "text", a, b)
-  t = merge({ size = 11, color = look.soft, x = margin, y = y, w = doc.page.w - 2 * margin }, t) t.every = true
+  t = merge({ size = 11, color = look.soft, x = margin, y = y, w = doc.page.w - margin - edges[2] }, t) t.every = true
   -- It runs from the page that it stands on.
   if t.from then t.y, t.from = t.y + (t.from - 1) * (doc.page.h + 40), nil end
   if t.html then t.size, t.color = nil, nil return html(t) end
@@ -548,10 +592,10 @@ function use(name)
   if type(name) ~= "string" then fail('use needs the name of a document, such as use("Brand parts")') end
   if used[name] then return end
   used[name] = true
-  local was = { flow, loose, doc.title, doc.page, margin, gap, home, titled, doc.starts, doc.lang }
+  local was = { flow, loose, doc.title, doc.page, margin, gap, home, titled, doc.starts, doc.lang, edges }
   flow, loose, doc.page, doc.starts, home = {}, {}, merge(doc.page), {}, name
   _run(name)
-  flow, loose, doc.title, doc.page, margin, gap, home, titled, doc.starts, doc.lang = table.unpack(was, 1, 10)
+  flow, loose, doc.title, doc.page, margin, gap, home, titled, doc.starts, doc.lang, edges = table.unpack(was, 1, 11)
 end
 
 local OWN = { wide = 1, items = 1, before = 1, pad = 1, gap = 1, widths = 1, grow = 1, least = 1, stick = 1, keep = 1, newpage = 1, after = 1, orphans = 1, widows = 1 }
@@ -643,7 +687,7 @@ function _finish(result)
     tree.k, tree.n = "node", e._id
     return tree
   end
-  local room, cols = doc.page.w - 2 * margin, doc.columns or 1
+  local room, cols = doc.page.w - margin - edges[2], doc.columns or 1
   local part = (room - (cols - 1) * (doc.apart or 24)) / cols
   local all, feet = {}, {}
   for i, e in ipairs(flow) do
@@ -658,7 +702,7 @@ function _finish(result)
       end
     end)
   end
-  doc.tree = { gap = gap, margin = margin, items = all, columns = doc.columns, apart = doc.apart, snug = doc.snug, feet = #feet > 0 and feet or nil }
+  doc.tree = { gap = gap, margin = edges[1], below = edges[3], sides = edges[2] + edges[4], items = all, columns = doc.columns, apart = doc.apart, snug = doc.snug, feet = #feet > 0 and feet or nil }
   doc.columns, doc.apart, doc.numbers, doc.snug = nil, nil, nil, nil
   for _, e in ipairs(loose) do emit(e) if not e.every then doc.tree.free = true end end
   doc.nodes = nodes

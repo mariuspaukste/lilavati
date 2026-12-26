@@ -70,7 +70,7 @@ impl List {
             }
             Prim::Text { x, y, s, size, face, color, align } => {
                 self.op(TEXT, &[*x, *y, *size]);
-                let f = face.file() as u32 | ((face.slant() != 0.0) as u32) << 8;
+                let f = face.file() as u32 | ((face.slant() != 0.0) as u32) << 8 | (crate::fonts::kerning() as u32) << 9;
                 self.words.extend([f, *align as u32, color.0, s.len() as u32]);
                 for c in s.as_bytes().chunks(4) {
                     let mut b = [0; 4];

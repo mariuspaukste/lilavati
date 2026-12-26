@@ -47,6 +47,7 @@ The engine: documents, layout, drawing, PDF. It has no script language of its ow
 | [`image.rs`](../crates/core/src/image.rs) | Just enough image decoding to put PNG and JPEG files into a PDF. |
 | [`interact.rs`](../crates/core/src/interact.rs) | Pointer handling: select, move with snapping, resize, rotate, draw. |
 | [`json.rs`](../crates/core/src/json.rs) | Minimal JSON: one value type, a strict parser and a compact writer. |
+| [`kern.rs`](../crates/core/src/kern.rs) | Pairs of letters that stand closer or wider than others, such as `To` and `AV`: from the table `kern`, or from `GPOS` (OpenType, pair adjustment, feature `kern`). Nothing in a damaged table can lead outside of it. |
 | [`lang.rs`](../crates/core/src/lang.rs) | How each language writes numbers, dates and the few words that Lilavati adds itself. All of it is configuration: `languages.json` comes along, and a document can change any part of it or add a language of its own. |
 | [`lib.rs`](../crates/core/src/lib.rs) | Lilavati's engine: documents, editing, widgets, display lists and PDF. It has no dependencies and does no I/O, so it can sit behind any interface. |
 | [`markup.rs`](../crates/core/src/markup.rs) | The still version of web content. Everyday HTML and CSS is laid out here, so it looks the same on the page and in a PDF. Anything else sets `foreign`: the web page then runs the real thing in a frame, and paper gets the best stand-in we can draw. `tests/html.mjs` holds it against Chrome. |

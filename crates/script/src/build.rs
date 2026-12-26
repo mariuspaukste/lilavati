@@ -291,6 +291,8 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
         Ok(())
     };
     // Everything is measured in the font of the document.
+    lilavati_core::fonts::set_like(j.get("page").and_then(|p| p.get("like")).and_then(Json::str).and_then(|l| lilavati_core::fonts::LIKES.iter().position(|x| *x == l)).unwrap_or(0) as u8);
+    lilavati_core::fonts::set_kerning(j.get("page").and_then(|p| p.get("kerning")).and_then(Json::bool).unwrap_or(true));
     lilavati_core::fonts::set_base(j.get("page").and_then(|p| p.get("font")).and_then(Json::str).and_then(|n| lilavati_core::fonts::number(n).ok()).unwrap_or(0));
     load(&mut ed, &j)?;
     if let Some(t) = tree {
@@ -671,9 +673,11 @@ impl Place<'_> {
     /// With spaces so many times as large. Also says how much of the last page is used.
     fn fill(&mut self, t: &Json, spaces: f32) -> (u32, Option<f32>, f32) {
         let page = self.ed.doc.page;
+        // The one above, and those beside and below if they differ.
         let margin = num(t, "margin").unwrap_or(0.0);
+        let (below, sides) = (num(t, "below").unwrap_or(margin), num(t, "sides").unwrap_or(2.0 * margin));
         let paged = page.flow == Flowing::Pages;
-        let (end, room) = (page.h - margin, page.h - 2.0 * margin);
+        let (end, room) = (page.h - below, page.h - margin - below);
         let mut steps = vec![];
         self.steps(t, 0.0, if paged { room } else { f32::MAX }, &mut steps);
         for s in steps.iter_mut() {
@@ -692,7 +696,7 @@ impl Place<'_> {
         let feet = t.get("feet").and_then(Json::arr).unwrap_or(&[]);
         let cols = num(t, "columns").unwrap_or(1.0).max(1.0) as usize;
         let apart = num(t, "apart").unwrap_or(24.0);
-        let stride = (page.w - 2.0 * margin + apart) / cols as f32;
+        let stride = (page.w - sides + apart) / cols as f32;
         let gap = num(t, "gap").unwrap_or(0.0);
         let mut at = Spot { n: 0, c: 0, y: margin, top: margin, low: margin, full: false, feet: vec![], foot: 0.0 };
         let mut tall = 0.0f32;
@@ -781,7 +785,7 @@ impl Place<'_> {
                 } else {
                     let extra = breaks.paging.head(from).map_or(0.0, |h| h[2]);
                     let to = breaks.next(from, left - extra, s.h);
-                    (to, if to > 0.0 { to } else { s.h } - from + extra, to > 0.0)
+                    (to, (if to > 0.0 { breaks.paging.end(to).max(from + 1.0) } else { s.h }) - from + extra, to > 0.0)
                 };
                 parts.push(Part { of: id, cut: [from, if lines[1] > 0 { to + 1.0 } else { to }], lines, y: page.rect(at.n).y0 + at.y, h, dx: self.dx });
                 at.y += h;
@@ -823,7 +827,7 @@ impl Place<'_> {
             }
         }
         let used = if at.c > 0 { 1.0 } else { (at.y.max(at.low) - margin) / room };
-        let tall = tall.max(at.y) + margin;
+        let tall = tall.max(at.y) + below;
         (at.n + 1, (!paged && page.flow == Flowing::Taller).then_some(tall.max(page.h * 0.4)), used)
     }
     /// On to the next column or page.
@@ -947,10 +951,10 @@ impl Breaks {
     /// Where a part that begins at `from` ends, if not at the end of it all.
     fn next(&self, from: f32, room: f32, h: f32) -> f32 {
         let must = self.must.iter().copied().find(|y| *y > from + 1.0).unwrap_or(h);
-        if must - from <= room + 0.5 {
+        if self.paging.end(must) - from <= room + 0.5 {
             return if must < h { must } else { 0.0 };
         }
-        let last = |of: &[f32]| of.iter().rev().copied().find(|y| *y > from + 1.0 && y - from <= room + 0.5);
+        let last = |of: &[f32]| of.iter().rev().copied().find(|y| *y > from + 1.0 && self.paging.end(*y) - from <= room + 0.5);
         last(&self.good).or_else(|| last(&self.any)).unwrap_or_else(|| {
             // Lines stand side by side in different heights, as in the cells of a tall row.
             // Those that don't fit go on; those beside them stay.

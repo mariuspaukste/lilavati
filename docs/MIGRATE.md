@@ -61,7 +61,7 @@ Tables are lists of rows, so a wide table is read by `{driver=Competency}/{lang}
 | `skip` | Ways that aren't texts |
 | `values` | What a value is called here, by column |
 | `names` | What stands for something, and its name in the payload. `{{x}}`, `${x}`, `%x%`, `#x#`, `<<x>>`, `«x»`, `[[x]]` and `<%= x %>` are found without it |
-| `html` | Turn tags into marks: `<b>` into `**`, `<br>` into a new line, `<li>` into `- `. On if there are tags |
+| `html` | Turn tags into marks: `<b>` into `**`, `<br>` into a new line, `<li>` into `- `. On if there are tags anywhere. Line ends then mean nothing, as in HTML |
 | `join` | Lines were ended by an editor and belong together. On if most look like it |
 | `lang` | The language, if nothing in the way says it |
 | `main` | The language that comes first |

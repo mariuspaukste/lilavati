@@ -1,0 +1,7 @@
+{
+ "en": { "title": "Your personality in five parts", "intro": "Each score runs from 0 to 100 and compares you with other people. The parts follow one by one, each with six facets." },
+ "de": { "title": "Ihre Persönlichkeit in fünf Teilen", "intro": "Jeder Wert liegt zwischen 0 und 100 und vergleicht Sie mit anderen Menschen. Die Teile folgen nacheinander, jeder mit sechs Facetten." },
+ "fr": { "title": "Votre personnalité en cinq parties", "intro": "Chaque note va de 0 à 100 et vous compare à d’autres personnes. Les parties suivent une à une, chacune avec six facettes." },
+ "es": { "title": "Tu personalidad en cinco partes", "intro": "Cada puntuación va de 0 a 100 y te compara con otras personas. Las partes siguen una a una, cada una con seis facetas." },
+ "no": { "title": "Din personlighet i fem deler", "intro": "Hvert resultat går fra 0 til 100 og sammenligner deg med andre. Delene følger etter hverandre, hver med seks fasetter." }
+}

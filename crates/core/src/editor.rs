@@ -192,7 +192,7 @@ impl Editor {
                 Op::Order(id, at)
             }
             Op::Page(p) => {
-                crate::fonts::set_base(p.font);
+                crate::fonts::of_page(&p);
                 self.mark(FULL);
                 Op::Page(std::mem::replace(&mut self.doc.page, p))
             }

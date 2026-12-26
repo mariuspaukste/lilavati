@@ -66,8 +66,8 @@ export function draw(ctx, { u, f, b }, look, asset, loaded) {
     case 6: {
       const x = f[i++], y = f[i++], size = f[i++], face = u[i++], align = u[i++], c = u[i++], n = u[i++];
       const file = face & 255;
-      ctx.font = `${face >> 8 ? 'italic ' : ''}${size}px lila${file}, ${FAMILY[file] ?? 'sans-serif'}`;
-      ctx.fontKerning = 'none';
+      ctx.font = `${face >> 8 & 1 ? 'italic ' : ''}${size}px lila${file}, ${FAMILY[file] ?? 'sans-serif'}`;
+      ctx.fontKerning = face >> 9 & 1 ? 'normal' : 'none';
       ctx.textAlign = ALIGN[align];
       ctx.fillStyle = color(c);
       ctx.fillText(dec.decode(b.subarray(i * 4, i * 4 + n)), x, y);

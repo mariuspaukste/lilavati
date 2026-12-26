@@ -109,6 +109,8 @@ pub struct Paging {
     pub can: Vec<f32>,
     /// No page should end between these.
     pub no: Vec<[f32; 2]>,
+    /// Space between blocks, which a page needn't have room for at its foot.
+    pub gaps: Vec<[f32; 2]>,
     /// Tables whose headings come again: top, bottom, height of the headings.
     pub heads: Vec<[f32; 3]>,
 }
@@ -116,6 +118,10 @@ impl Paging {
     /// Whether nothing speaks against ending a page at `y`.
     pub fn good(&self, y: f32) -> bool {
         !self.no.iter().any(|n| y > n[0] + 0.5 && y < n[1] - 0.5)
+    }
+    /// Where the content before `y` ends.
+    pub fn end(&self, y: f32) -> f32 {
+        self.gaps.iter().find(|g| (g[1] - y).abs() < 0.1).map_or(y, |g| g[0])
     }
     /// The headings that come again above a part that begins at `y`.
     pub fn head(&self, y: f32) -> Option<[f32; 3]> {
@@ -595,6 +601,10 @@ pub struct Page {
     pub flow: Flowing,
     /// The font where none is named, see `fonts.rs`.
     pub font: u8,
+    /// Pairs of letters stand closer where the font says so.
+    pub kerning: bool,
+    /// One of `fonts::LIKES`.
+    pub like: u8,
 }
 
 /// What happens when content outgrows the place it was drawn in.
@@ -659,7 +669,7 @@ pub struct Doc {
 impl Default for Doc {
     fn default() -> Self {
         Doc {
-            page: Page { w: 794.0, h: 1123.0, color: Color(0xFFFF_FFFF), count: 1, single: false, fixed: false, flow: Flowing::Off, font: 0 },
+            page: Page { w: 794.0, h: 1123.0, color: Color(0xFFFF_FFFF), count: 1, single: false, fixed: false, flow: Flowing::Off, font: 0, kerning: true, like: 0 },
             nodes: vec![],
             bounds: vec![],
             index: HashMap::new(),

@@ -1,0 +1,1 @@
+{ "payloads": "people/*.json", "old": { "command": ["python3", "old.py"] }, "new": { "template": "report.lua" } }

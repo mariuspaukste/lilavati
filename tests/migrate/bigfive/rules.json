@@ -1,0 +1,12 @@
+{
+ "take": [
+  "{lang}/{domain=domain}/results/{score=score}/text",
+  { "from": "{lang}/{domain=domain}/title", "part": "title" },
+  { "from": "{lang}/{domain=domain}/shortDescription", "part": "short" },
+  { "from": "{lang}/{domain=domain}/description", "part": "about" },
+  { "from": "{lang}/{domain=domain}/facets/{facet=facet}/title", "part": "title" },
+  { "from": "{lang}/{domain=domain}/facets/{facet=facet}/text", "part": "about" }
+ ],
+ "values": { "score": { "low": "0-39", "neutral": "40-60", "high": "61-100" } },
+ "main": "en"
+}

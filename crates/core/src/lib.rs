@@ -25,6 +25,7 @@ pub mod html;
 pub mod hyphen;
 pub mod image;
 pub mod interact;
+mod kern;
 pub mod json;
 pub mod lang;
 mod markup;

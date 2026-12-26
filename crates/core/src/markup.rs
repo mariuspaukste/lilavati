@@ -117,7 +117,7 @@ fn laid_out(html: &str, w: f32, ink: Color, paper: Option<Rc<Lang>>, assets: &mu
     p.rules.sort_by_key(|r| r.weight);
     let base = Style {
         look: Look::new(Face::default(), 16.0, ink), align: 0, tall: Tall::Times(1.4), white: White { spaces: false, ends: false, wraps: true },
-        caps: 0, wrap: Default::default(), mark: "disc".into(), lines: [2, 2], vars: Rc::new(vec![]), hyphens: false, joint: None, spacing: None, under: false, hollow: false, rtl: false,
+        caps: 0, wrap: if crate::fonts::like() > 0 { crate::rich::Wrap::Plain } else { Default::default() }, mark: "disc".into(), lines: [2, 2], vars: Rc::new(vec![]), hyphens: false, joint: None, spacing: None, under: false, hollow: false, rtl: false,
     };
     let (base, _) = p.style(&El { tag: "html".into(), ..El::default() }, &base, w, &[]);
     // Without a body of its own, what is said about the body holds for all of it.
@@ -291,12 +291,13 @@ impl<'a> Page<'a> {
             return self.whole_table(e, st, b, at, out, path);
         }
         let k = (at.w / least).max(0.2);
-        let from = (out.len(), self.paging.must.len(), self.paging.can.len(), self.paging.no.len(), self.paging.heads.len());
+        let from = (out.len(), self.paging.must.len(), self.paging.can.len(), self.paging.no.len(), self.paging.heads.len(), self.paging.gaps.len());
         let took = self.whole_table(e, st, b, Spot { w: at.w / k, ..at }, out, path);
         smaller(&mut out[from.0..], k, [at.x, at.y]);
         let y = |v: &mut f32| *v = at.y + (*v - at.y) * k;
         self.paging.must[from.1..].iter_mut().chain(&mut self.paging.can[from.2..]).for_each(y);
         self.paging.no[from.3..].iter_mut().flatten().for_each(y);
+        self.paging.gaps[from.5..].iter_mut().flatten().for_each(y);
         self.paging.heads[from.4..].iter_mut().for_each(|h| { y(&mut h[0]); y(&mut h[1]); h[2] *= k; });
         Took { h: took.h * k, right: at.x + (took.right - at.x) * k, ..took }
     }
@@ -336,6 +337,8 @@ impl<'a> Page<'a> {
             f.gap = Gap::default();
             let start = f.y;
             self.begins(f.y, &mut f.stays, &b);
+            // The space above it is dropped where a page ends.
+            if self.quiet == 0 && start - was > 0.5 { self.paging.gaps.push([was, start]) }
             let thing = solid(k);
             let room = w - b.margin[1] - b.margin[3];
             let bw = if thing || b.role == Role::Table && b.width.is_none() { self.wants(k, &s, &b, room, path).min(if thing || self.loose { ENDLESS } else { room }) } else { b.wide().unwrap_or_else(|| b.bound(room)).min(if self.loose { ENDLESS } else { room }) }.max(1.0);
@@ -455,7 +458,9 @@ impl<'a> Page<'a> {
         if self.quiet == 0 {
             self.paging.can.push(top);
             self.paging.no.push([top, if tall { f.y } else { (top + line * (st.lines[0] as f32 - 0.5)).min(f.y) }]);
-            self.paging.no.push([(f.y - line * (st.lines[1] as f32 - 0.5)).max(top), f.y]);
+            // Browsers would rather leave one line alone than take a heading along to the next page.
+            let least = if crate::fonts::like() == 1 { top + line * (st.lines[0] as f32 + 0.5) } else { top };
+            self.paging.no.push([(f.y - line * (st.lines[1] as f32 - 0.5)).max(least).min(f.y), f.y]);
             if let Some(from) = f.stays.take() {
                 self.paging.no.push([from, top + 1.0]);
             }

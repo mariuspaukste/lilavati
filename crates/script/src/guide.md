@@ -62,11 +62,13 @@ text([[{% for i, r in ipairs(top(rows(sales), 2, "amount")) do %}
 > page{ size = "A4", title = "|" }
 Size, margins and language of the document. Put it near the top, because it decides how numbers and dates after it are written.
 - `size` ("A4" | "A4 landscape" | "Letter" | "screen" | "web" | "square") Or give `w` and `h` in pixels. `screen` is for dashboards, `web` for websites.
-- `margin` (number) Space around everything. 56 on paper.
+- `margin` (number) Space around everything. 56 on paper. `{ 68, 76, 68, 76 }` is above, right, below and left.
 - `gap` (number) Space between elements.
 - `title` (text) Name of the document, for the window and the PDF.
 - `color` (color) Background.
 - `font` (font) Letters of everything that doesn't say its own: `sans`, `serif`, `mono`, or one that was brought in under Fonts in the menu, by the tool `fonts`, or by `PUT /api/fonts/Lato`.
+- `like` ("own" | "browser" | "office") Whose lines and page ends to follow, for a report that is moved over and has to come out the same. `browser` is for PDFs that Chrome printed, `office` for those of Word and LibreOffice.
+- `kerning` (flag) Pairs of letters such as To stand closer, as the font says. `false` for documents that have to look like those of a system without it.
 - `flow` ("pages" | "taller" | "off") What happens when it is full: new pages, one tall page as on a website, or nothing.
 - `lang` ("en" | "en-US" | "lt" | "lv" | "et" | "pl" | "de" | "fr" | "es" | "it" | "pt" | "nl" | "sv" | "nb" | "da" | "fi" | "cs" | "uk" | "ru") Language of numbers, dates and sorting. `lang = "payload.language or en"` follows the reader.
 - `langs` (list) Languages the document has, the first one being the usual. See `words`.
@@ -604,6 +606,14 @@ echarts({
 ## raw
 > raw(|)
 Inside `{{ }}` of HTML, values are only words. `raw(text)` lets the tags in it work.
+
+## prose
+> prose(|)
+Inside `{{ }}`, a text with marks as HTML: paragraphs, lists, bold, italic and links, each in its own tag for a style sheet.
+```lua
+local words = "First **things** first.\n\nThen:\n- one\n- two"
+html[[<style>p { margin: 0 0 6px; color: #1d2433 } ul { margin: 0 }</style>{{ prose(words) }}]]
+```
 
 ## json
 > json(|)

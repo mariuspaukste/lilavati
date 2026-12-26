@@ -128,7 +128,7 @@ impl Texts {
         self.of(Role::Language).map(|i| &*self.cols[i]).collect()
     }
     fn language(&self, code: &str) -> Option<usize> {
-        let base = |c: &str| c.split(['-', '_']).next().unwrap_or(c).to_lowercase();
+        let base = |c: &str| { let b = c.split(['-', '_']).next().unwrap_or(c).to_lowercase(); if b == "no" { "nb".into() } else { b } };
         self.of(Role::Language).find(|i| self.cols[*i].eq_ignore_ascii_case(code)).or_else(|| self.of(Role::Language).find(|i| base(&self.cols[*i]) == base(code)))
     }
     /// A name for each row that stays while others come and go: its id, or

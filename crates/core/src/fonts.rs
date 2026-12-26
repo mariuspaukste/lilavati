@@ -21,9 +21,22 @@ thread_local!(static BASE: std::cell::Cell<u8> = const { std::cell::Cell::new(0)
 /// tables, charts and numbers too.
 pub fn base() -> u8 { BASE.get() }
 pub fn set_base(font: u8) { BASE.set(font); }
+thread_local!(static CLOSE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) });
+/// Whether pairs such as To stand closer. Some old systems don't do it, and
+/// then their lines end elsewhere.
+pub fn kerning() -> bool { CLOSE.get() }
+/// The font and the habits of the page that is laid out now.
+pub fn of_page(p: &crate::model::Page) { BASE.set(p.font); CLOSE.set(p.kerning); LIKE.set(p.like); }
+/// Whose lines and page ends it should have: its own, or those of a browser or
+/// an office program, for reports that are moved over from one.
+pub const LIKES: [&str; 3] = ["own", "browser", "office"];
+thread_local!(static LIKE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) });
+pub fn like() -> u8 { LIKE.get() }
+pub fn set_like(n: u8) { LIKE.set(n); }
+pub fn set_kerning(on: bool) { CLOSE.set(on); }
 
 /// Counts what was brought in. What was laid out before isn't right any more.
-pub fn rev() -> u32 { known(|k| k.rev) << 8 | base() as u32 }
+pub fn rev() -> u32 { known(|k| k.rev) << 11 | (like() as u32) << 9 | (kerning() as u32) << 8 | base() as u32 }
 
 /// The number of a family by its name. One that isn't here gets a number too, and
 /// looks like the sans font until its files come.

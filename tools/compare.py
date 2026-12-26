@@ -15,6 +15,7 @@ A plan says how the old and the new PDF of each payload are made:
 A side is one of
     { "folder": "old" }                 PDFs named like the payloads
     { "template": "report.lua" }        made by the lilavati program, "options" are added to its command
+    { "command": ["python3", "old.py"] }   a program, which gets the payload and the PDF to write
     { "url", "headers", "method", "body" }   asked by HTTP. The body is the payload, or "body" with
                                         "$payload" in it. $NAMES in headers come from the environment
 Needs poppler (pdftotext, pdftoppm, pdfinfo, pdffonts), numpy and OpenCV. Writes index.html and
@@ -113,13 +114,14 @@ def pictures(path, dpi, folder, name):
     return [cv2.imread(p) for p in sorted(glob.glob(f"{folder}/{name}-*.ppm"))]
 
 
-def look(a, b, dpi, areas, page):
+def look(a, b, dpi, areas, page, tolerance=2.0):
     """Share of what is drawn that looks alike, and boxes around what doesn't."""
     h, w = max(a.shape[0], b.shape[0]), max(a.shape[1], b.shape[1])
     fit = lambda i: cv2.copyMakeBorder(i, 0, h - i.shape[0], 0, w - i.shape[1], cv2.BORDER_CONSTANT, value=(255, 255, 255))
     a, b = fit(a), fit(b)
-    # Letters are smoothed a little differently by every program, so a dot may be found nearby.
-    k = np.ones((3, 3), np.uint8)
+    # What is off by less than the tolerance is told by "in place", so a dot may be found nearby.
+    r = max(1, round(tolerance * dpi / 72 * 0.75))
+    k = np.ones((2 * r + 1, 2 * r + 1), np.uint8)
     over = cv2.subtract(cv2.erode(a, k), b), cv2.subtract(cv2.erode(b, k), a)
     under = cv2.subtract(a, cv2.dilate(b, k)), cv2.subtract(b, cv2.dilate(a, k))
     diff = np.maximum.reduce([*over, *under]).max(axis=2)
@@ -161,7 +163,7 @@ def compare(old, new, out=None, name="pair", tolerance=2.0, ignore=(), areas=(),
         for i in range(max(len(ia), len(ib))):
             blank = np.full_like((ia + ib)[0], 255)
             x, y = ia[i] if i < len(ia) else blank, ib[i] if i < len(ib) else blank
-            share, boxes, x, y = look(x, y, dpi, areas, i + 1)
+            share, boxes, x, y = look(x, y, dpi, areas, i + 1, tolerance)
             r["look"].append(round(share, 2))
             if out:
                 x, y = x.copy(), y.copy()
@@ -194,6 +196,9 @@ def make(side, file, name, to, folder):
         found = at(f"{side['folder']}/{name}.pdf")
         if not os.path.exists(found): raise ValueError(f"there is no {found}")
         shutil.copy(found, to)
+    elif "command" in side:
+        r = subprocess.run([*side["command"], file, os.path.abspath(to)], cwd=folder, capture_output=True, text=True)
+        if r.returncode or not os.path.exists(to): raise ValueError(f"{side['command'][0]}: {r.stderr.strip()[-300:]}")
     elif "template" in side:
         r = run(side.get("program") or os.environ.get("LILAVATI") or os.path.join(HERE, "../target/release/lilavati"), at(side["template"]), "--payload", file, "-o", to, *side.get("options", []))
         if r.returncode or not os.path.exists(to): raise ValueError(f"lilavati: {r.stderr.strip()[:300]}")
@@ -248,7 +253,7 @@ def told(r):
 
 def report(results, out, seconds):
     e, count = html.escape, collections.Counter(r["is"] for r in results)
-    ms = lambda i: [r["took"][i] * 1000 for r in results if r.get("took", [None])[i] is not None] if results else []
+    ms = lambda i: [r["took"][i] * 1000 for r in results if r.get("took", [None, None])[i] is not None] if results else []
     speed = "".join(f"<p>{who}: {np.median(t):.0f} ms for half of them, {np.percentile(t, 95):.0f} ms for 95 %.</p>" for who, t in (("Old", ms(0)), ("New", ms(1))) if t)
     rows = "".join(f"<tr><td><a href='#{e(r['name'])}'>{e(r['name'])}</a><td class={r['is']}>{r['is']}<td>{r['score']}" + (f"<td>{r['pages'][0]} → {r['pages'][1]}<td>{r['text']} %<td>{r['placed']} %<td>{r['moved']} pt<td>{min(r['look'] or [0])} %" if "text" in r else "<td colspan=5>") for r in results)
     open(f"{out}/index.html", "w", encoding="utf-8").write(f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>PDFs compared</title><style>{STYLE}</style><h1>PDFs compared</h1><p>{len(results)} pairs in {seconds:.1f} s: " + ", ".join(f"<b class={k}>{v} {k}</b>" for k, v in count.items()) + f".</p>{speed}<table><tr><th>Document<th>Is<th>Score<th>Pages<th>Words alike<th>In place<th>Usually moved<th>Worst page looks alike</tr>{rows}</table>"
@@ -271,7 +276,7 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     stem = lambda f: os.path.splitext(os.path.basename(f))[0]
     if a.plan:
-        files = sorted(glob.glob(os.path.join(folder, plan["payloads"])))
+        files = sorted(os.path.abspath(f) for f in glob.glob(os.path.join(folder, plan["payloads"])))
         jobs = [(stem(f), None, None, f, plan, folder, a.out) for f in files]
     elif a.old and a.new and os.path.isdir(a.old):
         jobs = [(stem(f), f, os.path.join(a.new, os.path.basename(f)), None, plan, folder, a.out) for f in sorted(glob.glob(f"{a.old}/*.pdf"))]

@@ -16,7 +16,7 @@ It needs Python with numpy and OpenCV, and poppler's programs. `compared/index.h
 |---|---|
 | **Words alike** | Every word of one that the other has too. Ligatures and soft hyphens don't count, and words that are cut in pieces differently on the same line don't either |
 | **In place** | Words on the same page whose left, right and height are off by no more than the tolerance, 2 points as usual |
-| **Looks alike** | Share of what is drawn that is also drawn in the other, within one dot, at 72 dots per inch. It sees colors, lines, charts and pictures |
+| **Looks alike** | Share of what is drawn that is also drawn in the other, within three quarters of the tolerance, at 72 dots per inch. It sees colors, lines, charts and pictures |
 | **From where on** | The word at which everything below begins to stand higher or lower. That is where to look in the script |
 | Also | Number and size of pages, fonts, words that went to another page, size of the file, how long each took |
 

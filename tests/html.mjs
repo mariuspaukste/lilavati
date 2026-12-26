@@ -24,7 +24,7 @@ await page.run(async native => {
     document.fonts.add(await new FontFace(name, E.bytes('@font', '' + (i + k)).slice().buffer, { weight: k ? '700' : '400', style }).load());
   // What HTML looks like in documents before any style: as in Chrome but for
   // these. They are on purpose and stand in the guide.
-  const ours = `:host { display: block; font: 16px/1.4 lila-sans; font-kerning: none; color: #000; white-space: normal }
+  const ours = `:host { display: block; font: 16px/1.4 lila-sans; font-kerning: normal; color: #000; white-space: normal }
     h1, h2, h3, h4, h5, h6 { line-height: 1.25 } code, pre, kbd, samp { font-family: lila-mono; font-size: 1em }
     ul, ol { padding-left: 28px } blockquote, figure { margin-left: 28px; margin-right: 28px } dd { margin-left: 28px }
     table { border-collapse: collapse } td, th { padding: 2px } th { text-align: center } td { vertical-align: middle } small { font-size: .83em }`;
@@ -36,7 +36,7 @@ await page.run(async native => {
     const said = [], font = {};
     let m = [1, 0, 0, 1, 0, 0];
     const ctx = new Proxy(font, { get: (_, k) => k === 'setTransform' ? (...a) => { m = a; } : k === 'fillText' ? (s, x, y) => {
-      measure.font = font.font; measure.fontKerning = 'none';
+      measure.font = font.font; measure.fontKerning = font.fontKerning;
       const from = x - { left: 0, center: .5, right: 1 }[font.textAlign] * measure.measureText(s).width;
       for (const n of words(s, (i, word) => ({ word, w: measure.measureText(word).width, x: m[0] * (from + measure.measureText(s.slice(0, i)).width) + m[4], y: m[3] * y + m[5] }))) {
         // Letters that are set apart come one by one.

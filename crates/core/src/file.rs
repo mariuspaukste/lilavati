@@ -117,7 +117,7 @@ impl Editor {
         let j = Json::obj()
             .with("lilavati", 2u32)
             .with("title", &*self.doc.title)
-            .with("page", Json::obj().with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single).with("fixed", p.fixed).with("flow", FLOWS[p.flow as usize]).with_some("font", (p.font > 0).then(|| crate::fonts::name(p.font))));
+            .with("page", Json::obj().with("w", p.w).with("h", p.h).with("color", p.color.css()).with("count", p.count).with("single", p.single).with("fixed", p.fixed).with("flow", FLOWS[p.flow as usize]).with_some("font", (p.font > 0).then(|| crate::fonts::name(p.font))).with_some("kerning", (!p.kerning).then_some(false)).with_some("like", (p.like > 0).then(|| crate::fonts::LIKES[p.like as usize])));
         let j = if self.doc.data.lang.is_empty() { j } else { j.with("lang", &*self.doc.data.lang) };
         let own = &self.doc.data.languages;
         let j = if own.is_empty() { j } else { j.with("languages", own.iter().map(|l| l.given.clone()).collect::<Vec<_>>()) };

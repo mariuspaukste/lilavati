@@ -503,9 +503,12 @@ impl<'a> Page<'a> {
                     self.paging.no.push([end(i), end(i + n)]);
                 }
             }
-            let some = (lead + 2).min(count);
+            // As many as lines of a text: two, unless the style says orphans or widows.
+            // Other programs let a single row stand alone.
+            let lines = if crate::fonts::like() > 0 { [1, 1] } else { st.lines };
+            let some = (lead + lines[0] as usize).min(count);
             self.paging.no.push([y, end(some)]);
-            self.paging.no.push([end(count.saturating_sub(2).max(lead.min(count))), low]);
+            self.paging.no.push([end(count.saturating_sub(lines[1] as usize).max(lead.min(count))), low]);
             if lead > 0 && lead < count && end(lead) - y < 200.0 {
                 self.paging.heads.push([y, low, end(lead) - y]);
             }

@@ -52,9 +52,16 @@ impl Ctx {
         }
         let _ = write!(o, "BT {r:.3} {g:.3} {b:.3} rg /F{} {size:.3} Tf {:.4} {:.4} {:.4} {:.4} {x:.3} {y:.3} Tm [<", face.file(), cos, sin, lean * cos + sin, lean * sin - cos);
         let mut done = 0.0;
+        let mut last = '\n';
         for c in s.chars() {
             let g = f.glyph(c);
             let wide = f.advance(c);
+            let near = face.between(last, c);
+            last = c;
+            if near != 0.0 {
+                done += near;
+                let _ = write!(o, "> {:.0} <", -near * 1000.0);
+            }
             done += wide;
             if g == 0 {
                 if !self.missing.contains(&c) {

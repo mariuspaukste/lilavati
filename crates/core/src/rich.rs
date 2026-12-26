@@ -115,7 +115,10 @@ impl Look {
         Look { face, size, color, link: "".into(), under: false, strike: false, rise: 0.0, spacing: 0.0, solid: false, skin: None }
     }
     fn width(&self, s: &str) -> f32 {
-        self.face.width(s, self.size) + if self.spacing != 0.0 { self.spacing * s.chars().count() as f32 } else { 0.0 }
+        if self.spacing == 0.0 { return self.face.width(s, self.size) }
+        // Each letter is placed by itself.
+        let f = self.face.font();
+        s.chars().map(|c| f.advance(c) * self.size + self.spacing).sum()
     }
 }
 
@@ -272,7 +275,11 @@ fn ready(bits: Vec<Bit>, lang: &str, strict: bool) -> Ready {
         for (bits, soft) in pieces(word.bits, may, word.at) {
             let dash = bits.last().filter(|_| soft).and_then(Bit::look).map_or(0.0, |l| l.width("-"));
             let w = bits.iter().map(Bit::width).sum();
-            units.push(Unit { w, dash, room: space.as_ref().map_or(0.0, |(l, n)| l.width(" ") * *n as f32), space: space.take(), bits, new: std::mem::take(&mut new) });
+            // Letters at both sides of a space may stand closer to it.
+            let edge = |b: Option<&Bit>, l: &Look, last: bool| match b { Some(Bit::Text(s, o)) if o == l && l.spacing == 0.0 => if last { s.chars().next_back() } else { s.chars().next() }, _ => None };
+            let near = |l: &Look| edge(units.last().and_then(|u: &Unit| u.bits.last()), l, true).map_or(0.0, |c| l.face.between(c, ' ')) + edge(bits.first(), l, false).map_or(0.0, |c| l.face.between(' ', c));
+            let room = space.as_ref().map_or(0.0, |(l, n)| l.width(" ") * *n as f32 + near(l) * l.size);
+            units.push(Unit { w, dash, room, space: space.take(), bits, new: std::mem::take(&mut new) });
         }
     }
     Ready { units, after: new }
@@ -526,6 +533,9 @@ impl Setter<'_> {
                 (Some((Bit::Text(had, look), x)), Bit::Text(s, l)) if look == l && *x >= 0.0 && (glued || space.is_some_and(|s| s.0 == *l) && self.more == 0.0) => {
                     if let Some((_, n)) = space {
                         had.extend(std::iter::repeat_n(' ', *n));
+                    }
+                    if glued && l.spacing == 0.0 {
+                        if let (Some(a), Some(b)) = (had.chars().next_back(), s.chars().next()) { self.used += l.face.between(a, b) * l.size; }
                     }
                     had.push_str(s);
                 }
