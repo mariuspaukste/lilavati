@@ -134,6 +134,16 @@ SQL questions (SQLite, SELECT only) to the owner's tables, each with a name. A d
 | `sql` | string |  |
 | `documents` | array of strings | names of documents that may ask it, or "*" for all |
 
+## fonts
+
+Fonts beside sans, serif and mono, for all documents. do = add brings one in from the https address of a .ttf or .woff, such as https://raw.githubusercontent.com/google/fonts/main/ofl/lato/Lato-Regular.ttf, one file for each style. Then page{ font = "Lato" } or font-family in HTML. do = remove takes a family away.
+
+| Argument | Type | |
+|---|---|---|
+| `do` | `list`, `add`, `remove` |  |
+| `url` | string |  |
+| `name` | string | the family it will be known by, if not its own name |
+
 ## remove_document
 
 Delete a document for good. Ask the person first.

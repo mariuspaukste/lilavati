@@ -39,6 +39,7 @@ The engine: documents, layout, drawing, PDF. It has no script language of its ow
 | [`file.rs`](../crates/core/src/file.rs) | Saving and opening documents. |
 | [`flow.rs`](../crates/core/src/flow.rs) | Growing content on wide pages. While viewing, printing and exporting, text, tables and repeated blocks push down what lies below them, hidden rows close up, and whatever no longer fits goes on to new pages or makes the page taller. The document itself keeps the layout its author drew. |
 | [`font.rs`](../crates/core/src/font.rs) | The built-in fonts. The same files are used to measure text, draw it on the page and embed it in PDFs, so line breaks agree everywhere. |
+| [`fonts.rs`](../crates/core/src/fonts.rs) | Fonts that are brought in beside the built-in ones: read and checked here, and known by name everywhere from then on. |
 | [`grid.rs`](../crates/core/src/grid.rs) | Tables: columns as wide as their content needs, cells that cover several columns or rows, and parts of long tables for one page after another. |
 | [`html.rs`](../crates/core/src/html.rs) | Export as one plain web page: text stays text, links stay links, and no script or WASM is needed. Holds the wide layout and the phone one, and the browser shows whichever fits. |
 | [`hyphen.rs`](../crates/core/src/hyphen.rs) | Where words may be divided, by Franklin Liang's patterns, as in TeX. They come from the hyph-utf8 collection (see patterns/README.md). |
@@ -150,6 +151,7 @@ The page.
 | [`draw.js`](../web/draw.js) | Draws the engine's display lists on a canvas. The codes match render.rs. |
 | [`engine-native.js`](../web/engine-native.js) | Talks to the native engine in `devserver`, for work without a WASM build. |
 | [`engine.js`](../web/engine.js) | The compiled editor. Numbers go in, bytes come out of one shared buffer. |
+| [`fonts.js`](../web/fonts.js) | Fonts that people bring in: kept in this browser and, for those who are signed in, in the database of the server. The engine measures with the same files that are drawn here and put into PDFs. |
 | [`form.js`](../web/form.js) | The form for people who change a document without its script: settings, with controls that the author may draw in HTML, and elements that they look up, put in, fill in, move and save for later. |
 | [`guide.js`](../web/guide.js) | The documentation beside the script. All of it comes from guide.md, which Claude's help and the suggestions while writing read as well. |
 | [`history.js`](../web/history.js) | What happened to a document: who changed what and when, one version beside another, and changes by Claude that wait for a yes. |

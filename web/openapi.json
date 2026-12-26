@@ -338,6 +338,153 @@
     }
    }
   },
+  "/api/documents/{name}/versions": {
+   "parameters": [
+    {
+     "name": "name",
+     "in": "path",
+     "required": true,
+     "description": "Name of the document, such as \"Motivation report\"",
+     "schema": {
+      "type": "string"
+     }
+    }
+   ],
+   "get": {
+    "operationId": "versions",
+    "summary": "What happened to a document, the newest first",
+    "responses": {
+     "200": {
+      "description": "Its versions",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/Version"
+         }
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "There is no such document",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/fonts": {
+   "get": {
+    "operationId": "fonts",
+    "summary": "The fonts beside sans, serif and mono",
+    "responses": {
+     "200": {
+      "description": "All of them, one for each style",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/Font"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/fonts/{name}": {
+   "parameters": [
+    {
+     "name": "name",
+     "in": "path",
+     "required": true,
+     "description": "The family it will be known by, such as \"Lato\"",
+     "schema": {
+      "type": "string"
+     }
+    }
+   ],
+   "put": {
+    "operationId": "putFont",
+    "summary": "Add a font file, .ttf or .woff. Whether it is bold or italic is read from it",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "font/ttf": {
+       "schema": {
+        "type": "string",
+        "format": "binary"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Added",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Font"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "It is no font, or one that can’t be used",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "operationId": "deleteFont",
+    "summary": "Take all styles of a font away",
+    "responses": {
+     "200": {
+      "description": "It is gone",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "name"
+         ],
+         "properties": {
+          "name": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "There is no such font",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/tables": {
    "get": {
     "operationId": "tables",
@@ -718,6 +865,68 @@
      },
      "payload": {
       "description": "The sample payload, whose shape yours should have"
+     }
+    }
+   },
+   "Font": {
+    "type": "object",
+    "required": [
+     "name",
+     "bold",
+     "italic"
+    ],
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "bold": {
+      "type": "boolean"
+     },
+     "italic": {
+      "type": "boolean"
+     },
+     "id": {
+      "type": "string"
+     }
+    }
+   },
+   "Version": {
+    "type": "object",
+    "required": [
+     "rev",
+     "there"
+    ],
+    "properties": {
+     "rev": {
+      "type": "integer"
+     },
+     "time": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "milliseconds since 1970"
+     },
+     "by": {
+      "type": "string",
+      "description": "person, Claude, \"Claude, agreed\", program or new"
+     },
+     "note": {
+      "type": "string"
+     },
+     "label": {
+      "type": "string"
+     },
+     "added": {
+      "type": "integer",
+      "description": "lines"
+     },
+     "removed": {
+      "type": "integer"
+     },
+     "there": {
+      "type": "boolean",
+      "description": "whether its text is still kept"
      }
     }
    },
