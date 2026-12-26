@@ -517,7 +517,9 @@ impl Setter<'_> {
         if space.is_some() {
             self.used += u.room + self.more;
         }
-        for bit in &u.bits {
+        for (i, bit) in u.bits.iter().enumerate() {
+            // The space is before the first piece only.
+            let (space, glued) = if i == 0 { (space, glued) } else { (None, self.used > 0.0) };
             let w = if u.bits.len() == 1 { u.w } else { bit.width() };
             // Join pieces of the same look, so PDF text selects as whole lines.
             match (self.line.last_mut(), bit) {

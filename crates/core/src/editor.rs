@@ -418,8 +418,8 @@ impl Editor {
 
 impl Editor {
     /// The row that a page with room for `h` ends before, if the table is longer.
-    pub fn table_ends(&mut self, v: &TableView, w: f32, h: f32) -> (Option<usize>, f32) {
-        crate::grid::part(v, w, h, &self.doc.data, &mut *self.script, 0).map_or((None, h), |p| (p.1, p.2))
+    pub fn table_ends(&mut self, v: &TableView, w: f32, h: f32) -> (Option<usize>, usize, f32) {
+        crate::grid::ends(v, w, h, &self.doc.data, &mut *self.script).unwrap_or((None, 0, h))
     }
     /// How tall a table is, and how tall with only its first rows.
     pub fn table_height(&mut self, v: &TableView, w: f32) -> f32 {
@@ -433,6 +433,7 @@ impl Editor {
         crate::rich::stops(&s, &t, w, &self.doc.data.lang().code, orphans, widows)
     }
     pub fn table_begins(&mut self, v: &TableView, w: f32) -> f32 {
+        let v = &TableView { lines: [v.lines[0], DIVIDE], ..v.clone() };
         crate::grid::begins(v, w, &self.doc.data, &mut *self.script, 3)
     }
 }

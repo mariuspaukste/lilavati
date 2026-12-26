@@ -17,7 +17,7 @@ use crate::model::*;
 use crate::rich::{set_lines, Bit, Column, Look, Skin, Tall, Thing};
 use std::collections::HashMap;
 use std::rc::Rc;
-use style::{Shape, Show, Style, White};
+use style::{Role, Shape, Show, Style, White};
 
 pub use stand::qr;
 pub(crate) use stand::{film, note};
@@ -117,9 +117,12 @@ fn laid_out(html: &str, w: f32, ink: Color, paper: Option<Rc<Lang>>, assets: &mu
     p.rules.sort_by_key(|r| r.weight);
     let base = Style {
         look: Look::new(Face::default(), 16.0, ink), align: 0, tall: Tall::Times(1.4), white: White { spaces: false, ends: false, wraps: true },
-        caps: 0, wrap: Default::default(), mark: "disc".into(), lines: [2, 2], vars: Rc::new(vec![]), hyphens: false,
+        caps: 0, wrap: Default::default(), mark: "disc".into(), lines: [2, 2], vars: Rc::new(vec![]), hyphens: false, joint: None, spacing: None, under: false, hollow: false, rtl: false,
     };
     let (base, _) = p.style(&El { tag: "html".into(), ..El::default() }, &base, w, &[]);
+    // Without a body of its own, what is said about the body holds for all of it.
+    let whole = root.els().any(|e| e.tag == "body" || e.tag == "html");
+    let base = if whole { base } else { p.style(&El { tag: "body".into(), ..El::default() }, &base, w, &[]).0 };
     let mut art = vec![];
     // Margins vanish at the edges of the page.
     let took = p.fill(&root, &base, Spot { x: 0.0, y: 0.0, w, h: None }, [true, true], &mut art, &mut vec![&root]);
@@ -169,7 +172,7 @@ impl<'a> Page<'a> {
     /// The margin above a box, with those of what is inside that reach out of it.
     fn above(&mut self, e: &'a El, st: &Style, b: &Shape, w: f32, path: &mut Vec<&'a El>) -> Gap {
         let mut gap = Gap::of(b.margin[0]);
-        if !b.open()[0] || solid(e) || e.tag == "table" || e.tag == "hr" || path.len() > 60 {
+        if !b.open()[0] || solid(e) || b.role == Role::Table || e.tag == "hr" || path.len() > 60 {
             return gap;
         }
         path.push(e);
@@ -206,13 +209,19 @@ impl<'a> Page<'a> {
             return Took::default();
         }
         let from = out.len();
+        if b.role == Role::Table {
+            let took = self.fitting(e, st, b, at, out, path);
+            if b.opacity < 1.0 {
+                faded(&mut out[from..], b.opacity);
+            }
+            return took;
+        }
         let (edge, pad) = (b.border.map(|e| e.0), b.pad);
         let sides = b.sides();
         let high = at.h.or(b.high());
         let inside = Spot { x: at.x + pad[3] + edge[3], y: at.y + pad[0] + edge[0], w: (at.w - sides[0]).max(1.0), h: high.map(|h| (h - sides[1]).max(0.0)) };
         path.push(e);
         let mut took = match &*e.tag {
-            "table" => self.table(e, st, inside, b.width.is_some(), out, path),
             "hr" => Took { h: 1.0, ..Took::default() },
             _ if b.show == Show::Flex => self.flex(e, st, b, inside, out, path),
             _ if b.show == Show::Grid => self.grid(e, st, b, inside, out, path),
@@ -227,9 +236,7 @@ impl<'a> Page<'a> {
             out.push(Prim::Rect { x: at.x, y: at.y, w: at.w, h: 1.0, r: 0.0, ink: Ink::fill(0xb8bc_c4ff) }.into());
         }
         if b.opacity < 1.0 {
-            let mut n = crate::props::blank("rect").unwrap();
-            (n.x, n.y, n.opacity) = (0.0, 0.0, b.opacity);
-            out[from..].iter_mut().for_each(|m| *m = place(m, &n));
+            faded(&mut out[from..], b.opacity);
         }
         took
     }
@@ -273,6 +280,31 @@ impl<'a> Page<'a> {
         w
     }
 
+    /// A table that can't be as narrow as the page gets smaller letters, down to
+    /// a fifth of their size, as when a browser prints. Only then are words divided.
+    fn fitting(&mut self, e: &'a El, st: &Style, b: &Shape, at: Spot, out: &mut Vec<Mark>, path: &mut Vec<&'a El>) -> Took {
+        if self.loose || b.steady || path.iter().any(|p| p.tag == "table") {
+            return self.whole_table(e, st, b, at, out, path);
+        }
+        let least = self.narrowest(e, st, b, path);
+        if least <= at.w + 1.0 {
+            return self.whole_table(e, st, b, at, out, path);
+        }
+        let k = (at.w / least).max(0.2);
+        let from = (out.len(), self.paging.must.len(), self.paging.can.len(), self.paging.no.len(), self.paging.heads.len());
+        let took = self.whole_table(e, st, b, Spot { w: at.w / k, ..at }, out, path);
+        smaller(&mut out[from.0..], k, [at.x, at.y]);
+        let y = |v: &mut f32| *v = at.y + (*v - at.y) * k;
+        self.paging.must[from.1..].iter_mut().chain(&mut self.paging.can[from.2..]).for_each(y);
+        self.paging.no[from.3..].iter_mut().flatten().for_each(y);
+        self.paging.heads[from.4..].iter_mut().for_each(|h| { y(&mut h[0]); y(&mut h[1]); h[2] *= k; });
+        Took { h: took.h * k, right: at.x + (took.right - at.x) * k, ..took }
+    }
+    /// How narrow a table can be. A width doesn't make it narrower than its longest words.
+    fn narrowest(&mut self, e: &'a El, st: &Style, b: &Shape, path: &mut Vec<&'a El>) -> f32 {
+        self.wants(e, st, &Shape { width: None, share: None, ..b.clone() }, 1.0, path)
+    }
+
     /// Everything inside `e`, from the top down. Where it is open, the margins
     /// at its top were taken by the caller, and those at its bottom are given back.
     fn fill(&mut self, e: &'a El, st: &Style, at: Spot, open: [bool; 2], out: &mut Vec<Mark>, path: &mut Vec<&'a El>) -> Took {
@@ -306,7 +338,8 @@ impl<'a> Page<'a> {
             self.begins(f.y, &mut f.stays, &b);
             let thing = solid(k);
             let room = w - b.margin[1] - b.margin[3];
-            let bw = if thing { self.wants(k, &s, &b, room, path) } else { b.wide().unwrap_or_else(|| b.bound(room)).min(if self.loose { ENDLESS } else { room }) }.max(1.0);
+            let bw = if thing || b.role == Role::Table && b.width.is_none() { self.wants(k, &s, &b, room, path).min(if thing || self.loose { ENDLESS } else { room }) } else { b.wide().unwrap_or_else(|| b.bound(room)).min(if self.loose { ENDLESS } else { room }) }.max(1.0);
+            let bw = if b.role == Role::Table && b.width.is_some() && bw < room { bw.max(self.narrowest(k, &s, &b, path).min(room)) } else { bw };
             let free = if self.loose { 0.0 } else { (room - bw).max(0.0) };
             let bx = x + b.margin[3] + match (b.auto[3], b.auto[1]) { (true, true) => free / 2.0, (true, false) => free, _ => 0.0 };
             let took = if thing {
@@ -324,7 +357,13 @@ impl<'a> Page<'a> {
                         set_lines(vec![], &s.look, &c, f.y + b.pad[0] + b.border[0].0, Some(&mark), &self.lang, out);
                     }
                 }
-                self.boxed(k, &s, &b, Spot { x: bx, y: f.y, w: bw, h: None }, out, path)
+                let mut took = self.boxed(k, &s, &b, Spot { x: bx, y: f.y, w: bw, h: None }, out, path);
+                if k.tag == "li" && took.h == 0.0 && marker(&s.mark, 1).is_some() {
+                    // Its sign takes a line, with nothing beside it.
+                    let (up, down) = s.tall.around(s.look.face, s.look.size);
+                    took.h = up + down;
+                }
+                took
             };
             f.y += took.h;
             f.right = f.right.max(took.right + b.margin[1]);
@@ -427,12 +466,16 @@ impl<'a> Page<'a> {
         e.els().any(|k| BLOCKS.contains(&&*k.tag) && !k.get("style").is_some_and(|s| s.contains("inline")) || FILMS.contains(&&*k.tag) || self.holds_blocks(k))
     }
     fn words(&self, t: &str, st: &Style, bits: &mut Vec<Bit>) {
+        // Letters of no size aren't there, as before the first line of a mail.
+        if st.look.size < 0.5 {
+            return;
+        }
         let t = match st.caps { 1 => t.to_uppercase(), 2 => t.to_lowercase(), 3 => capitals(t), _ => t.to_string() };
         let white = st.white;
         // Any space is one space, and none at the start of a line.
         let mut s = String::new();
         let mut gap = !white.spaces && match bits.last() { None => true, Some(Bit::Text(t, _)) => t.ends_with([' ', '\n']), _ => false };
-        for c in t.replace("\r\n", "\n").chars() {
+        for c in t.replace("\r\n", "\n").replace('\r', "\n").chars() {
             if c == '\n' && white.ends {
                 s.push('\n');
                 gap = !white.spaces;
@@ -520,13 +563,18 @@ impl<'a> Page<'a> {
             if b.wide().is_none() && bw > room {
                 bw = room;
             }
+            if b.role == Role::Table {
+                bw = bw.max(self.narrowest(e, st, b, path));
+            }
             self.quiet += 1;
             let mut inner = b.clone();
             inner.closed = true;
             let took = self.boxed(e, st, &inner, Spot { x: 0.0, y: 0.0, w: bw + 0.02, h: None }, &mut art, path);
             self.quiet -= 1;
             // Its last line stands on the line.
-            let line = art.iter().rev().find_map(|m| if let Prim::Text { y, .. } = &m.prim { Some(*y) } else { None }).filter(|_| !b.closed).unwrap_or(took.h);
+            let line = |m: &Mark| if let Prim::Text { y, .. } = &m.prim { Some(*y) } else { None };
+            // Of a table it is the first.
+            let line = if b.role == Role::Table { art.iter().find_map(line) } else { art.iter().rev().find_map(line) }.filter(|_| !b.closed).unwrap_or(took.h);
             [bw, took.h, took.h - line]
         };
         let foot = match b.fall {
@@ -641,12 +689,47 @@ struct Flow {
     bits: Vec<Bit>,
 }
 
+/// Make a drawing smaller, towards a corner.
+fn smaller(art: &mut [Mark], k: f32, to: [f32; 2]) {
+    let p = |q: &mut [f32; 2]| *q = [to[0] + (q[0] - to[0]) * k, to[1] + (q[1] - to[1]) * k];
+    let ink = |i: &mut Ink| (i.width, i.dash) = (i.width * k, i.dash * k);
+    for m in art {
+        match &mut m.prim {
+            Prim::Rect { x, y, w, h, r, ink: i } => { let mut q = [*x, *y]; p(&mut q); [*x, *y] = q; (*w, *h, *r) = (*w * k, *h * k, *r * k); ink(i); }
+            Prim::Ellipse { x, y, w, h, ink: i } => { let mut q = [*x, *y]; p(&mut q); [*x, *y] = q; (*w, *h) = (*w * k, *h * k); ink(i); }
+            Prim::Path { pts, ink: i, .. } => { *pts = pts.iter().map(|q| { let mut q = *q; p(&mut q); q }).collect(); ink(i); }
+            Prim::Text { x, y, size, .. } => { let mut q = [*x, *y]; p(&mut q); [*x, *y] = q; *size *= k; }
+            Prim::Turned { at, size, .. } => { p(at); *size *= k; }
+            Prim::Shade { pts, by } => {
+                *pts = pts.iter().map(|q| { let mut q = *q; p(&mut q); q }).collect();
+                let mut s = (**by).clone();
+                p(&mut s.from);
+                p(&mut s.to);
+                *by = Rc::new(s);
+            }
+            Prim::Image { x, y, w, h, .. } => { let mut q = [*x, *y]; p(&mut q); [*x, *y] = q; (*w, *h) = (*w * k, *h * k); }
+        }
+        if let Some(t) = &m.tip {
+            let mut t = (**t).clone();
+            let (mut a, mut z) = ([t.area.x0, t.area.y0], [t.area.x1, t.area.y1]);
+            p(&mut a);
+            p(&mut z);
+            t.area = Rect { x0: a[0], y0: a[1], x1: z[0], y1: z[1] };
+            m.tip = Some(Rc::new(t));
+        }
+    }
+}
+fn faded(art: &mut [Mark], opacity: f32) {
+    let mut n = crate::props::blank("rect").unwrap();
+    (n.x, n.y, n.opacity) = (0.0, 0.0, opacity);
+    art.iter_mut().for_each(|m| *m = place(m, &n));
+}
 fn solid(e: &El) -> bool {
     THINGS.contains(&&*e.tag) || FILMS.contains(&&*e.tag)
 }
 /// Whether nothing at all is in a block, so that margins go right through it.
 fn hollow(e: &El, b: &Shape) -> bool {
-    b.open() == [true, true] && !solid(e) && e.tag != "hr" && e.tag != "table" && e.kids.iter().all(|k| matches!(k, Item::Text(t) if t.trim().is_empty()))
+    b.open() == [true, true] && !solid(e) && e.tag != "hr" && b.role != Role::Table && e.kids.iter().all(|k| matches!(k, Item::Text(t) if t.trim().is_empty()))
 }
 fn capitals(s: &str) -> String {
     let mut up = true;

@@ -51,7 +51,7 @@ The engine: documents, layout, drawing, PDF. It has no script language of its ow
 | [`markup/boxes.rs`](../crates/core/src/markup/boxes.rs) | Boxes side by side: flexible rows and columns, and grids. |
 | [`markup/stand.rs`](../crates/core/src/markup/stand.rs) | Stand-ins for what doesn't run on a page: videos, pictures from elsewhere. |
 | [`markup/style.rs`](../crates/core/src/markup/style.rs) | How an element looks: what its tag says, then what the style sheets and its own style say, in the order CSS gives them. |
-| [`markup/table.rs`](../crates/core/src/markup/table.rs) | Tables: columns share the room by what is in them, cells may cover several. |
+| [`markup/table.rs`](../crates/core/src/markup/table.rs) | Tables, after chapter 17 of CSS 2.1 and CSS Table 3: rows, groups, columns and captions, borders that are shared or set apart, widths by content, by number or in percent, cells over several columns and rows, tables in cells. |
 | [`math.rs`](../crates/core/src/math.rs) | Formulas, written the way TeX has them and set by its rules (The TeXbook, appendix G, simplified): \frac{a}{b}, x_i^2, \sum_{k=1}^n, \sqrt{x}, matrices, cases and aligned lines. |
 | [`merge.rs`](../crates/core/src/merge.rs) | Comparing and merging documents by what they contain, not by lines: an element is the same element wherever it stands in the file, by its id, and a table, setting or component by its name. |
 | [`model.rs`](../crates/core/src/model.rs) | The document: pages, data and a z-ordered list of nodes. |

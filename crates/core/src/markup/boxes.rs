@@ -25,7 +25,7 @@ fn spread(fit: Fit, free: f32, n: usize) -> (f32, f32) {
     }
 }
 /// The line that the first words stand on.
-fn baseline(art: &[Mark]) -> Option<f32> {
+pub(super) fn baseline(art: &[Mark]) -> Option<f32> {
     art.iter().find_map(|m| if let Prim::Text { y, .. } = &m.prim { Some(*y) } else { None })
 }
 
@@ -55,6 +55,7 @@ impl<'a> Page<'a> {
         for c in out.iter_mut().filter(|c| c.text) {
             c.st.mark = texts.next().map_or("".into(), |t| t.as_str().into());
         }
+        out.sort_by_key(|c| c.b.order);
         out
     }
     /// Lay out one child at a spot, margins left out.
@@ -111,7 +112,14 @@ impl<'a> Page<'a> {
 
     /// CSS Flexible Box Layout: first sizes, then lines, then what is left or missing.
     pub(super) fn flex(&mut self, e: &'a El, st: &Style, b: &Shape, at: Spot, out: &mut Vec<Mark>, path: &mut Vec<&'a El>) -> Took {
-        let kids = self.children(e, st, at.w, path);
+        let mut kids = self.children(e, st, at.w, path);
+        // From the other end: the last one first, and what was at the start at the end.
+        let turned = b.turned != (st.rtl && !b.upright);
+        let other = turned.then(|| Shape { justify: match b.justify { Fit::Start | Fit::Stretch => Fit::End, Fit::End => Fit::Start, j => j }, ..b.clone() });
+        if turned {
+            kids.reverse();
+        }
+        let b = other.as_ref().unwrap_or(b);
         self.quiet += 1;
         let took = if b.upright { self.column(&kids, b, at, out, path) } else { self.rows(&kids, b, at, out, path) };
         self.quiet -= 1;
@@ -313,6 +321,22 @@ impl<'a> Page<'a> {
         let mut kids = self.children(e, st, at.w, path);
         self.loose = was;
         let mut cols = if b.cols.is_empty() { vec![Track::Auto] } else { b.cols.clone() };
+        cols.resize(cols.len().max(b.areas.iter().map(Vec::len).max().unwrap_or(0)), Track::Auto);
+        for c in kids.iter_mut() {
+            let Some(name) = &c.b.area else { continue };
+            let rows: Vec<usize> = (0..b.areas.len()).filter(|r| b.areas[*r].contains(name)).collect();
+            let (Some(a), Some(z)) = (rows.first(), rows.last()) else { continue };
+            let row = &b.areas[*a];
+            let (x, w) = (row.iter().position(|n| n == name).unwrap_or(0), row.iter().filter(|n| *n == name).count());
+            c.b.cell = [(x as i32 + 1, w), (*a as i32 + 1, z - a + 1)];
+        }
+        if b.down {
+            // Down first, then on in the next column.
+            let n = b.rows.len().max(b.areas.len()).max(1);
+            for (i, c) in kids.iter_mut().filter(|c| c.b.cell[0].0 == 0 && c.b.cell[1].0 == 0).enumerate() {
+                (c.b.cell[0].0, c.b.cell[1].0) = ((i / n) as i32 + 1, (i % n) as i32 + 1);
+            }
+        }
         let own = cols.len();
         // "-1" is the last line of those that were asked for.
         let line = |v: i32, n: usize| if v > 500 { (n as i32 + v - 1000).max(1) } else { v };

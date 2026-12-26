@@ -189,3 +189,84 @@ fn inside_a_text() {
         }
     }
 }
+
+/// Tables by chance: cells over columns and rows, tables in cells, rows taller
+/// than a page, narrow columns. Nothing gets lost, nothing leaves the page, and
+/// no words lie on each other.
+#[test]
+fn tables_by_chance() {
+    let mut dice = Dice(77);
+    let mut wrong = vec![];
+    let some = std::env::var("SOME").ok().and_then(|s| s.parse().ok()).unwrap_or(150);
+    for round in 0..some {
+        let mut nr = 0;
+        fn cell(dice: &mut Dice, nr: &mut usize, deep: usize) -> String {
+            let mut words = |dice: &mut Dice, n: u64| (0..=dice.to(n)).map(|_| { *nr += 1; format!("w{nr}{}", ["", "x", "yzab", "mnopqrst"][dice.to(4) as usize]) }).collect::<Vec<_>>().join(" ");
+            match dice.to(if deep > 0 { 12 } else { 9 }) {
+                0 => words(dice, 150),
+                1 => format!("<p>{}</p><p>{}</p>", words(dice, 20), words(dice, 20)),
+                2 => format!("<ul><li>{}</li><li>{}</li></ul>", words(dice, 6), words(dice, 6)),
+                3..=8 => words(dice, 8),
+                _ => table(dice, nr, deep - 1),
+            }
+        }
+        fn table(dice: &mut Dice, nr: &mut usize, deep: usize) -> String {
+            let (cols, rows) = (1 + dice.to(if deep > 1 { 4 } else { 2 }), 1 + dice.to(if deep > 1 { 14 } else { 4 }));
+            let look = ["", " border=\"1\"", " style=\"width:100%\"", " style=\"border-spacing:6px\"", " style=\"width:100%\"", " style=\"border-collapse:collapse;border:2px solid #333\""][dice.to(6) as usize];
+            let mut s = format!("<table{look}>");
+            if dice.to(4) == 0 { s += &format!("<thead><tr>{}</tr></thead>", (0..cols).map(|_| { *nr += 1; format!("<th>w{nr}</th>") }).collect::<String>()); }
+            for _ in 0..rows {
+                s += "<tr>";
+                let mut c = 0;
+                while c < cols {
+                    let wide = if dice.to(5) == 0 { 1 + dice.to(cols - c) } else { 1 };
+                    let down = if dice.to(7) == 0 { 2 } else { 1 };
+                    s += &format!("<td colspan=\"{wide}\" rowspan=\"{down}\" style=\"padding:4px;vertical-align:{}\">{}</td>", ["top", "middle", "bottom", "baseline"][dice.to(4) as usize], cell(dice, nr, deep));
+                    c += wide;
+                }
+                s += "</tr>";
+            }
+            s + "</table>"
+        }
+        let html = table(&mut dice, &mut nr, 2);
+        let (w, h) = [(794, 1123), (420, 595), (1123, 500)][dice.to(3) as usize];
+        let d = open(&format!("page{{ w = {w}, h = {h}, margin = 40 }}\nbox{{ h = {} }}\nhtml([==[{html}]==])", 10 + dice.to(300)));
+        let page = d.ed.doc.page;
+        let mut at: Vec<(u32, f32, f32, f32, f32, String)> = vec![];
+        for n in d.ed.doc.nodes().iter().skip(1) {
+            for m in n.art.iter() {
+                let Prim::Text { x, y, s, size, face, .. } = &m.prim else { continue };
+                let p = page.at(n.y + y - 2.0);
+                at.push((p, n.x + x, n.y + y - page.rect(p).y0, face.width(s, *size), *size, s.to_string()));
+            }
+        }
+        let all: String = at.iter().map(|a| a.5.replace(['-', '•', '–', ' '], "")).collect();
+        for k in 1..=nr {
+            let w = format!("w{k}");
+            // The next letter isn't a digit.
+            if !all.match_indices(&w).any(|(i, _)| !all[i + w.len()..].starts_with(|c: char| c.is_ascii_digit())) { wrong.push(format!("{round}: {w} is lost")); break; }
+        }
+        if at.iter().any(|a| a.1 + a.3 > w as f32 - 40.0 + 2.0) { let a = at.iter().find(|a| a.1 + a.3 > w as f32 - 38.0).unwrap(); wrong.push(format!("{round}: sticks out at the right: {a:?}")); }
+        if let Some(a) = at.iter().find(|a| a.2 > h as f32 - 36.0 || a.2 < 38.0) { wrong.push(format!("{round}: outside of the page: {a:?} of {h}")); }
+        'over: for (i, a) in at.iter().enumerate() {
+            for b in &at[i + 1..] {
+                if a.0 == b.0 && (a.2 - b.2).abs() < a.4.min(b.4) * 0.6 && a.1 + 0.5 < b.1 + b.3 && b.1 + 0.5 < a.1 + a.3 { wrong.push(format!("{round}: one on the other: {a:?} {b:?}")); break 'over; }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} faults\n{}", wrong.len(), wrong.iter().take(12).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+/// A row taller than a page goes on, on the next one, with all of its words.
+#[test]
+fn a_tall_row_goes_on() {
+    for (many, h) in [(120, 400), (30, 300), (700, 500), (13, 260)] {
+        for above in [0, 60, 150] {
+            let d = open(&format!("page{{ w = 500, h = {h}, margin = 40 }}\nbox{{ h = {} }}\ndata(\"t\", {{ {{ a = \"zero\", b = \"few\", c = 1 }}, {{ a = \"first\", b = (\"Some words of a long story. \"):rep({many}), c = 5 }}, {{ a = \"second\", b = \"short\", c = 6 }} }})\ntable{{ \"t\", total = true }}", above + 1));
+            let all = lines(d.ed.doc.nodes(), &d.ed.doc.page);
+            let words: String = all.iter().map(|l| l.s.as_str()).collect::<Vec<_>>().join(" ");
+            assert_eq!(words.matches("story").count(), many, "{many} {h} {above}");
+            assert!(words.contains("second") && all.iter().all(|l| l.y < h as f32 - 38.0), "{many} {h} {above}");
+        }
+    }
+}

@@ -411,7 +411,10 @@ fn divided(nodes: &mut Vec<Json>, parts: &[Part], lines: &mut Vec<(u32, u32)>) {
             o.push(("y".into(), Json::from(p.y)));
             o.push(("h".into(), Json::from(p.h)));
             o.push(("cut".into(), Json::Arr(p.cut.map(Json::from).to_vec())));
-            if p.cut[0] > 0.0 {
+            if p.lines != [0; 2] {
+                o.push(("lines".into(), Json::Arr(p.lines.map(|n| Json::from(n as f32)).to_vec())));
+            }
+            if p.cut[0] > 0.0 || p.lines[0] > 0 {
                 spare += 1;
                 o.retain(|(k, _)| k != "id");
                 o.push(("id".into(), Json::from(spare)));
@@ -612,6 +615,9 @@ impl Place<'_> {
             }
             _ => {}
         }
+        if !out.any.is_empty() || matches!(n.kind, Kind::Html(_)) {
+            out.lines = n.art.iter().filter_map(|m| if let lilavati_core::art::Prim::Text { y, size, .. } = &m.prim { Some([y - size * 0.3, y + size * 0.2]) } else { None }).collect();
+        }
         out
     }
     fn table(&self, s: &Step) -> Option<TableView> {
@@ -758,24 +764,26 @@ impl Place<'_> {
             // It goes on, on the next page.
             let table = self.table(&s);
             let id = num(s.t, "n").unwrap_or(0.0) as u32;
-            let (w, mut from) = (self.ed.doc.node(id).map_or(0.0, |n| n.w), 0.0f32);
+            let (w, mut from, mut skip) = (self.ed.doc.node(id).map_or(0.0, |n| n.w), 0.0f32, 0u32);
             let mut parts: Vec<Part> = vec![];
             loop {
                 let left = limit(&at) - at.y;
-                let (to, h) = if let Some(t) = &table {
-                    let part = TableView { cut: [from, 0.0], ..t.clone() };
-                    match self.ed.table_ends(&part, w, left) {
-                        (Some(to), h) => (to as f32, h),
-                        (None, h) => (0.0, h),
-                    }
+                let mut lines = [skip, 0];
+                let (to, h, more) = if let Some(t) = &table {
+                    let part = TableView { cut: [from, 0.0], lines, ..t.clone() };
+                    let (to, rest, h) = self.ed.table_ends(&part, w, left);
+                    // Part of a row stands here, and it goes on with the same one.
+                    skip = rest as u32;
+                    lines[1] = skip;
+                    (to.map_or(0.0, |t| t as f32), h, to.is_some())
                 } else {
                     let extra = breaks.paging.head(from).map_or(0.0, |h| h[2]);
                     let to = breaks.next(from, left - extra, s.h);
-                    (to, if to > 0.0 { to } else { s.h } - from + extra)
+                    (to, if to > 0.0 { to } else { s.h } - from + extra, to > 0.0)
                 };
-                parts.push(Part { of: id, cut: [from, to], y: page.rect(at.n).y0 + at.y, h, dx: self.dx });
+                parts.push(Part { of: id, cut: [from, if lines[1] > 0 { to + 1.0 } else { to }], lines, y: page.rect(at.n).y0 + at.y, h, dx: self.dx });
                 at.y += h;
-                if to == 0.0 {
+                if !more {
                     break;
                 }
                 from = to;
@@ -930,6 +938,8 @@ struct Breaks {
     any: Vec<f32>,
     must: Vec<f32>,
     paging: Rc<Paging>,
+    /// Middle and foot of each line of words.
+    lines: Vec<[f32; 2]>,
 }
 impl Breaks {
     /// Where a part that begins at `from` ends, if not at the end of it all.
@@ -939,13 +949,21 @@ impl Breaks {
             return if must < h { must } else { 0.0 };
         }
         let last = |of: &[f32]| of.iter().rev().copied().find(|y| *y > from + 1.0 && y - from <= room + 0.5);
-        last(&self.good).or_else(|| last(&self.any)).unwrap_or(0.0)
+        last(&self.good).or_else(|| last(&self.any)).unwrap_or_else(|| {
+            // Lines stand side by side in different heights, as in the cells of a tall row.
+            // Those that don't fit go on; those beside them stay.
+            let end = from + room;
+            let cut = self.lines.iter().filter(|l| l[0] < end && l[1] > end).map(|l| l[0] - 0.1).fold(end, f32::min);
+            if cut > from + 8.0 && cut < h { cut } else { 0.0 }
+        })
     }
 }
 /// Part of a text or table that goes over several pages.
 struct Part {
     of: u32,
     cut: [f32; 2],
+    /// Of a table, when a row is divided.
+    lines: [u32; 2],
     y: f32,
     h: f32,
     dx: f32,

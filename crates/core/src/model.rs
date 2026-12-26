@@ -177,7 +177,12 @@ pub struct TableView {
     pub again: bool,
     /// The rows this part shows, from one up to another. 0 is up to the end.
     pub cut: [f32; 2],
+    /// Lines of the first row that stood on the page before, and up to which
+    /// line the last row is shown, if a row had to be divided. 0 is all of it.
+    pub lines: [u32; 2],
 }
+/// As the second number of `lines`: a tall row may be divided where the page ends.
+pub const DIVIDE: u32 = u32::MAX;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Chart {
@@ -538,7 +543,8 @@ impl Node {
                 .with("sort", t.sort)
                 .with("borders", t.borders)
                 .with("repeat_head", t.again)
-                .with("cut", t.cut.map(Json::from).to_vec()),
+                .with("cut", t.cut.map(Json::from).to_vec())
+                .with("lines", t.lines.map(|n| Json::from(n as f32)).to_vec()),
             Kind::Html(h) => j.with("html", &*h.html).with("paper", &*h.paper).with("live", LIVES[h.live as usize]).with("cut", h.cut.map(Json::from).to_vec()),
             Kind::Video { src, poster, title } => {
                 let j = j.with("video", &**src).with("title", &**title);

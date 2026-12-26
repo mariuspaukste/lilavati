@@ -6,7 +6,12 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { chrome, site, suite } from './chrome.mjs';
 
 const [where = 'dist', ...only] = process.argv.slice(2);
-const cases = readFileSync(process.env.CASES ?? new URL('html/cases.html', import.meta.url), 'utf8').split(/^<!-- (.*) -->$/m).slice(1);
+const read = f => readFileSync(process.env.CASES ?? new URL('html/' + f, import.meta.url), 'utf8').split(/^<!-- (.*) -->$/m).slice(1);
+// Our own cases, and those of WeasyPrint. What differs on purpose, or isn't
+// done yet, is in known.json with the reason. When one of those comes right,
+// it has to be taken out there, so that it stays right.
+const cases = process.env.CASES ? read() : [...read('cases.html'), ...read('weasyprint.html')];
+const known = JSON.parse(readFileSync(new URL('html/known.json', import.meta.url), 'utf8'));
 const place = await site(where), browser = await chrome();
 const page = await browser.open(new URL('blank', place.url).href, { width: 700, height: 900 });
 await page.run(async native => {
@@ -48,7 +53,7 @@ await page.run(async native => {
     document.body.style.margin = 0;
     box.style.width = w + 'px';
     const root = box.attachShadow({ mode: 'open' });
-    root.innerHTML = `<style>${ours}</style><div style="display:flow-root" id="all">${html}</div>`;
+    root.innerHTML = `<style>${ours}${/border-spacing/.test(html) ? 'table { border-collapse: separate }' : ''}</style><div style="display:flow-root" id="all">${html.replace(/(^|[\s,>}])(html|body)(?=\s*[{,])/g, '$1#all')}</div>`;
     const said = [], range = document.createRange();
     const walk = document.createTreeWalker(root.getElementById('all'), NodeFilter.SHOW_TEXT);
     const all = root.getElementById('all'), top = all.getBoundingClientRect().top;
@@ -65,7 +70,7 @@ await page.run(async native => {
           const r = [...range.getClientRects()].at(-1);
           if (!r || !r.width) continue;
           const y = r.top - top + (r.height - size) / 2 + f.fontBoundingBoxAscent;
-          if (parts.length && Math.abs(parts.at(-1).y - y) < 1) parts.at(-1).word += word[k]; else parts.push({ word: word[k], x: r.left, y });
+          if (parts.length && Math.abs(parts.at(-1).y - y) < 1) { parts.at(-1).word += word[k]; parts.at(-1).w = r.right - parts.at(-1).x; } else parts.push({ word: word[k], x: r.left, y, w: r.width });
         }
         return parts;
       }).flat());
@@ -76,14 +81,23 @@ await page.run(async native => {
 
 /** The first words that stand elsewhere, if any. */
 async function off(html, by = 1.5) {
-  const [theirs, mine] = await page.run((h, w) => {
+  const [real, mine] = await page.run((h, w) => {
     const same = l => l.map(p => ({ ...p, word: p.word.replace(/\u00ad$/, '-') }));
     return [same(real(h, w)), same(drawn(h, w))];
   }, html, 500);
+  // Words that touch are one, whatever elements they come from.
   // Bullets and numbers of lists aren't text in Chrome.
-  const own = mine.filter(w => !/^(•|\d+\.)$/.test(w.word) || theirs.some(o => o.word === w.word));
+  const joined = l => l.reduce((o, p) => { const a = o.at(-1); if (a && Math.abs(a.y - p.y) < 1 && Math.abs(a.end - p.x) < 1.2) { a.word += p.word; a.end = p.x + p.w; } else o.push({ ...p, end: p.x + p.w }); return o; }, []);
+  const own = joined(mine).filter(w => !/^(•|\d+\.)$/.test(w.word) || real.some(o => o.word === w.word));
+  const theirs = joined(real);
   // The first line is moved to the top: margins vanish at the edge of a page.
   const dy = theirs.length && own.length ? theirs[0].y - own[0].y : 0, out = [];
+  // Things may be drawn in another order than they are written, as from right to left.
+  const line = (l, dy) => [...l].sort((a, b) => Math.round((a.y + dy) / 4) - Math.round((b.y + dy) / 4) || a.x - b.x);
+  if (own.length !== theirs.length || own.some((m, k) => m.word !== theirs[k].word)) { own.splice(0, own.length, ...line(own, dy)); theirs.splice(0, theirs.length, ...line(theirs, 0)); }
+  // Without a space between them, where one word ends is a matter of taste. What a line says isn't.
+  const same = l => l.reduce((o, p) => { const a = o.at(-1); if (a && Math.abs(a.y - p.y) < 1) a.word += p.word; else o.push({ ...p }); return o; }, []);
+  if (own.length !== theirs.length) { own.splice(0, own.length, ...same(own)); theirs.splice(0, theirs.length, ...same(theirs)); }
   const say = (w, dy) => w ? `${w.word} at ${w.x.toFixed(1)}, ${(w.y + dy).toFixed(1)}` : 'nothing';
   for (let k = 0; k < Math.max(own.length, theirs.length) && out.length < 4; k++) {
     const [m, t] = [own[k], theirs[k]];
@@ -94,7 +108,11 @@ async function off(html, by = 1.5) {
 
 const checks = {};
 for (let i = 0; i < cases.length; i += 2) checks[cases[i]] = async () => {
-  const wrong = await off(cases[i + 1].trim());
+  const wrong = await off(cases[i + 1].trim()), why = known[cases[i]];
+  if (why && !process.env.CASES) {
+    if (!wrong.length) throw new Error('is right now: take it out of tests/html/known.json');
+    return;
+  }
   if (wrong.length) throw Object.assign(new Error(), { stack: wrong.join('\n') });
 };
 

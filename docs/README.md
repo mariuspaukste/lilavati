@@ -8,6 +8,7 @@
 | [NARRATIVE.md](NARRATIVE.md) | Texts chosen by score, translation, and why they are kept the way they are |
 | [IMPORT.md](IMPORT.md) | What becomes of Markdown, notebooks, LaTeX, web pages and CSV |
 | [BREAKS.md](BREAKS.md) | Where lines and pages end: the standards, the rules, how they are tested |
+| [TABLES.md](TABLES.md) | Tables of data and in HTML: widths, borders, spans, page ends |
 | [FORM.md](FORM.md) | What people without the script can change: settings, controls in your own HTML, elements they add |
 | [MCP.md](MCP.md) | The tools that Claude has |
 | [HTTP.md](HTTP.md) | The same documents for other programs, with [openapi.json](../web/openapi.json) |

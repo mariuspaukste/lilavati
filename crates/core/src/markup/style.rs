@@ -22,6 +22,45 @@ pub(super) struct Style {
     pub lines: [u8; 2],
     pub vars: Rc<Vec<(String, String)>>,
     pub hyphens: bool,
+    /// Tables: whether cells share borders, if that is said, and the space between them.
+    pub joint: Option<bool>,
+    pub spacing: Option<[f32; 2]>,
+    /// Captions stand below.
+    pub under: bool,
+    /// Cells with nothing in them have no frame.
+    pub hollow: bool,
+    /// Written from right to left.
+    pub rtl: bool,
+}
+/// What something is in a table.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Role {
+    None,
+    Table,
+    Caption,
+    Head,
+    Body,
+    Foot,
+    Row,
+    Cell,
+    Col,
+    Cols,
+}
+impl Role {
+    fn of(tag: &str) -> Role {
+        match tag {
+            "table" => Role::Table,
+            "caption" => Role::Caption,
+            "thead" => Role::Head,
+            "tbody" => Role::Body,
+            "tfoot" => Role::Foot,
+            "tr" => Role::Row,
+            "td" | "th" => Role::Cell,
+            "col" => Role::Col,
+            "colgroup" => Role::Cols,
+            _ => Role::None,
+        }
+    }
 }
 /// What happens to spaces and line breaks, and whether long lines are broken.
 #[derive(Clone, Copy, PartialEq)]
@@ -60,6 +99,15 @@ pub(super) enum Track {
 #[derive(Clone)]
 pub(super) struct Shape {
     pub show: Show,
+    pub role: Role,
+    /// A width as a part of the whole, 0 to 1.
+    pub share: Option<f32>,
+    /// A table whose columns go by its first row only.
+    pub steady: bool,
+    /// A cell whose first line stands on one line with those of others.
+    pub base: bool,
+    /// Sides where nothing is drawn, whatever the neighbors say.
+    pub hidden: [bool; 4],
     /// A box that stands in a line.
     pub within: bool,
     pub margin: [f32; 4],
@@ -86,6 +134,14 @@ pub(super) struct Shape {
     /// Between rows and between columns.
     pub gap: [f32; 2],
     pub upright: bool,
+    /// The last one comes first.
+    pub turned: bool,
+    /// Its place among its neighbors, if not that in the text.
+    pub order: i32,
+    /// Names of the parts of a grid, row by row, and the one it goes to. New ones go down first.
+    pub areas: Vec<Vec<String>>,
+    pub area: Option<String>,
+    pub down: bool,
     pub wraps: bool,
     pub justify: Fit,
     pub items: Fit,
@@ -108,10 +164,15 @@ pub(super) struct Shape {
 impl Shape {
     pub fn new(show: Show) -> Shape {
         Shape {
-            show, within: false, margin: [0.0; 4], auto: [false; 4], pad: [0.0; 4], border: [(0.0, Color(0)); 4], back: Color(0), radius: 0.0, whole_box: false, part: false,
-            width: None, least: None, most: None, height: None, low: 0.0, opacity: 1.0, grow: 0.0, shrink: 1.0, basis: None, gap: [0.0; 2], upright: false, wraps: false,
+            show, role: Role::None, share: None, steady: false, base: false, hidden: [false; 4], within: false, margin: [0.0; 4], auto: [false; 4], pad: [0.0; 4], border: [(0.0, Color(0)); 4], back: Color(0), radius: 0.0, whole_box: false, part: false,
+            width: None, least: None, most: None, height: None, low: 0.0, opacity: 1.0, grow: 0.0, shrink: 1.0, basis: None, gap: [0.0; 2], upright: false, turned: false, order: 0, areas: vec![], area: None, down: false, wraps: false,
             justify: Fit::Start, items: Fit::Stretch, own: None, cols: vec![], rows: vec![], cell: [(0, 1); 2], fall: None, closed: false, clips: false, before: None, after: None, whole: false,
         }
+    }
+    /// The space between the cells of a table, if they don't share their borders.
+    /// They do unless something else is said, other than in CSS.
+    pub fn apart(&self, st: &Style) -> Option<[f32; 2]> {
+        (st.joint == Some(false) || st.joint.is_none() && st.spacing.is_some()).then(|| st.spacing.unwrap_or([2.0; 2]))
     }
     /// Padding and borders at the left and right, and at the top and bottom.
     pub fn sides(&self) -> [f32; 2] {
@@ -225,6 +286,7 @@ impl<'a> Page<'a> {
         st.look.skin = None;
         let t = &*e.tag;
         let mut b = Shape::new(if BLOCKS.contains(&t) { Show::Block } else { Show::Inline });
+        b.role = Role::of(t);
         let mut size = up.look.size;
         let mut outer = 0.0;
         match t {
@@ -285,9 +347,39 @@ impl<'a> Page<'a> {
                     st.align = 1;
                 }
             }
+            "caption" => (b.show, st.align) = (Show::Block, 1),
             _ => {}
         }
-        if let Some(a) = e.get("align").and_then(|a| ["left", "center", "right"].iter().position(|x| *x == a)) {
+        // What tables say in attributes, as in mails and in what Word saves.
+        if b.role != Role::None {
+            let len = |v: &str| v.trim().trim_end_matches("px").trim().parse::<f32>().ok();
+            let table = path.iter().rev().find(|p| p.tag == "table");
+            if let Some(v) = e.get("width").filter(|_| t != "tr") {
+                match v.trim().strip_suffix('%').and_then(len) {
+                    Some(p) => (b.share, b.part, b.width) = (Some(p / 100.0), true, if self.loose { None } else { Some(room * p / 100.0) }),
+                    None => b.width = len(v).filter(|v| *v > 0.0),
+                }
+                b.whole_box = t == "table";
+            }
+            if let Some(h) = e.get("height").and_then(len).filter(|h| *h > 0.0) { b.height = Some(h); b.whole_box |= t == "table"; }
+            if let Some(c) = e.get("bgcolor").and_then(color) { b.back = c; }
+            match e.get("valign") { Some("top") => b.fall = Some(0.0), Some("middle") => b.fall = Some(0.5), Some("bottom") => b.fall = Some(1.0), Some("baseline") => b.base = true, _ => {} }
+            if t == "table" {
+                (st.joint, st.spacing) = (None, None);
+                if let Some(s) = e.get("cellspacing").and_then(len) { st.spacing = Some([s; 2]); }
+                if let Some(n) = e.get("border").map(|b| len(b).unwrap_or(1.0)).filter(|n| *n > 0.0) { b.border = [(n, Color(0x9aa0_aaff)); 4]; }
+                match e.get("align") { Some("center") => (b.auto[1], b.auto[3]) = (true, true), Some("right") => b.auto[3] = true, _ => {} }
+            }
+            if t == "td" || t == "th" {
+                if let Some(p) = table.and_then(|t| t.get("cellpadding")).and_then(len) { b.pad = [p; 4]; }
+                if table.is_some_and(|t| t.get("border").is_some_and(|b| b.trim() != "0")) { b.border = [(1.0, Color(0x9aa0_aaff)); 4]; }
+                if e.get("nowrap").is_some() { st.white.wraps = false; st.look.solid = true; }
+            }
+        }
+        if let Some(d) = e.get("dir") {
+            (st.rtl, st.align) = match d { "rtl" => (true, 2), "ltr" => (false, 0), _ => (st.rtl, st.align) };
+        }
+        if let Some(a) = e.get("align").filter(|_| t != "table").and_then(|a| ["left", "center", "right"].iter().position(|x| *x == a)) {
             st.align = a as u8;
         }
         let mut css = self.said(e, path);
@@ -301,6 +393,8 @@ impl<'a> Page<'a> {
             }
             st.vars = Rc::new(vars);
         }
+        // "20px / 1" is the same as "20px/1".
+        css.iter_mut().filter(|d| d.0 == "font" && d.1.contains("/ ")).for_each(|d| d.1 = d.1.replace(" /", "/").replace("/ ", "/"));
         css.retain_mut(|d| !d.0.starts_with("--") && match filled(&d.1, &st.vars, 0) { Some(v) => { d.1 = v; true } None => false });
         // Other lengths may be counted in letter sizes, so that comes first.
         for (k, v, _) in &css {
@@ -319,10 +413,10 @@ impl<'a> Page<'a> {
                 "larger" => up.look.size * 1.2,
                 v => length(v, up.look.size, up.look.size).unwrap_or(size),
             }
-            .clamp(1.0, 1000.0);
+            .clamp(0.0, 1000.0);
         }
         st.look.size = size;
-        b.border = [(0.0, st.look.color); 4];
+        b.border = b.border.map(|e| if e.0 > 0.0 { e } else { (0.0, st.look.color) });
         (b.margin[0], b.margin[2]) = (outer * size, outer * size);
         let mut foreign = false;
         for (k, v, _) in &css {
@@ -382,7 +476,8 @@ impl<'a> Page<'a> {
                 st.look.face.font = family(&all[(at + 1).min(all.len())..].join(" "));
             }
             "vertical-align" => {
-                b.fall = match v { "top" => Some(0.0), "middle" => Some(0.5), "bottom" => Some(1.0), _ => None };
+                b.fall = match v { "top" | "text-top" => Some(0.0), "middle" => Some(0.5), "bottom" | "text-bottom" => Some(1.0), _ => None };
+                b.base = b.fall.is_none() && b.role != Role::None;
                 st.look.rise = up.look.rise + match v {
                     "sub" => -0.2 * up.look.size - 1.0,
                     "super" => up.look.size / 3.0 + 1.0,
@@ -416,13 +511,20 @@ impl<'a> Page<'a> {
             "padding" => if let Some(f) = four(v) { b.pad = f.map(|p| len(p).unwrap_or(0.0).max(0.0)) },
             "padding-inline" => [b.pad[3], b.pad[1]] = two(v),
             "padding-block" => [b.pad[0], b.pad[2]] = two(v),
-            "border" => b.border = [edge(v, size, st.look.color); 4],
+            "border" => { b.border = [edge(v, size, st.look.color); 4]; if v.contains("hidden") { (b.hidden, b.border) = ([true; 4], [(0.0, Color(0)); 4]); } }
             "border-width" => if let Some(f) = four(v) { (0..4).for_each(|i| b.border[i].0 = if b.border[i].0 > 0.0 { len(f[i]).unwrap_or(b.border[i].0) } else { 0.0 }) },
+            "border-style" if v.contains("hidden") => {
+                if let Some(f) = four(v) { for i in 0..4 { if f[i] == "hidden" { (b.hidden[i], b.border[i].0) = (true, 0.0); } } }
+            }
             "border-style" => b.border.iter_mut().for_each(|e| e.0 = if v == "none" || v == "hidden" { 0.0 } else if e.0 > 0.0 { e.0 } else { 3.0 }),
             "border-color" => if let Some(f) = four(v) { (0..4).for_each(|i| b.border[i].1 = color(f[i]).unwrap_or(b.border[i].1)) },
             "border-radius" => b.radius = parts(v).first().and_then(|v| length(v, size, 100.0)).unwrap_or(0.0),
-            "width" => { b.width = len(v); b.part = v.ends_with('%'); }
-            "min-width" => b.least = len(v),
+            "width" => {
+                b.width = len(v);
+                b.part = v.ends_with('%');
+                b.share = v.strip_suffix('%').and_then(|p| p.trim().parse::<f32>().ok()).map(|p| p / 100.0).filter(|p| *p > 0.0);
+            }
+            "min-width" => b.least = len(v).filter(|_| b.role == Role::None || !v.ends_with('%')),
             "max-width" => b.most = len(v),
             "height" => b.height = length(v, size, 0.0).filter(|_| !v.contains('%')),
             "min-height" => b.low = length(v, size, 0.0).unwrap_or(0.0),
@@ -448,14 +550,26 @@ impl<'a> Page<'a> {
             "flex-direction" | "flex-wrap" | "flex-flow" => {
                 for p in parts(v) {
                     match p {
-                        "column" => b.upright = true,
-                        "row" => b.upright = false,
+                        "column" | "column-reverse" => (b.upright, b.turned) = (true, p != "column"),
+                        "row" | "row-reverse" => (b.upright, b.turned) = (false, p != "row"),
                         "wrap" => b.wraps = true,
                         "nowrap" => b.wraps = false,
                         _ => return false,
                     }
                 }
             }
+            "order" => b.order = v.parse().unwrap_or(0),
+            "grid-template-areas" => b.areas = v.split(['"', '\'']).skip(1).step_by(2).map(|r| r.split_whitespace().map(String::from).collect()).collect(),
+            "grid-area" => {
+                let p: Vec<&str> = v.split('/').map(str::trim).collect();
+                if p.len() == 1 && !p[0].starts_with(|c: char| c.is_ascii_digit() || c == '-') {
+                    b.area = Some(v.trim().into());
+                } else {
+                    b.cell[1] = lines(&[p[0], p.get(2).copied().unwrap_or("auto")].join(" / "), 1000);
+                    b.cell[0] = lines(&[p.get(1).copied().unwrap_or("auto"), p.get(3).copied().unwrap_or("auto")].join(" / "), 1000);
+                }
+            }
+            "grid-auto-flow" => { b.down = v.contains("column"); return !v.contains("dense"); }
             "gap" => b.gap = two(v),
             "row-gap" => b.gap[0] = len(v).unwrap_or(0.0),
             "column-gap" => b.gap[1] = len(v).unwrap_or(0.0),
@@ -472,7 +586,8 @@ impl<'a> Page<'a> {
             "display" => {
                 b.show = match v {
                     "none" => Show::None,
-                    "block" | "list-item" | "table" => Show::Block,
+                    "block" | "list-item" => Show::Block,
+                    "table" | "inline-table" => { b.role = Role::Table; Show::Block }
                     "flow-root" => { b.closed = true; Show::Block }
                     "flex" => Show::Flex,
                     "grid" => Show::Grid,
@@ -480,14 +595,27 @@ impl<'a> Page<'a> {
                     "inline-block" => Show::Block,
                     "inline-flex" => Show::Flex,
                     "inline-grid" => Show::Grid,
-                    "table-cell" | "table-row" | "table-row-group" => b.show,
+                    "table-cell" => { b.role = Role::Cell; Show::Block }
+                    "table-row" => { b.role = Role::Row; Show::Block }
+                    "table-row-group" => { b.role = Role::Body; Show::Block }
+                    "table-header-group" => { b.role = Role::Head; Show::Block }
+                    "table-footer-group" => { b.role = Role::Foot; Show::Block }
+                    "table-caption" => { b.role = Role::Caption; Show::Block }
+                    "table-column" => { b.role = Role::Col; Show::Block }
+                    "table-column-group" => { b.role = Role::Cols; Show::Block }
                     _ => return false,
                 };
+                if b.role != Role::None && !v.contains("table") && v != "none" { b.role = Role::None; }
                 b.within = v.starts_with("inline-");
             }
             "overflow" | "overflow-x" | "overflow-y" => b.closed |= v != "visible",
-            // Tables here always share their borders.
-            "border-collapse" | "border-spacing" | "font-variant-numeric" | "font-kerning" | "text-size-adjust" | "-webkit-text-size-adjust" | "-webkit-font-smoothing" | "cursor" | "print-color-adjust" | "-webkit-print-color-adjust" | "overflow-wrap" | "word-break" | "word-wrap" => {}
+            "border-collapse" => st.joint = Some(v == "collapse"),
+            "border-spacing" => st.spacing = Some(two(v)),
+            "caption-side" => st.under = v == "bottom",
+            "empty-cells" => st.hollow = v == "hide",
+            "table-layout" => b.steady = v == "fixed",
+            "direction" => { st.rtl = v == "rtl"; if st.rtl { st.align = 2; } }
+            "font-variant-numeric" | "font-kerning" | "text-size-adjust" | "-webkit-text-size-adjust" | "-webkit-font-smoothing" | "cursor" | "print-color-adjust" | "-webkit-print-color-adjust" | "overflow-wrap" | "word-break" | "word-wrap" => {}
             "hyphens" => st.hyphens = v == "auto",
             "position" => return v == "static" || v == "relative",
             "break-inside" | "page-break-inside" => b.whole = v.starts_with("avoid"),

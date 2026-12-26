@@ -53,7 +53,7 @@ pub fn table_height(v: &TableView, w: f32, data: &Data, script: &mut dyn Script,
 pub fn begins(v: &TableView, w: f32, data: &Data, script: &mut dyn Script, rows: usize) -> f32 {
     let Ok(f) = Frame::new(v, w, data, script) else { return v.row() * 2.0 };
     let from = v.first(0);
-    f.lead(from).iter().sum::<f32>() + f.measure(script, from, rows, f32::MAX).1.iter().sum::<f32>()
+    f.lead(from).iter().sum::<f32>() + f.measure(script, from, rows, f32::MAX).1.iter().map(|h| if v.lines[1] == DIVIDE && *h > f.tall(LONG) { f.tall(4) } else { *h }).sum::<f32>()
 }
 
 /// One cell, which may cover several columns and rows.
@@ -72,6 +72,8 @@ struct Laid {
     boxes: Vec<Box>,
     /// Row to go on with, if any are left.
     next: Option<usize>,
+    /// Lines of that row which are shown here already.
+    rest: usize,
     /// Tops of the rows, headings included, and the bottom of the last.
     ys: Vec<f32>,
     /// How many of them are not the sum.
@@ -101,7 +103,9 @@ const STYLED: usize = 2000;
 const MOST: usize = 20_000;
 /// Distance of lines in a cell, and how many it has at most.
 const LEADING: f32 = 1.3;
-const TALLEST: usize = 40;
+const TALLEST: usize = 4000;
+/// A row with so many lines may be divided between two pages.
+const LONG: usize = 12;
 
 /// What all parts of a table have in common.
 struct Frame<'a> {
@@ -159,7 +163,7 @@ fn share(v: &TableView, left: usize, n: usize, sum_fits: bool, on: &dyn Fn(usize
         return if n == left && n > 1 { n - 1 } else { n };
     }
     let least = if v.sums() { 1 } else { 2 };
-    if left - n < least && n > 2 {
+    if left - n < least && (n > 2 || v.sums() && n > 1) {
         n = left - least;
     }
     let mut back = n;
@@ -180,6 +184,12 @@ pub fn table(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script
 pub fn part(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script, from: usize) -> Result<(Vec<Mark>, Option<usize>, f32), String> {
     let l = lay(v, w, h, data, script, from)?;
     Ok((paint(v, w, &l), l.next, l.ys.last().copied().unwrap_or(0.0)))
+}
+/// Where a table ends on a page, dividing tall rows: the row to go on with, how
+/// many of its lines are shown already, and how tall it is up to there.
+pub fn ends(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script) -> Result<(Option<usize>, usize, f32), String> {
+    let v = TableView { lines: [v.lines[0], DIVIDE], ..v.clone() };
+    lay(&v, w, h, data, script, 0).map(|l| (l.next, l.rest, l.ys.last().copied().unwrap_or(0.0)))
 }
 /// Its cells, for those who can't see them.
 pub fn cells(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script, from: usize) -> Vec<Box> {
@@ -394,6 +404,13 @@ impl<'a> Frame<'a> {
         }
         lines
     }
+    /// Which lines of a row are shown here, if it is divided.
+    fn share_of(&self, r: usize, n: usize) -> std::ops::Range<usize> {
+        let [skip, end] = self.v.lines.map(|n| n as usize);
+        let a = if r == self.v.first(0) { skip.min(n) } else { 0 };
+        let z = if r + 1 == self.rows.len() && end > 0 && self.v.lines[1] != DIVIDE { end.min(n) } else { n };
+        a..z.max(a)
+    }
     /// Height that so many lines need.
     fn tall(&self, lines: usize) -> f32 {
         self.v.row() + lines.saturating_sub(1) as f32 * self.size * LEADING
@@ -461,7 +478,10 @@ impl<'a> Frame<'a> {
             let cols = (1..(look.cols.max(1) as usize).min(wide - c)).take_while(|i| busy[c + i] <= r).count() + 1;
             let rows = rows.clamp(1, left - r);
             busy[c..c + cols].fill(r + rows);
-            let need = if self.single { v.row() } else { self.tall(self.fold(&text, face(&look), c, cols, TALLEST).len()) };
+            let need = if self.single { v.row() } else { {
+                let n = self.fold(&text, face(&look), c, cols, TALLEST).len();
+                self.tall(self.share_of(from + r, n).len())
+            } };
             out.push(Placed { row: r, col: c, cols, rows, text, look });
             (cols, rows, need)
         };
@@ -510,7 +530,7 @@ fn lay(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script, from
     let f = Frame::new(v, w, data, script)?;
     let from = v.first(from);
     if f.gone(from) {
-        return Ok(Laid { boxes: vec![], next: None, ys: vec![0.0], lines: 0, size: f.size, pad: 0.0, right: vec![], left: vec![], taps: vec![], order: None });
+        return Ok(Laid { boxes: vec![], next: None, rest: 0, ys: vec![0.0], lines: 0, size: f.size, pad: 0.0, right: vec![], left: vec![], taps: vec![], order: None });
     }
     let (heads, wide) = (f.lead(from), f.idx.len());
     let lead = heads.len();
@@ -522,6 +542,21 @@ fn lay(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script, from
     let left = f.rows.len().saturating_sub(from);
     let mut sum = 0.0;
     let fits = tall.iter().take_while(|t| { sum += **t; sum <= room }).count().max(1).min(left);
+    // A tall row that doesn't fit goes on, on the next page, unless it shares a cell with others.
+    let whole = tall.iter().scan(0.0, |s, t| { *s += t; Some(*s) }).take_while(|s| *s <= room).count();
+    let before: f32 = tall[..whole.min(tall.len())].iter().sum();
+    if v.lines[1] == DIVIDE && whole < left && whole < tall.len() && !placed.iter().any(|p| p.rows > 1 && p.row <= whole && whole < p.row + p.rows) {
+        let line = f.size * LEADING;
+        let total = ((tall[whole] - v.row()) / line).round() as usize + 1;
+        let n = ((room - before - v.row()) / line).floor() as i32 + 1;
+        if total >= LONG && n >= 3 {
+            let n = (n as usize).min(total - 2);
+            let skip = if whole == 0 { v.lines[0] as usize } else { 0 };
+            let part = TableView { cut: [v.cut[0], (from + whole + 1) as f32], lines: [v.lines[0], (skip + n) as u32], ..v.clone() };
+            let l = lay(&part, w, f32::MAX, data, script, from)?;
+            return Ok(Laid { next: Some(from + whole), rest: skip + n, ..l });
+        }
+    }
     let all: f32 = tall[..fits].iter().sum::<f32>() + if v.sums() { v.row() } else { 0.0 };
     let shown = share(v, left, fits, all <= room || fits < 2, &|n| placed.iter().any(|p| p.row < n && n < p.row + p.rows));
     let last = shown == left;
@@ -537,7 +572,10 @@ fn lay(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script, from
     let make = |row: usize, col: usize, cols: usize, down: usize, text: &str, look: CellStyle, head: bool| {
         let at = [f.x[col], ys[row], f.x[col + cols] - f.x[col], ys[row + down] - ys[row]];
         let most = (((at[3] - v.row()) / (f.size * LEADING) + 0.02).max(0.0) as usize + 1).min(TALLEST);
-        Box { row, col, cols, rows: down, head, at, lines: f.fold(text, face(&look), col, cols, most), look }
+        let r = from + row.saturating_sub(lead);
+        let divided = !head && row >= lead && r < f.rows.len() && (v.lines[0] > 0 && r == v.first(0) || v.lines[1] > 0 && v.lines[1] != DIVIDE && r + 1 == f.rows.len());
+        let lines = if divided { let all = f.fold(text, face(&look), col, cols, TALLEST); all[f.share_of(r, all.len())].to_vec() } else { f.fold(text, face(&look), col, cols, most) };
+        Box { row, col, cols, rows: down, head, at, lines, look }
     };
     let bold = |align: Option<u8>| CellStyle { bold: true, align, ..CellStyle::default() };
     let mut boxes = vec![];
@@ -574,7 +612,7 @@ fn lay(v: &TableView, w: f32, h: f32, data: &Data, script: &mut dyn Script, from
         let name = &f.t.cols[f.idx[c]];
         Some((format!("sort {}", v.data).into(), Cell::Str(if down { format!("-{name}") } else { name.clone() }.into())))
     }).collect();
-    Ok(Laid { taps, order, boxes, next: (!last).then_some(from + shown), ys, lines, size: f.size, pad: f.pad, right: f.right.clone(), left: f.x.clone() })
+    Ok(Laid { taps, order, boxes, next: (!last).then_some(from + shown), rest: 0, ys, lines, size: f.size, pad: f.pad, right: f.right.clone(), left: f.x.clone() })
 }
 
 fn paint(v: &TableView, w: f32, l: &Laid) -> Vec<Mark> {
