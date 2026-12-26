@@ -49,12 +49,14 @@ impl Desk {
     pub fn open(&mut self, src: &str) -> Result<(), String> {
         if let Some(j) = plain(src)? {
             self.ed.load(&j)?;
+            self.ed.sheet = None;
             self.script = None;
         } else {
             let mut data = lilavati_core::data::Data { today: self.ed.doc.data.today, reader: self.ed.doc.data.reader.clone(), library: self.ed.doc.data.library.clone(), ..Default::default() };
             let mut begun = vec![];
-            let b = begin(src, &mut data, &mut begun).map_err(|m| said(&m))?;
+            let mut b = begin(src, &mut data, &mut begun).map_err(|m| said(&m))?;
             self.ed.load(&b.ed.save())?;
+            self.ed.sheet = b.ed.sheet.take();
             self.ed.doc.groups = b.ed.doc.groups.clone();
             self.ed.doc.heads = b.ed.doc.heads.clone();
             self.begun = begun;
@@ -87,6 +89,7 @@ impl Desk {
     }
     pub fn unpack(&mut self, b: &[u8]) -> Result<(), String> {
         self.ed.unpack(b)?;
+        self.ed.sheet = None;
         (self.script, self.mistake, self.payload) = (None, None, Rc::new(Json::Null));
         Ok(())
     }

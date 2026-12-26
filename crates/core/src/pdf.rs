@@ -453,16 +453,27 @@ impl Editor {
     }
     /// Draw everything as it should be on paper. Returns what to go back to.
     pub(crate) fn to_paper(&mut self) -> (Vec<Node>, Rect) {
+        self.trade();
         let was = (self.doc.nodes.clone(), self.dirty);
         self.doc.data.paper = true;
         self.refresh();
         was
     }
+    /// The layout for the screen and the one for paper change places.
+    fn trade(&mut self) {
+        if let Some(s) = &mut self.sheet {
+            std::mem::swap(&mut self.doc, s);
+            self.doc.data = s.data.clone();
+            (self.doc.title, self.doc.assets, self.doc.heads) = (s.title.clone(), s.assets.clone(), s.heads.clone());
+            self.doc.components = s.components.clone();
+        }
+    }
     pub(crate) fn to_screen(&mut self, (nodes, dirty): (Vec<Node>, Rect)) {
+        self.trade();
         self.doc.data.paper = false;
         self.refresh();
         // Some elements take the size of their stand-in on paper.
-        for (i, n) in nodes.into_iter().enumerate() {
+        for (i, n) in nodes.into_iter().enumerate().filter(|_| self.sheet.is_none()) {
             if n != self.doc.nodes[i] {
                 self.doc.replace(i, n);
             }

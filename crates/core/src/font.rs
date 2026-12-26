@@ -168,22 +168,6 @@ fn table(data: &'static [u8], tag: &[u8; 4]) -> &'static [u8] {
     &[]
 }
 
-/// Where a word may go on in the next line, after Unicode's rules (UAX #14):
-/// after hyphens, dashes and slashes, and around the signs of East Asia.
-/// `before` is what stands in front of `a`.
-pub fn may_break(before: Option<char>, a: char, b: char) -> bool {
-    let east = |c: char| matches!(c as u32, 0x2E80..=0x3000 | 0x3041..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF | 0x1F300..=0x1FAFF | 0x20000..=0x3FFFF);
-    let inside = before.is_some_and(|c| c.is_alphanumeric() || c == ')');
-    match a {
-        '\u{200b}' | '\u{ad}' => true,
-        // Nothing goes to the next line alone that closes or ends something.
-        _ if b.is_ascii_punctuation() && !matches!(b, '(' | '[' | '{' | '<' | '$' | '#' | '@') || "”’»›…–—“„".contains(b) || b == '\u{ad}' || b == '\u{200b}' => false,
-        '-' => inside && b.is_alphabetic(),
-        '/' => inside && b.is_alphabetic() && before.is_some_and(char::is_alphabetic),
-        '–' | '—' | '|' => true,
-        _ => east(a) && b.is_alphanumeric() && a.is_alphanumeric() || east(b) && b.is_alphanumeric() && a.is_alphanumeric(),
-    }
-}
 /// A text with its possible hyphens left out, all but one it ends with.
 pub fn hyphens(s: &str) -> std::borrow::Cow<'_, str> {
     if !s.contains(['\u{ad}', '\u{200b}']) {
@@ -196,37 +180,31 @@ pub fn hyphens(s: &str) -> std::borrow::Cow<'_, str> {
     o.into()
 }
 
-/// Greedy line breaking at spaces, and inside words too long for a line.
-pub fn wrap(text: &str, face: Face, size: f32, width: f32) -> Vec<&str> {
+/// Greedy line breaking where `breaks` allows it, and inside words too long for a line.
+pub fn wrap<'a>(text: &'a str, face: Face, size: f32, width: f32, lang: &str) -> Vec<&'a str> {
     let f = face.font();
     let max = (width / size).max(0.0) + 1e-3;
     let mut out = Vec::new();
     for para in text.split('\n') {
+        let chars: Vec<char> = para.chars().collect();
+        let may = crate::breaks::habits(&chars, lang, false);
         let (mut start, mut w) = (0, 0.0);
         // Where the line could break: end of the kept part, start of the next, width up to there.
         let mut brk: Option<(usize, usize, f32)> = None;
-        let mut space = false;
-        let mut last = (None, None);
-        for (i, c) in para.char_indices() {
+        // Where the spaces before this one began, and how wide it was there.
+        let mut gap: Option<usize> = None;
+        for (k, (i, c)) in para.char_indices().enumerate() {
             let a = if matches!(c, '\u{ad}' | '\u{200b}') { 0.0 } else { f.advance(c) };
-            if let (before, Some(p)) = last {
-                if !space && c != ' ' && i > start && may_break(before, p, c) && (p != '\u{ad}' || w + f.advance('-') <= max) {
-                    brk = Some((i, i, w));
-                }
-            }
-            last = (last.1, Some(c));
             if c == ' ' {
-                if !space {
-                    brk = Some((i, i + 1, w + a));
-                } else if let Some(b) = &mut brk {
-                    b.1 = i + 1;
-                    b.2 = w + a;
-                }
-                space = true;
+                gap.get_or_insert(i);
                 w += a;
                 continue;
             }
-            space = false;
+            let p = if k > 0 { chars[k - 1] } else { ' ' };
+            if i > start && may.as_ref().map_or(p == ' ', |m| m[k]) && (p != '\u{ad}' || w + f.advance('-') <= max) {
+                brk = Some((gap.unwrap_or(i), i, w));
+            }
+            gap = None;
             if w + a > max && i > start {
                 match brk.take() {
                     Some((end, next, before)) if end > start => {

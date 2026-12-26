@@ -292,76 +292,21 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     };
     load(&mut ed, &j)?;
     if let Some(t) = tree {
-        // Heights are known once everything has been drawn.
-        let mut place = Place { ed: &mut ed, at: HashMap::new(), parts: vec![], dx: 0.0, shift: HashMap::new(), rules: vec![] };
-        let (count, tall) = place.pages(&t);
-        let (at, mut parts, shift, rules) = (place.at, place.parts, place.shift, place.rules);
-        // Copies are made of an element that has been moved already.
-        parts.iter_mut().for_each(|p| p.dx -= shift.get(&p.of).unwrap_or(&0.0));
-        if let Json::Obj(o) = &mut j {
-            for (k, v) in o.iter_mut() {
-                match (&**k, v) {
-                    ("nodes", Json::Arr(a)) => {
-                        for n in a.iter_mut() {
-                        if let (Some(id), Json::Obj(o)) = (n.get("id").and_then(Json::num), &mut *n) {
-                            if let Some((y, h)) = at.get(&(id as u32)) {
-                                o.retain(|(k, _)| k != "y" && k != "h");
-                                o.push(("y".into(), Json::from(*y)));
-                                o.push(("h".into(), Json::from(*h)));
-                            }
-                            if let Some(dx) = shift.get(&(id as u32)).filter(|d| **d != 0.0) {
-                                o.iter_mut().filter(|(k, _)| k == "x").for_each(|(_, v)| *v = Json::from(v.num().unwrap_or(0.0) as f32 + dx));
-                            }
-                        }
-                        }
-                        for (i, (x, y)) in rules.iter().enumerate() {
-                            a.push(Json::obj().with("id", (1u32 << 27) + i as u32).with("kind", "rect").with("x", *x).with("y", *y).with("w", 90.0f32).with("h", 0.8f32).with("fill", "#9aa0aa"));
-                        }
-                        divided(a, &parts, &mut lines);
-                        // Lists of contents say on which page each heading is.
-                        let on = |id: u32| at.get(&id).map(|p| ((p.0 + 1.0) / ed.doc.page.stride()) as u32 + 1);
-                        for n in a.iter_mut() {
-                            let Json::Obj(o) = n else { continue };
-                            for (k, v) in o.iter_mut() {
-                                let Json::Str(s) = v else { continue };
-                                if k == "link" {
-                                    if let Some(p) = s.strip_prefix('#').and_then(|s| s.parse().ok()).and_then(|n: u32| n.checked_sub(1_000_000)).and_then(|id| Some((on(id)?, id))) {
-                                        *v = Json::from(format!("#{}:{}", p.0, p.1));
-                                    }
-                                } else if k == "text" && s.contains("](#1") {
-                                    // Links in the middle of words lead to an element too.
-                                    let mut out = String::new();
-                                    let mut rest = &**s;
-                                    while let Some((a, b)) = rest.split_once("](#1") {
-                                        let n = b.find(')').unwrap_or(0);
-                                        out += a;
-                                        match b[..n].parse::<u32>().ok().filter(|_| n == 6).and_then(|id| Some((on(id)?, id))) {
-                                            Some((p, id)) => out += &format!("](#{p}:{id}"),
-                                            None => { out += "](#1"; out += &b[..n]; }
-                                        }
-                                        rest = &b[n..];
-                                    }
-                                    *v = Json::from(out + rest);
-                                } else if k == "text" {
-                                    if let Some(p) = s.strip_prefix('\u{e000}').and_then(|n| n.parse().ok()).and_then(on) {
-                                        *v = Json::from(p.to_string());
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    ("page", Json::Obj(p)) => {
-                        p.retain(|(k, _)| k != "count" && (k != "h" || tall.is_none()));
-                        p.push(("count".into(), Json::from(count)));
-                        if let Some(h) = tall {
-                            p.push(("h".into(), Json::from(h)));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
+        // What is only for the screen takes no room on paper, and the other way.
+        let differs = ed.doc.nodes().iter().any(|n| n.on != 0);
+        let paper = if differs { Some(arranged(&mut ed, j.clone(), &t, true, &mut lines.clone())) } else { None };
+        let j = arranged(&mut ed, j, &t, false, &mut lines);
         load(&mut ed, &j)?;
+        if let Some(p) = paper {
+            let mut other = crate::editor();
+            other.set_today(data.today);
+            other.doc.data.lang = data.lang.clone();
+            other.doc.data.library = data.library.clone();
+            other.doc.data.tall = data.tall.clone();
+            other.doc.data.charts = data.charts.clone();
+            load(&mut other, &p)?;
+            ed.sheet = Some(Box::new(other.doc));
+        }
         // With things placed freely, only their places tell what belongs together.
         if t.get("free").is_none() {
             ed.doc.groups = Some(Rc::new(lilavati_core::reflow::Groups::read(&t)));
@@ -369,6 +314,80 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     }
     ed.doc.heads = heads;
     Ok(Built { ed, lines, asked, starts, parts, placed, texts })
+}
+
+/// The document with everything in its place, on the screen or on paper.
+fn arranged(ed: &mut Editor, mut j: Json, t: &Json, paper: bool, lines: &mut Vec<(u32, u32)>) -> Json {
+    // Heights are known once everything has been drawn.
+    let mut place = Place { ed, paper, at: HashMap::new(), parts: vec![], dx: 0.0, shift: HashMap::new(), rules: vec![] };
+    let (count, tall) = place.pages(t);
+    let (at, mut parts, shift, rules) = (place.at, place.parts, place.shift, place.rules);
+    // Copies are made of an element that has been moved already.
+    parts.iter_mut().for_each(|p| p.dx -= shift.get(&p.of).unwrap_or(&0.0));
+    if let Json::Obj(o) = &mut j {
+        for (k, v) in o.iter_mut() {
+            match (&**k, v) {
+                ("nodes", Json::Arr(a)) => {
+                    for n in a.iter_mut() {
+                    if let (Some(id), Json::Obj(o)) = (n.get("id").and_then(Json::num), &mut *n) {
+                        if let Some((y, h)) = at.get(&(id as u32)) {
+                            o.retain(|(k, _)| k != "y" && k != "h");
+                            o.push(("y".into(), Json::from(*y)));
+                            o.push(("h".into(), Json::from(*h)));
+                        }
+                        if let Some(dx) = shift.get(&(id as u32)).filter(|d| **d != 0.0) {
+                            o.iter_mut().filter(|(k, _)| k == "x").for_each(|(_, v)| *v = Json::from(v.num().unwrap_or(0.0) as f32 + dx));
+                        }
+                    }
+                    }
+                    for (i, (x, y)) in rules.iter().enumerate() {
+                        a.push(Json::obj().with("id", (1u32 << 27) + i as u32).with("kind", "rect").with("x", *x).with("y", *y).with("w", 90.0f32).with("h", 0.8f32).with("fill", "#9aa0aa"));
+                    }
+                    divided(a, &parts, lines);
+                    // Lists of contents say on which page each heading is.
+                    let on = |id: u32| at.get(&id).map(|p| ((p.0 + 1.0) / ed.doc.page.stride()) as u32 + 1);
+                    for n in a.iter_mut() {
+                        let Json::Obj(o) = n else { continue };
+                        for (k, v) in o.iter_mut() {
+                            let Json::Str(s) = v else { continue };
+                            if k == "link" {
+                                if let Some(p) = s.strip_prefix('#').and_then(|s| s.parse().ok()).and_then(|n: u32| n.checked_sub(1_000_000)).and_then(|id| Some((on(id)?, id))) {
+                                    *v = Json::from(format!("#{}:{}", p.0, p.1));
+                                }
+                            } else if k == "text" && s.contains("](#1") {
+                                // Links in the middle of words lead to an element too.
+                                let mut out = String::new();
+                                let mut rest = &**s;
+                                while let Some((a, b)) = rest.split_once("](#1") {
+                                    let n = b.find(')').unwrap_or(0);
+                                    out += a;
+                                    match b[..n].parse::<u32>().ok().filter(|_| n == 6).and_then(|id| Some((on(id)?, id))) {
+                                        Some((p, id)) => out += &format!("](#{p}:{id}"),
+                                        None => { out += "](#1"; out += &b[..n]; }
+                                    }
+                                    rest = &b[n..];
+                                }
+                                *v = Json::from(out + rest);
+                            } else if k == "text" {
+                                if let Some(p) = s.strip_prefix('\u{e000}').and_then(|n| n.parse().ok()).and_then(on) {
+                                    *v = Json::from(p.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+                ("page", Json::Obj(p)) => {
+                    p.retain(|(k, _)| k != "count" && (k != "h" || tall.is_none()));
+                    p.push(("count".into(), Json::from(count)));
+                    if let Some(h) = tall {
+                        p.push(("h".into(), Json::from(h)));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    j
 }
 
 /// Give each part of a divided element its own copy of it.
@@ -409,6 +428,7 @@ const FOOT: f32 = 18.0;
 
 struct Place<'a> {
     ed: &'a mut Editor,
+    paper: bool,
     /// Where each element goes: y and height.
     at: HashMap<u32, (f32, f32)>,
     parts: Vec<Part>,
@@ -455,6 +475,15 @@ impl Place<'_> {
             _ => n.h,
         }
     }
+    /// Whether it isn't there at all: only for the screen, or only for paper.
+    fn hidden(&self, t: &Json) -> bool {
+        let own = || num(t, "n").and_then(|n| self.ed.doc.node(n as u32)).is_some_and(|n| n.on != 0 && (n.on == 2) != self.paper);
+        match t.get("k").and_then(Json::str) {
+            Some("row" | "column") => !items(t).is_empty() && items(t).iter().all(|c| self.hidden(c)),
+            Some("node" | "card") => own(),
+            _ => false,
+        }
+    }
     /// Put something at `y` and say how tall it is.
     fn put(&mut self, t: &Json, y: f32) -> f32 {
         let id = num(t, "n").unwrap_or(0.0) as u32;
@@ -469,7 +498,7 @@ impl Place<'_> {
                 h
             }
             Some("row") => {
-                let hs: Vec<f32> = items(t).iter().map(|i| self.put(i, y)).collect();
+                let hs: Vec<f32> = items(t).iter().map(|i| { let h = self.put(i, y); if self.hidden(i) { 0.0 } else { h } }).collect();
                 let tall = hs.iter().copied().fold(0.0, f32::max);
                 let align = t.get("align").and_then(Json::str).unwrap_or("top");
                 for (i, h) in items(t).iter().zip(hs) {
@@ -494,10 +523,16 @@ impl Place<'_> {
     fn stack(&mut self, t: &Json, y: f32) -> f32 {
         let gap = num(t, "gap").unwrap_or(0.0);
         let mut at = y;
-        for (i, c) in items(t).iter().enumerate() {
-            if i > 0 {
+        let mut some = false;
+        for c in items(t) {
+            if self.hidden(c) {
+                self.put(c, at);
+                continue;
+            }
+            if some {
                 at += gap + num(c, "before").unwrap_or(0.0);
             }
+            some = true;
             at += self.put(c, at);
         }
         at - y
@@ -510,6 +545,11 @@ impl Place<'_> {
     fn steps<'t>(&mut self, t: &'t Json, gap: f32, room: f32, to: &mut Vec<Step<'t>>) {
         for (i, c) in items(t).iter().enumerate() {
             let above = if i > 0 { num(t, "gap").unwrap_or(0.0) } else { gap } + num(c, "before").unwrap_or(0.0);
+            if self.hidden(c) {
+                // It stands somewhere, but takes no room and has no wishes.
+                to.push(Step { t: c, gap: 0.0, h: 0.0, new: Side::No, stick: None, after: Side::No, keep: true, feet: None });
+                continue;
+            }
             let h = self.put(c, 0.0);
             let from = to.len();
             let keep = c.get("keep").and_then(Json::bool);
@@ -543,16 +583,22 @@ impl Place<'_> {
         }
     }
     /// Where a text or HTML may end on one page and go on, on the next.
-    fn breaks(&self, s: &Step) -> Breaks {
+    fn breaks(&mut self, s: &Step) -> Breaks {
         let mut out = Breaks::default();
+        let least = |k: &str| num(s.t, k).unwrap_or(2.0).max(1.0) as usize;
+        if !s.keep && self.node(s.t).is_some_and(|n| n.rot == 0.0 && matches!(&n.kind, Kind::Text(t) if t.md)) {
+            let id = num(s.t, "n").unwrap_or(0.0) as u32;
+            [out.good, out.any] = self.ed.text_stops(id, least("orphans"), least("widows"));
+            return out;
+        }
         let Some(n) = self.node(s.t).filter(|n| !s.keep && n.rot == 0.0) else { return out };
         match &n.kind {
             Kind::Text(_) => {
-                let least = |k: &str| num(s.t, k).unwrap_or(2.0).max(1.0) as usize;
                 let all = line_tops(&n.art, true);
                 let lines = all.len() + 1;
                 let good = line_tops(&n.art, false);
                 out.good = all.iter().enumerate().filter(|(i, y)| i + 1 >= least("orphans") && lines - i > least("widows") && good.contains(y)).map(|(_, y)| *y).collect();
+                out.any = all;
             }
             Kind::Html(h) if n.is_drawn() && h.paper.is_empty() => {
                 let p = &h.paging;
@@ -591,6 +637,31 @@ impl Place<'_> {
     /// at least two lines on each side. When not all of it is possible, what
     /// follows is let go first, then the wish to stay in one piece.
     fn pages(&mut self, t: &Json) -> (u32, Option<f32>) {
+        let (count, tall, used) = self.fill(t, 1.0);
+        let few = |used: f32| used < 0.2;
+        if t.get("snug").and_then(Json::bool) != Some(true) || count < 2 || !few(used) {
+            return (count, tall);
+        }
+        // A last page with a few lines only: a little less space may save it.
+        for k in [0.9, 0.8, 0.7, 0.6] {
+            self.clear();
+            let (n, tall, _) = self.fill(t, k);
+            if n < count {
+                return (n, tall);
+            }
+        }
+        self.clear();
+        let (count, tall, _) = self.fill(t, 1.0);
+        (count, tall)
+    }
+    fn clear(&mut self) {
+        (self.at, self.shift) = Default::default();
+        self.parts.clear();
+        self.rules.clear();
+        self.dx = 0.0;
+    }
+    /// With spaces so many times as large. Also says how much of the last page is used.
+    fn fill(&mut self, t: &Json, spaces: f32) -> (u32, Option<f32>, f32) {
         let page = self.ed.doc.page;
         let margin = num(t, "margin").unwrap_or(0.0);
         let paged = page.flow == Flowing::Pages;
@@ -600,6 +671,7 @@ impl Place<'_> {
         for s in steps.iter_mut() {
             // What can't be on one page has to be divided.
             s.keep &= s.h <= room;
+            s.gap *= spaces;
         }
         // A short note below a heading belongs to it.
         for i in 1..steps.len() {
@@ -632,6 +704,11 @@ impl Place<'_> {
                 at.full = false;
             }
             if is(s.t, "break") {
+                continue;
+            }
+            if self.hidden(s.t) {
+                self.dx = at.c as f32 * stride;
+                self.set(s.t, page.rect(at.n).y0 + at.y);
                 continue;
             }
             if is(s.t, "space") {
@@ -735,8 +812,9 @@ impl Place<'_> {
                 at.y += self.put(f, page.rect(at.n).y0 + at.y) + 3.0;
             }
         }
+        let used = if at.c > 0 { 1.0 } else { (at.y.max(at.low) - margin) / room };
         let tall = tall.max(at.y) + margin;
-        (at.n + 1, (!paged && page.flow == Flowing::Taller).then_some(tall.max(page.h * 0.4)))
+        (at.n + 1, (!paged && page.flow == Flowing::Taller).then_some(tall.max(page.h * 0.4)), used)
     }
     /// On to the next column or page.
     fn next(&mut self, at: &mut Spot, feet: &[Json], end: f32, cols: usize, margin: f32, stride: f32) {

@@ -7,10 +7,12 @@
 | [CHARTS.md](CHARTS.md) | Charts by ECharts and drawings with D3, and how they get into a PDF |
 | [NARRATIVE.md](NARRATIVE.md) | Texts chosen by score, translation, and why they are kept the way they are |
 | [IMPORT.md](IMPORT.md) | What becomes of Markdown, notebooks, LaTeX, web pages and CSV |
+| [BREAKS.md](BREAKS.md) | Where lines and pages end: the standards, the rules, how they are tested |
 | [FORM.md](FORM.md) | What people without the script can change: settings, controls in your own HTML, elements they add |
 | [MCP.md](MCP.md) | The tools that Claude has |
 | [HTTP.md](HTTP.md) | The same documents for other programs, with [openapi.json](../web/openapi.json) |
 | [SERVER.md](SERVER.md) | A server of one's own: where documents are kept, and how they get on the list in the page |
+| [LICENCES.md](LICENCES.md) | What comes from others |
 | [MODULES.md](MODULES.md) | What each file of the code is for |
 
 `WORDS.md`, `MCP.md`, `MODULES.md` and `openapi.json` are written by `node docs/make.mjs lilavati.wasm` from the code. The tests refuse a push in which they are out of date.

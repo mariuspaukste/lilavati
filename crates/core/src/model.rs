@@ -53,10 +53,14 @@ pub struct Text {
     pub md: bool,
     /// Line height as a multiple of the size.
     pub leading: f32,
+    pub wrap: crate::rich::Wrap,
     /// The part of it that this shows, from one height to another. 0 is up to
     /// the end. Long texts go on, on the next page.
     pub cut: [f32; 2],
 }
+
+/// How the lines of a text are chosen, by `rich::Wrap`.
+pub const WRAPS: [&str; 3] = ["plain", "pretty", "balance"];
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Kind {
@@ -498,6 +502,7 @@ impl Node {
                 .with("align", ["left", "center", "right", "justify"][t.align as usize])
                 .with("md", t.md)
                 .with("leading", t.leading)
+                .with("wrap", WRAPS[t.wrap as usize])
                 .with("cut", t.cut.map(Json::from).to_vec()),
             Kind::Image { asset } => match assets.get(*asset as usize) {
                 Some(src) => j.with("src", &**src),

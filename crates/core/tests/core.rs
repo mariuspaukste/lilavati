@@ -8,7 +8,7 @@ use lilavati_core::lang::built_in;
 #[test]
 fn wrapping() {
     let f = Face::default();
-    let w = |s, px: f32| wrap(s, f, 10.0, px);
+    let w = |s, px: f32| wrap(s, f, 10.0, px, "en");
     let one = f.width("world", 10.0);
     assert_eq!(w("hello world", one + 0.1), ["hello", "world"]);
     assert_eq!(w("a\n\nb", 50.0), ["a", "", "b"]);

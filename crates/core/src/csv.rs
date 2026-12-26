@@ -89,6 +89,11 @@ fn cells(src: &str, sep: char) -> Vec<Vec<String>> {
                 it.next();
                 cur.push('"');
             }
+            // As programmers write it: \" for a quote inside. At the end of a cell it is just a backslash.
+            '\\' if quoted && it.peek() == Some(&'"') && it.clone().nth(1).is_some_and(|n| n != sep && n != '\n' && n != '\r') => {
+                it.next();
+                cur.push('"');
+            }
             '"' if quoted || cur.is_empty() => quoted = !quoted,
             c if quoted => cur.push(c),
             c if c == sep => row.push(std::mem::take(&mut cur)),

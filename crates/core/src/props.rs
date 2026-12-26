@@ -120,6 +120,7 @@ pub(crate) fn patch(n: &mut Node, a: &Json, assets: &mut Vec<Rc<str>>) -> Result
                 (Kind::Text(t), "font") => t.face.font = pick(v, k, &FONTS)?,
                 (Kind::Text(t), "bold") => t.face.bold = flag(v, k)?,
                 (Kind::Text(t), "italic") => t.face.italic = flag(v, k)?,
+                (Kind::Text(t), "wrap") => t.wrap = [crate::rich::Wrap::Plain, crate::rich::Wrap::Pretty, crate::rich::Wrap::Balance][pick(v, k, &WRAPS)? as usize],
                 (Kind::Text(t), "leading") => t.leading = num(v, k)?.clamp(0.5, 5.0),
                 (Kind::Component(c), "each") => c.each = string(v, k)?.into(),
                 (Kind::Component(c), "columns") => c.columns = num(v, k)?.clamp(1.0, 50.0) as u32,
@@ -231,7 +232,7 @@ pub(crate) fn blank(kind: &str) -> Option<Node> {
         "line" => (line(), 200.0, 0.0, none, ink, 2.0),
         "path" => (line(), 100.0, 100.0, none, ink, 3.0),
         "text" => {
-            let t = Text { text: "Text".into(), size: 24.0, face: Face::default(), align: 0, md: false, leading: crate::font::LINE_HEIGHT, cut: [0.0; 2] };
+            let t = Text { text: "Text".into(), size: 24.0, face: Face::default(), align: 0, md: false, leading: crate::font::LINE_HEIGHT, wrap: crate::rich::Wrap::Pretty, cut: [0.0; 2] };
             (Kind::Text(t), 240.0, 31.0, ink, none, 0.0)
         }
         "image" => (Kind::Image { asset: u32::MAX }, 200.0, 200.0, none, none, 0.0),

@@ -16,6 +16,7 @@ pub(super) struct Style {
     pub white: White,
     /// 1 LARGE, 2 small, 3 First Letters
     pub caps: u8,
+    pub wrap: crate::rich::Wrap,
     pub mark: Rc<str>,
     /// Least lines before and after the end of a page.
     pub lines: [u8; 2],
@@ -390,6 +391,7 @@ impl<'a> Page<'a> {
             }
             "text-align" => st.align = match v { "center" => 1, "right" | "end" => 2, "justify" => crate::rich::JUSTIFY, _ => 0 },
             "text-decoration" | "text-decoration-line" => (st.look.under, st.look.strike) = (v.contains("underline"), v.contains("line-through")),
+            "text-wrap" | "text-wrap-style" => st.wrap = if v.contains("balance") { crate::rich::Wrap::Balance } else if v.contains("pretty") { crate::rich::Wrap::Pretty } else { crate::rich::Wrap::Plain },
             "text-transform" => st.caps = match v { "uppercase" => 1, "lowercase" => 2, "capitalize" => 3, _ => 0 },
             "letter-spacing" => st.look.spacing = length(v, size, size).unwrap_or(0.0),
             "line-height" => st.tall = tall(v).unwrap_or(st.tall),

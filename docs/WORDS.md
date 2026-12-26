@@ -76,6 +76,7 @@ Size, margins and language of the document. Put it near the top, because it deci
 - `langs` (list) Languages the document has, the first one being the usual. See `words`.
 - `columns` (number) Columns of text on a page, see `notes`.
 - `apart` (number) Space between them.
+- `snug` (flag) If only a few lines would be left for the last page, the spaces between things become up to 40 % smaller, so that it isn't needed. Letters stay as large as they are.
 - `numbers` (flag) Numbers in front of headings: 1, 1.1, 2.
 - `single` (flag) Show one page at a time, as in a website with pages.
 - `w` (number) Width in pixels, instead of a size.
@@ -137,7 +138,9 @@ text("More words.")
 ```
 
 ### Where pages end
-Pages fill by themselves by the usual rules. A heading stays with what follows. At least two lines of a text and two rows of a table stand on each side. Headings of a table come again. Rows with a merged cell stay together if they can, a sum is never alone, and space is dropped at the end of a page. Any element, card, row, column or component can say more.
+Pages fill by themselves by the usual rules. A heading stays with what follows. At least two lines of a text and two rows of a table stand on each side. Headings of a table come again. Rows with a merged cell stay together if they can, a sum is never alone, and space is dropped at the end of a page. Any element, card, row, column or component can say more. When not everything is possible, the number of lines is given up first, then `keep`, then `stick`.
+
+The rules hold for each paragraph of a text, also when several stand in one `text`. A line that ends in a colon and a line all in bold stay with what follows. What has `on = "screen"` takes no room on paper. For reports of many lengths, `page{ snug = true }` saves a last page with only a few lines.
 
 In `html` the same rules are written in CSS: `break-before`, `break-after`, `break-inside`, `orphans`, `widows`. A non-breaking space (`\u{a0}`) keeps two words on one line.
 - `stick` (flag) Stays on one page with what follows. Word calls it "keep with next". `false` lets a heading go.
@@ -168,6 +171,7 @@ heading("A smaller part", { level = 3 })
 Words, with simple marks: `**bold**`, `*italic*`, `[a link](https://example.com)`, `[to page 2](#2)`, `[colored]{#c5352b}`, and lists whose lines begin with `- ` or `1. `. A backslash before `*`, `[`, `` ` `` or `$` keeps the sign itself.
 - `orphans` (number) Least lines before the end of a page. 2 unless you say otherwise.
 - `widows` (number) Least lines on the next page.
+- `wrap` ("pretty" | "balance" | "plain") How lines are chosen. `pretty` leaves no short word alone on the last line, `balance` makes all lines about as wide, as headings do. Neither adds a line.
 ```lua
 text("Some **bold** and *italic* words, [a link](https://example.com) and [a color]{#c5352b}.\n- First\n- Second")
 ```

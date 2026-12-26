@@ -594,8 +594,10 @@ fn cut(q: &mut Piece, room: f32, data: &crate::data::Data, env: &mut Env) -> Opt
         }
         (_, Cut::Lines) => {
             // Better after a heading than not at all.
-            let last = |any| line_tops(&n.art, any).into_iter().filter(|y| *y <= room && *y > 1.0).next_back();
-            let at = last(false).or_else(|| last(true))?;
+            let last = |of: &[f32]| of.iter().copied().filter(|y| *y <= room && *y > 1.0).next_back();
+            let good = line_tops(&n.art, false);
+            // Two lines at least go on, on the next page.
+            let at = last(&good[..good.len().saturating_sub(1)]).or_else(|| last(&good)).or_else(|| last(&line_tops(&n.art, true)))?;
             let (a, b) = split(&n.art, at);
             n.art = a.into();
             n.kind = done;

@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { chrome, site, suite } from './chrome.mjs';
 
 const [where = 'dist', ...only] = process.argv.slice(2);
-const cases = readFileSync(new URL('html/cases.html', import.meta.url), 'utf8').split(/^<!-- (.*) -->$/m).slice(1);
+const cases = readFileSync(process.env.CASES ?? new URL('html/cases.html', import.meta.url), 'utf8').split(/^<!-- (.*) -->$/m).slice(1);
 const place = await site(where), browser = await chrome();
 const page = await browser.open(new URL('blank', place.url).href, { width: 700, height: 900 });
 await page.run(async native => {

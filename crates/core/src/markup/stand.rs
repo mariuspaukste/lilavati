@@ -14,7 +14,7 @@ pub(crate) fn note(s: &str, x: f32, y: f32, w: f32, h: f32, link: &str, out: &mu
         m.tip = Some(Rc::new(Tip { text: "".into(), pick: None, link: link.into(), area: Rect { x0: x, y0: y, x1: x + w, y1: y + h } }));
     }
     out.push(m);
-    let lines = wrap(s, Face::default(), 13.0, (w - 20.0).max(10.0));
+    let lines = wrap(s, Face::default(), 13.0, (w - 20.0).max(10.0), "en");
     let top = y + (h - lines.len() as f32 * 17.0) / 2.0 + 13.0;
     for (i, l) in lines.iter().enumerate().take((h / 17.0) as usize) {
         out.push(label(x + w / 2.0, top + i as f32 * 17.0, *l, 13.0, Face::default(), 0x59606c_ff, 1));
@@ -79,7 +79,7 @@ pub(crate) fn film(src: &str, title: &str, poster: Option<u32>, w: f32, h: f32, 
         (t, Some(l)) => format!("{t}. {}: {host}", l.words.scan),
         (t, None) => t.into(),
     };
-    let lines = wrap(&words, Face { bold: true, ..Face::default() }, 14.0, room.max(20.0));
+    let lines = wrap(&words, Face { bold: true, ..Face::default() }, 14.0, room.max(20.0), "en");
     let n = lines.len().min((h / 19.0) as usize);
     if picture.is_some() && n > 0 && !words.is_empty() {
         m.insert(2, Prim::Rect { x: 0.0, y: h - n as f32 * 19.0 - 14.0, w, h: n as f32 * 19.0 + 14.0, r: 0.0, ink: Ink::fill(0x1b20_2cb0) }.into());

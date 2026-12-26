@@ -1,7 +1,7 @@
 //! Text with styles inside it: templates, light markup and line breaking.
 use crate::art::{Ink, Mark, Prim, Script, Tip};
 use crate::data::Data;
-use crate::font::{may_break, Face};
+use crate::font::Face;
 use crate::model::*;
 use std::rc::Rc;
 
@@ -168,6 +168,18 @@ pub(crate) struct Column {
     /// 0 left, 1 center, 2 right
     pub align: u8,
     pub tall: Tall,
+    pub wrap: Wrap,
+}
+/// How lines are chosen where both edges needn't be straight.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Wrap {
+    /// As much on each line as fits, as browsers and word processors do.
+    #[default]
+    Plain,
+    /// The same, but the last line isn't one short word.
+    Pretty,
+    /// All lines about as wide, for headings.
+    Balance,
 }
 /// What lines took.
 pub(crate) struct Lines {
@@ -177,6 +189,8 @@ pub(crate) struct Lines {
 
 #[derive(Default)]
 struct Word {
+    /// Where in all of the text it begins.
+    at: usize,
     bits: Vec<Bit>,
     /// The spaces before it, by the look of the first, and how many.
     gap: Option<(Look, usize)>,
@@ -193,21 +207,38 @@ pub(crate) struct Ready {
 }
 /// Break what is in a column into lines, from `y` down. A line is as tall as
 /// what stands in it, and as a line of `base` at least.
-pub(crate) fn set_lines(bits: Vec<Bit>, base: &Look, at: &Column, y: f32, bullet: Option<&str>, out: &mut Vec<Mark>) -> Lines {
-    ready(bits).set(base, at, y, bullet, out)
+pub(crate) fn set_lines(bits: Vec<Bit>, base: &Look, at: &Column, y: f32, bullet: Option<&str>, lang: &str, out: &mut Vec<Mark>) -> Lines {
+    ready(bits, lang, true).set(base, at, y, bullet, lang, out)
 }
-fn ready(bits: Vec<Bit>) -> Ready {
+fn ready(bits: Vec<Bit>, lang: &str, strict: bool) -> Ready {
+    // The rules look at everything around a place, whatever it looks like.
+    let all: Vec<char> = bits.iter().flat_map(|b| match b { Bit::Text(s, _) => s.chars().collect::<Vec<_>>(), Bit::Thing(_) => vec!['\u{fffc}'], _ => vec![] }).collect();
+    let may = crate::breaks::habits(&all, lang, strict);
+    let may = may.as_deref();
+    let mut at = 0;
     let mut words = vec![Word::default()];
     for bit in bits {
         match bit {
             Bit::Text(text, look) => for (l, part) in text.split('\n').enumerate() {
                 if l > 0 {
-                    words.push(Word { new: true, ..Word::default() });
+                    at += 1;
+                    words.push(Word { new: true, at, ..Word::default() });
                 }
                 for (k, part) in part.split(' ').enumerate() {
                     if k > 0 {
-                        words.push(Word { gap: Some((look.clone(), 1)), ..Word::default() });
+                        at += 1;
+                        // Spaces where no line may end belong to the word.
+                        let next = (at..all.len()).find(|i| all[*i] != ' ');
+                        if let (Some(m), Some(n), Some(w)) = (may, next, words.last_mut()) {
+                            if !m[n] && all[n] != '\n' && !w.bits.is_empty() {
+                                w.bits.push(Bit::Text(" ".into(), look.clone()));
+                                if !part.is_empty() { w.bits.push(Bit::Text(part.into(), look.clone())); at += part.chars().count(); }
+                                continue;
+                            }
+                        }
+                        words.push(Word { gap: Some((look.clone(), 1)), at, ..Word::default() });
                     }
+                    at += if part.is_ascii() { part.len() } else { part.chars().count() };
                     if let (false, Some(w)) = (part.is_empty(), words.last_mut()) {
                         // Most words are one piece: room for four would cost more than the word.
                         w.bits.reserve_exact(1);
@@ -218,10 +249,11 @@ fn ready(bits: Vec<Bit>) -> Ready {
             Bit::Thing(t) => {
                 // A line may end on both sides of it.
                 if words.last().is_some_and(|w| !w.bits.is_empty()) {
-                    words.push(Word::default());
+                    words.push(Word { at, ..Word::default() });
                 }
                 words.last_mut().unwrap().bits.push(Bit::Thing(t));
-                words.push(Word::default());
+                at += 1;
+                words.push(Word { at, ..Word::default() });
             }
             room => words.last_mut().unwrap().bits.push(room),
         }
@@ -237,7 +269,7 @@ fn ready(bits: Vec<Bit>) -> Ready {
             continue;
         }
         let mut space = gap.take();
-        for (bits, soft) in pieces(word.bits) {
+        for (bits, soft) in pieces(word.bits, may, word.at) {
             let dash = bits.last().filter(|_| soft).and_then(Bit::look).map_or(0.0, |l| l.width("-"));
             let w = bits.iter().map(Bit::width).sum();
             units.push(Unit { w, dash, room: space.as_ref().map_or(0.0, |(l, n)| l.width(" ") * *n as f32), space: space.take(), bits, new: std::mem::take(&mut new) });
@@ -246,10 +278,10 @@ fn ready(bits: Vec<Bit>) -> Ready {
     Ready { units, after: new }
 }
 impl Ready {
-    fn set(&self, base: &Look, at: &Column, y: f32, bullet: Option<&str>, out: &mut Vec<Mark>) -> Lines {
+    fn set(&self, base: &Look, at: &Column, y: f32, bullet: Option<&str>, lang: &str, out: &mut Vec<Mark>) -> Lines {
         // What is wider than all of a line has to be cut.
         let cut: Vec<Unit>;
-        let units = if self.units.iter().any(|u| u.w > at.width + 0.5) { cut = self.units.iter().flat_map(|u| u.cut(at.width)).collect(); &cut } else { &self.units };
+        let units = if self.units.iter().any(|u| u.w > at.width + 0.5) { cut = self.units.iter().flat_map(|u| u.cut(at.width, lang)).collect(); &cut } else { &self.units };
         let mut set = Setter { base, at, y, right: at.x, line: vec![], used: 0.0, more: 0.0, out };
         if let Some(b) = bullet {
             let look = Look { link: "".into(), skin: None, ..base.clone() };
@@ -257,7 +289,7 @@ impl Ready {
             set.line.push((Bit::Text(b.into(), look), -(w + base.size * 0.5).max(base.size * 0.85)));
         }
         // The first of each line.
-        let first = if at.align == JUSTIFY { evenly(units, at.width) } else { greedy(units, at.width) };
+        let first = if at.align == JUSTIFY { evenly(units, at.width) } else { fair(units, at.width, at.wrap) };
         let mut from = 0;
         for end in first.iter().skip(1).copied().chain([units.len()]) {
             let line = &units[from..end];
@@ -303,7 +335,25 @@ struct Unit {
 }
 impl Unit {
     /// In parts that fit, if it is too wide for a line.
-    fn cut(&self, width: f32) -> Vec<Unit> {
+    fn cut(&self, width: f32, lang: &str) -> Vec<Unit> {
+        // Better at a syllable than anywhere.
+        if let ([Bit::Text(s, l)], true) = (&self.bits[..], self.w > width + 0.5 && width >= self.bits[0].look().map_or(0.0, |l| l.size * 3.0)) {
+            let soft = if l.solid || s.contains("{page") { String::new() } else { crate::hyphen::soft(s, lang) };
+            let mut lines: Vec<String> = vec![];
+            let mut now = String::new();
+            for p in soft.split('\u{ad}') {
+                if !now.is_empty() && l.width(&now) + l.width(p) + l.width("-") > width { lines.push(std::mem::take(&mut now)); }
+                now.push_str(p);
+            }
+            lines.push(now);
+            if lines.len() > 1 && lines.iter().all(|p| l.width(p) + l.width("-") <= width + 0.5) {
+                let last = lines.len() - 1;
+                return lines.into_iter().enumerate().map(|(i, p)| Unit {
+                    w: l.width(&p), bits: vec![Bit::Text(p, l.clone())], dash: if i == last { self.dash } else { l.width("-") },
+                    space: self.space.clone().filter(|_| i == 0), room: if i == 0 { self.room } else { 0.0 }, new: if i == 0 { self.new } else { 0 },
+                }).collect();
+            }
+        }
         let parts = if self.w > width + 0.5 { cut(self.bits.clone(), width) } else { vec![self.bits.clone()] };
         let last = parts.len() - 1;
         parts.into_iter().enumerate().map(|(i, bits)| Unit {
@@ -328,6 +378,65 @@ fn greedy(units: &[Unit], width: f32) -> Vec<usize> {
         }
     }
     out
+}
+/// The same number of lines as that, but better divided if wished.
+fn fair(units: &[Unit], width: f32, wrap: Wrap) -> Vec<usize> {
+    let mut first = greedy(units, width);
+    if wrap == Wrap::Plain || first.len() < 2 {
+        return first;
+    }
+    let wide = |a: usize, b: usize| units[a..b].iter().enumerate().map(|(i, u)| u.w + if i > 0 { u.room } else { 0.0 }).sum::<f32>();
+    // Each stretch between breaks that the author made.
+    let ends: Vec<usize> = first.iter().copied().filter(|i| units[*i].new > 0 && *i > 0).chain([units.len()]).collect();
+    let mut from = 0;
+    for end in ends {
+        let lines: Vec<usize> = first.iter().copied().filter(|i| (from..end).contains(i)).collect();
+        let n = lines.len();
+        let begin = from;
+        from = end;
+        // A page number is filled in later, so its width isn't known.
+        if n < 2 || end - begin > 4000 {
+            continue;
+        }
+        let last = wide(lines[n - 1], end);
+        // How many of the last lines make up for a short one, and how short is too short.
+        let (some, bad) = if wrap == Wrap::Balance { (n, true) } else { (n.min(4), last < width * 0.12 || last < width * 0.33 && end - lines[n - 1] == 1) };
+        if !bad {
+            continue;
+        }
+        let a = lines[n - some];
+        let count = end - a;
+        // The best way to make k lines of the first j units: every slack squared.
+        let mut best = vec![vec![(f32::MAX, 0usize); count + 1]; some + 1];
+        best[0][0].0 = 0.0;
+        for k in 1..=some {
+            for i in 0..count {
+                let had = best[k - 1][i].0;
+                if had == f32::MAX { continue; }
+                let mut w = 0.0;
+                for j in i..count {
+                    let u = &units[a + j];
+                    w += u.w + if j > i { u.room } else { 0.0 };
+                    let ended = j + 1 == count;
+                    if w + if ended { 0.0 } else { u.dash } > width + 0.01 && j > i { break; }
+                    let slack = ((width - w) / width).max(0.0);
+                    // In a paragraph the last line may be short, but not that short.
+                    let cost = if ended && wrap == Wrap::Pretty { let few = if j == i { 0.33 } else { 0.2 }; if w < width * few { 4.0 * (few - w / width) + 0.5 } else { 0.0 } } else { slack * slack };
+                    let hyphen = if !ended && units[a + j + 1].space.is_none() { 0.05 } else { 0.0 };
+                    if k == some && !ended || k < some && ended { continue; }
+                    if had + cost + hyphen < best[k][j + 1].0 { best[k][j + 1] = (had + cost + hyphen, i); }
+                }
+            }
+        }
+        if best[some][count].0 == f32::MAX { continue; }
+        let mut j = count;
+        for k in (1..=some).rev() {
+            j = best[k][j].1;
+            let at = first.iter().position(|x| *x == lines[n - some + k - 1]).unwrap();
+            first[at] = a + j;
+        }
+    }
+    first
 }
 /// The way TeX does it (Knuth and Plass, 1981): of all ways to break a whole
 /// paragraph, the one whose spaces differ least from what they should be.
@@ -364,7 +473,12 @@ fn evenly(units: &[Unit], width: f32) -> Vec<usize> {
                     let ratio = slack / (spaces * if slack < 0.0 { 1.0 / 6.0 } else { 0.5 }).max(0.05 * width / 10.0);
                     100.0 * ratio.abs().powi(3)
                 };
-                let cost = best[i].0 + (1.0 + bad.min(1e7)).powi(2).min(1e13) + if glued { 2500.0 } else { 0.0 };
+                // TeX's prices for hyphens one below another, and in the last line but one.
+                let above = i > from && units[i].space.is_none();
+                let mut cost = best[i].0 + (1.0 + bad.min(1e7)).powi(2).min(1e13) + if glued { 2500.0 } else { 0.0 };
+                if above && glued { cost += 10_000.0; }
+                if above && last { cost += 5_000.0; }
+                if last && i > from && used < 0.12 * width { cost += 10_000.0; }
                 if cost < best[j + 1].0 {
                     best[j + 1] = (cost, i);
                 }
@@ -493,27 +607,29 @@ impl Setter<'_> {
 
 /// The parts of a word that may stand on lines of their own, and which of them
 /// get a hyphen then.
-fn pieces(word: Vec<Bit>) -> Vec<(Vec<Bit>, bool)> {
-    // Most words have only letters, and stay whole.
-    if word.iter().all(|b| matches!(b, Bit::Text(s, _) if s.chars().all(|c| c < '\u{2000}' && !matches!(c, '-' | '/' | '|' | '\u{ad}')))) {
-        return vec![(word, false)];
-    }
+fn pieces(word: Vec<Bit>, may: Option<&[bool]>, mut at: usize) -> Vec<(Vec<Bit>, bool)> {
+    // Where nothing special is in the text, words stay whole.
+    let Some(may) = may else { return vec![(word, false)] };
     let mut out: Vec<(Vec<Bit>, bool)> = vec![(vec![], false)];
-    let (mut before, mut last) = (None, None);
+    let mut last = None;
     for bit in word {
         match bit {
             // Page numbers are filled in later.
             Bit::Text(s, look) if !s.contains("{page") => for c in s.chars() {
-                if !look.solid && last.is_some_and(|l| may_break(before, l, c)) {
+                if !look.solid && last.is_some_and(|l| l != ' ') && c != ' ' && may[at] {
                     out.last_mut().unwrap().1 = last == Some('\u{ad}');
                     out.push((vec![], false));
                 }
-                (before, last) = (last, Some(c));
+                last = Some(c);
+                at += 1;
                 if !matches!(c, '\u{ad}' | '\u{200b}') {
                     grow(&mut out.last_mut().unwrap().0, c, &look);
                 }
             },
-            bit => out.last_mut().unwrap().0.push(bit),
+            bit => {
+                at += match &bit { Bit::Text(s, _) => s.chars().count(), Bit::Thing(_) => 1, _ => 0 };
+                out.last_mut().unwrap().0.push(bit);
+            }
         }
     }
     out
@@ -557,7 +673,7 @@ type Kept = std::collections::HashMap<(String, Face, [u32; 2], bool, String), Rc
 thread_local!(static LATELY: std::cell::RefCell<Lately> = Default::default());
 
 fn paragraph(body: &str, base: &Look, justify: bool, lang: &str) -> Rc<Ready> {
-    let key = (body.to_string(), base.face, [base.size.to_bits(), base.color.0], justify, if justify { lang.to_string() } else { String::new() });
+    let key = (body.to_string(), base.face, [base.size.to_bits(), base.color.0], justify, lang.to_string());
     LATELY.with_borrow_mut(|k| {
         if let Some(r) = k.now.get(&key) { return r.clone(); }
         let r = k.before.remove(&key).unwrap_or_else(|| {
@@ -567,7 +683,7 @@ fn paragraph(body: &str, base: &Look, justify: bool, lang: &str) -> Rc<Ready> {
                     if let Bit::Text(s, l) = b { if l.face.font != 2 { *s = crate::hyphen::soft(s, lang); } }
                 }
             }
-            Rc::new(ready(bits))
+            Rc::new(ready(bits, lang, false))
         });
         if k.now.len() >= 2000 { k.before = std::mem::take(&mut k.now); }
         k.now.insert(key, r.clone());
@@ -578,9 +694,46 @@ fn paragraph(body: &str, base: &Look, justify: bool, lang: &str) -> Rc<Ready> {
 /// Text with light markup: **bold**, *italic*, `code`, [link](address),
 /// [styled]{#c00 20}, "# " headings, "- " bullets, "1. " numbers.
 pub(crate) fn rich(s: &str, t: &Text, color: Color, width: f32, lang: &str) -> (Vec<Mark>, f32) {
+    paragraphs(s, t, color, width, lang, &mut vec![])
+}
+/// What one paragraph is, for those who divide a text.
+struct Part { first: usize, leads: bool }
+/// Where a text may end on one page: heights of the places that keep the
+/// rules, and of all places. A paragraph has so many lines at least before the
+/// end of a page and after it. A heading, and a line that ends in a colon,
+/// don't stand there without what follows.
+pub(crate) fn stops(s: &str, t: &Text, width: f32, lang: &str, orphans: usize, widows: usize) -> [Vec<f32>; 2] {
+    let mut parts = vec![];
+    let (art, _) = paragraphs(s, t, Color(0xff), width, lang, &mut parts);
+    let mut lines: Vec<(usize, f32, f32)> = vec![];
+    for (i, m) in art.iter().enumerate() {
+        let crate::art::Prim::Text { y, size, .. } = &m.prim else { continue };
+        let p = parts.partition_point(|p| p.first <= i) - 1;
+        match lines.last_mut() {
+            // Letters above and below the line belong to it.
+            Some(l) if l.0 == p && (l.1 - y).abs() < t.size * 0.5 => { l.1 = l.1.max(*y); l.2 = l.2.max(*size); }
+            _ => lines.push((p, *y, *size)),
+        }
+    }
+    let free = crate::flow::line_tops(&art, true);
+    let mut out = [vec![], vec![]];
+    for i in 1..lines.len() {
+        let (a, b) = (lines[i - 1], lines[i]);
+        let top = b.1 - b.2;
+        let Some(top) = free.iter().copied().find(|y| (y - top).abs() < b.2 * 0.6) else { continue };
+        let above = lines[..i].iter().rev().take_while(|l| l.0 == b.0).count();
+        let below = lines[i..].iter().take_while(|l| l.0 == b.0).count();
+        if if a.0 == b.0 { above >= orphans && below >= widows } else { !parts[a.0].leads } { out[0].push(top); }
+        out[1].push(top);
+    }
+    out
+}
+fn paragraphs(s: &str, t: &Text, color: Color, width: f32, lang: &str, parts: &mut Vec<Part>) -> (Vec<Mark>, f32) {
     let mut out: Vec<Mark> = vec![];
     let mut y = 0.0;
     for (i, para) in s.split('\n').enumerate() {
+        let bare = para.trim_end_matches(['*', ' ']);
+        parts.push(Part { first: out.len(), leads: bare.starts_with('#') || bare.ends_with(':') || bare.starts_with("**") && para.trim_end().ends_with("**") && !bare[2..].contains("**") });
         // A formula by itself: $$x = 1$$, and after it what it is called.
         if let Some((tex, name)) = para.trim().strip_prefix("$$").and_then(|p| p.split_once("$$")) {
             let look = Look::new(t.face, t.size, color);
@@ -626,8 +779,8 @@ pub(crate) fn rich(s: &str, t: &Text, color: Color, width: f32, lang: &str) -> (
             _ => size * 1.1,
         };
         let indent = if bullet.is_some() { indent + size * 1.1 * (deep / 2) as f32 } else { 0.0 };
-        let at = Column { x: indent, width: width - indent, align: t.align, tall: Tall::Times(t.leading) };
-        y = paragraph(body, &base, t.align == JUSTIFY, lang).set(&base, &at, y, bullet, &mut out).end;
+        let at = Column { x: indent, width: width - indent, align: t.align, tall: Tall::Times(t.leading), wrap: if scale > 1.0 && t.wrap == Wrap::Pretty { Wrap::Balance } else { t.wrap } };
+        y = paragraph(body, &base, t.align == JUSTIFY, lang).set(&base, &at, y, bullet, lang, &mut out).end;
         if scale > 1.0 {
             y += size * 0.15;
         }
@@ -749,7 +902,7 @@ mod speed {
         let all: Vec<String> = (0..500).map(|i| format!("{i} {}", words.repeat(1 + i % 3))).collect();
         let letters: usize = all.iter().map(|s| s.chars().count()).sum();
         for (name, align) in [("left", 0), ("justified", super::JUSTIFY)] {
-            let t = super::Text { text: "".into(), size: 14.0, face: super::Face::default(), align, md: true, leading: 1.4, cut: [0.0; 2] };
+            let t = super::Text { text: "".into(), size: 14.0, face: super::Face::default(), align, md: true, leading: 1.4, wrap: super::Wrap::Pretty, cut: [0.0; 2] };
             let run = |what: &str, widths: &[f32]| {
                 let at = std::time::Instant::now();
                 let mut n = 0;

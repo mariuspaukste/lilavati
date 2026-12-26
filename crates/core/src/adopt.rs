@@ -31,6 +31,9 @@ impl Editor {
         for i in 0..other.doc.nodes.len() {
             renumber(&mut other.doc.nodes[i]);
         }
+        if let Some(s) = &mut other.sheet {
+            s.nodes.iter_mut().for_each(renumber);
+        }
         if other.doc.components.iter().any(|c| c.nodes.iter().any(|n| matches!(n.kind, Kind::Image { .. } | Kind::Video { .. }))) {
             other.doc.components = other.doc.components.iter().map(|c| {
                 let mut c = (**c).clone();
@@ -39,6 +42,7 @@ impl Editor {
             }).collect();
         }
         other.doc.assets = self.doc.assets.clone();
+        self.sheet = other.sheet.take();
 
         let (a, b) = (self.outline(), other.outline());
         let differs = |k: &str| a.get(k) != b.get(k);

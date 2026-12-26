@@ -572,7 +572,7 @@ fn radar(
     let most = (most / st - 1e-6).ceil() * st;
     // Room for names beside the circle, two lines at most.
     let side = (w * 0.24).min(fs * 11.0);
-    let names: Vec<Vec<String>> = keys.iter().map(|k| crate::font::wrap(&k.show(&l), SANS, fs, side).into_iter().take(2).map(String::from).collect()).collect();
+    let names: Vec<Vec<String>> = keys.iter().map(|k| crate::font::wrap(&k.show(&l), SANS, fs, side, &l.code).into_iter().take(2).map(String::from).collect()).collect();
     let side = names.iter().flatten().map(|s| SANS.width(s, fs)).fold(0.0, f32::max);
     let r = (w / 2.0 - side - fs).min((h - top) / 2.0 - lh * if names.iter().any(|n| n.len() > 1) { 2.2 } else { 1.3 }).max(20.0);
     let (cx, cy) = (w / 2.0, top + (h - top) / 2.0);

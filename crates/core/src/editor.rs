@@ -56,6 +56,8 @@ pub struct Editor {
     /// Take from an element what can be read, instead of refusing it.
     pub(crate) lenient: bool,
     pub doc: Doc,
+    /// The same document laid out for paper, where some things are only for one of the two.
+    pub sheet: Option<Box<Doc>>,
     pub(crate) sel: Vec<Id>,
     pub(crate) view: View,
     pub(crate) script: Box<dyn Script>,
@@ -106,6 +108,7 @@ impl Editor {
             gaps: vec![],
             lenient: false,
             doc: Doc::default(),
+            sheet: None,
             sel: vec![],
             view: View { x: 0.0, y: 0.0, zoom: 1.0, w: 800.0, h: 600.0 },
             script,
@@ -421,6 +424,13 @@ impl Editor {
     /// How tall a table is, and how tall with only its first rows.
     pub fn table_height(&mut self, v: &TableView, w: f32) -> f32 {
         crate::grid::table_height(v, w, &self.doc.data, &mut *self.script, 0)
+    }
+    /// Where a text may end on one page and go on, on the next: the places that
+    /// keep the rules, and all of them.
+    pub fn text_stops(&mut self, id: u32, orphans: usize, widows: usize) -> [Vec<f32>; 2] {
+        let Some((t, w)) = self.doc.node(id).and_then(|n| match &n.kind { Kind::Text(t) => Some((t.clone(), n.w)), _ => None }) else { return Default::default() };
+        let s = crate::art::expand(&t.text, &self.doc.data, &mut *self.script, false);
+        crate::rich::stops(&s, &t, w, &self.doc.data.lang().code, orphans, widows)
     }
     pub fn table_begins(&mut self, v: &TableView, w: f32) -> f32 {
         crate::grid::begins(v, w, &self.doc.data, &mut *self.script, 3)

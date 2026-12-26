@@ -62,11 +62,11 @@ impl<'a> Page<'a> {
         if c.text {
             let mut bits = vec![];
             self.words(&c.st.mark, &c.st, &mut bits);
-            let col = crate::rich::Column { x: at.x, width: at.w, align: if self.loose { 0 } else { c.st.align }, tall: c.st.tall };
+            let col = crate::rich::Column { x: at.x, width: at.w, align: if self.loose { 0 } else { c.st.align }, tall: c.st.tall, wrap: c.st.wrap };
             if let Some(crate::rich::Bit::Text(s, _)) = bits.last_mut() {
                 s.truncate(s.trim_end().len());
             }
-            let l = crate::rich::set_lines(bits, &c.st.look, &col, at.y, None, out);
+            let l = crate::rich::set_lines(bits, &c.st.look, &col, at.y, None, &self.lang, out);
             return Took { h: l.end - at.y, right: l.right, ..Took::default() };
         }
         if solid(c.e) {

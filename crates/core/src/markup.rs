@@ -117,7 +117,7 @@ fn laid_out(html: &str, w: f32, ink: Color, paper: Option<Rc<Lang>>, assets: &mu
     p.rules.sort_by_key(|r| r.weight);
     let base = Style {
         look: Look::new(Face::default(), 16.0, ink), align: 0, tall: Tall::Times(1.4), white: White { spaces: false, ends: false, wraps: true },
-        caps: 0, mark: "disc".into(), lines: [2, 2], vars: Rc::new(vec![]), hyphens: false,
+        caps: 0, wrap: Default::default(), mark: "disc".into(), lines: [2, 2], vars: Rc::new(vec![]), hyphens: false,
     };
     let (base, _) = p.style(&El { tag: "html".into(), ..El::default() }, &base, w, &[]);
     let mut art = vec![];
@@ -277,7 +277,7 @@ impl<'a> Page<'a> {
     /// at its top were taken by the caller, and those at its bottom are given back.
     fn fill(&mut self, e: &'a El, st: &Style, at: Spot, open: [bool; 2], out: &mut Vec<Mark>, path: &mut Vec<&'a El>) -> Took {
         let Spot { x, w, .. } = at;
-        let mut f = Flow { col: Column { x, width: w, align: if self.loose { 0 } else { st.align }, tall: st.tall }, y: at.y, gap: Gap::default(), first: open[0], right: x, stays: None, bits: vec![] };
+        let mut f = Flow { col: Column { x, width: w, align: if self.loose { 0 } else { st.align }, tall: st.tall, wrap: st.wrap }, y: at.y, gap: Gap::default(), first: open[0], right: x, stays: None, bits: vec![] };
         let mut nr = e.get("start").and_then(|s| s.parse::<i32>().ok()).unwrap_or(1);
         for k in &e.kids {
             let k = match k {
@@ -320,8 +320,8 @@ impl<'a> Page<'a> {
                     let mark = marker(&s.mark, nr);
                     nr = nr.saturating_add(1);
                     if let Some(mark) = mark {
-                        let c = Column { x: bx, width: bw, align: 0, tall: s.tall };
-                        set_lines(vec![], &s.look, &c, f.y + b.pad[0] + b.border[0].0, Some(&mark), out);
+                        let c = Column { x: bx, width: bw, align: 0, tall: s.tall, wrap: Default::default() };
+                        set_lines(vec![], &s.look, &c, f.y + b.pad[0] + b.border[0].0, Some(&mark), &self.lang, out);
                     }
                 }
                 self.boxed(k, &s, &b, Spot { x: bx, y: f.y, w: bw, h: None }, out, path)
@@ -411,7 +411,7 @@ impl<'a> Page<'a> {
         let top = f.y;
         let line = { let (up, down) = st.tall.around(st.look.face, st.look.size); up + down };
         let tall = bits.iter().any(|b| matches!(b, Bit::Thing(t) if t.up + t.down > line * 1.5));
-        let lines = set_lines(bits, &st.look, &f.col, top, None, out);
+        let lines = set_lines(bits, &st.look, &f.col, top, None, &self.lang, out);
         (f.y, f.right) = (lines.end, f.right.max(lines.right));
         if self.quiet == 0 {
             self.paging.can.push(top);

@@ -7,7 +7,8 @@ use crate::grid::table;
 use crate::model::*;
 pub use crate::markup::qr;
 use crate::markup::{film, note, still};
-use crate::rich::{expand, rich};
+pub(crate) use crate::rich::expand;
+use crate::rich::rich;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -246,7 +247,7 @@ pub fn build(n: &mut Node, env: &mut Env) {
         }
         Kind::Text(t) => {
             let s = expand(&t.text, data, script, false);
-            let lines = wrap(&s, t.face, t.size, w);
+            let lines = wrap(&s, t.face, t.size, w, &data.lang().code);
             let lh = t.size * t.leading;
             n.h = lh * lines.len() as f32;
             let base = t.face.baseline_in(t.size, t.leading);
@@ -605,7 +606,7 @@ pub(crate) fn place(m: &Mark, n: &Node) -> Mark {
 
 fn notice(msg: &str, w: f32, h: f32) -> Vec<Mark> {
     let mut m = vec![Prim::Rect { x: 0.0, y: 0.0, w, h, r: 4.0, ink: Ink { fill: Color(0xf4f3efff), stroke: Color(AXIS), width: 1.0, dash: 0.0 } }.into()];
-    let lines = wrap(msg, SANS, 13.0, (w - 16.0).max(20.0));
+    let lines = wrap(msg, SANS, 13.0, (w - 16.0).max(20.0), "en");
     for (i, l) in lines.iter().enumerate().take(((h - 8.0) / 17.0).max(1.0) as usize) {
         m.push(label(8.0, 20.0 + i as f32 * 17.0, *l, 13.0, SANS, INK2, 0));
     }

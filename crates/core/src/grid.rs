@@ -383,11 +383,14 @@ impl<'a> Frame<'a> {
         if most < 2 || f.width(text, self.size) <= w && !text.contains('\n') || cols == 1 && self.right[col] && !text.contains(' ') {
             return vec![fit(&text.replace('\n', " "), f, self.size, w)];
         }
-        let all = wrap(text, f, self.size, w);
+        // A word too long for the column is divided at a syllable.
+        let lang = &self.data.lang().code;
+        let soft = if word(text, f, self.size) > w { crate::hyphen::soft(text, lang) } else { text.to_string() };
+        let all = wrap(&soft, f, self.size, w, lang);
         let end = all.len().min(most);
-        let mut lines: Vec<String> = all[..end].iter().map(|s| s.to_string()).collect();
+        let mut lines: Vec<String> = all[..end].iter().map(|s| crate::font::hyphens(s).into_owned()).collect();
         if end < all.len() {
-            lines[end - 1] = fit(&all[end - 1..].join(" "), f, self.size, w);
+            lines[end - 1] = fit(&all[end - 1..].iter().fold(String::new(), |a, l| if a.is_empty() || a.ends_with('\u{ad}') { a + l } else { a + " " + l }).replace('\u{ad}', ""), f, self.size, w);
         }
         lines
     }

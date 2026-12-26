@@ -16,6 +16,7 @@ local function args(what, key, a, b)
     if key and a[key] == nil and a[1] ~= nil then a[key] = a[1] a[1] = nil end
     return a
   end
+  if type(a) == "function" then fail(what .. " takes " .. (key or "options") .. ", not a function") end
   local o = merge(b or {}) if key then o[key] = a end return o
 end
 local function put(e, kind)
@@ -55,6 +56,7 @@ function page(a, b)
   if t.gap then gap = t.gap t.gap = nil end
   if t.columns then doc.columns, t.columns = t.columns, nil end
   if t.apart then doc.apart, t.apart = t.apart, nil end
+  if t.snug ~= nil then doc.snug, t.snug = t.snug, nil end
   if t.numbers ~= nil then doc.numbers, t.numbers = t.numbers, nil end
   for _, k in ipairs{ "title", "lang", "languages" } do if t[k] ~= nil then doc[k] = t[k] t[k] = nil end end
   if t.langs then
@@ -135,6 +137,7 @@ function heading(a, b)
   -- The first one is the title of it all.
   local n = t.level or (titled and 2 or 1) t.level, titled = nil, true
   t._level = n
+  if t.wrap == nil then t.wrap = "balance" end
   -- "2.1" before the words, if the page asks for numbers.
   local id = t.id
   if doc.numbers and n > 1 and t.number ~= false then
@@ -331,17 +334,19 @@ function says(a, b)
   for i, r in ipairs(all) do if facts.all or r.weight == all[1].weight then out[#out + 1] = r.text end end
   return out
 end
-local ask = input
+local ask, first = input, {}
 function control(a, b)
   local t = args("input", "input", a, b)
   if t.name then t.input = t.name t.name = nil end
   t.fill = t.fill or t.color or look.accent t.color = nil
   if t.type then t.control = t.type t.type = nil end
+  -- Known at once, not only when the script runs again.
+  if t.input then first[t.input] = t.value == nil and (type(t.options) == "table" and t.options[1] or t.min) or t.value end
   if t.value ~= nil then doc.starts[#doc.starts + 1] = { t.input, t.value } t.value = nil end
   if not t.control then t.control = (t.options or t.column) and "select" or t.max and "slider" or "text" end
   return put(t, "input")
 end
-input = setmetatable({}, { __index = function(_, k) _asked() return ask[k] end, __call = function(_, a, b) return control(a, b) end })
+input = setmetatable({}, { __index = function(_, k) _asked() local v = ask[k] if v == nil then v = first[k] end return v end, __call = function(_, a, b) return control(a, b) end })
 local chosen = filter
 filter = setmetatable({}, { __index = function(_, k) _asked() return chosen[k] end })
 
@@ -619,8 +624,8 @@ function _finish(result)
       end
     end)
   end
-  doc.tree = { gap = gap, margin = margin, items = all, columns = doc.columns, apart = doc.apart, feet = #feet > 0 and feet or nil }
-  doc.columns, doc.apart, doc.numbers = nil, nil, nil
+  doc.tree = { gap = gap, margin = margin, items = all, columns = doc.columns, apart = doc.apart, snug = doc.snug, feet = #feet > 0 and feet or nil }
+  doc.columns, doc.apart, doc.numbers, doc.snug = nil, nil, nil, nil
   for _, e in ipairs(loose) do emit(e) if not e.every then doc.tree.free = true end end
   doc.nodes = nodes
   doc.library = nil
