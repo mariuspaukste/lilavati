@@ -130,6 +130,7 @@ Large pale words across every page, above everything so that no card hides them.
 - `size` (number) Height of the letters. They fill the page if you leave it out.
 - `angle` (number) Degrees, from corner to corner if you leave it out.
 ```lua
+sample{ final = false }
 watermark("SAMPLE", { color = "#c5352b", show = "not payload.final" })
 ```
 
