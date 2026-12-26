@@ -60,11 +60,12 @@ impl App {
         scene as u32 | (over as u32) << 1 | (e.take_edit_request() as u32) << 2
     }
 
-    /// Fill `out` with a display list: 0 scene, 1 overlay, 2 a page at a scale.
+    /// Fill `out` with a display list: 0 scene, 1 overlay, 2 a page at a scale, 3 a sheet of the PDF.
     pub fn paint(&mut self, which: u32, page: u32, scale: f32) {
         match which {
             0 => self.desk.ed.paint(&mut self.list),
             1 => self.desk.ed.paint_overlay(&mut self.list),
+            3 => self.desk.ed.paint_sheet(page, scale, &mut self.list),
             _ => self.desk.ed.paint_page(page, scale, &mut self.list),
         }
         self.out.clear();
@@ -242,6 +243,7 @@ impl App {
                 }
                 Ok(vec![])
             }
+            "@sheets" => text(self.desk.ed.sheets().to_string()),
             "@html" => text(self.desk.ed.html()),
             "@pack" => Ok(self.desk.ed.pack()),
             "@lua" if self.desk.scripted() => Err("The script makes this document, so change it there".into()),

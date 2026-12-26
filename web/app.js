@@ -5,6 +5,7 @@ import { draw, FAMILY, forgetPictures } from './draw.js';
 import { $, el, icon, ICONS } from './dom.js';
 import { fromWasm } from './engine.js';
 import * as charts from './charts.js';
+import { devices, DEVICES } from './device.js';
 import { chat } from './claude.js';
 import { live } from './live.js';
 import { together } from './together.js';
@@ -61,7 +62,10 @@ function repaint(f = 3) {
 E.text('@reader', reader);
 translate(document.body);
 const layer = live($('live'), { E, repaint, say: toast, pan: (x, y) => send(4, x * dpr, y * dpr), set: (name, value) => cmd('input', { name, value }), tall: (id, h) => { if (E.text('@measured', JSON.stringify([id, h])) === 'true') changed(); } });
-const full = () => { send(6, scene.width, scene.height, dpr); };
+const device = devices({ stage, E, shoot: () => layer.shoot(), draw: (c, list, loaded) => draw(c.getContext('2d'), list, null, i => E.text('@asset', '' + i), loaded) });
+/** Dots for a pixel of the page. Fewer than `dpr` where a computer's screen is shown on a phone. */
+let grain = 1;
+const full = () => { send(6, scene.width, scene.height, grain); };
 /** Pass an event to the engine and act on its answer. */
 function send(...a) {
   const f = E.input(...a);
@@ -74,8 +78,10 @@ function resize() {
   const old = dpr;
   dpr = Math.min(devicePixelRatio || 1, 3);
   looks();
+  const was = grain;
+  grain = device.fit(viewing && !presenting);
   const w = Math.round(stage.clientWidth * dpr), h = Math.round(stage.clientHeight * dpr);
-  if (!w || !h || (scene.width === w && scene.height === h && old === dpr)) return;
+  if (!w || !h || (scene.width === w && scene.height === h && old === dpr && was === grain)) return;
   const first = scene.width === 300;
   for (const c of [scene, overlay]) { c.width = w; c.height = h; }
   full();
@@ -102,6 +108,7 @@ function changed() {
   repaint(3);
   if (typeof code !== 'undefined' && mode === 'script') code.parts(E.text('@parts'));
   layer.sync(viewing);
+  device.changed();
   state = E.call('@state');
   document.title = `${state.title} – Lilavati`;
   if (document.activeElement !== $('title')) $('title').value = state.title;
@@ -1050,8 +1057,8 @@ $('title').onkeydown = e => { if (e.key === 'Enter') $('title').blur(); };
 let typing = false;
 /** Beside the script the page is shown whole, and above it as on a phone, until someone chooses. */
 let phone = null;
-const beside = () => $('code').offsetLeft + $('code').offsetWidth < innerWidth - 10, small = () => phone ?? !beside();
-const shapeUp = () => { send(13, mode === 'script' && !small() ? 1 : 0); code.shape(small()); changed(); fit(); };
+const beside = () => $('code').offsetLeft + $('code').offsetWidth < innerWidth - 10, small = () => device.now ? device.now === 'phone' : phone ?? !beside();
+const shapeUp = () => { send(13, viewing && device.now ? +(device.now !== 'phone') : mode === 'script' && !small() ? 1 : 0); code.shape(small()); changed(); fit(); };
 readGuide(E.text('@guide'));
 const code = editor($('code'), {
   el, picture: s => E.bytes('@sketch', s),
@@ -1066,7 +1073,7 @@ const code = editor($('code'), {
     typing = false;
     return m;
   },
-  look() { phone = !small(); shapeUp(); },
+  look() { phone = !small(); if (device.now) seeAs(''); else shapeUp(); },
   /** The cursor is on this line. Show what it makes, and go there if it is out of sight. */
   at(n, text) {
     // The statement may begin above.
@@ -1101,21 +1108,29 @@ function setMode(m) {
   code.flush();
   if (m === 'edit' && state?.script) m = 'script';
   const v = m !== 'edit';
+  if (!v) device.choose('');
   mode = m;
   picked = null;
   propsKey = '';
   propsOpen = false;
   if (['edit', 'script'].includes(m) && guest && !shared) toast('This is a copy. Use Save in the menu to keep your changes.');
   viewing = v;
-  $('mode').textContent = t({ script: 'Script', edit: 'Arrange', fill: 'Customize', view: 'View' }[m]) + ' ▾';
+  $('mode').textContent = t({ script: 'Script', edit: 'Arrange', fill: 'Customize', view: DEVICES[device.now]?.[0] ?? 'View' }[m]) + ' ▾';
   $('tip').hidden = true;
   overlay.style.cursor = '';
   send(8, v ? 1 : 0);
   changed();
   requestAnimationFrame(() => { resize(); shapeUp(); });
 }
+/** Look at the result as on another screen, or on paper. '' is this one. */
+function seeAs(d) {
+  device.choose(d);
+  if (!(mode === 'fill' || mode === 'script' && wide.matches)) setMode('view');
+  else { changed(); requestAnimationFrame(() => { resize(); shapeUp(); }); }
+}
 /** One page fills the screen, with nothing around it. Arrow keys and the pager turn pages. */
 async function present() {
+  device.choose('');
   if (mode !== 'view') setMode('view');
   presenting = true;
   document.body.classList.add('present');
@@ -1134,7 +1149,7 @@ $('endshow').onclick = endPresent;
 $('mode').textContent = t('Edit') + ' ▾';
 $('mode').onclick = () => {
   const r = $('mode').getBoundingClientRect();
-  pop([r.right, r.bottom], [...(limited ? [] : [['Script', () => setMode('script'), mode === 'script', 'beside the result'], ...(state.script ? [] : [['Arrange', () => setMode('edit'), mode === 'edit', 'by hand']])]), ['Customize', () => setMode('fill'), mode === 'fill', 'exposed settings'], ['View', () => setMode('view'), mode === 'view', 'read and filter'], ['Present', present, null, 'full screen']], true);
+  pop([r.right, r.bottom], [...(limited ? [] : [['Script', () => setMode('script'), mode === 'script', 'beside the result'], ...(state.script ? [] : [['Arrange', () => setMode('edit'), mode === 'edit', 'by hand']])]), ['Customize', () => setMode('fill'), mode === 'fill', 'exposed settings'], ['View', () => { device.choose(''); setMode('view'); }, mode === 'view' && !device.now, 'read and filter'], ['Present', present, null, 'full screen'], '-', ...[['', 'This screen'], ...Object.entries(DEVICES).map(([k, d]) => [k, d[0]])].slice(mode === 'view' ? 1 : 0).map(([k, n]) => [n, () => seeAs(k), viewing && device.now === k, { paper: 'as in the PDF' }[k] ?? (DEVICES[k] ? DEVICES[k][1] + ' px' : '')])], true);
 };
 $('fillbar').onclick = () => { propsOpen = !propsOpen; propsKey = ''; changed(); };
 const talk = chat($('chat'), { engine: E, el, icon: n => icon(ICONS[n]), changed, close: () => { $('chat').hidden = true; changed(); } });

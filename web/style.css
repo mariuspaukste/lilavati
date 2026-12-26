@@ -52,9 +52,14 @@ svg { width: 24px; height: 24px; fill: currentColor; shape-rendering: crispEdges
 .icon { width: 42px; padding: 0; display: grid; place-items: center; flex: none; }
 #title { flex: 1; min-width: 60px; height: 40px; padding: 0 8px; border: 0; border-radius: 8px; background: none; font-weight: 600; text-overflow: ellipsis; user-select: text; -webkit-user-select: text; }
 #title:focus { background: var(--bar-hover); }
-#mode { font-weight: 600; }
+#mode { font-weight: 600; white-space: nowrap; }
 
 #stage { grid-area: stage; position: relative; overflow: hidden; }
+/* The screen of another device, in the middle of this one. */
+#stage.device { place-self: center; border-radius: 10px; box-shadow: 0 0 0 1px var(--edge), var(--shadow); }
+#paper { position: absolute; inset: 0; overflow: auto; padding: 14px; display: grid; gap: 14px; align-content: start; justify-items: center; background: var(--desk); overscroll-behavior: contain; user-select: none; }
+#paper:focus { outline: none; } #paper:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+#stage #paper canvas { position: static; width: 100%; height: auto; touch-action: auto; background: #fff; box-shadow: var(--shadow); }
 #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
 #stage > :not(canvas, #live) { z-index: 3; }
 /* Between the document and the selection while editing, above both while viewing. */

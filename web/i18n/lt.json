@@ -573,5 +573,10 @@
   "Move templates to your database": "Perkelti šablonus į duomenų bazę",
   "They go there with their earlier versions, and are taken out of this browser once they are safely there. Then you have them on every device.": "Jie perkeliami su ankstesnėmis versijomis ir iš šios naršyklės pašalinami tik saugiai ten atsidūrę. Tada juos turėsite visuose įrenginiuose.",
   "These are still only in this browser:": "Šie dar tik šioje naršyklėje:",
-  "Move all to the database": "Perkelti visus į duomenų bazę"
+  "Move all to the database": "Perkelti visus į duomenų bazę",
+ "Tablet": "Planšetė",
+ "Computer": "Kompiuteris",
+ "Paper": "Popierius",
+ "This screen": "Šis ekranas",
+ "as in the PDF": "kaip PDF faile"
 }

@@ -251,6 +251,33 @@ impl Editor {
         out.words.push(END);
     }
 
+    /// Each sheet of the PDF with its size.
+    pub fn sheets(&mut self) -> Json {
+        self.on_paper(|e| Json::from((0..e.doc.page.count as usize).map(|i| Json::Arr(vec![e.doc.page.w.into(), e.heights.get(i).map_or(e.doc.page.h, |h| h + 16.0).into()])).collect::<Vec<_>>()))
+    }
+    /// One of them, as it will be printed.
+    pub fn paint_sheet(&mut self, page: u32, scale: f32, out: &mut List) {
+        self.on_paper(|e| {
+            let was = e.doc.page.h;
+            e.doc.page.h = e.heights.get(page as usize).map_or(was, |h| h + 16.0);
+            e.paint_page(page, scale, out);
+            e.doc.page.h = was;
+        });
+    }
+    /// Do something while the document is laid out for paper.
+    fn on_paper<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let flowed = self.unflow();
+        let screen = self.to_paper();
+        self.spread(300);
+        let r = f(self);
+        self.unflow();
+        self.to_screen(screen);
+        if flowed {
+            self.reflow();
+        }
+        r
+    }
+
     /// The one color that lies behind an element, if it is that simple.
     fn behind(&self, n: &Node) -> Option<Color> {
         let b = n.frame();

@@ -273,6 +273,8 @@ A table of 200,000 rows opens in about a quarter of a second as Lua and a tenth 
 
 ## Authors and everyone else
 
+The menu at the top right also shows the result as on a **Phone**, a **Tablet**, a **Computer**, or on **Paper**, with the sheets of the PDF one below another. Beside the script it follows what is typed.
+
 The full editor is for whoever builds a document. Others get **Customize**, which shows the finished document and a form with only what the author exposed.
 
 - **Settings** are named values: a brand color, a logo, a headline. In the editor, press the chain next to any property to turn it into a setting or link it to one. In Lua that is `bind = { fill = "setting.brand" }`, or `{{ setting.company }}` in text.

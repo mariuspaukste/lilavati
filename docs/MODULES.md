@@ -142,6 +142,7 @@ The page.
 | [`charts.js`](../web/charts.js) | Charts by Apache ECharts, for the page and for the server. The engine lays a chart out and asks for its drawing; this makes it as SVG, which stays sharp in a PDF. While someone looks, the same option runs as a live chart. |
 | [`claude.js`](../web/claude.js) | Claude on the page, editing through the same commands as Lua and MCP. Inside claude.ai it asks as the signed-in viewer. Anywhere else it uses your own Claude API key, sent only to api.anthropic.com. |
 | [`code.js`](../web/code.js) | The script of the document, beside what it makes. |
+| [`device.js`](../web/device.js) | How the result is looked at: as on this screen, on a phone, a tablet, a computer, or on paper. Paper shows the sheets of the PDF, one below another. |
 | [`dom.js`](../web/dom.js) | Small helpers for building the page, and its icons. |
 | [`draw.js`](../web/draw.js) | Draws the engine's display lists on a canvas. The codes match render.rs. |
 | [`engine-native.js`](../web/engine-native.js) | Talks to the native engine in `devserver`, for work without a WASM build. |

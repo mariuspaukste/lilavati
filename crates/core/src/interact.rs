@@ -455,7 +455,7 @@ impl Editor {
     }
     pub fn resize_view(&mut self, w: f32, h: f32, scale: f32) {
         self.unflow();
-        self.scale = scale.clamp(0.5, 8.0);
+        self.scale = scale.clamp(0.1, 8.0);
         self.view.w = w;
         self.view.h = h;
         self.reflow();

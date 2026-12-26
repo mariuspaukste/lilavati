@@ -69,6 +69,8 @@ jobs:
         run: node tests/login.mjs dist dist/lilavati.wasm
       - name: Charts by ECharts and drawings with D3
         run: BARS=1 node tests/charts.mjs dist dist/lilavati.wasm
+      - name: Looking at it as on other screens and on paper
+        run: node tests/views.mjs dist
       - name: The library of texts
         run: node tests/texts.mjs dist
       - name: MCP over HTTP
