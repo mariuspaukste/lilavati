@@ -1,6 +1,6 @@
 // A document that lives on a server, open in several places at once. Changes
 // travel as whole documents and are joined element by element by the engine.
-export function together({ E, address, start, update, busy, say, status, library = () => {} }) {
+export function together({ E, address, start, update, busy, say, status, library = () => {}, waiting = () => {} }) {
   // `met` says that this connection has told where the document is.
   let ws, met = false, base = null, settled = null, may = 'view', wait = 1000, left = false, timer = 0, sent = null;
   const text = () => E.text('@save');
@@ -52,12 +52,15 @@ export function together({ E, address, start, update, busy, say, status, library
       if (m.type === 'library') library(m);
       else if (m.type === 'doc') {
         m.library?.forEach(library);
-        if (m.may) may = m.may;
+        if (m.may) { may = m.may; waiting(m.waiting ?? null); }
         status(may);
         if (base) { queue.push(m); next(); }
         else { E.text('@block', '' + m.block); base = { rev: m.rev, text: m.text }; start(m); settled = text(); met = true; }
       } else if (m.type === 'clashes') say(`Changed by both at once, and the other stayed: ${m.clashes[0]}${m.clashes.length > 1 ? `, and ${m.clashes.length - 1} more` : ''}`);
       else if (m.type === 'same') { queue.push(m); next(); }
+      else if (m.type === 'waiting') { if (may === 'edit') waiting(m.waiting); }
+      else if (m.type === 'decided') { if (m.error) say(m.error); else if (m.clashes) say(`Changed by both at once, and the other stayed: ${m.clashes[0]}`); }
+      else if (m.type === 'history') { const w = asked.get(m.id); asked.delete(m.id); if (w) m.error ? w[1](new Error(m.error)) : w[0](m.is); }
       else if (m.type === 'gone') { say('This document was deleted. What you see is still here; use Save to keep it.'); api.leave(); }
       else if (m.type === 'over') { say('This link was cancelled. What you see is still here, but changes stay with you.'); api.leave(); }
       else if (m.type === 'error') { sent = null; say(`The change was not taken: ${m.message}`); }
@@ -72,7 +75,12 @@ export function together({ E, address, start, update, busy, say, status, library
       wait = Math.min(wait * 2, 30000);
     };
   };
+  const asked = new Map();
   const api = {
+    /** Claude's changes that wait: keep them, or not. */
+    decide(keep, time) { ws.send(JSON.stringify({ type: 'decide', keep, time })); },
+    /** Something about earlier versions. */
+    history(q) { return new Promise((ok, no) => { if (!met || ws?.readyState !== 1) return no(new Error('Not connected.')); const id = Math.random().toString(36).slice(2); asked.set(id, [ok, no]); ws.send(JSON.stringify({ type: 'history', id, ...q })); }); },
     get may() { return may; },
     /** A setting, from someone who may change nothing else. */
     customize(name, value) { if (met && ws?.readyState === 1) ws.send(JSON.stringify({ type: 'customize', name, value })); else say('Not connected. The change stays here only.'); },

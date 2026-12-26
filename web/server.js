@@ -3,6 +3,7 @@
 // owner's tables.
 import { el } from './dom.js';
 import { t } from './i18n.js';
+import { versions, waiting } from './history.js';
 
 const MAY = { view: 'Read', fill: 'Fill in the settings', edit: 'Change everything' };
 const ENDS = [[0, 'Never'], [1, 'In a day'], [7, 'In a week'], [30, 'In 30 days'], [90, 'In 90 days'], [365, 'In a year']];
@@ -94,11 +95,13 @@ export function server({ site, give, find, tile, sheet, done, toast, pop, pick, 
     box.replaceChildren(...all.length ? [list] : [el('p', { className: 'none' }, 'Nothing here yet. Make something new, bring in a file, or begin with an example.')]);
     draw = () => {
       const q = find.value.toLowerCase().trim();
-      list.replaceChildren(...all.filter(d => d.name.toLowerCase().includes(q)).map(d => tile({ name: d.name, key: 'far:' + d.name + d.changed, changed: Date.parse(d.changed), body: () => script(d), open: () => location.assign(d.links.edit) }, [
+      list.replaceChildren(...all.filter(d => d.name.toLowerCase().includes(q)).map(d => tile({ name: d.name, key: 'far:' + d.name + d.changed, changed: Date.parse(d.changed), note: d.waiting ? 'Claude suggests changes' : '', body: () => script(d), open: () => location.assign(d.links.edit) }, [
         ['Open', () => location.assign(d.links.edit)],
         ['Rename', () => rename(d)],
         ['Make a copy', tell(async () => { await write(free(`${d.name} (${t('copy')})`), await script(d)); changed(); })],
-        ['Earlier versions', tell(() => earlier(d))],
+        ...(d.waiting ? [['See what Claude suggests', tell(() => suggested(d))]] : []),
+        ['History', tell(() => earlier(d))],
+        ['Changes by Claude', tell(() => asks(d))],
         ['Links for others', tell(() => links(d.name))],
         ['Save to a file', tell(async () => file({ name: d.name, body: await script(d) }))],
         ['PDF', () => open(d.links.pdf, '_blank', 'noopener')],
@@ -130,9 +133,22 @@ export function server({ site, give, find, tile, sheet, done, toast, pop, pick, 
     sheet('Rename', 'The links in “For anyone” change with the name. Those that you gave to somebody still work.', el('label', { className: 'full' }, 'Name', n), row(button('Cancel', done), button('Rename', go, 'main')));
     n.select();
   }
-  async function earlier(d) {
-    const [now, ...old] = await ask(one('shelf', d.name), { query: '?versions' });
-    sheet('Earlier versions', d.name, el('div', { className: 'cards' }, ...old.map(v => button(v.time ? new Date(v.time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : `${now.rev - v.rev} ${t('changes ago')}`, tell(async () => { const { script } = await ask(one('shelf', d.name), { query: '?rev=' + v.rev }); await write(d.name, script); done(); toast('It is back as it was. The version before is kept too.'); changed(); }))), ...old.length ? [] : [el('p', {}, 'There are none yet.')]), row(button('Close', done)));
+  const post = (part, name, body) => ask(one(part, name), { method: 'POST', body });
+  const earlier = d => versions({ sheet, done, toast }, d.name, {
+    versions: () => ask(one('shelf', d.name), { query: '?versions' }),
+    compare: (from, to) => ask(one('shelf', d.name), { query: `?compare=${from}&to=${to}` }),
+    mark: (rev, label) => post('mark', d.name, { rev, label }),
+    restore: async rev => { const { script } = await ask(one('shelf', d.name), { query: '?rev=' + rev }); await write(d.name, script); changed(); },
+  });
+  async function suggested(d) {
+    const { waiting: w } = await ask(one('shelf', d.name), { query: '?waiting' });
+    if (!w) return changed();
+    waiting({ sheet, done }, w, tell(async keep => { const r = await post('waiting', d.name, { keep, time: w.time }); toast(keep ? r.clashes ? `${t('Changed by both at once, and the other stayed')}: ${r.clashes[0]}` : 'The changes are in the document.' : 'The document stays as it was.'); changed(); }));
+  }
+  async function asks(d) {
+    const { ask: now } = await ask(one('shelf', d.name), { query: '?waiting' });
+    const pick = v => tell(async () => { await post('waiting', d.name, { ask: v }); done(); toast(v ? 'Claude asks before it changes this document.' : 'Claude changes this document at once.'); });
+    sheet('Changes by Claude', d.name, el('div', { className: 'cards' }, ...[[true, 'Ask me first', 'You see what changes, and keep or discard it'], [false, 'Change at once', 'Each version is still in the history']].map(([v, l, h]) => { const b = el('button', { onclick: pick(v) }, el('b', {}, l), el('small', {}, h)); b.setAttribute('aria-pressed', v === now); return b; })), row(button('Close', done)));
   }
 
   /** All that this browser keeps goes into the database, with its earlier versions. Each is taken out here once it is read back the same. */

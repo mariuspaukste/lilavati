@@ -145,12 +145,14 @@ The page.
 | [`claude.js`](../web/claude.js) | Claude on the page, editing through the same commands as Lua and MCP. Inside claude.ai it asks as the signed-in viewer. Anywhere else it uses your own Claude API key, sent only to api.anthropic.com. |
 | [`code.js`](../web/code.js) | The script of the document, beside what it makes. |
 | [`device.js`](../web/device.js) | How the result is looked at: as on this screen, on a phone, a tablet, a computer, or on paper. Paper shows the sheets of the PDF, one below another. |
+| [`diff.js`](../web/diff.js) | What changed between two texts, line by line, with the words that differ. The page and the server both use it. |
 | [`dom.js`](../web/dom.js) | Small helpers for building the page, and its icons. |
 | [`draw.js`](../web/draw.js) | Draws the engine's display lists on a canvas. The codes match render.rs. |
 | [`engine-native.js`](../web/engine-native.js) | Talks to the native engine in `devserver`, for work without a WASM build. |
 | [`engine.js`](../web/engine.js) | The compiled editor. Numbers go in, bytes come out of one shared buffer. |
 | [`form.js`](../web/form.js) | The form for people who change a document without its script: settings, with controls that the author may draw in HTML, and elements that they look up, put in, fill in, move and save for later. |
 | [`guide.js`](../web/guide.js) | The documentation beside the script. All of it comes from guide.md, which Claude's help and the suggestions while writing read as well. |
+| [`history.js`](../web/history.js) | What happened to a document: who changed what and when, one version beside another, and changes by Claude that wait for a yes. |
 | [`home.js`](../web/home.js) | The listing page. Someone who is signed in has the templates in the database of a server, see server.js. Without that they are kept in this browser: made, opened, copied, renamed, brought in and taken out here. Changes save themselves, and a few earlier states of each are kept. |
 | [`i18n.js`](../web/i18n.js) | The language of the app itself. Each is one JSON file in i18n/, with the English phrase and what it is in that language; {0} stands for what is filled in. A phrase that is missing stays English. To add a language, add a file and a line in i18n/index.json. |
 | [`live.js`](../web/live.js) | Live versions of elements, above the canvas. The engine always has a still version to draw; this only takes over while something is really running, so a page that can't run frames still shows every document whole. |

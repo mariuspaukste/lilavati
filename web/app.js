@@ -14,6 +14,7 @@ import { read as readGuide } from './guide.js';
 import { forms } from './form.js';
 import { texts } from './texts.js';
 import { home as listing } from './home.js';
+import { versions, waiting } from './history.js';
 import { theme, THEMES } from './theme.js';
 
 // ---- start the engine
@@ -1162,7 +1163,7 @@ $('menu').onclick = () => {
   pop([r.right, r.bottom], [
     ['Look of the tool', () => pop([r.right, r.bottom], THEMES.map(([k, l]) => [l, () => theme.choose(k), theme.chosen === k]), true), null, THEMES.find(t => t[0] === theme.chosen)[1]], ['Layers', () => { tab = 'layers'; propsOpen = true; propsKey = ''; changed(); }], ['Settings and components', () => { tab = 'settings'; propsOpen = true; propsKey = ''; changed(); }], ['Texts', () => library.open(), null, state.texts.length ? '' + state.texts.length : ''], ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''], ...(state.script ? [] : [['Run a command script', luaSheet]]), ['Check layout', checkSheet], ['Pages', pageSheet], ['Fit to screen', fit], '-',
     ['Export PDF', () => exportPdf()], ['Export PDF for each…', eachSheet], ['Export web page', async () => { await layer.measure().catch(() => {}); download(await alone(E.text('@html')), fileName('.html'), 'text/html'); }, null, 'HTML'], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua, readable'], ...(state.script ? [] : [['Save packed', () => download(E.bytes('@pack').slice(), fileName('.lila'), 'application/octet-stream'), null, '.lila, small']]), ['Import', () => pick('.docx,.psd,.svg,.xlsx,.csv,.md,.markdown,.qmd,.ipynb,.tex,.bib,.html,.htm,.css,.png,.jpg,.jpeg', takeForeign, true), null, 'Word, Photoshop, SVG, LaTeX'], ['Open', () => pick('.lua,.lila,.csv,.tsv,.json,.html', f => /\.(lua|lila)$/i.test(f.name) ? replaceDoc('Open ' + f.name, () => takeFile(f)) : takeFile(f))], '-',
-    ...(guest || shared ? [['Keep a copy here', async () => { if (await shelf.signed()) { shelf.begin(state.script ? E.text('@save') : E.bytes('@pack').slice(), state.title); return; } const i = await shelf.add(state.title, state.script ? E.text('@save') : E.bytes('@pack').slice()); toast('It is among your templates now.'); if (!shared) { guest = false; shelf.adopt(i); } }]] : []), ['All templates', () => $('back').onclick()], ['New document', () => { shelf.leave(); shelf.begin(BLANK); }], ['Examples', examplesSheet], ...(Object.keys(LANGS).length > 1 ? [['Language of this app', () => pop([innerWidth - 220, 60], Object.entries(LANGS).map(([c, n]) => [n, () => choose(c), c === ui])), null, LANGS[ui]]] : []), ['Share or publish', shareSheet],
+    ...(guest || shared ? [['Keep a copy here', async () => { if (await shelf.signed()) { shelf.begin(state.script ? E.text('@save') : E.bytes('@pack').slice(), state.title); return; } const i = await shelf.add(state.title, state.script ? E.text('@save') : E.bytes('@pack').slice()); toast('It is among your templates now.'); if (!shared) { guest = false; shelf.adopt(i); } }]] : []), ...(shared && !limited && shared.may === 'edit' ? [['History', () => versions({ sheet, done, toast }, state.title, { versions: () => shared.history({ versions: true }), compare: (from, to) => shared.history({ from, to }), mark: (rev, label) => shared.history({ rev, label }), restore: async rev => { const { script } = await shared.history({ rev }); E.text('@write', script); changed(); shared.touch(); } }).catch(e => toast(e.message))]] : []), ['All templates', () => $('back').onclick()], ['New document', () => { shelf.leave(); shelf.begin(BLANK); }], ['Examples', examplesSheet], ...(Object.keys(LANGS).length > 1 ? [['Language of this app', () => pop([innerWidth - 220, 60], Object.entries(LANGS).map(([c, n]) => [n, () => choose(c), c === ui])), null, LANGS[ui]]] : []), ['Share or publish', shareSheet],
   ], true);
 };
 const example = async () => load(await (await fetch('examples/script.lua')).text(), 'the example');
@@ -1362,11 +1363,18 @@ if (meet && !shown) {
     if (u.protocol !== 'https:' && !(near && u.protocol === 'http:')) throw new Error('the address must start with https://');
     u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
     const badge = $('live-badge'), WORDS = { connecting: 'Connecting…', offline: 'Offline. Your changes wait', edit: 'Together', fill: 'Together', view: 'Live' };
+    // Changes by Claude that wait for a yes.
+    const suggests = w => {
+      $('suggest')?.remove();
+      if (!w) return;
+      const see = () => waiting({ sheet, done }, w, keep => { shared.decide(keep, w.time); toast(keep ? 'The changes are in the document.' : 'The document stays as it was.'); });
+      $('stage').append(el('div', { id: 'suggest', role: 'status' }, el('span', {}, 'Claude suggests changes'), el('button', { className: 'main', onclick: see }, 'See')));
+    };
     let mark = 0;
     shown = await new Promise(ok => {
       const late = setTimeout(() => { toast("The shared document doesn't answer. Check the connection and open the link again."); shared?.leave(); shared = null; ok(false); }, 8000);
       shared = together({
-        E, address: u, say: toast, library: given,
+        E, address: u, say: toast, library: given, waiting: suggests,
         busy: () => { code.flush(); return !!editing || pressed > 0; },
         status: s => { badge.hidden = !s; badge.textContent = t(WORDS[s] ?? ''); badge.dataset.on = s ?? ''; },
         start: m => { E.text('@resume', m.text); forgetPictures(); fit(); changed(); watchData(); guest = true; clearTimeout(late); limited = m.may === 'fill'; setMode({ edit: 'script', fill: 'fill' }[m.may] ?? 'view'); ok(true); },

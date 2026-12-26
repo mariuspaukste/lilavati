@@ -46,8 +46,8 @@ const checks = {
     await write(doc('Plan', 'first'));
     await list(); await press('Open Plan', '#home');
     await write(doc('Plan', 'second'));
-    await list(); await more('Plan'); await press('Earlier versions', '#pop');
-    await page.run(() => document.querySelector('#sheet .cards button:last-child').click()); await sleep(400);
+    await list(); await more('Plan'); await press('History', '#pop');
+    await page.run(() => [...document.querySelectorAll('#sheet .version')].at(1).click()); await page.until(() => document.querySelector('#sheet .diff, #sheet .versions p')); await press('Bring back', '#sheet'); await sleep(400);
     assert.match(await script(), /first/);
     assert.equal((await (await list(), names())).filter(n => n === 'Plan').length, 1);
   },

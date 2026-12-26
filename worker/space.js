@@ -1,20 +1,27 @@
 // Documents that Claude and people work on together. This part knows nothing
 // of Cloudflare: it gets the engine, a place to keep things and a way to send.
 import { VIEW } from './view.js';
-const KEEP = 20;
-const HELP = 'Reports, dashboards and small websites, kept online. Each is one Lua script. Open one by name (this also starts a new one), read help once, then write_script or edit_script. Everyone who has the link sees each change at once and can edit too. Things that repeat go into component(…); a document that says library() shares its components, and others use("its name"). Expose what others may change, such as brand color, logo and names, as settings: the customize link shows only those, with controls you may draw in HTML. Where others should add things themselves, put a slot(…) and components they can search. Data that nobody else may see goes into tables, and a document gets only the answers of queries that it may ask. For a link to one person, which ends or can be cancelled, there is share. Look at the picture after a change, fix what the check finds, then use show, so that the person sees the page and its script in the chat, and give the edit link.';
+import { diff, told } from '../web/diff.js';
+/** So many versions are kept of each document, and those that somebody wants to keep. The list of what happened goes back further. */
+const KEEP = 100, LOG = 500;
+const HELP = 'Reports, dashboards and small websites, kept online. Each is one Lua script. Open one by name (this also starts a new one), read help once, then write_script or edit_script. Everyone who has the link sees each change at once and can edit too. Things that repeat go into component(…); a document that says library() shares its components, and others use("its name"). Expose what others may change, such as brand color, logo and names, as settings: the customize link shows only those, with controls you may draw in HTML. Where others should add things themselves, put a slot(…) and components they can search. Data that nobody else may see goes into tables, and a document gets only the answers of queries that it may ask. For a link to one person, which ends or can be cancelled, there is share. Look at the picture after a change, fix what the check finds, then use show, so that the person sees the page and its script in the chat, and give the edit link. Your changes to a document that was there before this chat wait until the person agrees: tell them in a few words what changes, and use keep_changes only after their yes.';
 const tool = (name, description, properties = {}, required = [], hints = {}) => ({ name, title: name[0].toUpperCase() + name.slice(1).replaceAll('_', ' '), description, inputSchema: { type: 'object', properties, required }, annotations: { readOnlyHint: false, ...hints } });
 const name = { type: 'string', description: 'name of the document' };
 const PANEL = 'ui://lilavati/view';
 const OWN = [
   tool('documents', 'The documents in this space, newest first, and which one is open. templates_page is a link for the owner alone: it puts all of them on the list of templates in the page.', {}, [], { readOnlyHint: true }),
   tool('open', 'Open a document by name. Makes an empty one if there is none with this name, unless existing is true. Everything after this is about it. With from, a new document begins as a copy: of another document here, or of an example such as drivers, talent, insights, web, website, invoice, paper, slides or board.', { name, existing: { type: 'boolean' }, from: { type: 'string', description: 'name of a document or an example' } }, ['name']),
-  { ...tool('show', 'Show a document to the person right here in the chat: its page, how it looks on a phone and on paper, and its script, which they can change there. Use it when they ask to see a document or its script, and after you finished one. You don\'t see it yourself; picture is for that. Where a chat can\'t show it, give the links instead.', { name: { type: 'string', description: 'name of the document. The open one if left out' }, view: { type: 'string', enum: ['page', 'phone', 'paper', 'script'], description: 'what to begin with' } }, [], { readOnlyHint: true }), _meta: { ui: { resourceUri: PANEL }, 'ui/resourceUri': PANEL } },
+  { ...tool('show', 'Show a document to the person right here in the chat: its page, how it looks on a phone and on paper, and its script, which they can change there. Use it when they ask to see a document or its script, and after you finished one. You don\'t see it yourself; picture is for that. Where a chat can\'t show it, give the links instead.', { name: { type: 'string', description: 'name of the document. The open one if left out' }, view: { type: 'string', enum: ['changes', 'page', 'phone', 'paper', 'script'], description: 'what to begin with. changes if some are waiting' } }, [], { readOnlyHint: true }), _meta: { ui: { resourceUri: PANEL }, 'ui/resourceUri': PANEL } },
   // Only what is shown there may use these.
-  { ...tool('panel_read', 'For the view in the chat: a part of a document.', { name, part: { type: 'string', enum: ['page', 'phone', 'paper', 'script'] } }, ['name', 'part'], { readOnlyHint: true }), _meta: { ui: { visibility: ['app'] } } },
+  { ...tool('panel_read', 'For the view in the chat: a part of a document.', { name, part: { type: 'string', enum: ['changes', 'page', 'phone', 'paper', 'script'] } }, ['name', 'part'], { readOnlyHint: true }), _meta: { ui: { visibility: ['app'] } } },
   { ...tool('panel_save', 'For the view in the chat: the script that the person changed.', { name, script: { type: 'string' }, rev: { type: 'integer' } }, ['name', 'script', 'rev']), _meta: { ui: { visibility: ['app'] } } },
+  { ...tool('panel_answer', 'For the view in the chat: the person keeps or drops the waiting changes.', { name, keep: { type: 'boolean' }, time: { type: 'integer' } }, ['name', 'keep', 'time']), _meta: { ui: { visibility: ['app'] } } },
   tool('links', 'Addresses of the open document: edit (script and result side by side), customize (only the settings), look, PDF, web page, and the script as a file.', {}, [], { readOnlyHint: true }),
-  tool('earlier', `Bring back the open document as it was some changes ago. The last ${KEEP} are kept, and this counts as a change too.`, { back: { type: 'integer', minimum: 1 } }, ['back'], { destructiveHint: true }),
+  tool('history', 'What happened to the open document: each version with its time, who made it, how much changed and the note that was left. With rev, or from and to: what changed there, line by line. do = keep marks a version, so that it is never thrown away. Give it a label then.', { rev: { type: 'integer' }, from: { type: 'integer' }, to: { type: 'integer' }, do: { type: 'string', enum: ['keep'] }, label: { type: 'string' } }, []),
+  tool('earlier', `Bring back the open document as it was some changes ago, or in version rev. The last ${KEEP} are kept. This is a change like any other.`, { back: { type: 'integer', minimum: 1 }, rev: { type: 'integer', minimum: 1 } }, [], { destructiveHint: true }),
+  tool('changes', 'What you changed in the open document and the person hasn\'t agreed to yet, line by line. Changes to a document that was there before this chat wait like that: the person sees them in the page and here, and everyone else still sees the old one. look, picture and check show the new one.', {}, [], { readOnlyHint: true }),
+  tool('keep_changes', 'Put the waiting changes into the open document. Only after the person has seen what changes and said yes to it in the chat. They can also press Keep in the page or in the view that show brings.', { said: { type: 'string', description: 'what they said, in their words' } }, ['said'], { destructiveHint: true }),
+  tool('drop_changes', 'Throw the waiting changes away. The document stays as it was.', {}, [], { destructiveHint: true }),
   tool('share', 'Links to the open document for other people. Without do: all there are. do = new makes one that can be cancelled alone and may end by itself. do = cancel takes away one by its id, or with all = true every link of this document, also those of the tool links, which are other ones from then on. Ask the person before cancelling.', { do: { type: 'string', enum: ['list', 'new', 'cancel'] }, may: { type: 'string', enum: ['view', 'fill', 'edit'], description: 'fill changes only the settings' }, label: { type: 'string', description: 'for whom' }, days: { type: 'integer', minimum: 0, description: 'until it ends. 0 for no end' }, id: { type: 'string' }, all: { type: 'boolean' } }),
   tool('tables', 'The owner\'s private SQL tables, to look after and to work on. They are kept apart from all documents, which get only the answers of queries. Without do: names, columns and numbers of rows. do = put makes or replaces a whole table from CSV with a heading. do = add puts more rows from CSV at its end, columns found by name. do = change runs one INSERT, UPDATE or DELETE and says how many rows it touched. do = undo brings back the rows from before the last put, add or change. To look at rows, use queries with do = try. Before you delete or overwrite rows that you didn\'t make, say which and how many, and ask.', { do: { type: 'string', enum: ['list', 'put', 'add', 'change', 'undo', 'remove'] }, name: { type: 'string', description: 'letters, digits and _' }, csv: { type: 'string' }, sql: { type: 'string', description: 'for change' } }, [], { destructiveHint: true }),
   tool('queries', 'SQL questions (SQLite, SELECT only) to the owner\'s tables, each with a name. A document asks one with data("sales", { query = "Sales by month" }) and gets the answer as a table, never the SQL or what is behind it. Everyone with a link to the document can get at the whole answer, so add things up and leave out names of people who aren\'t shown. do = try shows the first rows. do = set keeps one for the documents in the list, or the open one. Answers follow the tables.', { do: { type: 'string', enum: ['list', 'try', 'set', 'remove'] }, name: { type: 'string' }, sql: { type: 'string' }, documents: { type: 'array', items: { type: 'string' }, description: 'names of documents that may ask it, or "*" for all' } }, [], { destructiveHint: true }),
@@ -28,6 +35,8 @@ const uses = t => [...[...String(t).matchAll(/^[ \t]*use\s*\(?\s*(["'])(.*?)\1/g
 /** What is before the name of a query among the names of documents. */
 const QUERY = 'query:';
 /** Tools that only tell something, and those after which a chart may be wrong. */
+/** With these, a word for the history can be left. */
+const NOTE = { type: 'string', description: 'for the history: what you change and why, in a few words the person understands' };
 const LOOKS = new Set(['look', 'check', 'picture']), WRITES = new Set(['write_script', 'edit_script', 'import', 'customize', 'payload']);
 const clean = n => String(n ?? '').trim().replace(/[\s/\\]+/g, ' ').slice(0, 80);
 
@@ -81,7 +90,7 @@ export class Space {
   }
   /** Put a document into the engine. */
   load(n) {
-    if (this.open?.name === n) return this.open;
+    if (this.open?.name === n && !this.open.draft) return this.open;
     const i = this.info(n);
     if (!i) throw new Error(`there is no document "${n}"`);
     const text = this.store.get(`version:${n}:${i.rev}`);
@@ -89,22 +98,88 @@ export class Space {
     this.E.text('@resume', text);
     return this.open = { name: n, rev: i.rev, text: this.E.text('@save'), done: i.done ?? [] };
   }
-  create(n) {
+  // ---- changes that wait for a yes
+
+  draft(n) { const d = this.store.get('draft:' + n); return d ? JSON.parse(d) : null; }
+  /** Whether what Claude changes has to wait. Not in what it made in this very chat, until a person changes something there. */
+  waits(n, session) { const i = this.info(n); return !!i && i.ask !== false && !(i.own !== undefined && i.own === (session || '')); }
+  /** Put a document into the engine, with the changes that wait. */
+  loadDraft(n) {
+    const o = this.load(n), d = this.draft(n);
+    if (!d) return o;
+    this.feed(d.text, n);
+    this.E.text('@write', d.text);
+    return this.open = { ...o, draft: true };
+  }
+  /** What Claude did to what is in the engine: kept at once, or put aside until somebody agrees. Says which. */
+  settled(n, session, note) {
+    const now = this.E.text('@save'), was = this.draft(n), i = this.info(n);
+    if (!was && !this.waits(n, session)) { if (this.open) this.keep('Claude', null, { note, session }); return null; }
+    if (now === (was?.text ?? this.open?.text)) return null;
+    this.open = null;
+    if (now === this.store.get(`version:${n}:${was?.base ?? i.rev}`)) { this.drop(n); return { waiting: false }; }
+    const d = { text: now, base: was?.base ?? i.rev, time: Date.now(), note: [was?.note, note].filter(Boolean).join('. ') || undefined };
+    this.store.put('draft:' + n, JSON.stringify(d));
+    this.send(n, { type: 'waiting', waiting: this.waiting(n) });
+    return this.waiting(n);
+  }
+  /** What waits, for those who decide. */
+  waiting(n) {
+    const d = this.draft(n);
+    if (!d) return null;
+    const c = diff(this.store.get(`version:${n}:${d.base}`) ?? '', d.text);
+    return { time: d.time, note: d.note, base: d.base, added: c.added, removed: c.removed, places: c.places };
+  }
+  drop(n) { this.store.delete('draft:' + n); if (this.open?.name === n) this.open = null; this.send(n, { type: 'waiting', waiting: null }); }
+  /** Somebody agreed, or didn't. `time` is that of the changes they saw. Gives what clashed with changes made since. */
+  answerDraft(n, { keep, time, by = 'Claude, agreed' }) {
+    const d = this.draft(n);
+    if (!d) throw new Error('nothing is waiting');
+    if (time !== undefined && time !== d.time) throw new Error('the changes are others by now. Look at them again');
+    if (!keep) { this.drop(n); return { dropped: true }; }
+    const r = this.edit(n, { rev: d.base, text: d.text }, by, d.note);
+    if (r?.type === 'error') throw new Error(r.message);
+    if (r?.late) throw new Error('the document has changed too much since then. Drop the changes and make them again');
+    this.drop(n);
+    return { kept: true, rev: this.info(n).rev, ...r?.clashes ? { clashes: r.clashes } : {} };
+  }
+  /** The same for someone in the page, and what happened to the document. */
+  decide(n, { keep, time }) { try { return { type: 'decided', ...this.answerDraft(n, { keep: !!keep, time }) }; } catch (e) { return { type: 'decided', error: e.message }; } }
+  history(n, { id, from, to, rev, label, versions }) {
+    try {
+      const is = versions ? this.versions(n) : label !== undefined ? this.mark(n, rev, label) : to ? this.compare(n, from, to) : { script: this.version(n, rev) };
+      return { type: 'history', id, is };
+    } catch (e) { return { type: 'history', id, error: e.message }; }
+  }
+  /** Whether changes by Claude wait in this document. */
+  asks(n, ask) { const i = this.info(n); if (!i) throw new Error(`there is no document "${n}"`); this.store.put('doc:' + n, JSON.stringify({ ...i, ask: !!ask })); return { ask: !!ask }; }
+
+  create(n, session) {
     this.E.text('@load', `page{ title = ${JSON.stringify(n)} }\n\nheading(${JSON.stringify(n)})\n`);
     this.open = { name: n, rev: 0, text: '', done: [] };
     this.keep('new');
+    if (session !== undefined) this.store.put('doc:' + n, JSON.stringify({ ...this.info(n), own: session || '' }));
   }
   /** Save what the engine holds, if it changed, and tell everyone who looks. */
-  keep(by, reply) {
+  keep(by, reply, { note } = {}) {
     const o = this.open, now = this.E.text('@save');
     if (now === o.text) return false;
-    const had = new Set(uses(o.text)), news = uses(now).filter(n => !had.has(n));
+    const was = o.text, had = new Set(uses(was)), news = uses(now).filter(n => !had.has(n));
     o.text = now;
     if (reply) o.done = [...o.done, reply].slice(-30);
     o.rev++;
     this.store.put(`version:${o.name}:${o.rev}`, now);
-    this.store.put('doc:' + o.name, JSON.stringify({ rev: o.rev, time: Date.now(), done: o.done, times: [...this.info(o.name)?.times ?? [], Date.now()].slice(-KEEP) }));
-    this.store.delete(`version:${o.name}:${o.rev - KEEP}`);
+    const { times: _, ...i } = this.info(o.name) ?? {}, c = o.rev > 1 ? diff(was, now) : { added: 0, removed: 0 }, all = this.log(o.name);
+    // Once a person has changed something in it, Claude's changes wait there too.
+    if (!/^(Claude|new)/.test(by)) delete i.own;
+    this.store.put('doc:' + o.name, JSON.stringify({ ...i, rev: o.rev, time: Date.now(), done: o.done }));
+    // While somebody types, a version is made each moment. In the list they are one.
+    const last = all.at(-1), more = last && last.by === by && by === 'person' && !last.label && Date.now() - last.time < 10 * 60e3;
+    if (more) Object.assign(last, { rev: o.rev, time: Date.now(), added: last.added + c.added, removed: last.removed + c.removed });
+    else all.push({ rev: o.rev, time: Date.now(), by, added: c.added, removed: c.removed, ...note ? { note: String(note).slice(0, 300) } : {} });
+    this.store.put('log:' + o.name, JSON.stringify(all.slice(-LOG)));
+    const old = o.rev - KEEP;
+    if (old > 0 && !all.some(e => e.label && e.rev === old)) this.store.delete(`version:${o.name}:${old}`);
     if (news.length) for (const l of this.libraries(now, o.name)) this.send(o.name, { type: 'library', ...l });
     this.send(o.name, { type: 'doc', rev: o.rev, text: now, by, for: reply });
     this.pass(o.name);
@@ -125,11 +200,11 @@ export class Space {
   hello(n, may) {
     const o = this.load(n), block = (+this.store.get('blocks') || 1) + 1;
     this.store.put('blocks', '' + block);
-    return { type: 'doc', name: n, rev: o.rev, text: o.text, may, block, done: o.done, library: this.libraries(o.text, n) };
+    return { type: 'doc', name: n, rev: o.rev, text: o.text, may, block, done: o.done, library: this.libraries(o.text, n), waiting: may === 'edit' ? this.waiting(n) : null };
   }
 
   /** Someone changed the document in the page, starting from version `rev`. */
-  edit(n, { rev, text: theirs, id }) {
+  edit(n, { rev, text: theirs, id }, by = 'person', note) {
     const o = this.load(n);
     let clashes = [];
     try {
@@ -146,7 +221,7 @@ export class Space {
       return { type: 'error', message: e.message };
     }
     const now = this.open;
-    if (!this.keep('person', id)) return now.text === theirs ? { type: 'same' } : { type: 'doc', rev: now.rev, text: now.text, for: id };
+    if (!this.keep(by, id, { note })) return now.text === theirs ? { type: 'same' } : { type: 'doc', rev: now.rev, text: now.text, for: id };
     return clashes.length ? { type: 'clashes', clashes } : null;
   }
 
@@ -178,9 +253,9 @@ export class Space {
     return [this.made(ext), type];
   }
   /** Names and times, newest first. */
-  all() { return this.store.list('doc:').map(k => k.slice(4)).map(name => ({ name, time: this.info(name).time })).sort((a, b) => b.time - a.time).map(d => ({ name: d.name, changed: new Date(d.time).toISOString() })); }
+  all() { return this.store.list('doc:').map(k => k.slice(4)).map(name => ({ name, time: this.info(name).time })).sort((a, b) => b.time - a.time).map(d => ({ name: d.name, changed: new Date(d.time).toISOString(), ...this.draft(d.name) ? { waiting: true } : {} })); }
   /** Another script for a document, new or not, if `check` lets it pass. Gives its number of pages. */
-  save(name, script, check, by = 'program') {
+  save(name, script, check, by = 'program', note) {
     const n = clean(name);
     if (!n) throw new Error('a document needs a name');
     this.feed(script, n);
@@ -190,7 +265,7 @@ export class Space {
     check();
     if (this.info(n)) this.load(n); else this.create(n);
     this.E.text('@write', script);
-    this.keep(by);
+    this.keep(by, null, { note });
     return this.E.call('@state').page.count;
   }
 
@@ -204,7 +279,7 @@ export class Space {
       try {
         if (OWN.some(t => t.name === n)) return answer(text(await this.own(n, a, session)));
         const at = this.current(session);
-        if (this.info(at)) this.load(at); else this.create(at);
+        if (this.info(at)) this.loadDraft(at); else this.create(at, session);
         if (a.script) this.feed(a.script, at);
         for (const e of Array.isArray(a.edits) ? a.edits : []) this.feed(e?.new ?? '', at);
         this.settle(this.E);
@@ -213,7 +288,8 @@ export class Space {
         // Only now it is known which charts there are, or how wide they are on a phone.
         if (this.settle(this.E) && LOOKS.has(n)) { r = ask(); if (this.settle(this.E)) r = ask(); }
         else if (WRITES.has(n)) r = this.also(r);
-        this.keep('Claude');
+        const w = this.settled(at, session, a.note);
+        if (w && r.result?.content) r.result.content.push({ type: 'text', text: w.waiting === false ? 'The document is as it was, so nothing waits any more.' : `Not in the document yet. It waits for the person's yes: ${w.added} lines added, ${w.removed} removed in all.\n${told(w, 60)}\nWhen you are done, tell the person what changes and ask them. After their yes use keep_changes. In the page they see it too, with Keep and Discard.` });
         return r;
       } catch (e) {
         this.open = null;
@@ -232,7 +308,7 @@ export class Space {
     if (!r) return null;
     const j = JSON.parse(r);
     if (m?.method === 'initialize' && j.result) { j.result.instructions = HELP; j.result.capabilities.resources = {}; }
-    if (m?.method === 'tools/list' && j.result) j.result.tools = [...OWN, ...j.result.tools];
+    if (m?.method === 'tools/list' && j.result) j.result.tools = [...OWN, ...j.result.tools.map(t => WRITES.has(t.name) && t.name !== 'payload' ? { ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties, note: NOTE } } } : t)];
     return j;
   }
   /** An answer, and what ECharts had to say about the charts that came with it. */
@@ -246,7 +322,7 @@ export class Space {
     const n = clean(name);
     if (!this.info(n)) throw new Error(`there is no document "${n}"`);
     for (const k of this.kept(n)) this.store.delete(k);
-    this.store.delete('doc:' + n);
+    for (const k of ['doc:', 'log:', 'draft:']) this.store.delete(k + n);
     this.pass(n);
     if (this.open?.name === n) this.open = null;
     this.send(n, { type: 'gone' });
@@ -257,11 +333,34 @@ export class Space {
   }
   /** The versions of this document, and not of one whose name goes on after it, such as "Plan:2". */
   kept(n) { const p = `version:${n}:`; return this.store.list(p).filter(k => /^\d+$/.test(k.slice(p.length))); }
-  /** What is kept of it, the newest first. The last of `times` belongs to the last version. */
+  /** What happened, the oldest first. Before there was such a list, only times were kept. */
+  log(n) {
+    const l = this.store.get('log:' + n), i = this.info(n);
+    if (l) return JSON.parse(l);
+    return i ? this.kept(n).map(k => +k.slice(n.length + 9)).sort((a, b) => a - b).map(rev => ({ rev, time: i.times?.at(rev - i.rev - 1) ?? (rev === i.rev ? i.time : null), by: '', added: 0, removed: 0 })) : [];
+  }
+  /** The newest first, with whether its text is still there. */
   versions(n) {
+    if (!this.info(n)) throw new Error(`there is no document "${n}"`);
+    const has = new Set(this.kept(n).map(k => +k.slice(n.length + 9)));
+    return this.log(n).reverse().map(e => ({ ...e, there: has.has(e.rev) }));
+  }
+  /** Mark a version, so that it stays. Without a label it is one like all others again. */
+  mark(n, rev, label) {
+    const all = this.log(n), e = all.find(e => e.rev === +rev);
+    this.version(n, rev);
+    if (!e) throw new Error('there is no such version on the list');
+    if (label) e.label = String(label).slice(0, 80); else delete e.label;
+    this.store.put('log:' + n, JSON.stringify(all));
+    return e;
+  }
+  /** What changed from one version to another. Without `from`, from the one before it on the list. */
+  compare(n, from, to) {
     const i = this.info(n);
-    if (!i) throw new Error(`there is no document "${n}"`);
-    return this.kept(n).map(k => +k.slice(n.length + 9)).sort((a, b) => b - a).map(rev => ({ rev, time: i.times?.at(rev - i.rev - 1) ?? (rev === i.rev ? i.time : null) }));
+    to = +to || i.rev;
+    const before = this.log(n).filter(e => e.rev < to).at(-1)?.rev;
+    from = +from || before || to;
+    return { from, to, ...diff(this.version(n, from), this.version(n, to)) };
   }
   version(n, rev) { const s = this.store.get(`version:${n}:${+rev}`); if (s === null) throw new Error('this version isn’t kept any more'); return s; }
   /** Another name. Links that were given out go along; those that follow from the name are others from then on. */
@@ -272,8 +371,7 @@ export class Space {
     if (n === from) return { name: n, links: await this.address(n) };
     if (this.info(n)) throw new Error(`there is already a document "${n}"`);
     for (const k of this.kept(from)) { this.store.put(`version:${n}:${k.slice(from.length + 9)}`, this.store.get(k)); this.store.delete(k); }
-    this.store.put('doc:' + n, JSON.stringify(i));
-    this.store.delete('doc:' + from);
+    for (const k of ['doc:', 'log:', 'draft:']) { const v = this.store.get(k + from); if (v !== null) this.store.put(k + n, v); this.store.delete(k + from); }
     for (const q of this.queries()) if (q.documents.includes(from)) this.store.put('query:' + q.name, JSON.stringify({ ...this.query(q.name), documents: q.documents.map(d => d === from ? n : d) }));
     this.open = null;
     this.send(from, { type: 'gone' });
@@ -341,24 +439,26 @@ export class Space {
         else {
           const from = clean(a.from), text = from && (this.info(from) ? this.store.get(`version:${from}:${this.info(from).rev}`) : /^[\w-]+$/.test(from) ? await this.example(from) : null);
           if (from && !text) throw new Error(`there is no document or example "${from}"`);
-          this.create(want);
-          if (text) { this.feed(text, want); this.E.text('@write', text); this.keep('Claude'); }
+          this.create(want, session);
+          if (text) { this.feed(text, want); this.E.text('@write', text); this.keep('Claude', null, { note: `a copy of ${from}` }); }
         }
         const o = this.open;
         this.store.put('last', want);
         if (session) this.store.put('session:' + session, want);
-        return { open: want, ...await this.address(want), script_lines: o.text.split('\n').length };
+        const w = this.waiting(want);
+        return { open: want, ...await this.address(want), script_lines: o.text.split('\n').length, ...w ? { waiting: `${w.added} lines added and ${w.removed} removed wait for the person's yes. See changes` } : {}, ...this.waits(want, session) ? { note: 'This document was there before. What you change waits until the person agrees' } : {} };
       }
       case 'show': {
         const want = clean(a.name) || at;
         if (!this.info(want)) throw new Error(`there is no document "${want}". There are: ${names().join(', ') || 'none yet'}`);
         this.store.put('last', want);
         if (session) this.store.put('session:' + session, want);
-        return { shown: want, view: a.view ?? null, note: 'If the person sees nothing, their app can’t show it: give them the look link', look: (await this.address(want)).look };
+        return { shown: want, view: a.view ?? (this.draft(want) ? 'changes' : null), note: 'If the person sees nothing, their app can’t show it: give them the look link', look: (await this.address(want)).look };
       }
       case 'panel_read': {
-        const o = this.load(clean(a.name)), { edit, pdf } = await this.address(o.name), about = { name: o.name, rev: o.rev, edit, pdf };
-        if (a.part === 'script') return { ...about, gz: await packed(o.text) };
+        const waiting = this.waiting(clean(a.name)), o = this.loadDraft(clean(a.name)), { edit, pdf } = await this.address(o.name), about = { name: o.name, rev: o.rev, edit, pdf, waiting: waiting && { time: waiting.time, note: waiting.note, added: waiting.added, removed: waiting.removed } };
+        if (a.part === 'changes') return { ...about, part: 'changes', gz: await packed(JSON.stringify(waiting)) };
+        if (a.part === 'script') return { ...about, gz: await packed(waiting ? this.draft(o.name).text : o.text) };
         const make = p => { this.settle(this.E); let s = this.E.text('@layer', p); if (this.settle(this.E)) s = this.E.text('@layer', p); return s; };
         const own = make(a.part), s = own || make('page');
         return { ...about, part: own ? a.part : 'page', title: this.E.call('@state').title, gz: await packed(this.linked(s)) };
@@ -367,16 +467,28 @@ export class Space {
         const n = clean(a.name), i = this.info(n);
         if (!i) throw new Error(`there is no document "${n}"`);
         if (i.rev !== a.rev) return { late: true };
+        if (this.draft(n)) return { mistake: 'Changes by Claude are waiting here. Keep or drop them first' };
         try { this.save(n, String(a.script ?? ''), () => { const m = this.E.call('@state').mistake; if (m) throw Object.assign(new Error(m.what), { line: m.line }); }, 'person'); } catch (e) { this.open = null; return { mistake: e.message, line: e.line || null }; }
         return { rev: this.info(n).rev };
       }
+      case 'panel_answer': return this.answerDraft(clean(a.name), { keep: !!a.keep, time: a.time });
+      case 'history': {
+        if (!this.info(at)) throw new Error('nothing is open yet');
+        if (a.do === 'keep') { if (!a.label) throw new Error('give the version a label'); return this.mark(at, a.rev ?? this.info(at).rev, a.label); }
+        if (a.rev || a.from || a.to) { const c = this.compare(at, a.from, a.rev ?? a.to); return `Version ${c.from} to ${c.to}: ${c.added} lines added, ${c.removed} removed\n${told(c)}`; }
+        return { document: at, versions: this.versions(at).slice(0, 50).map(({ time, there, ...e }) => ({ ...e, time: time && new Date(time).toISOString(), ...there ? {} : { text: 'not kept any more' } })) };
+      }
+      case 'changes': { const w = this.waiting(at); return w ? `${w.added} lines added, ${w.removed} removed${w.note ? `. ${w.note}` : ''}\n${told(w)}` : 'Nothing is waiting.'; }
+      case 'keep_changes': if (!String(a.said ?? '').trim()) throw new Error('ask the person first, and say what they answered'); return this.answerDraft(at, { keep: true });
+      case 'drop_changes': return this.answerDraft(at, { keep: false });
       case 'links': if (!this.info(at)) throw new Error('nothing is open yet'); return this.address(at);
       case 'earlier': {
-        const o = this.load(at), rev = o.rev - Math.max(1, a.back | 0), old = this.store.get(`version:${at}:${rev}`);
-        if (!old) throw new Error('that is further back than what is kept');
+        const o = this.load(at), rev = a.rev ? +a.rev : o.rev - Math.max(1, a.back | 0), old = this.store.get(`version:${at}:${rev}`);
+        if (!old) throw new Error('that is further back than what is kept. history tells which there are');
+        this.feed(old, at);
         this.E.text('@write', old);
-        this.keep('Claude');
-        return 'brought back';
+        const w = this.settled(at, session, `as in version ${rev}`);
+        return w?.places ? `It waits for the person's yes: ${w.added} lines added, ${w.removed} removed\n${told(w, 60)}` : 'brought back';
       }
       case 'share': {
         if (!this.info(at)) throw new Error('nothing is open yet');

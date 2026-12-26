@@ -69,6 +69,21 @@ const checks = {
     const s = await new Response(new Blob([Buffer.from(gz, 'base64')]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
     assert.match(s, /class="phone"/); assert.match(s, />Vilnius</); assert.doesNotMatch(s, /open the web page/);
   },
+  async 'changes that wait are seen there, and kept'() {
+    const other = async (name, args = {}) => (await (await fetch(`http://127.0.0.1:${port}/${KEY}/mcp`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }), headers: { 'content-type': 'application/json', 'mcp-session-id': 'two' } })).json()).result;
+    await other('open', { name: 'Cities' });
+    await other('edit_script', { edits: [{ old: 'Vilnius', new: 'Kaunas' }], note: 'The other city' });
+    const p = await browser.open(url, { width: 760, height: 640 }); await sleep(1500);
+    const got = await p.run(() => log.filter(m => m.method === 'tools/call').map(m => m.params));
+    assert.equal(got[0].arguments.part, 'changes');
+    if (process.env.LOOK) writeFileSync(process.env.LOOK + '/app-changes.png', await p.picture());
+    const place = await p.run(() => { const r = document.querySelector('iframe').getBoundingClientRect(); return [r.width, r.height]; });
+    // Keep stands at the end of the last line, before Open editor.
+    await p.click([place[0] - 170, place[1] - 24]); await sleep(900);
+    assert.ok((await p.run(() => log.filter(m => m.method === 'tools/call').map(m => m.params))).some(c => c.name === 'panel_answer' && c.arguments.keep), 'Keep was pressed');
+    assert.match((await use('read_script')).content[0].text, /Kaunas/);
+    await other('edit_script', { edits: [{ old: 'Kaunas', new: 'Vilnius' }] }); await other('keep_changes', { said: 'yes' });
+  },
   async 'someone changes the script there'() {
     const rev = JSON.parse((await use('panel_read', { name: 'Cities', part: 'script' })).content[0].text).rev;
     const save = async (text, r) => JSON.parse((await use('panel_save', { name: 'Cities', script: text, rev: r })).content[0].text);

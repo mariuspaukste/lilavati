@@ -3,7 +3,7 @@
 //   node tests/server.mjs dist dist/lilavati.wasm
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { chrome, site, sleep, suite } from './chrome.mjs';
 
 const [at = 'dist', wasm = 'dist/lilavati.wasm', ...only] = process.argv.slice(2);
@@ -46,6 +46,19 @@ const checks = {
     await page.run(() => sessionStorage.clear());
     await press('From Claude: more', '#home main > section'); await press('Open', '#pop');
     await page.until(() => document.querySelector('#live-badge')?.dataset.on === 'edit' && document.documentElement.dataset.ready);
+    // What Claude changes from another chat waits here for a yes.
+    const other = async (name, args = {}) => { const r = await (await fetch(`http://127.0.0.1:${port}/${KEY}/mcp`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }), headers: { 'content-type': 'application/json', 'mcp-session-id': 'two' } })).json(); return r.result.content.map(c => c.text).join('\n'); };
+    await other('open', { name: 'From Claude' });
+    assert.match(await other('edit_script', { edits: [{ old: 'Rivers', new: 'Lakes' }], note: 'Lakes are meant' }), /waits for the person/);
+    await press('See', '#suggest');
+    assert.match(await page.until(() => document.querySelector('#sheet .diff')?.innerText), /Rivers[^]*Lakes/);
+    if (process.env.LOOK) writeFileSync(process.env.LOOK + '/suggest.png', await page.picture());
+    assert.match(await page.run(() => document.querySelector('#code textarea').value), /Rivers/);
+    await press('Keep', '#sheet');
+    await page.until(() => /Lakes/.test(document.querySelector('#code textarea').value) && !document.querySelector('#suggest'));
+    await page.click('#menu'); await press('History', '#pop');
+    assert.match(await page.until(() => document.querySelector('#sheet .version')?.innerText), /you agreed[^]*Lakes are meant/);
+    await page.run(() => document.querySelector('#sheet .version').click()); await page.until(() => document.querySelector('#sheet .diff mark')); await press('Close', '#sheet');
     await files('body', 'feedback.docx', 'feedback.texts.xlsx'); await press('Replace it', '#sheet'); await sleep(1500);
     await use('open', { name: 'From Claude', existing: true });
     assert.match(await use('read_script'), /texts\("library"/);

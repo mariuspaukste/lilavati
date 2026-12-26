@@ -28,6 +28,10 @@ export async function shelf(space, owner, request, what, more, home, mine) {
     const asks = new URL(request.url).searchParams;
     if (what === 'shelf' && n && m === 'POST') return answer(await space.rename(n, (await body()).name));
     if (what === 'shelf' && n && m === 'GET' && asks.has('versions')) return answer(space.versions(n));
+    if (what === 'shelf' && n && m === 'GET' && asks.has('compare')) return answer({ name: n, ...space.compare(n, asks.get('compare'), asks.get('to')) });
+    if (what === 'shelf' && n && m === 'GET' && asks.has('waiting')) return answer({ name: n, ask: space.info(n)?.ask !== false, waiting: space.waiting(n) });
+    if (what === 'waiting' && n && m === 'POST') { const a = await body(); return answer('ask' in a ? space.asks(n, a.ask) : space.answerDraft(n, a)); }
+    if (what === 'mark' && n && m === 'POST') { const a = await body(); return answer(space.mark(n, a.rev, a.label)); }
     if (what === 'shelf' && n && m === 'GET' && asks.has('rev')) return answer({ name: n, script: space.version(n, asks.get('rev')) });
     if (what === 'shelf') return answer(!n && m === 'DELETE' ? await owner.out(asks.has('all') ? null : word) : !n ? { documents: await space.shelved(m), locked: owner.locked } : await space.shelved(m, n, m === 'PUT' ? await request.text() : ''));
     if (what === 'links') {

@@ -144,7 +144,7 @@ export class SpaceObject extends DurableObject {
     if (!role) return this.part(name);
     let m;
     try { m = JSON.parse(data); } catch { return; }
-    const able = { edit: ['edit', 'customize', 'ask'], fill: ['customize'] }[role] ?? [];
+    const able = { edit: ['edit', 'customize', 'ask', 'decide', 'history'], fill: ['customize'] }[role] ?? [];
     if (!able.includes(m.type)) return;
     const r = space[m.type](name, m);
     if (r) ws.send(JSON.stringify(r));

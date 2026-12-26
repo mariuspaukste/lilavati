@@ -117,6 +117,7 @@ jobs:
           cp -r ../source/worker worker
           cp lilavati.wasm engine.js charts.js worker/
           cp -r lib worker/
+          mkdir -p web && cp diff.js web/
           cp ../source/wrangler.jsonc .
           git init -qb dist
           git config user.name github-actions

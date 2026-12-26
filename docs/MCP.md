@@ -27,7 +27,7 @@ Show a document to the person right here in the chat: its page, how it looks on 
 | Argument | Type | |
 |---|---|---|
 | `name` | string | name of the document. The open one if left out |
-| `view` | `page`, `phone`, `paper`, `script` | what to begin with |
+| `view` | `changes`, `page`, `phone`, `paper`, `script` | what to begin with. changes if some are waiting |
 
 ## panel_read
 
@@ -36,7 +36,7 @@ For the view in the chat: a part of a document.
 | Argument | Type | |
 |---|---|---|
 | `name` (needed) | string | name of the document |
-| `part` (needed) | `page`, `phone`, `paper`, `script` |  |
+| `part` (needed) | `changes`, `page`, `phone`, `paper`, `script` |  |
 
 ## panel_save
 
@@ -48,17 +48,56 @@ For the view in the chat: the script that the person changed.
 | `script` (needed) | string |  |
 | `rev` (needed) | integer |  |
 
+## panel_answer
+
+For the view in the chat: the person keeps or drops the waiting changes.
+
+| Argument | Type | |
+|---|---|---|
+| `name` (needed) | string | name of the document |
+| `keep` (needed) | boolean |  |
+| `time` (needed) | integer |  |
+
 ## links
 
 Addresses of the open document: edit (script and result side by side), customize (only the settings), look, PDF, web page, and the script as a file.
 
-## earlier
+## history
 
-Bring back the open document as it was some changes ago. The last 20 are kept, and this counts as a change too.
+What happened to the open document: each version with its time, who made it, how much changed and the note that was left. With rev, or from and to: what changed there, line by line. do = keep marks a version, so that it is never thrown away. Give it a label then.
 
 | Argument | Type | |
 |---|---|---|
-| `back` (needed) | integer |  |
+| `rev` | integer |  |
+| `from` | integer |  |
+| `to` | integer |  |
+| `do` | `keep` |  |
+| `label` | string |  |
+
+## earlier
+
+Bring back the open document as it was some changes ago, or in version rev. The last 100 are kept. This is a change like any other.
+
+| Argument | Type | |
+|---|---|---|
+| `back` | integer |  |
+| `rev` | integer |  |
+
+## changes
+
+What you changed in the open document and the person hasn't agreed to yet, line by line. Changes to a document that was there before this chat wait like that: the person sees them in the page and here, and everyone else still sees the old one. look, picture and check show the new one.
+
+## keep_changes
+
+Put the waiting changes into the open document. Only after the person has seen what changes and said yes to it in the chat. They can also press Keep in the page or in the view that show brings.
+
+| Argument | Type | |
+|---|---|---|
+| `said` (needed) | string | what they said, in their words |
+
+## drop_changes
+
+Throw the waiting changes away. The document stays as it was.
 
 ## share
 
@@ -127,6 +166,7 @@ Change parts of the script. Each old text must be there exactly once, or give al
 | Argument | Type | |
 |---|---|---|
 | `edits` (needed) | array of objects |  |
+| `note` | string | for the history: what you change and why, in a few words the person understands |
 
 ## write_script
 
@@ -135,6 +175,7 @@ Replace the whole script. For a new document, or when most of it changes.
 | Argument | Type | |
 |---|---|---|
 | `script` (needed) | string |  |
+| `note` | string | for the history: what you change and why, in a few words the person understands |
 
 ## import
 
@@ -145,6 +186,7 @@ Turn a document of another tool into the script of the open document, all of it 
 | `name` (needed) | string | file name with its ending, such as paper.tex, notes.md, model.ipynb, page.html or sales.csv |
 | `text` | string | the whole file; a .docx, .psd or .xlsx as base64 |
 | `texts` | string | with Word: the narrative library as CSV, such as part,score,en,lt |
+| `note` | string | for the history: what you change and why, in a few words the person understands |
 
 ## texts
 
@@ -180,6 +222,7 @@ Set one of the document's settings, such as its brand color, without touching th
 |---|---|---|
 | `name` (needed) | string |  |
 | `value` | string or number or boolean | what it becomes |
+| `note` | string | for the history: what you change and why, in a few words the person understands |
 
 ## payload
 

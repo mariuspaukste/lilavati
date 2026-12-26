@@ -69,9 +69,9 @@ const checks = {
     await shot(page, 3);
   },
   async 'earlier versions came along, and can be brought back'() {
-    await press('One: more', '#home'); await press('Earlier versions', '#pop');
-    assert.ok(await page.until(() => document.querySelectorAll('#sheet .cards button').length)); await shot(page, 4);
-    await page.click('#sheet .cards button'); await sleep(500);
+    await press('One: more', '#home'); await press('History', '#pop');
+    assert.ok(await page.until(() => document.querySelectorAll('#sheet .version').length > 1)); await shot(page, 4);
+    await page.run(() => document.querySelectorAll('#sheet .version')[1].click()); await page.until(() => document.querySelector('#sheet .versions .row button.main')); await press('Bring back', '#sheet'); await sleep(500);
     await use('open', { name: 'One', existing: true }); assert.match(await use('read_script'), /First/);
   },
   async 'new, copied and renamed ones are in the database'() {

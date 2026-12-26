@@ -37,6 +37,7 @@ for (let round = 0; round < +(process.argv[3] ?? 12); round++) {
   };
   const claude = async (name, args) => (await space.mcp({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, 's')).result;
   await claude('open', { name: 'Plan' });
+  space.asks('Plan', false);
   await claude('write_script', { script: 'text("start")\ntext("middle")\ntext("end")\n' });
   const people = [];
   for (let i = 0; i < 3; i++) {
@@ -101,6 +102,56 @@ for (let round = 0; round < +(process.argv[3] ?? 12); round++) {
   assert.equal(space.ask('Page', { name: 'Private' }).text, undefined);
   r = await write('Page', 'use("Private")\n');
   assert.match(r.content[0].text, /doesn't share/);
+}
+// What Claude changes waits for a yes, unless it made the document in this chat.
+{
+  const kept = new Map(), sent = [];
+  const store = { get: k => kept.get(k) ?? null, put: (k, v) => kept.set(k, v), delete: k => kept.delete(k), list: p => [...kept.keys()].filter(k => k.startsWith(p)) };
+  let space = new Space(await engine(), store, (n, m) => sent.push([n, m]), async () => ({}));
+  const as = chat => async (name, args = {}) => (await space.mcp({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, chat)).result;
+  const one = as('one'), two = as('two'), now = () => space.version('Plan', space.info('Plan').rev), said = r => r.content.map(c => c.text).join('\n');
+  await one('open', { name: 'Plan' });
+  await one('write_script', { script: 'text("a")\ntext("b")\n', note: 'first' });
+  assert.match(now(), /"b"/, 'its own document is changed at once');
+  assert.match(said(await two('open', { name: 'Plan' })), /waits until the person agrees/);
+  let r = await two('edit_script', { edits: [{ old: 'text("b")', new: 'text("c")' }], note: 'b is c now' });
+  assert.match(said(r), /-\s+2  text\("b"\)\n\+\s+2  text\("c"\)/);
+  assert.match(now(), /"b"/, 'the document is as it was');
+  assert.ok(sent.at(-1)[1].type === 'waiting' && sent.at(-1)[1].waiting.added === 1);
+  assert.match(said(await two('read_script')), /"c"/, 'it goes on with its own text');
+  await two('edit_script', { edits: [{ old: 'text("c")', new: 'text("c")\ntext("d")' }] });
+  // Someone changes the first line meanwhile. Both end up in it. After a sleep too.
+  space = new Space(await engine(), store, (n, m) => sent.push([n, m]), async () => ({}));
+  assert.equal(space.edit('Plan', { rev: space.info('Plan').rev, text: now().replace('"a"', '"A"') }), null);
+  assert.ok((await two('keep_changes')).isError, 'not without the words of the person');
+  assert.equal(space.decide('Plan', { keep: true, time: 1 }).error, 'the changes are others by now. Look at them again');
+  r = await two('keep_changes', { said: 'yes, please' });
+  assert.ok(!r.isError, said(r));
+  assert.match(now(), /"A"[^]*"c"[^]*"d"/);
+  assert.equal(space.draft('Plan'), null);
+  // The chat that made it has to ask too, now that a person has changed something.
+  await one('open', { name: 'Plan' });
+  await one('write_script', { script: 'text("gone")\n' });
+  assert.match(now(), /"A"/);
+  await one('drop_changes');
+  assert.equal(said(await one('changes')), 'Nothing is waiting.');
+  const all = space.versions('Plan');
+  assert.deepEqual(all.map(v => v.by), ['Claude, agreed', 'person', 'Claude', 'new']);
+  assert.equal(all[0].note, 'b is c now');
+  assert.equal(all.at(-2).note, 'first');
+  const c = space.compare('Plan', all[1].rev, all[0].rev);
+  assert.deepEqual([c.added, c.removed], [2, 1]);
+  assert.match(said(await one('history', { rev: all[0].rev })), /text\("d"\)/);
+  space.mark('Plan', 2, 'as printed');
+  await one('earlier', { rev: 2 });
+  assert.match(said(await one('changes')), /as in version 2/);
+  assert.ok(space.decide('Plan', { keep: true, time: space.draft('Plan').time }).kept);
+  space.asks('Plan', false);
+  for (let i = 0; i < 120; i++) await one('write_script', { script: `text("${i}")\n` });
+  const later = space.versions('Plan');
+  assert.ok(later.find(v => v.label === 'as printed').there && !later.find(v => v.rev === 3).there && later.length === 125, 'old ones go, the marked one stays');
+  await space.rename('Plan', 'Plan B').catch(() => {});
+  assert.equal(space.versions('Plan B').length, 125);
 }
 console.log(`all see the same, and nothing was lost. Lines there twice: ${twice}`);
 process.exit(0);

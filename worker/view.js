@@ -24,12 +24,16 @@ body.full header { padding-top: calc(6px + var(--top, 0px)); }
 body.full #say { padding-bottom: var(--low, 0px); }
 #say .bad { color: var(--bad); } #say span { flex: 1; }
 textarea { display: block; width: 100%; height: 100%; min-height: 100%; border: 0; padding: 12px; resize: none; outline: none; background: var(--back); color: var(--ink); font: 13px/1.5 var(--font-mono, ui-monospace, monospace); white-space: pre; tab-size: 2; }
+.diff { height: 100%; overflow: auto; background: var(--back); } .diff p { margin: 10px 12px; } .diff > div + div { border-top: 1px dashed var(--edge); }
+.diff > div > div { display: flex; font: 12.5px/1.5 var(--font-mono, ui-monospace, monospace); } .diff > div > div::before { content: attr(data-n); flex: none; width: 52px; padding-right: 8px; text-align: right; white-space: pre; color: var(--soft); }
+.diff code { flex: 1; min-width: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 8px; }
+.diff .plus { background: light-dark(#e3f5e9, #17382a); } .diff .minus { background: light-dark(#fce8e6, #46211f); } .diff mark { color: inherit; border-radius: 2px; background: light-dark(#a9e2bd, #2c6b49); } .diff .minus mark { background: light-dark(#f5b9b3, #84352f); }
 .wait { height: 100%; margin: 14px; border-radius: 8px; background: var(--back); opacity: .6; }
 </style></head>
 <body>
 <header><div id="tabs" role="tablist"></div><button id="large" hidden>Larger</button></header>
 <div id="box" role="tabpanel"><div class="wait"></div></div>
-<div id="say"><span role="status"></span><button id="run" class="main" hidden>Run</button><button id="open" hidden>Open editor</button></div>
+<div id="say"><span role="status"></span><button id="drop" hidden>Discard</button><button id="keep" class="main" hidden>Keep</button><button id="run" class="main" hidden>Run</button><button id="open" hidden>Open editor</button></div>
 <script>
 (function () {
   var $ = function (id) { return document.getElementById(id); }, box = $('box'), told = $('say').firstChild;
@@ -50,18 +54,34 @@ textarea { display: block; width: 100%; height: 100%; min-height: 100%; border: 
     for (var i = 0; i < s.length; i++) b[i] = s.charCodeAt(i);
     return new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
   }
-  var NAMES = [['page', 'Page'], ['phone', 'Phone'], ['paper', 'Paper'], ['script', 'Script']];
+  var NAMES = [['changes', 'Changes'], ['page', 'Page'], ['phone', 'Phone'], ['paper', 'Paper'], ['script', 'Script']];
   NAMES.forEach(function (n) {
     var b = document.createElement('button');
     b.textContent = n[1]; b.setAttribute('role', 'tab'); b.dataset.part = n[0];
     b.onclick = function () { look(n[0]); };
+    b.hidden = n[0] === 'changes';
     $('tabs').append(b);
   });
   function full() { return document.body.classList.contains('full'); }
   function draw(p, s) {
     box.replaceChildren();
     box.scrollTop = 0;
-    if (p === 'script') {
+    if (p === 'changes') {
+      var w = JSON.parse(s), l = document.createElement('div');
+      l.className = 'diff';
+      if (w && w.note) { var h = document.createElement('p'); h.textContent = w.note; l.append(h); }
+      (w ? w.places : []).forEach(function (g) {
+        var b = document.createElement('div');
+        g.forEach(function (x) {
+          var d = document.createElement('div'), c = document.createElement('code');
+          d.dataset.n = x.k + ' ' + x.n; d.className = x.k === '+' ? 'plus' : x.k === '-' ? 'minus' : '';
+          x.pieces.forEach(function (q) { if (q[1] && x.k !== ' ' && x.pieces.length > 1) { var m = document.createElement('mark'); m.textContent = q[0]; c.append(m); } else c.append(q[0]); });
+          d.append(c); b.append(d);
+        });
+        l.append(b);
+      });
+      box.append(l);
+    } else if (p === 'script') {
       var a = document.createElement('textarea');
       a.value = draft === null ? s : draft; a.spellcheck = false; a.setAttribute('aria-label', 'Script'); a.autocapitalize = 'off';
       a.oninput = function () { draft = a.value; $('run').hidden = false; };
@@ -81,23 +101,42 @@ textarea { display: block; width: 100%; height: 100%; min-height: 100%; border: 
       box.append(d);
     }
     // Short ones take only the room they need.
-    box.style.height = full() || p === 'script' ? '' : Math.max(160, Math.min(460, box.firstChild.offsetHeight)) + 'px';
-    requestAnimationFrame(function () { box.classList.toggle('more', p === 'script' || box.scrollHeight > box.clientHeight + 4); });
+    box.style.height = full() || p === 'script' || p === 'changes' ? '' : Math.max(160, Math.min(460, box.firstChild.offsetHeight)) + 'px';
+    requestAnimationFrame(function () { box.classList.toggle('more', p === 'script' || p === 'changes' || box.scrollHeight > box.clientHeight + 4); });
   }
   function look(p) {
     part = p;
     Array.prototype.forEach.call($('tabs').children, function (b) { b.setAttribute('aria-selected', b.dataset.part === p); });
     $('run').hidden = p !== 'script' || draft === null;
+    offer();
     if (kept[p]) return draw(p, kept[p]);
     var w = document.createElement('div'); w.className = 'wait'; box.replaceChildren(w);
     var of = name;
     return tool('panel_read', { name: name, part: p }).then(function (r) {
       return unpack(r.gz).then(function (s) {
         if (of !== name) return;
-        about = r; $('open').hidden = !r.edit; kept[p] = s;
+        about = r; offer(); $('open').hidden = !r.edit; kept[p] = s;
         if (p === part) { draw(p, s); if (!told.className) say(r.name); }
       });
     }).catch(function (e) { if (p === part) { box.replaceChildren(); say(e.message, true); } });
+  }
+  /** Changes by Claude that wait: the person keeps or drops them, wherever they look. */
+  function offer() {
+    var w = about.waiting;
+    $('tabs').firstChild.hidden = !w;
+    $('keep').hidden = $('drop').hidden = !w;
+    if (w && !told.className) say(part === 'changes' ? w.added + ' lines added, ' + w.removed + ' removed' : 'With the changes');
+  }
+  function answer(keep) {
+    var w = about.waiting;
+    if (!w) return;
+    $('keep').disabled = $('drop').disabled = true;
+    tool('panel_answer', { name: name, keep: keep, time: w.time }).then(function () {
+      about.waiting = null; kept = {}; offer();
+      say(keep ? 'The changes are in the document.' : 'The document stays as it was.');
+      ask('ui/update-model-context', { content: [{ type: 'text', text: 'The person ' + (keep ? 'kept' : 'dropped') + ' the waiting changes of "' + name + '" in the view.' }] }).catch(function () {});
+      look(innerWidth < 600 ? 'phone' : 'page');
+    }).catch(function (e) { say(e.message, true); }).then(function () { $('keep').disabled = $('drop').disabled = false; });
   }
   function run() {
     var s = draft;
@@ -131,6 +170,8 @@ textarea { display: block; width: 100%; height: 100%; min-height: 100%; border: 
     if (was !== full() && kept[part]) draw(part, kept[part]);
   }
   $('run').onclick = run;
+  $('keep').onclick = function () { answer(true); };
+  $('drop').onclick = function () { answer(false); };
   $('open').onclick = function () { if (about.edit) open_(about.edit); };
   $('large').onclick = function () { ask('ui/request-display-mode', { mode: full() ? 'inline' : 'fullscreen' }).then(function (r) { if (r && r.mode) context({ displayMode: r.mode }); }).catch(function () {}); };
   addEventListener('message', function (e) {

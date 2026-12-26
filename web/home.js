@@ -6,8 +6,10 @@ import { el, icon, ICONS, $ } from './dom.js';
 import { t } from './i18n.js';
 import { server } from './server.js';
 import { loadFor } from './charts.js';
+import { diff } from './diff.js';
+import { versions } from './history.js';
 
-const KEEP = 6;
+const KEEP = 20;
 function shelf(mode, use) {
   return new Promise((ok, no) => {
     const o = indexedDB.open('lilavati', 1);
@@ -96,13 +98,13 @@ export function home({ E, give, feed, open, now, title, blank, sheet, done, toas
     go.setAttribute('aria-label', t('Open') + ' ' + i.name);
     more.setAttribute('aria-label', `${i.name}: ${t('more')}`);
     more.onclick = () => { const r = more.getBoundingClientRect(); pop([r.right, r.bottom], menu, true); };
-    return el('div', { className: 'doc' }, go, el('div', { className: 'line' }, el('div', {}, el('b', {}, i.name), el('small', {}, when(i.changed))), more));
+    return el('div', { className: 'doc' }, go, el('div', { className: 'line' }, el('div', {}, el('b', {}, i.name), i.note ? el('small', { className: 'wait' }, i.note) : el('small', {}, when(i.changed))), more));
   }
   const card = i => tile({ ...i, key: i.id + ':' + i.changed, open: () => start(i) }, [
       ['Open', () => start(i)],
       ['Rename', () => rename(i)],
       ['Make a copy', async () => { await add(`${i.name} (${t('copy')})`, i.body, { named: `${i.name} (${t('copy')})` }); show(); }],
-      ...(i.old.length ? [['Earlier versions', () => earlier(i)]] : []),
+      ...(i.old.length ? [['History', () => earlier(i)]] : []),
       ['Save to a file', () => file(i)],
       '-',
       ['Delete', () => remove(i)],
@@ -130,7 +132,13 @@ export function home({ E, give, feed, open, now, title, blank, sheet, done, toas
     sheet(`${t('Delete')} “${i.name}”?`, 'It is kept only in this browser, so it will be gone for good.', el('div', { className: 'row' }, el('button', { onclick: done }, 'Cancel'), el('button', { onclick: () => file(i) }, 'Save to a file'), el('button', { className: 'bad', onclick: async () => { await shelf('readwrite', s => s.delete('item:' + i.id)); if (current === i.id) current = null; done(); show(); } }, 'Delete')));
   }
   function earlier(i) {
-    sheet('Earlier versions', i.name, el('div', { className: 'cards' }, ...i.old.map(o => el('button', { onclick: async () => { const x = await change(i.id, x => { x.old = [{ time: x.changed, body: x.body }, ...x.old.filter(y => y.time !== o.time)].slice(0, KEEP); x.body = o.body; }); done(); start(x); } }, el('b', {}, new Date(o.time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))))), el('div', { className: 'row' }, el('button', { onclick: done }, 'Close')));
+    // A document made by hand has no lines to compare. What it says is close enough.
+    const all = [{ time: i.changed, body: i.body }, ...i.old], text = rev => readable(all.find(o => o.time === rev).body);
+    versions({ sheet, done, toast }, i.name, {
+      versions: () => all.map((o, n) => { const c = n + 1 < all.length ? diff(text(all[n + 1].time), text(o.time)) : { added: 0, removed: 0 }; return { rev: o.time, time: o.time, by: '', there: true, added: c.added, removed: c.removed }; }),
+      compare: (from, to) => diff(text(from), text(to)),
+      restore: async rev => { const x = await change(i.id, x => { const o = x.old.find(y => y.time === rev); x.old = [{ time: x.changed, body: x.body }, ...x.old.filter(y => y !== o)].slice(0, KEEP); x.body = o.body; }); start(x); },
+    });
   }
   const plain = n => n.replace(/[^\p{L}\p{N} ._-]+/gu, ' ').trim() || 'template';
   const file = i => typeof i.body === 'string' ? download(i.body, plain(i.name) + '.lua', 'text/x-lua') : download(i.body, plain(i.name) + '.lila', 'application/octet-stream');

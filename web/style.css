@@ -416,3 +416,18 @@ dialog .check input { width: auto; min-width: 18px; min-height: 18px; }
 #login .bad { color: var(--bad); }
 #home .move { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 16px; padding: 12px; border: 2px dashed var(--ink); }
 #home .move p { flex: 1 1 200px; margin: 0; }
+/* Versions, and what changed from one to the next. */
+#sheet[data-kind=wide] { width: min(860px, 100vw - 16px); max-width: none; max-height: calc(100dvh - 16px); }
+.versions { display: grid; gap: 6px; margin: 8px 0; }
+.version { display: flex; width: 100%; gap: 10px; align-items: center; justify-content: space-between; text-align: left; padding: 8px 12px; min-height: 48px; }
+.version span:first-child { min-width: 0; } .version small { display: block; color: var(--soft); font-size: 13px; }
+.count { white-space: nowrap; font-size: 13px; } .count .plus { color: light-dark(#176b3a, #7fd6a0); } .count .minus { color: var(--bad); }
+.diff { margin: 8px 0; border: 1px solid var(--edge); border-radius: 8px; overflow: auto; max-height: 52dvh; background: var(--panel); user-select: text; -webkit-user-select: text; }
+.diff > div + div { border-top: 1px dashed var(--edge); }
+.diff > div > div { display: flex; font: 12.5px/1.5 ui-monospace, monospace; }
+.diff > div > div::before { content: attr(data-k) ' ' attr(data-n); flex: none; width: 52px; padding-right: 8px; text-align: right; white-space: pre; color: var(--soft); }
+.diff code { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 8px; font: inherit; }
+.diff .plus { background: light-dark(#e3f5e9, #17382a); } .diff .minus { background: light-dark(#fce8e6, #46211f); }
+.diff mark { background: light-dark(#a9e2bd, #2c6b49); color: inherit; border-radius: 2px; } .diff .minus mark { background: light-dark(#f5b9b3, #84352f); }
+#suggest { position: absolute; z-index: 5; left: 50%; transform: translateX(-50%); bottom: calc(14px + env(safe-area-inset-bottom)); display: flex; gap: 10px; align-items: center; width: max-content; max-width: calc(100% - 20px); padding: 6px 6px 6px 14px; background: var(--panel); border: 1px solid var(--edge); border-radius: 8px; box-shadow: var(--shadow); }
+#home .doc .wait { color: var(--accent); font-weight: 600; }

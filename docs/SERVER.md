@@ -15,12 +15,18 @@ The list begins with a login screen when the page has a server. The page of this
 | | Signed in | Not signed in |
 |---|---|---|
 | In | The SQL database (SQLite) of the Durable Object `SpaceObject`, in the table `kept` | IndexedDB of this browser |
-| Earlier versions | The last twenty changes | Six |
+| Earlier versions | The last hundred, and those with a name for good. What happened goes back 500 changes | Twenty |
 | Seen by | The owner, Claude, and those who got a link | Only this browser |
 
 Move all to the database takes what is in the browser there, with earlier versions. One that has the name of another gets a number. Each is taken out of the browser only after it was read back and is the same.
 
-On the list each has Open, Rename, Make a copy, Earlier versions, Links for others, Save to a file, PDF, Copy to this browser and Delete. New, Import and the examples make documents in the database.
+### History, and changes that wait
+
+Every change makes a version. History, in the menu of a document and in the editor, tells for each when it was made, by whom (a person, Claude, Claude after you agreed, a program), the note that was left, and how many lines came and went. Press one to see the lines, compare it with the present one, bring it back, or give it a name, so that it is never thrown away. Bringing one back is a change too, so nothing gets lost by it. What somebody types within ten minutes is one entry.
+
+Claude's changes to a document that was there before the chat don't go into it at once. They wait beside it: everyone still sees the old one, and in the page stands "Claude suggests changes". There, or in the view that Claude shows in the chat, you see what changes and press Keep or Discard. If you say yes in the chat, Claude keeps them with `keep_changes`, and the history says that you agreed. Changes that people make in the meantime are joined with them. A document that Claude made in the same chat is changed at once, until somebody else changes something in it. "Changes by Claude" in the menu of a document switches the asking off or on.
+
+On the list each has Open, Rename, Make a copy, History, Changes by Claude, Links for others, Save to a file, PDF, Copy to this browser and Delete. New, Import and the examples make documents in the database.
 
 A second database of the same kind has the owner's data tables. Cloudflare's other SQL database, D1, is made for many Workers that read the same tables, and has to be set up first.
 
