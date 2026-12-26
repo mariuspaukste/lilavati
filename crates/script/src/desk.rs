@@ -405,7 +405,7 @@ impl Desk {
             "language" => {
                 let to = of("to").trim().to_string();
                 if t.cols.iter().any(|c| c.eq_ignore_ascii_case(&to)) { return Err(format!("{to} is there already")); }
-                if !lilavati_core::lang::known(&to) { return Err(format!("\"{to}\" is no code of a language. They look like lt, de or pt-BR")); }
+                if !lilavati_core::lang::known(&to) && !lilavati_core::lang::maybe(&to) { return Err(format!("\"{to}\" is no code of a language. They look like lt, de or pt-BR")); }
                 t.cols.push(to.clone());
                 t.rows.iter_mut().for_each(|r| r.push(String::new()));
                 self.retext(&name, &t.csv())?;

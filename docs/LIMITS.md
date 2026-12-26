@@ -9,7 +9,7 @@ Measured or tried, not guessed. December 2026.
 | Hindi, Bengali, Tamil, Thai with stacked marks | Right on the page, where the browser draws. In PDFs the letters stand in the wrong order | Shaping by the font's own rules (GSUB with clusters) |
 | Arabic vowel signs | They stand where the font puts them by itself, not where the letter below wants them | Marks by GPOS |
 | `row{ … }` in documents from right to left | Its order stays from left to right. Tables in `html` turn round | A direction for the whole page |
-| Months, plurals and number signs in other than 18 languages | Hebrew, Arabic, Japanese, Romanian and others get plain ones: `2026-12-26` instead of a month's name. `languages = { … }` in `page{ }` can say them | Rules of their own, from CLDR |
+| Calendars other than the Gregorian one (Persian, Buddhist, Hijri) | Dates are shown in the Gregorian calendar everywhere. Languages without rules of their own, beyond the 55, show `2026-12-26` | |
 | Forms that are filled in inside a PDF, and signatures | Not made | AcroForm fields, PAdES |
 | Variable fonts, .otf, .woff2 | The regular weight only; the others are refused with a reason | Reading `gvar`, `CFF`, Brotli |
 | HTML in columns that wrap (`flex-flow: column wrap`), `box-decoration-break` | With 28 cases of other renderers' tests in `tests/html/known.json`, each with its reason | |

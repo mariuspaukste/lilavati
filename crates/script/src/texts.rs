@@ -157,6 +157,10 @@ impl Texts {
         let cols: Vec<String> = rows.next().ok_or("texts need a heading, such as part,score,en,lt")?.iter().map(|c| c.trim().to_string()).collect();
         let known = lilavati_core::lang::known;
         let mut roles: Vec<Role> = cols.iter().map(|c| match &*c.to_lowercase() { "id" | "key" => Role::Id, "note" | "notes" | "comment" => Role::Note, _ if known(c) => Role::Language, _ => Role::When }).collect();
+        // Behind a language, he, id and is are languages too.
+        if let Some(first) = roles.iter().position(|r| *r == Role::Language) {
+            for i in first + 1..cols.len() { if lilavati_core::lang::maybe(&cols[i]) { roles[i] = Role::Language; } }
+        }
         if !roles.contains(&Role::Language) {
             return Err(format!("texts need a column for a language, such as en or lt. There are {}", cols.join(", ")));
         }
@@ -530,6 +534,12 @@ mod tests {
         let t = Texts::read("id,part,en\ncalm,name,Calm\ncalm,tip,Breathe.\nplan,name,Planning\n").unwrap();
         assert_eq!(say(&t, &[("id", "plan"), ("part", "name")]), [2]);
         assert_eq!(Texts::read("id,part,en\na,name,Calm\nb,name,Planning\n").unwrap().ids(), ["a", "b"]);
+    }
+    #[test]
+    fn he_is_a_language_beside_others() {
+        let t = Texts::read("id,is,en,he,id-ID\na,near,One,אחד,Satu\n").unwrap();
+        assert_eq!(t.languages(), ["en", "he", "id-ID"]);
+        assert_eq!(Texts::read("he,score,en\nx,1,One\n").unwrap().languages(), ["en"]);
     }
     #[test]
     fn conditions() {

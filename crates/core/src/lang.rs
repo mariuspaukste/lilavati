@@ -20,8 +20,12 @@ pub struct Lang {
     long: String,
     short: String,
     month: String,
-    /// Put behind a number of thousands, millions or billions.
-    big: [String; 3],
+    /// Put behind a number of thousands, millions or billions, or what is counted by, such as 10,000.
+    big: Vec<(f64, String)>,
+    /// How many digits stand between two signs beyond the first three: 2 in 12,34,567.
+    group_rest: usize,
+    /// Numerals of its own, from 0 to 9.
+    digits: Vec<char>,
     /// Where the currency sign goes, such as "{-}{sign}{n}".
     money: String,
     currencies: Json,
@@ -83,8 +87,11 @@ pub fn known(c: &str) -> bool {
     let b = c.split(['-', '_']).next().unwrap_or(c);
     if !(2..=3).contains(&b.len()) || c.len() > 10 || !b.bytes().all(|b| b.is_ascii_alphabetic()) { return false }
     let low = b.to_lowercase();
-    MORE.contains(&format!(" {low} ")) && c != "No" || matches!(&*low, "is" | "he" | "id") && c.len() > 3 || find(&[], c).is_some_and(|l| l.code.split('-').next() == Some(&low))
+    MORE.contains(&format!(" {low} ")) && c != "No" || matches!(&*low, "is" | "he" | "id") && c.len() > 3 || !matches!(&*low, "is" | "he" | "id") && find(&[], c).is_some_and(|l| l.code.split('-').next() == Some(&low))
 }
+
+/// Codes that are words as well, and name a language only where others do.
+pub fn maybe(c: &str) -> bool { matches!(c, "he" | "id" | "is") }
 
 /// A list, or one text with spaces between the items.
 fn list(j: &Json) -> Vec<String> {
@@ -141,10 +148,12 @@ impl Lang {
         if given.get("name").is_none() && base.is_some_and(|b| !b.code.eq_ignore_ascii_case(code)) {
             all = over(&all, &Json::obj().with("name", code));
         }
-        const TEXTS: [&str; 13] = ["code", "name", "decimal", "group", "long", "short", "month", "thousand", "million", "billion", "money", "plural", "like"];
+        const TEXTS: [&str; 14] = ["digits", "code", "name", "decimal", "group", "long", "short", "month", "thousand", "million", "billion", "money", "plural", "like"];
         for (k, v) in if let Json::Obj(o) = given { &o[..] } else { &[] } {
             let right = match &**k {
                 "group_from" => v.num().is_some(),
+                "group_rest" => v.num().is_some_and(|n| (1.0..=9.0).contains(&n)),
+                "units" => list(v).iter().all(|u| u.split_once(':').is_some_and(|u| u.0.parse::<f64>().is_ok_and(|b| b >= 10.0))),
                 "words" | "currencies" => matches!(v, Json::Obj(o) if o.iter().all(|(_, v)| v.str().is_some())),
                 "months" | "months_with_day" | "months_short" => list(v).len() == 12,
                 "weekdays" | "weekdays_short" => list(v).len() == 7,
@@ -175,7 +184,12 @@ impl Lang {
             long: t("long"),
             short: t("short"),
             month: t("month"),
-            big: [t("thousand"), t("million"), t("billion")],
+            big: {
+                let own: Vec<(f64, String)> = l("units").iter().filter_map(|u| u.split_once(':').and_then(|(b, s)| Some((b.parse().ok()?, s.to_string())))).collect();
+                if own.is_empty() { vec![(1e3, t("thousand")), (1e6, t("million")), (1e9, t("billion"))] } else { own }
+            },
+            group_rest: all.get("group_rest").and_then(Json::num).unwrap_or(3.0) as usize,
+            digits: Some(t("digits").chars().collect::<Vec<_>>()).filter(|d| d.len() == 10).unwrap_or_default(),
             money: t("money"),
             currencies: all.get("currencies").cloned().unwrap_or(Json::obj()),
             whole: l("whole"),
@@ -224,6 +238,10 @@ impl Lang {
         }
         x.len().cmp(&y.len()).then_with(|| a.to_lowercase().cmp(&b.to_lowercase())).then_with(|| b.cmp(a))
     }
+    /// In the numerals of the language.
+    fn in_digits(&self, s: String) -> String {
+        if self.digits.is_empty() { s } else { s.chars().map(|c| c.to_digit(10).map_or(c, |d| self.digits[d as usize])).collect() }
+    }
     /// Up to two decimals. Four digits stay together, so years read as years.
     pub fn number(&self, n: f64) -> String {
         self.grouped(n, self.groups(n))
@@ -231,7 +249,7 @@ impl Lang {
     /// Like `number`, but the caller decides on grouping, to match a whole column.
     pub fn grouped(&self, n: f64, group: bool) -> String {
         let s = self.fixed(n, 2, group);
-        if !self.decimal.is_empty() && s.contains(&self.decimal) { s.trim_end_matches('0').trim_end_matches(&self.decimal).to_string() } else { s }
+        if !self.decimal.is_empty() && s.contains(&self.decimal) { s.trim_end_matches(['0', self.digits.first().copied().unwrap_or('0')]).trim_end_matches(&self.decimal).to_string() } else { s }
     }
     /// With this many decimals.
     pub fn fixed(&self, n: f64, places: usize, group: bool) -> String {
@@ -242,7 +260,8 @@ impl Lang {
             out.push('-');
         }
         for (i, c) in int.chars().enumerate() {
-            if i > 0 && group && (int.len() - i) % 3 == 0 {
+            let left = int.len() - i;
+            if i > 0 && group && (left == 3 || left > 3 && (left - 3) % self.group_rest == 0) {
                 out.push_str(&self.group);
             }
             out.push(c);
@@ -251,12 +270,12 @@ impl Lang {
             out.push_str(&self.decimal);
             out.push_str(frac);
         }
-        out
+        self.in_digits(out)
     }
     /// "1.2M", for axes.
     pub fn short(&self, v: f64) -> String {
         let a = v.abs();
-        let (by, unit) = if a >= 1e9 { (1e9, &*self.big[2]) } else if a >= 1e6 { (1e6, &*self.big[1]) } else if a >= 1e4 { (1e3, &*self.big[0]) } else { (1.0, "") };
+        let (by, unit) = self.big.iter().rev().find(|b| a >= b.0 && a >= 1e4).map_or((1.0, ""), |b| (b.0, &*b.1));
         self.number(v / by) + unit
     }
     pub fn money(&self, v: f64, currency: &str, places: Option<usize>) -> String {
@@ -307,6 +326,6 @@ impl Lang {
             }
             rest = &rest[run..];
         }
-        out
+        self.in_digits(out)
     }
 }

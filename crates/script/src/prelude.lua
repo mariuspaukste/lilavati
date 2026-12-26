@@ -79,13 +79,11 @@ function page(a, b)
     -- Norwegian has two codes that mean the same.
     for i, c in ipairs(all) do langs[i] = tostring(c):gsub("^no%f[%W]", "nb") end
     -- Those that have no rules here get plain ones, so that their words can be read. languages = { … } says more.
-    local NAMES = { ro = "Română", el = "Ελληνικά", hu = "Magyar", sk = "Slovenčina", sl = "Slovenščina", hr = "Hrvatski", bg = "Български", tr = "Türkçe", is = "Íslenska", he = "עברית", ar = "العربية", id = "Bahasa Indonesia", ja = "日本語", zh = "中文", ko = "한국어", sr = "Srpski", ca = "Català", vi = "Tiếng Việt" }
-    local DOT = { he = 1, ja = 1, zh = 1, ko = 1, th = 1, ar = 1, hi = 1, ms = 1, mt = 1, ga = 1, cy = 1 }
     doc.languages = doc.languages or {}
     for _, c in ipairs(langs) do
-      local base, there = c:match("^%a+"):lower(), _langname(c) ~= c
+      local there = _langname(c) ~= c
       for _, l in ipairs(doc.languages) do if l.code == c then there = true end end
-      if not there then table.insert(doc.languages, { code = c, name = NAMES[base] or c, decimal = DOT[base] and "." or ",", group = DOT[base] and "," or "\u{a0}", long = "YYYY-MM-DD", short = "YYYY-MM-DD" }) end
+      if not there then table.insert(doc.languages, { code = c, name = c, decimal = ",", group = "\u{a0}", long = "YYYY-MM-DD", short = "YYYY-MM-DD" }) end
     end
     doc.lang = "input.language or payload.language or reader or " .. langs[1] .. " of " .. table.concat(langs, " ")
   end
