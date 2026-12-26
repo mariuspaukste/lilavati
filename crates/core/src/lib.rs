@@ -42,6 +42,7 @@ pub mod picture;
 mod props;
 pub mod reflow;
 pub mod render;
+pub mod shape;
 pub mod weave;
 pub mod xml;
 pub mod zip;

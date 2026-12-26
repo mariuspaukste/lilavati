@@ -53,6 +53,14 @@ A Japanese name in an English line, or a Greek translation in a font that has on
 
 What nobody has is told of by *Check layout* as a missing letter.
 
+## Hindi and other scripts of India, and Thai
+
+Letters of these scripts join, and some signs stand before the letter that they are spoken after. A browser does that by itself. For PDFs and pictures the engine does it by the rules in the font (`crates/core/src/shape.rs`), and lines are measured the same way, so they end at the same word. Lines end between syllables if a word is too long, never inside one. Copied and searched for in the PDF, the text is as it was written.
+
+Hindi, Marathi, Nepali and Sanskrit work without bringing anything: the letters are built in. For Bengali, Tamil, Gujarati, Punjabi, Kannada, Malayalam, Odia, Telugu and Thai bring in a font that has them, such as Noto Sans Bengali: Menu > Fonts gets it by its name. It needn't be named in the script. Letters that the font of the document lacks are taken from the fonts that were brought in.
+
+`node tests/shape.mjs` lays 179 words in nine of these scripts over what Chrome draws with the same font.
+
 ## From right to left
 
 Hebrew works with the built-in fonts. Arabic, Persian and Urdu need a font that has their letters, such as Noto Sans Arabic. If the document is shown in one of these languages, every paragraph is read from the right, and in others one whose first letter is of these scripts: it begins there, and the signs of a list stand there. Numbers and names in Latin letters run from left to right inside it, as UAX #9 says. In `html`, `dir="rtl"` or `direction: rtl` says it, and tables turn round as well.

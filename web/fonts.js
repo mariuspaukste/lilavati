@@ -53,7 +53,7 @@ export function fonts({ E, keep, sheet, done, toast, pick, again, far }) {
       ...gone.map(f => el('div', { className: 'row between' }, el('span', { className: 'bad' }, `${f.name}: ${t('used here, but nobody brought it yet')}`), el('button', { onclick: act(() => google(f.name)) }, 'Get it from Google Fonts'))),
       el('div', { className: 'faces' }, ...here.map(f => {
         const s = el('span', {}, f.name); s.style.font = `20px lila${f.files[0].file}`;
-        return el('div', { className: 'row between' }, el('div', {}, s, el('small', {}, f.files.map(x => t(style(x) || 'regular')).join(', '))), el('button', { onclick: act(async () => { E.text('@dropfont', f.name); for (const k of await keep.keys()) if (k.startsWith(`font:${f.name}|`)) await keep.drop(k); await far()?.drop(f.name); }) }, 'Remove'));
+        return el('div', { className: 'row between' }, el('div', {}, s, el('small', {}, f.files.map(x => t(style(x) || 'regular')).join(', '))), f.own ? el('small', {}, 'built in') : el('button', { onclick: act(async () => { E.text('@dropfont', f.name); for (const k of await keep.keys()) if (k.startsWith(`font:${f.name}|`)) await keep.drop(k); await far()?.drop(f.name); }) }, 'Remove'));
       })),
       el('div', { className: 'ask' }, el('label', {}, 'From Google Fonts, by name', name), el('button', { onclick: fetch_ }, 'Get it')),
       el('div', { className: 'row' }, el('button', { className: 'main', onclick: () => pick('.ttf,.woff,.otf,.woff2', act(async files => { let a; for (const f of files) a = await add(new Uint8Array(await f.arrayBuffer())); toast(`${a.name} ${t(style(a))}`.trim() + ' ' + t('is here.')); }), true) }, 'Add font files')));

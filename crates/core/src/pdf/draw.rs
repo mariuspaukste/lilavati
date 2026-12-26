@@ -44,6 +44,21 @@ impl Ctx {
         let [r, g, b] = rgb(color);
         self.alpha(o, (color.0 & 255) as f32 / 255.0 * opacity);
         let f = face.font();
+        if let Some(run) = crate::shape::run(s, f) {
+            // The glyphs don't stand in the order of the letters, so the text says itself what it is.
+            let _ = write!(o, "/Span <</ActualText{}>> BDC\nBT {r:.3} {g:.3} {b:.3} rg /F{} {size:.3} Tf {:.4} {:.4} {:.4} {:.4} {x:.3} {y:.3} Tm [<", text_string(s), face.file(), cos, sin, lean * cos + sin, lean * sin - cos);
+            let (mut pen, mut high) = (0.0, 0.0);
+            let used = self.used.entry(face.file()).or_default();
+            for p in &run.glyphs {
+                if (p.y - high).abs() > 0.0005 { high = p.y; let _ = write!(o, ">] TJ {:.3} Ts [<", high * size); }
+                if (p.x - pen).abs() > 0.0005 { let _ = write!(o, "> {:.0} <", (pen - p.x) * 1000.0); }
+                used.entry(p.glyph).or_insert(p.from);
+                let _ = write!(o, "{:04X}", p.glyph);
+                pen = p.x + f.glyph_width(p.glyph);
+            }
+            o.push_str(">] TJ 0 Ts ET\nEMC\n");
+            return;
+        }
         let s = &*crate::bidi::visual(s, f);
         // A character that no font has is drawn as a box and says what it is.
         let gone = s.chars().any(|c| f.glyph(c) == 0);

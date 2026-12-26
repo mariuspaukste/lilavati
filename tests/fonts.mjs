@@ -45,7 +45,7 @@ const checks = {
     await give('x.ttf', btoa('hello, this is no font')); await sleep(400);
     assert.match(await page.run(() => document.querySelector('#toast').textContent), /isn't a font/);
     await press('Remove', '#sheet'); await sleep(600);
-    assert.ok(!/regular/.test(await page.run(() => document.querySelector('#sheet .faces').innerText)));
+    assert.ok(!/Lila Serif/.test(await page.run(() => document.querySelector('#sheet .faces').innerText)));
   },
 };
 await suite('Fonts', checks, only);

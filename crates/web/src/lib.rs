@@ -267,7 +267,7 @@ impl App {
             "@asset" => text(arg.parse().ok().and_then(|i: usize| self.desk.ed.doc.assets.get(i)).map(|s| s.to_string()).unwrap_or_default()),
             "@font" => { let i: usize = arg.parse().map_err(|_| "no such font")?; Ok(FILES.get(i).copied().or_else(|| lilavati_core::fonts::get(i).map(|f| f.data)).ok_or("no such font")?.to_vec()) }
             // All fonts that were brought in, and names without a file that documents ask for.
-            "@fonts" => text(Json::Arr(lilavati_core::fonts::list().into_iter().map(|(n, files)| Json::obj().with("name", n).with("files", files.into_iter().map(|(i, b, s)| Json::obj().with("file", i as f32).with("bold", b).with("italic", s)).collect::<Vec<_>>())).collect::<Vec<_>>()).to_string()),
+            "@fonts" => text(Json::Arr(lilavati_core::fonts::list().into_iter().map(|(n, files)| Json::obj().with("name", n).with("own", n == lilavati_core::fonts::DEVANAGARI).with("files", files.into_iter().map(|(i, b, s)| Json::obj().with("file", i as f32).with("bold", b).with("italic", s)).collect::<Vec<_>>())).collect::<Vec<_>>()).to_string()),
             // { data: base64, name: if it should be known by another }
             "@addfont" => {
                 let j = Json::parse(arg)?;

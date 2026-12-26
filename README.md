@@ -237,7 +237,7 @@ return {
 
 The same template prints `24 December 2026`, `€1 234.50` for one reader and `2026 m. gruodžio 24 d.`, `1 234,50 €` for another. Numbers, dates, axes, totals, sorting by the alphabet, and the language noted in the PDF and web page all follow. `tr` looks words up in a data table named `words`; Check layout names those without a translation.
 
-55 languages come along, as configuration and not code: [`languages.json`](crates/core/languages.json). A document can change any rule or add a language. They were compared with the Unicode data that Node carries (`crates/core/examples/langs.mjs`).
+62 languages come along, as configuration and not code: [`languages.json`](crates/core/languages.json). A document can change any rule or add a language. They were compared with the Unicode data that Node carries (`crates/core/examples/langs.mjs`).
 
 ### One document, three file forms
 

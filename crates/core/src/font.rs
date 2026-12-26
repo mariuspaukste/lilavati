@@ -45,6 +45,7 @@ impl Face {
     }
     pub fn width(self, s: &str, size: f32) -> f32 {
         let f = self.font();
+        if let Some(r) = crate::shape::run(s, f) { return r.width * size; }
         let s = &*crate::bidi::visual(s, f);
         let mut w = s.chars().map(|c| f.advance(c)).sum::<f32>();
         if f.has_pairs() && crate::fonts::kerning() {
@@ -104,7 +105,7 @@ impl Font {
         table(self.data, tag)
     }
 
-    pub(crate) fn parse(data: &'static [u8]) -> Font {
+    pub fn parse(data: &'static [u8]) -> Font {
         let (head, hhea, hmtx, cmap) =
             (table(data, b"head"), table(data, b"hhea"), table(data, b"hmtx"), table(data, b"cmap"));
         let units = u16be(head, 18) as f32;
@@ -137,6 +138,8 @@ impl Font {
             None => self.high.get(&(c as u32)).copied().unwrap_or(0),
         }
     }
+    /// How many shapes it has.
+    pub fn count(&self) -> usize { self.adv.len() }
     pub fn has_pairs(&self) -> bool { !self.kern.is_empty() }
     #[inline]
     pub fn between(&self, a: char, b: char) -> f32 {
@@ -195,6 +198,25 @@ pub fn wrap<'a>(text: &'a str, face: Face, size: f32, width: f32, lang: &str) ->
     for para in text.split('\n') {
         let chars: Vec<char> = para.chars().collect();
         let may = crate::breaks::habits(&chars, lang, false);
+        if crate::shape::any(para) {
+            // Here a letter alone has no width of its own, so whole parts are measured.
+            let fits = |a: usize, b: usize| face.width(&para[a..b], size) <= width + 1e-3 * size;
+            let (mut start, mut end, mut at, mut k) = (0, 0, 0, 0);
+            for p in crate::shape::parts(para) {
+                if at > start && !p.starts_with(' ') {
+                    if may.as_ref().map_or(chars[k - 1] == ' ', |m| m[k]) { end = at; }
+                    if !fits(start, at + p.len()) {
+                        let to = if end > start { end } else { at };
+                        out.push(para[start..to].trim_end_matches(' '));
+                        start = to;
+                    }
+                }
+                at += p.len();
+                k += p.chars().count();
+            }
+            out.push(para[start..].trim_end_matches(' '));
+            continue;
+        }
         let (mut start, mut w) = (0, 0.0);
         // Where the line could break: end of the kept part, start of the next, width up to there.
         let mut brk: Option<(usize, usize, f32)> = None;
@@ -242,6 +264,11 @@ pub fn wrap<'a>(text: &'a str, face: Face, size: f32, width: f32, lang: &str) ->
 pub fn fit(s: &str, face: Face, size: f32, width: f32) -> String {
     if face.width(s, size) <= width {
         return s.into();
+    }
+    if crate::shape::any(s) {
+        let mut end = 0;
+        for p in crate::shape::parts(s) { if face.width(&s[..end + p.len()], size) + face.width("…", size) > width { break; } end += p.len(); }
+        return format!("{}…", &s[..end]);
     }
     let f = face.font();
     let mut w = f.advance('…') * size;

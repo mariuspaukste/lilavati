@@ -1,7 +1,7 @@
 //! Fonts that are brought in beside the built-in ones: read and checked here,
 //! and known by name everywhere from then on.
 use crate::font::{u16be, u32be, Font};
-use std::sync::RwLock;
+use std::sync::{LazyLock, RwLock};
 
 /// Built-in files come first.
 const OWN: usize = 7;
@@ -12,7 +12,13 @@ const FIRST: u8 = 4;
 /// somebody asked for is there without any, so that it isn't forgotten.
 struct Family { name: &'static str, files: [Option<u16>; 4] }
 struct Known { files: Vec<(&'static Font, u64)>, families: Vec<Family>, rev: u32 }
-static KNOWN: RwLock<Known> = RwLock::new(Known { files: vec![], families: vec![], rev: 0 });
+/// Hindi and the other languages in its script work without bringing anything:
+/// these letters of Poppins are there from the start.
+pub const DEVANAGARI: &str = "Devanagari";
+static KNOWN: LazyLock<RwLock<Known>> = LazyLock::new(|| {
+    let files = [&include_bytes!("../fonts/devanagari-regular.ttf")[..], include_bytes!("../fonts/devanagari-bold.ttf")].map(|d| (&*Box::leak(Box::new(Font::parse(d))), 0));
+    RwLock::new(Known { files: files.into(), families: vec![Family { name: DEVANAGARI, files: [Some(0), Some(1), None, None] }], rev: 0 })
+});
 
 fn known<T>(f: impl FnOnce(&Known) -> T) -> T { f(&KNOWN.read().unwrap_or_else(|e| e.into_inner())) }
 
@@ -84,7 +90,8 @@ const SPARE: &str = "Liberation Sans";
 /// The face for a letter that `face` lacks: that of another font which was
 /// brought in, or the built-in one. None if nobody has it.
 fn stand_in(face: crate::font::Face, c: char) -> Option<crate::font::Face> {
-    let there = known(|k| k.families.iter().position(|f| f.files.iter().flatten().any(|i| k.files[*i as usize].0.glyph(c) != 0)));
+    // What somebody brought comes before the letters that are there anyway.
+    let there = known(|k| { let has = |f: &Family| f.files.iter().flatten().any(|i| k.files[*i as usize].0.glyph(c) != 0); k.families.iter().skip(1).position(has).map(|i| i + 1).or_else(|| k.families.first().filter(|f| has(f)).map(|_| 0)) });
     let of = |font: u8| Some(crate::font::Face { font, ..face }).filter(|f| f.font().glyph(c) != 0);
     there.and_then(|i| of(FIRST + i as u8)).or_else(|| if crate::font::of_file(face.bold as usize).glyph(c) == 0 { None } else { number(SPARE).ok().and_then(of) })
 }
@@ -125,7 +132,7 @@ pub fn add(data: &[u8], name: Option<&str>) -> Result<About, String> {
     let mut about = check(&data)?;
     if let Some(n) = name.filter(|n| !n.trim().is_empty()) { about.family = n.trim().into(); }
     let family = number(&about.family)?;
-    if family < FIRST { return Err(format!("{} is a built-in font. Give this one another name", about.family)); }
+    if family <= FIRST { return Err(format!("{} is a built-in font. Give this one another name", about.family)); }
     let mark = { use std::hash::{Hash, Hasher}; let mut h = std::hash::DefaultHasher::new(); data.hash(&mut h); h.finish() };
     let mut k = KNOWN.write().unwrap_or_else(|e| e.into_inner());
     let i = match k.files.iter().position(|f| f.1 == mark) {
@@ -145,7 +152,7 @@ pub fn add(data: &[u8], name: Option<&str>) -> Result<About, String> {
 /// Take a family away. Its name stays, and words in it look like sans again.
 pub fn remove(name: &str) {
     let mut k = KNOWN.write().unwrap_or_else(|e| e.into_inner());
-    if let Some(f) = k.families.iter_mut().find(|f| f.name.eq_ignore_ascii_case(name)) { f.files = [None; 4]; }
+    if let Some(f) = k.families.iter_mut().skip(1).find(|f| f.name.eq_ignore_ascii_case(name)) { f.files = [None; 4]; }
     k.rev += 1;
 }
 

@@ -6,10 +6,12 @@ Measured or tried, not guessed. December 2026.
 
 | | How it is now | What would help |
 |---|---|---|
-| Hindi, Bengali, Tamil, Thai with stacked marks | Right on the page, where the browser draws. In PDFs the letters stand in the wrong order | Shaping by the font's own rules (GSUB with clusters) |
+| Numerals of Hindi, Marathi and Nepali (१२३) with the built-in letters | They look like 123, because the font they are from, Poppins, draws them so. Copied from a PDF they are १२३ | Bringing in Noto Sans Devanagari, whose letters then come first |
+| Telugu and Sinhala, Khmer, Burmese | Telugu is joined by the same rules as the nine scripts that are compared with Chrome, but no font of it was at hand to try. The other three aren't joined in PDFs | Fonts to compare with; rules for clusters of South-East Asia |
+| Thai and Lao lines | They end at spaces, and inside a word only if it is too long. Zero-width spaces between words help | A dictionary |
 | Arabic vowel signs | They stand where the font puts them by itself, not where the letter below wants them | Marks by GPOS |
 | `row{ … }` in documents from right to left | Its order stays from left to right. Tables in `html` turn round | A direction for the whole page |
-| Calendars other than the Gregorian one (Persian, Buddhist, Hijri) | Dates are shown in the Gregorian calendar everywhere. Languages without rules of their own, beyond the 55, show `2026-12-26` | |
+| Calendars other than the Gregorian one (Persian, Buddhist, Hijri) | Dates are shown in the Gregorian calendar everywhere. Languages without rules of their own, beyond the 62, show `2026-12-26` | |
 | Forms that are filled in inside a PDF, and signatures | Not made | AcroForm fields, PAdES |
 | Variable fonts, .otf, .woff2 | The regular weight only; the others are refused with a reason | Reading `gvar`, `CFF`, Brotli |
 | HTML in columns that wrap (`flex-flow: column wrap`), `box-decoration-break` | With 28 cases of other renderers' tests in `tests/html/known.json`, each with its reason | |

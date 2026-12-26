@@ -123,6 +123,7 @@ impl Look {
         if self.spacing == 0.0 { return self.face.width(s, self.size) }
         // Each letter is placed by itself.
         let f = self.face.font();
+        if crate::shape::any(s) { return crate::shape::parts(s).map(|p| self.face.width(p, self.size) + self.spacing).sum(); }
         s.chars().map(|c| f.advance(c) * self.size + self.spacing).sum()
     }
 }
@@ -652,7 +653,7 @@ impl Setter<'_> {
             let mut m: Vec<Mark> = if look.spacing != 0.0 && !number {
                 let mut to = x;
                 let s = crate::bidi::visual(&s, look.face.font());
-                s.split_inclusive(|_| true).map(|c| { let m = text(to, c, 0); to += look.width(c); m }).collect()
+                crate::shape::parts(&s).map(|c| { let m = text(to, c, 0); to += look.width(c); m }).collect()
             } else if number && at.align == 2 && i == last {
                 vec![text(x + wide, &s, 2)]
             } else {
@@ -717,14 +718,14 @@ fn cut(part: Vec<Bit>, width: f32) -> Vec<Vec<Bit>> {
     let (mut now, mut used): (Vec<Bit>, f32) = (vec![], 0.0);
     for bit in part {
         let Bit::Text(s, look) = bit else { used += bit.width(); now.push(bit); continue };
-        for c in s.chars() {
-            let w = look.width(c.encode_utf8(&mut [0; 4]));
+        for p in crate::shape::parts(&s) {
+            let w = look.width(p);
             if used + w > width && used > 0.0 {
                 out.push(std::mem::take(&mut now));
                 used = 0.0;
             }
             used += w;
-            grow(&mut now, c, &look);
+            p.chars().for_each(|c| grow(&mut now, c, &look));
         }
     }
     out.push(now);

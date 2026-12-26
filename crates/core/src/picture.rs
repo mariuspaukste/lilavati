@@ -167,7 +167,12 @@ impl Canvas {
                 let slant = face.slant();
                 let mut all = vec![];
                 let mut last = '\n';
-                for c in crate::bidi::visual(s, f).chars() {
+                let run = crate::shape::run(s, f);
+                for p in run.iter().flat_map(|r| &r.glyphs) {
+                    let o = self.glyphs.entry((face.file(), p.glyph)).or_insert_with(|| outline(f, p.glyph, 0));
+                    all.extend(o.iter().map(|l| l.iter().map(|q| at([x + (p.x + q[0] + (q[1] + p.y) * slant) * size, y - (q[1] + p.y) * size])).collect::<Vec<P>>()));
+                }
+                for c in if run.is_some() { "".into() } else { crate::bidi::visual(s, f) }.chars() {
                     x += face.between(last, c) * size;
                     last = c;
                     let g = f.glyph(c);
@@ -270,7 +275,7 @@ fn dashes(l: &[P], d: f32) -> Vec<Vec<P>> {
 }
 
 /// The outline of a letter, curves as short lines, in parts of the font size.
-fn outline(f: &Font, g: u16, depth: u8) -> Vec<Vec<P>> {
+pub fn outline(f: &Font, g: u16, depth: u8) -> Vec<Vec<P>> {
     let (loca, glyf) = (f.table(b"loca"), f.table(b"glyf"));
     let at = |g: usize| if u16be(f.table(b"head"), 50) == 1 { u32be(loca, g * 4) as usize } else { u16be(loca, g * 2) as usize * 2 };
     let b = &glyf[at(g as usize)..at(g as usize + 1)];
