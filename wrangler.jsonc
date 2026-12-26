@@ -1,0 +1,12 @@
+// For Cloudflare, when it builds from the top of the repository. The same as worker/wrangler.jsonc.
+{
+  "name": "lilavati",
+  "main": "worker/index.js",
+  "build": { "command": "node worker/prepare.mjs" },
+  "compatibility_date": "2026-04-07",
+  "durable_objects": { "bindings": [{ "name": "SPACE", "class_name": "SpaceObject" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SpaceObject"] }],
+  // Keep what was set in the dashboard, such as KEY.
+  "keep_vars": true,
+  "vars": { "PAGE": "https://mariuspaukste.github.io/lilavati/", "TIMEZONE": "Europe/Vilnius" }
+}

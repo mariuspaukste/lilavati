@@ -1,0 +1,110 @@
+// The same documents over plain HTTP, for programs that aren't Claude: send a
+// payload, get a PDF. MCP describes its own tools; this is described by OpenAPI.
+const FORMATS = { pdf: ['application/pdf', 'The document as a PDF (PDF/A-2a, PDF/UA-1)'], html: ['text/html', 'One web page that needs nothing else'], lua: ['text/x-lua', 'The script itself'] };
+const text = (description, type = 'string') => ({ description, schema: { type } });
+const problem = description => ({ description, content: { 'application/json': { schema: { $ref: '#/components/schemas/Problem' } } } });
+const name = { name: 'name', in: 'path', required: true, ...text('Name of the document, such as "Motivation report"') };
+const format = { name: 'format', in: 'path', required: true, description: 'What comes out', schema: { type: 'string', enum: Object.keys(FORMATS) } };
+const made = { description: 'The finished document', content: Object.fromEntries(Object.values(FORMATS).map(([t, d]) => [t, { schema: t === 'application/pdf' ? { type: 'string', format: 'binary', description: d } : { type: 'string', description: d } }])) };
+const json = schema => ({ 'application/json': { schema } });
+const payload = { description: 'One JSON value of any shape. The script reads it as `payload`.', oneOf: [{ type: 'object' }, { type: 'array' }] };
+
+/** The description of it all. */
+const table = { name: 'name', in: 'path', required: true, ...text('Its name') }, gone = { description: 'It is gone', content: json({ type: 'object', required: ['name'], properties: { name: { type: 'string' } } }) };
+export const openapi = {
+  openapi: '3.1.0',
+  info: { title: 'Lilavati', version: '1', summary: 'Reports, dashboards and small websites from one Lua script and your data', description: 'Documents are made by a script, in the page or by Claude. Programs fill them with a payload and get PDFs and web pages. Claude itself uses the Model Context Protocol at `/{key}/mcp` instead, which describes its own tools.', license: { name: 'See the repository', url: 'https://github.com/mariuspaukste/lilavati' } },
+  servers: [{ url: '/' }],
+  security: [{ key: [] }],
+  paths: {
+    '/api/documents': { get: { operationId: 'listDocuments', summary: 'All documents, newest first', responses: { 200: { description: 'Names and times', content: json({ type: 'array', items: { $ref: '#/components/schemas/Document' } }) }, 401: problem('The key is missing or wrong') } } },
+    '/api/documents/{name}': {
+      parameters: [name],
+      get: { operationId: 'describeDocument', summary: 'What a document asks for: its settings, and the sample payload it was made with', responses: { 200: { description: 'Settings and sample', content: json({ $ref: '#/components/schemas/Details' }) }, 404: problem('There is no such document') } },
+      put: { operationId: 'saveDocument', summary: 'Make a document, or replace its script', requestBody: { required: true, content: { 'text/x-lua': { schema: { type: 'string' } } } }, responses: { 200: { description: 'Saved', content: json({ $ref: '#/components/schemas/Saved' }) }, 422: problem('The script has a mistake. Nothing was saved') } },
+    },
+    '/api/documents/{name}/{format}': {
+      parameters: [name, format],
+      get: { operationId: 'getDocument', summary: 'The document as it is', responses: { 200: made, 404: problem('There is no such document') } },
+      post: { operationId: 'fillDocument', summary: 'The document filled with your data. The document itself stays as it is', requestBody: { required: true, content: json({ $ref: '#/components/schemas/Fill' }) }, responses: { 200: made, 404: problem('There is no such document'), 422: problem('The script can’t work with this payload, and why') } },
+    },
+    '/api/render/{format}': { parameters: [format], post: { operationId: 'render', summary: 'Make something from a script without keeping it', requestBody: { required: true, content: json({ allOf: [{ $ref: '#/components/schemas/Fill' }, { type: 'object', required: ['script'], properties: { script: { type: 'string', description: 'The Lua script' } } }] }) }, responses: { 200: made, 422: problem('The script has a mistake, and where') } } },
+    '/api/tables': { get: { operationId: 'tables', summary: 'The private SQL tables', responses: { 200: { description: 'All of them', content: json({ type: 'array', items: { $ref: '#/components/schemas/Table' } }) } } } },
+    '/api/tables/{name}': { parameters: [table], put: { operationId: 'putTable', summary: 'Add or replace a table', description: 'All queries are asked again, and open documents get the new answers.', requestBody: { required: true, content: { 'text/csv': { schema: { type: 'string', description: 'CSV with a heading' } } } }, responses: { 200: { description: 'It is there', content: json({ $ref: '#/components/schemas/Table' }) }, 422: problem('This can’t be a table') } }, post: { operationId: 'addRows', summary: 'Add rows to a table', description: 'Columns are found by name.', requestBody: { required: true, content: { 'text/csv': { schema: { type: 'string', description: 'CSV with a heading' } } } }, responses: { 200: { description: 'They are there', content: json({ $ref: '#/components/schemas/Table' }) }, 422: problem('They don’t fit') } }, delete: { operationId: 'removeTable', summary: 'Delete a table', responses: { 200: gone, 422: problem('There is none') } } },
+    '/api/queries': { get: { operationId: 'queries', summary: 'The queries that documents may ask', responses: { 200: { description: 'All of them', content: json({ type: 'array', items: { $ref: '#/components/schemas/Query' } }) } } } },
+    '/api/queries/{name}': { parameters: [table], put: { operationId: 'putQuery', summary: 'Add or change a query', requestBody: { required: true, content: json({ type: 'object', properties: { sql: { type: 'string', description: 'One SELECT, as SQLite has it' }, documents: { type: 'array', items: { type: 'string' }, description: 'Who may ask it, or "*" for all' } } }) }, responses: { 200: { description: 'It is there. If the SQL has a mistake, error says which', content: json({ $ref: '#/components/schemas/Query' }) }, 422: problem('This can’t be a query') } }, delete: { operationId: 'removeQuery', summary: 'Delete a query', responses: { 200: gone, 422: problem('There is none') } } },
+  },
+  components: {
+    securitySchemes: { key: { type: 'http', scheme: 'bearer', description: 'The KEY of this server, as set in Cloudflare' } },
+    schemas: {
+      Problem: { type: 'object', required: ['error'], properties: { error: { type: 'string', description: 'What is wrong, in words' }, line: { type: 'integer', description: 'The line of the script, if it is there' } } },
+      Document: { type: 'object', required: ['name', 'changed'], properties: { name: { type: 'string' }, changed: { type: 'string', format: 'date-time' } } },
+      Saved: { type: 'object', required: ['name', 'pages'], properties: { name: { type: 'string' }, pages: { type: 'integer' } } },
+      Setting: { type: 'object', required: ['name', 'type'], properties: { name: { type: 'string' }, label: { type: 'string' }, type: { type: 'string', enum: ['text', 'color', 'number', 'toggle', 'choice', 'image', 'long', 'slot'] }, value: { type: ['string', 'number', 'boolean'] }, options: { type: 'array', items: { type: 'string' } } } },
+      Details: { type: 'object', required: ['name', 'settings'], properties: { name: { type: 'string' }, pages: { type: 'integer' }, settings: { type: 'array', items: { $ref: '#/components/schemas/Setting' } }, payload: { description: 'The sample payload, whose shape yours should have' } } },
+      Table: { type: 'object', required: ['name', 'rows', 'columns'], properties: { name: { type: 'string' }, rows: { type: 'integer' }, columns: { type: 'array', items: { type: 'string' } } } },
+      Query: { type: 'object', required: ['name', 'sql', 'documents'], properties: { name: { type: 'string' }, sql: { type: 'string' }, documents: { type: 'array', items: { type: 'string' } }, rows: { type: 'integer' }, error: { type: 'string' }, time: { type: 'integer', description: 'When it was asked, in milliseconds since 1970' } } },
+      Fill: { type: 'object', properties: { payload, settings: { type: 'object', description: 'Values for settings, such as { "color": "#1d7a66" }', additionalProperties: true }, language: { type: 'string', description: 'Who reads it, such as "lt"' } } },
+    },
+  },
+};
+
+class Wrong extends Error { constructor(status, message, line) { super(message); this.status = status; this.line = line; } }
+const answer = (body, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
+
+/** One request below /api. `space` holds the engine and the documents. */
+export async function api(space, request, path) {
+  const E = space.E, [what, n, form] = path.map(decodeURIComponent);
+  const body = async () => { try { const j = JSON.parse(await request.text() || '{}'); if (!j || typeof j !== 'object' || Array.isArray(j)) throw 0; return j; } catch { throw new Wrong(400, 'the body has to be a JSON object'); } };
+  const mistake = () => { const m = E.call('@state').mistake; if (m) throw new Wrong(422, m.what, m.line || undefined); };
+  const load = () => { if (!space.info(n)) throw new Wrong(404, `there is no document "${n}"`); space.load(n); };
+  /** Fill what is open, and take it out in a form. Then the engine lets go of it. */
+  const fill = (a, form) => {
+    if (!Object.hasOwn(FORMATS, form)) throw new Wrong(404, `there is ${Object.keys(FORMATS).join(', ')}, but no ${form}`);
+    try {
+      if (typeof a.language === 'string') E.text('@reader', a.language);
+      for (const [name, value] of Object.entries(a.settings ?? {})) try { E.text('@customize', JSON.stringify({ name, value })); } catch (e) { throw new Wrong(422, e.message); }
+      if (a.payload !== undefined) try { E.call('payload', { value: a.payload }); } catch (e) { throw new Wrong(422, e.message); }
+      mistake();
+      return new Response(space.made(form), { headers: { 'content-type': FORMATS[form][0] + (form === 'pdf' ? '' : '; charset=utf-8'), 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': 'sandbox allow-scripts allow-popups' } });
+    } finally { space.open = null; E.text('@reader', ''); }
+  };
+  try {
+    const m = request.method;
+    if (what === 'documents' && !n && m === 'GET') return answer(space.all());
+    if (what === 'documents' && n && !form) {
+      if (m === 'GET') { load(); const s = E.call('@state'); return answer({ name: n, pages: s.page.count, settings: s.settings.filter(s => s.type !== 'panel'), payload: E.call('payload', {}) ?? undefined }); }
+      if (m === 'PUT') return answer({ name: n, pages: space.save(n, await request.text(), mistake) });
+    }
+    if (what === 'documents' && form && (m === 'GET' || m === 'POST')) { const a = m === 'POST' ? await body() : {}; load(); return fill(a, form); }
+    if (what === 'tables') {
+      if (!n && m === 'GET') return answer(await space.table({ does: 'list' }));
+      try {
+        if (n && !form && m === 'PUT') return answer(await space.table({ does: 'put', name: n, csv: await request.text() }));
+        if (n && !form && m === 'POST') return answer(await space.table({ does: 'add', name: n, csv: await request.text() }));
+        if (n && !form && m === 'DELETE') { await space.table({ does: 'remove', name: n }); return answer({ name: n }); }
+      } catch (e) { throw new Wrong(422, e.message); }
+    }
+    if (what === 'queries') {
+      if (!n && m === 'GET') return answer(space.queries());
+      try {
+        if (n && !form && m === 'PUT') return answer(await space.ask_as(n, await body()));
+        if (n && !form && m === 'DELETE') { space.forget(n); return answer({ name: n }); }
+      } catch (e) { throw e instanceof Wrong ? e : new Wrong(422, e.message); }
+    }
+    if (what === 'render' && n && m === 'POST') {
+      const a = await body();
+      if (typeof a.script !== 'string') throw new Wrong(400, 'script is missing');
+      space.open = null;
+      space.feed(a.script, null);
+      E.text('@load', 'return { nodes = {} }');
+      E.text('@write', a.script);
+      mistake();
+      return fill(a, n);
+    }
+    throw new Wrong(404, 'there is nothing here. /openapi.json tells what there is');
+  } catch (e) {
+    space.open = null;
+    return answer({ error: e.message, line: e.line }, e.status ?? 500);
+  }
+}

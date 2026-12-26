@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https: wss: http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*; frame-src 'self' https://www.youtube-nocookie.com https://player.vimeo.com; media-src https:; base-uri 'none'; form-action 'none'">
+<!-- The server that people sign in to when they open the list, for the page at this host. -->
+<meta name="lilavati-server" data-for="mariuspaukste.github.io" content="https://lilavati.marius-paukshte.workers.dev">
+<meta name="theme-color" content="#1c2340">
+<title>Lilavati</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231c2340'/%3E%3Cpath d='M9 23V9M9 23h14M14 23v-6M19 23V12' stroke='%23f2b33d' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top">
+  <button id="back" class="icon" aria-label="All templates"></button>
+  <input id="title" aria-label="Document title" spellcheck="false" autocomplete="off">
+  <button id="undo" class="icon" aria-label="Undo"></button>
+  <button id="redo" class="icon" aria-label="Redo"></button>
+  <button id="mode">View</button>
+  <button id="ask" class="icon" aria-label="Ask Claude"></button>
+  <button id="menu" class="icon" aria-label="Menu" aria-haspopup="menu"></button>
+</header>
+<main id="stage">
+  <canvas id="scene" aria-label="Document"></canvas>
+  <div id="live"></div>
+  <canvas id="overlay" tabindex="0" aria-label="Canvas. Use the toolbar to add elements."></canvas>
+  <div id="marks" aria-hidden="true"></div>
+  <div id="live-badge" role="status" hidden></div>
+  <div id="chips"></div>
+  <button id="endshow" aria-label="Stop presenting">✕</button>
+  <button id="fillbar" class="main" hidden>Customize</button>
+  <div id="pager" hidden></div>
+  <div id="tip" role="status" hidden></div>
+</main>
+<section id="code" aria-label="Script"></section>
+<div id="quick" hidden></div>
+<aside id="props" hidden aria-label="Properties"></aside>
+<nav id="tools" aria-label="Tools"></nav>
+<dialog id="sheet"></dialog>
+<aside id="chat" hidden aria-label="Claude"></aside>
+<div id="pop" hidden></div>
+<div id="toast" role="alert" hidden></div>
+<div id="home" hidden></div>
+<input id="file" type="file" hidden>
+<script type="module" src="app.js"></script>
+</body>
+</html>

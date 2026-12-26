@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src https: data: blob: 'unsafe-inline' 'unsafe-eval'; form-action https:">
+<title>Web content</title>
+<style>
+html, body { margin: 0; }
+body { display: flow-root; }
+body { font: 16px/1.4 Arial, 'Liberation Sans', sans-serif; overflow-wrap: break-word; }
+table { border-collapse: collapse; } td, th { padding: 2px; } ul, ol { padding-left: 28px; } blockquote, figure { margin: 1em 28px; }
+.form body { font: 14px/1.4 system-ui, sans-serif; color: var(--ink); }
+.form :is(input:not([type=checkbox], [type=radio], [type=range], [type=color]), select, textarea) { box-sizing: border-box; width: 100%; min-height: 40px; padding: 6px 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; }
+.form :is(input[type=checkbox], input[type=radio], input[type=range]) { accent-color: var(--accent); } .form p { margin: 0 0 6px; } .form [hidden] { display: none !important; }
+.form :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a { color: #1a56c4; } mark { background: #fff07a; } h1, h2, h3, h4 { line-height: 1.25; } body > :first-child { margin-top: 0; }
+</style>
+<body>
+<script>
+// Runs the HTML of one element, away from the editor. The editor loads this in
+// a sandbox, which gives it an origin of its own: no storage, no cookies, no
+// way to the page around it. Opened any other way, it does nothing.
+if (self.origin === 'null' && parent !== self) {
+  const tell = m => parent.postMessage({ lilavati: 1, ...m }, '*');
+  const heard = [];
+  let shot = null, inputs = {};
+  /** What scripts inside can use. */
+  window.lila = {
+    /** Set an input of the document, such as lila.set('region', 'North'). */
+    set: (name, value) => tell({ set: ['' + name, value] }),
+    /** Call f(inputs) now and whenever an input changes. */
+    on: f => { heard.push(f); f(inputs); },
+    /** The picture for PDFs: a canvas, an SVG element, a data URL, or a function that returns one. */
+    still: x => { shot = x; },
+  };
+  const load = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+  const data = async url => { const b = await (await fetch(url)).blob(); return new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(b); }); };
+  // The page as it looks now, drawn by the browser itself.
+  const photo = async () => {
+    const w = innerWidth, h = Math.ceil(document.scrollingElement.scrollHeight), all = document.querySelectorAll('*');
+    const root = document.documentElement.cloneNode(true), twin = root.querySelectorAll('*');
+    const jobs = [];
+    [...all].slice(1).forEach((o, i) => {
+      const c = twin[i];
+      if (o.tagName === 'CANVAS') { const m = document.createElement('img'); for (const a of o.attributes) m.setAttribute(a.name, a.value); try { m.src = o.toDataURL(); } catch { /* read-protected */ } m.style.width = o.offsetWidth + 'px'; m.style.height = o.offsetHeight + 'px'; c.replaceWith(m); }
+      else if (o.tagName === 'IMG' && /^https?:/.test(o.currentSrc)) { c.removeAttribute('srcset'); jobs.push(data(o.currentSrc).then(d => c.setAttribute('src', d), () => c.removeAttribute('src'))); }
+      else if (o.tagName === 'INPUT') { c.setAttribute('value', o.value); o.checked ? c.setAttribute('checked', '') : c.removeAttribute('checked'); }
+      else if (o.tagName === 'TEXTAREA') c.textContent = o.value;
+      else if (o.tagName === 'SELECT') [...c.options].forEach((x, k) => x.toggleAttribute('selected', k === o.selectedIndex));
+    });
+    await Promise.all(jobs);
+    root.querySelectorAll('script, meta, title').forEach(x => x.remove());
+    // Everything that moves in stands where it ends up.
+    const end = document.createElement('style');
+    end.textContent = '*, *::before, *::after { animation-delay: -999s !important; animation-play-state: paused !important; animation-fill-mode: both !important; transition: none !important; }';
+    root.querySelector('head').append(end);
+    const xml = new XMLSerializer().serializeToString(root);
+    const i = await load('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><foreignObject width="100%" height="100%">${xml}</foreignObject></svg>`));
+    // Sharp enough to print, small enough for a phone's memory.
+    const z = Math.min(2, Math.sqrt(12e6 / (w * h)), 16000 / h), c = document.createElement('canvas');
+    c.width = w * z; c.height = h * z;
+    const g = c.getContext('2d');
+    g.scale(z, z);
+    g.drawImage(i, 0, 0, w, h);
+    return c;
+  };
+  // A drawing goes into the PDF as it is, sharp and with words to select, if there is nothing beside it.
+  const vector = x => {
+    const all = [...document.querySelectorAll('svg')].filter(s => !s.parentElement.closest('svg') && s.getBoundingClientRect().width), s = x instanceof SVGSVGElement ? x : !x && all.length === 1 ? all[0] : null;
+    if (!s) return '';
+    if (!x) { const w = document.createTreeWalker(document.body, 4); while (w.nextNode()) if (w.currentNode.data.trim() && !w.currentNode.parentElement.closest('svg, script, style') && w.currentNode.parentElement.offsetWidth) return ''; if (document.querySelector('canvas, img, video, input, button')) return ''; }
+    const c = s.cloneNode(true), r = s.getBoundingClientRect(), from = [s, ...s.querySelectorAll('*')], to = [c, ...c.querySelectorAll('*')];
+    // What styles make of it, written on each shape.
+    const base = getComputedStyle(document.body);
+    from.forEach((e, i) => { const l = getComputedStyle(e); for (const k of ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-opacity', 'fill-opacity', 'opacity', 'font-size', 'font-weight', 'font-style', 'font-family', 'text-anchor', 'dominant-baseline', 'display', 'visibility']) { const v = l.getPropertyValue(k); if (v && (e === s ? v !== base.getPropertyValue(k) || /^font|fill|stroke/.test(k) : v !== getComputedStyle(e.parentElement).getPropertyValue(k) || e.hasAttribute(k) || e.style.getPropertyValue(k))) to[i].setAttribute(k, v.replaceAll('"', "'")); if (k !== 'display') to[i].style?.removeProperty(k); } to[i].removeAttribute('class'); });
+    c.querySelectorAll('style, script').forEach(x => x.remove());
+    if (!c.hasAttribute('viewBox')) c.setAttribute('viewBox', `0 0 ${r.width} ${r.height}`);
+    c.setAttribute('width', r.width); c.setAttribute('height', r.height);
+    c.setAttribute('style', `display:block;margin-left:${Math.max(0, r.left)}px;margin-top:${Math.max(0, r.top + scrollY)}px`);
+    c.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    return c.outerHTML;
+  };
+  const picture = async back => {
+    let x = typeof shot === 'function' ? await shot() : shot;
+    if (x instanceof SVGElement) x = null;
+    if (!x) { const all = [...document.querySelectorAll('canvas')].filter(c => c.offsetWidth); if (all.length === 1 && document.body.innerText.trim() === '') x = all[0]; }
+    x ||= await photo();
+    if (x?.toDataURL) {
+      if (back) { const c = document.createElement('canvas'); c.width = x.width; c.height = x.height; const g = c.getContext('2d'); g.fillStyle = back; g.fillRect(0, 0, c.width, c.height); g.drawImage(x, 0, 0); return c.toDataURL('image/jpeg', .93); }
+      // Without see-through places a JPEG does, at a tenth of the size.
+      const a = x.getContext('2d')?.getImageData(0, 0, x.width, x.height).data;
+      let i = 3;
+      if (a) while (i < a.length && a[i] > 250) i += 4;
+      if (a && i >= a.length) return x.toDataURL('image/jpeg', .93);
+    }
+    return x?.toDataURL ? x.toDataURL('image/png') : typeof x === 'string' ? x : null;
+  };
+  // A form: inputs with the name of a setting belong to it, and a button with
+  // data-set="name=value" sets it. In the HTML of one setting its name can be left out.
+  let values = null, mine = '';
+  const names = x => { const [a, ...b] = (x.dataset.set ?? x.dataset.when ?? '').split('='); return b.length ? [a, b.join('=')] : [mine, a]; };
+  const typed = (n, v) => typeof values[n] === 'number' ? +v : typeof values[n] === 'boolean' ? v === true || v === 'true' : v;
+  const bind = v => {
+    values = v;
+    for (const x of document.querySelectorAll('input, select, textarea')) {
+      const n = x.name || mine;
+      if (!(n in v)) continue;
+      if (x.type === 'checkbox') x.checked = v[n] === true; else if (x.type === 'radio') x.checked = x.value === '' + v[n];
+      else if (x !== document.activeElement || !/^(text|number|textarea|search)$/.test(x.type)) x.value = v[n] ?? '';
+    }
+    for (const x of document.querySelectorAll('[data-set]')) { const [n, s] = names(x); x.setAttribute('aria-pressed', '' + v[n] === s); }
+    for (const x of document.querySelectorAll('[data-when]')) { const [n, s] = names(x); x.hidden = '' + v[n] !== s; }
+    for (const x of document.querySelectorAll('[data-value]')) x.textContent = v[x.dataset.value || mine] ?? '';
+    heard.forEach(f => f(v));
+  };
+  const change = e => {
+    const x = e.target, n = x.name || mine;
+    if (!values || !(n in values) || x.type === 'number' && x.value === '') return;
+    // Words are sent when they are finished, a slider only shows its number until then.
+    if (e.type === 'input') { for (const o of document.querySelectorAll('[data-value]')) if ((o.dataset.value || mine) === n) o.textContent = x.value; return; }
+    const v = x.type === 'checkbox' ? x.checked : typed(n, x.value);
+    if (!Number.isNaN(v)) window.lila.set(n, v);
+  };
+  addEventListener('message', async e => {
+    if (e.source !== parent || !e.data) return;
+    const d = e.data;
+    if (d.values && values) { document.documentElement.style.cssText = d.look; bind(d.values); }
+    if (d.inputs) { inputs = d.inputs; heard.forEach(f => f(inputs)); }
+    if (d.still) { let r = null, svg = ''; try { r = await picture(d.back); svg = vector(typeof shot === 'function' ? await shot() : shot); } catch { /* a canvas with pictures from elsewhere can't be read */ } tell({ still: d.still, src: r, svg }); }
+    if (d.html == null || window.filled) return;
+    window.filled = true;
+    // It gets as tall as it needs. A scroll bar until then would make it narrower, and so too short for good.
+    if (d.fit) document.documentElement.style.overflow = 'hidden';
+    const doc = new DOMParser().parseFromString(d.html, 'text/html');
+    if (d.form) {
+      mine = d.form.own ?? '';
+      document.documentElement.style.cssText = d.form.look;
+      document.documentElement.classList.add('form');
+      addEventListener('input', change);
+      addEventListener('change', change);
+      addEventListener('click', e => { const x = e.target.closest('[data-set]'); if (x) { const [n, s] = names(x); if (n in values) window.lila.set(n, typed(n, s)); } });
+    } else document.body.style.color = d.color;
+    for (const a of doc.body.attributes) document.body.setAttribute(a.name, a.value);
+    document.head.append(...doc.head.childNodes);
+    document.body.replaceChildren(...doc.body.childNodes);
+    for (const a of document.querySelectorAll('a[href^="http"]:not([target])')) { a.target = '_blank'; a.rel = 'noopener'; }
+    if (d.form) bind(d.form.values);
+    // Parsed scripts don't run. Fresh copies do, one after another.
+    for (const old of [...document.querySelectorAll('script')]) {
+      const s = document.createElement('script');
+      for (const a of old.attributes) s.setAttribute(a.name, a.value);
+      s.text = old.text;
+      if (s.getAttribute('src') === 'd3') { s.removeAttribute('src'); s.text = d.d3 ?? ''; }
+      const wait = s.src && !s.async && new Promise(ok => { s.onload = s.onerror = ok; });
+      old.replaceWith(s);
+      if (wait) await wait;
+    }
+    tell({ ready: 1 });
+    // How tall it is, now and whenever that changes.
+    let was = 0;
+    const say = () => { const h = Math.ceil(document.body.getBoundingClientRect().height + parseFloat(getComputedStyle(document.body).marginTop) + parseFloat(getComputedStyle(document.body).marginBottom)); if (Math.abs(h - was) > 1) { was = h; tell({ tall: h }); } };
+    new ResizeObserver(say).observe(document.body);
+    say();
+  });
+  // Scrolling that this page has no use for moves the document instead.
+  const roomy = (t, dy) => { for (; t && t !== document; t = t.parentElement) if (t.scrollHeight > t.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(t).overflowY) && (dy < 0 ? t.scrollTop > 0 : t.scrollTop + t.clientHeight < t.scrollHeight - 1)) return true; const r = document.scrollingElement; return r.scrollHeight > r.clientHeight + 1 && (dy < 0 ? r.scrollTop > 0 : r.scrollTop + r.clientHeight < r.scrollHeight - 1); };
+  addEventListener('wheel', e => { if (!e.defaultPrevented && !e.ctrlKey && !roomy(e.target, e.deltaY)) tell({ pan: [-e.deltaX, -e.deltaY] }); }, { passive: true });
+  let at = null;
+  addEventListener('touchstart', e => { at = e.touches.length === 1 && !e.target.closest('input, textarea, select, button, canvas, video, audio, [draggable]') ? [e.touches[0].screenX, e.touches[0].screenY] : null; }, { passive: true });
+  addEventListener('touchmove', e => {
+    if (!at || e.defaultPrevented) return;
+    const p = [e.touches[0].screenX, e.touches[0].screenY], dy = p[1] - at[1];
+    if (!roomy(e.target, -dy)) tell({ pan: [p[0] - at[0], dy], touch: 1 });
+    at = p;
+  }, { passive: true });
+  tell({ hello: 1 });
+}
+</script>
+</body>
+</html>

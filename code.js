@@ -1,0 +1,422 @@
+// The script of the document, beside what it makes.
+import { t as say } from './i18n.js';
+import { OURS, WORDS, paint, parts } from './paint.js';
+import { OPTIONS, SHAPES, entry, pane } from './guide.js';
+/** Components of the document: their options help like those of any element. */
+let own = [];
+function learn(json) {
+  for (const p of own) { delete OPTIONS[p.name]; delete SHAPES[p.name]; OURS.delete(p.name); }
+  const list = JSON.parse(json);
+  own = (Array.isArray(list) ? list : []).map(p => ({ ...p, props: Array.isArray(p.props) ? p.props : [] }));
+  const KIND = { toggle: 'flag', choice: 'text' };
+  for (const p of own) {
+    OURS.add(p.name);
+    OPTIONS[p.name] = Object.fromEntries(p.props.map(o => [o.name, o.options ?? KIND[o.type] ?? o.type]));
+    SHAPES[p.name] = `${p.name}{ ${outline_of(p)} }`;
+  }
+}
+const lit = v => typeof v === 'string' ? JSON.stringify(v) : Array.isArray(v) || (v && typeof v === 'object') ? '{ }' : '' + v;
+const outline_of = p => p.props.filter(o => o.required || ['text', 'number', 'choice'].includes(o.type)).slice(0, 4).map((o, i) => `${o.name} = ${typeof o.value === 'string' && !i ? `"|${o.value}"` : lit(o.value ?? '')}`).join(', ');
+/** The lines of the statement that a line belongs to: brackets and blocks that are open go on. */
+export function statement(lines, n) {
+  const bare = l => l.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|--.*$/g, '');
+  const open = l => (bare(l).match(/[({[]/g)?.length ?? 0) - (bare(l).match(/[)}\]]/g)?.length ?? 0);
+  let end = n, depth = open(lines[n - 1] ?? '');
+  while (depth > 0 && end < lines.length) depth += open(lines[end++]);
+  return [n, end];
+}
+
+/** Whether the text stops inside brackets, a loop, a function or a long string. */
+function inside(src) {
+  const { out, open } = parts(src), last = out.at(-1);
+  if (open.length || last?.kind === 'text' && last.s.startsWith('[') && !/\]=*\]$/.test(last.s)) return true;
+  let depth = 0;
+  for (const { kind, s } of out) if (kind === 'word') depth += /^(function|do|if|repeat)$/.test(s) - /^(end|until)$/.test(s);
+  return depth > 0;
+}
+
+export function editor(box, { el, write, moved, tables, look, at, picture }) {
+  const area = el('textarea', { spellcheck: false, autocapitalize: 'off', autocomplete: 'off' }), under = el('pre', {}), nums = el('pre', { className: 'nums' });
+  area.setAttribute('aria-label', 'Script');
+  under.setAttribute('aria-hidden', 'true');
+  nums.setAttribute('aria-hidden', 'true');
+  const said = el('button', { className: 'said', onclick: () => { if (wrong) go(wrong); } }), book = el('button', { onclick: () => read(guide.box.hidden), title: 'Every word of the script, with examples to put in (F1)' }, 'Guide'), seek = el('button', { onclick: () => search(box.querySelector('.find').hidden), title: 'Find, replace, and jump (Ctrl+F)' }, 'Find');
+  const band = el('div', { className: 'band', hidden: true }), page = el('div', { className: 'sheet' }, band, nums, under, area), view = el('div', { className: 'scroll' }, page), grip = el('div', { className: 'grip' });
+  const shape = el('button', { onclick: () => look() });
+  const strip = el('div', { className: 'strip', hidden: true });
+  const what = el('input', { type: 'search', placeholder: 'Find', ariaLabel: 'Find', autocapitalize: 'off', autocomplete: 'off', spellcheck: false }), by = el('input', { placeholder: 'Replace with', ariaLabel: 'Replace with', autocapitalize: 'off', autocomplete: 'off', spellcheck: false });
+  const count = el('small', { ariaLive: 'polite' }), parts_ = el('div', { className: 'jump' }), marks = el('div', { className: 'hits' });
+  const find = el('div', { className: 'find', hidden: true },
+    el('div', {}, what, count, el('button', { onclick: () => step(-1), ariaLabel: 'Previous' }, '↑'), el('button', { onclick: () => step(1), ariaLabel: 'Next' }, '↓'), el('button', { onclick: () => search(false), ariaLabel: 'Close' }, '✕')),
+    el('div', {}, by, el('button', { onclick: () => swap(false) }, 'Replace'), el('button', { onclick: () => swap(true) }, 'All')), parts_);
+  const guide = pane({ el, sketch: picture, insert, tables: () => tables().map(t => t.name), close: () => read(false) });
+  page.prepend(marks);
+  box.append(grip, view, guide.box, strip, find, el('div', { className: 'bar' }, book, seek, said, shape));
+  let timer = 0, wrong = 0, marked = 0, last = null;
+
+  function show() {
+    const t = area.value;
+    if (t !== last) {
+      last = t;
+      // Very long files stay quick without colors.
+      if (t.length < 300000) under.innerHTML = paint(t); else under.textContent = t + '\n';
+    }
+    const n = t.split('\n').length;
+    nums.innerHTML = Array.from({ length: n }, (_, i) => i + 1 === wrong ? `<b>${i + 1}</b>` : i + 1 === marked ? `<u>${i + 1}</u>` : i + 1).join('\n');
+  }
+  // Undo that also knows changes made without typing, and by others.
+  let past = [], ahead = [], now = { text: '', at: 0 }, since = 0;
+  const note = () => {
+    const t = area.value;
+    if (t === now.text) { now.at = area.selectionStart; return; }
+    // Typing goes together until there is a pause.
+    if (Date.now() - since > 700 || Math.abs(t.length - now.text.length) > 3) past.push(now);
+    since = Date.now();
+    now = { text: t, at: area.selectionStart };
+    ahead = [];
+    if (past.length > 300) past.shift();
+  };
+  const back = (from, to) => {
+    note();
+    const s = from.pop();
+    if (!s) return;
+    to.push(now);
+    now = s;
+    since = 0;
+    area.value = s.text;
+    area.setSelectionRange(s.at, s.at);
+    mark(0); show(); clearTimeout(timer); timer = 1; flush();
+  };
+  /** Put `s` in place of what stands from `a` to `z`, without a keyboard coming up. */
+  const put = (a, z, s, cursor) => {
+    note();
+    since = 0;
+    area.setRangeText(s, a, z, 'end');
+    if (cursor != null) area.setSelectionRange(a + cursor, a + cursor);
+    note(); show(); clearTimeout(timer); timer = 1; flush();
+  };
+  function flush() {
+    if (!timer) return;
+    clearTimeout(timer);
+    timer = 0;
+    tell(write(area.value));
+  }
+  function tell(m) {
+    wrong = m?.line ?? 0;
+    said.textContent = m ? (m.line ? `Line ${m.line}: ` : '') + m.what : say('Works');
+    said.classList.toggle('bad', !!m);
+    show();
+  }
+  const changed = () => { if (!find.hidden) queueMicrotask(look_up); note(); mark(0); show(); help(); clearTimeout(timer); timer = setTimeout(flush, 180); };
+  area.oninput = changed;
+  const type = s => put(area.selectionStart, area.selectionEnd, s);
+  area.onkeydown = e => {
+    const { selectionStart: a, selectionEnd: b, value: t } = area, start = t.lastIndexOf('\n', a - 1) + 1;
+    if (e.key === 'F1') { e.preventDefault(); return read(true); }
+    if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) { e.preventDefault(); return e.shiftKey || e.key.toLowerCase() === 'y' ? api.redo() : api.undo(); }
+    if (e.key === 'Tab' && !e.ctrlKey && !e.altKey) {
+      e.preventDefault();
+      if (offer && !e.shiftKey && a === b) return offer();
+      if (a === b && !e.shiftKey) return type('  ');
+      const end = t.indexOf('\n', b - (b > a ? 1 : 0)) < 0 ? t.length : t.indexOf('\n', b - (b > a ? 1 : 0)), part = t.slice(start, end);
+      const next = part.split('\n').map(l => e.shiftKey ? l.replace(/^ {1,2}/, '') : '  ' + l).join('\n');
+      put(start, end, next); area.setSelectionRange(start, start + next.length);
+    } else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      const before = t.slice(start, a), pad = before.match(/^\s*/)[0], opens = /(\bdo|\bthen|\belse|\{|\(|\bfunction\b.*\))\s*$/.test(before);
+      type('\n' + pad + (opens ? '  ' : ''));
+    } else if (e.key === '/' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      const end = t.indexOf('\n', b) < 0 ? t.length : t.indexOf('\n', b), part = t.slice(start, end), off = part.split('\n').every(l => /^\s*(--|$)/.test(l));
+      put(start, end, part.split('\n').map(l => off ? l.replace(/^(\s*)-- ?/, '$1') : l.trim() ? '-- ' + l : l).join('\n'));
+      // Several lines stay chosen, to take it back at once.
+      if (a !== b) area.setSelectionRange(start, start + area.value.length - t.length + end - start);
+    } else if (e.key === 'Escape') { if (offer) { offer = null; strip.hidden = true; } else area.blur(); }
+  };
+  /** Show a line, such as the one that made what was tapped. */
+  function go(n, only) {
+    const t = area.value.split('\n'), at = t.slice(0, n - 1).join('\n').length + (n > 1 ? 1 : 0);
+    if (only) { mark(n); if (!n) return show(); } else { area.focus({ preventScroll: true }); area.setSelectionRange(at, at + (t[n - 1] ?? '').length); }
+    const h = parseFloat(getComputedStyle(area).lineHeight);
+    view.scrollTo({ top: Math.max(0, (n - 1) * h - view.clientHeight / 2 + h), behavior: 'auto' });
+  }
+  /** Color the lines of a statement. */
+  function mark(n) {
+    marked = n;
+    band.hidden = !n;
+    if (!n) { strip.hidden = true; return; }
+    const [a, z] = statement(area.value.split('\n'), n), h = parseFloat(getComputedStyle(area).lineHeight);
+    band.style.marginTop = 10 + (a - 1) * h + 'px';
+    band.style.height = (z - a + 1) * h + 'px';
+    show();
+    values(n);
+  }
+  /** What fits where the cursor is. Tab takes the first. */
+  let offer = null;
+  function help() {
+    offer = null;
+    const at = area.selectionStart, t = area.value;
+    if (at !== area.selectionEnd || t.length > 300000) return;
+    const { out, open } = parts(t.slice(0, at)), last = out.at(-1), fn = open.at(-1)?.fn, before = out.at(-2);
+    if (!last || last.to !== at) { if (!last || last.s !== '=') return values(0); }
+    const chips = [], take = (label, from, s, small) => chips.push({ label, small, do: () => { const c = s.indexOf('|'), z = area.selectionStart; put(from, s.endsWith('"') && area.value[z] === '"' ? z + 1 : z, s.replace('|', ''), c < 0 ? undefined : c); area.focus({ preventScroll: true }); help(); } });
+    const kind = k => OPTIONS[fn]?.[k], all = tables();
+    const choose = (k, from, typed, quote) => {
+      const list = Array.isArray(kind(k)) ? kind(k) : kind(k) === 'column' ? [...new Set(all.flatMap(t => t.cols))] : kind(k) === 'table' ? all.map(t => t.name) : [];
+      for (const c of list) if (c.toLowerCase().startsWith(typed.toLowerCase()) && c !== typed) take(c, from, quote + c + '"');
+    };
+    if (last.kind === 'word') {
+      const w = last.s, inside = open.length && fn && OPTIONS[fn] && ['{', ','].includes(before?.s);
+      if (inside) for (const k of Object.keys(OPTIONS[fn])) if (k.startsWith(w) && k !== w) take(k, last.at, k + ' = ' + ({ text: '"|"', color: '"#|"', list: '{ | }', column: '"|"', table: '"|"' }[kind(k)] ?? (Array.isArray(kind(k)) ? '"|"' : kind(k) === 'flag' ? 'true' : '|')), 'option');
+      if (before?.s === '.') { const t = all.find(t => t.name === out.at(-3)?.s); for (const c of t?.cols ?? []) if (c.startsWith(w) && c !== w) take(c, last.at, c, 'column'); }
+      else if (w.length > 1) {
+        for (const k of Object.keys(SHAPES)) if (k.startsWith(w) && !k.includes('_')) take(k, last.at, SHAPES[k]);
+        for (const x of all) if (x.name.startsWith(w) && x.name !== w) take(x.name, last.at, x.name, 'data');
+        for (const [, x] of t.matchAll(/\blocal\s+(?:function\s+)?([A-Za-z_]\w*)/g)) if (x.startsWith(w) && x !== w && !chips.some(c => c.label === x)) take(x, last.at, x, 'yours');
+      }
+    } else if (last.s === '.' && before?.kind === 'word') for (const c of all.find(t => t.name === before.s)?.cols ?? []) take(c, at, c, 'column');
+    else if (last.kind === 'text' && !/^".*"$/s.test(last.s) && last.s[0] === '"') {
+      const typed = last.s.slice(1);
+      if (before?.s === '=') choose(out.at(-3)?.s, last.at, typed, '"');
+      else if (['chart', 'table', 'heatmap', 'grid', 'spread', 'treemap', 'facts'].includes(fn)) for (const x of all) if (x.name.startsWith(typed)) take(x.name, last.at, `"${x.name}"`, 'data');
+    } else if (last.s === '=' && before?.kind === 'word') choose(before.s, at, '', (t[at - 1] === ' ' ? '' : ' ') + '"');
+    if (!chips.length) return values(0);
+    offer = chips[0].do;
+    strip.replaceChildren(...chips.slice(0, 14).map((c, i) => el('button', { className: i ? '' : 'first', onpointerdown: e => e.preventDefault(), onclick: c.do }, c.label, c.small ? el('small', {}, c.small) : null)), ...meaning());
+    strip.hidden = false;
+    strip.scrollLeft = 0;
+  }
+  /** The values of a statement, to change without typing. */
+  function values(n) {
+    offer = null;
+    if (!n) { strip.hidden = true; return; }
+    const lines = area.value.split('\n'), [a, z] = statement(lines, n), from = lines.slice(0, a - 1).join('\n').length + (a > 1 ? 1 : 0), src = lines.slice(a - 1, z).join('\n');
+    const { out } = parts(src, from), chips = [], met = new Set();
+    const again = () => { mark(n); };
+    const set = (p, s) => { put(p.at, p.to, s); again(); };
+    out.forEach((p, i) => {
+      if (chips.length > 24) return;
+      const key = out[i - 1]?.s === '=' && out[i - 2]?.kind === 'word' ? out[i - 2].s : '', kind = OPTIONS[p.fn]?.[key];
+      const text = p.kind === 'text' && /^"[^"\\]*"$/.test(p.s) ? p.s.slice(1, -1) : null;
+      const name = key || (p.fn ?? '');
+      if (text != null && /^#[\da-f]{6}$/i.test(text)) {
+        const c = el('input', { type: 'color', value: text, onchange: () => set(p, `"${c.value}"`) });
+        c.oninput = () => { clearTimeout(c.t); c.t = setTimeout(() => { put(p.at, p.to, `"${c.value}"`); }, 120); };
+        chips.push(el('label', {}, name, c));
+      } else if (text != null && (Array.isArray(kind) || kind === 'column')) {
+        const list = kind === 'column' ? (tables().find(t => t.cols.includes(text) && src.includes(`"${t.name}"`)) ?? { cols: [] }).cols : kind;
+        chips.push(el('label', {}, key, el('select', { onchange: e => set(p, `"${e.target.value}"`) }, ...[...new Set([text, ...list])].map(k => el('option', { selected: k === text }, k)))));
+      } else if (p.kind === 'number' && (key || /^(space|gauge|bell)$/.test(p.fn))) {
+        const v = +p.s * (out[i - 1]?.s === '-' ? -1 : 1), step = Math.abs(v) < 2 && v % 1 ? 0.1 : Math.abs(v) >= 100 ? 10 : 1;
+        const by = d => () => set(p, '' + +(+p.s + d).toFixed(4));
+        chips.push(el('span', {}, name, el('button', { onclick: by(-step), ariaLabel: `Less ${name}` }, '−'), el('b', {}, p.s), el('button', { onclick: by(step), ariaLabel: `More ${name}` }, '+')));
+      } else if (p.kind === 'word' && /^(true|false)$/.test(p.s) && key) {
+        chips.push(el('label', {}, key, el('input', { type: 'checkbox', checked: p.s === 'true', onchange: () => set(p, p.s === 'true' ? 'false' : 'true') })));
+      } else if (text != null && (kind === 'text' || (!key && ['text', 'heading', 'note', 'kpi', 'footer', 'header'].includes(p.fn)))) {
+        const f = el('input', { value: text, size: Math.max(6, Math.min(26, text.length)), onchange: () => set(p, JSON.stringify(f.value).replace(/\\u[\da-f]{4}/g, '')) });
+        chips.push(el('label', {}, key || 'words', f));
+      } else if (p.kind === 'word' && !met.has(p.s) && out[i + 1]?.s !== '=') {
+        // A setting that is used here is set somewhere else.
+        const at = lines.findIndex(l => new RegExp(`^\\s*local\\s+${p.s}\\s*=\\s*setting\\b`).test(l));
+        if (at >= 0 && (at + 1 < a || at + 1 > z)) { met.add(p.s); chips.push(el('button', { onclick: () => go(at + 1, true) }, lines[at].match(/label\s*=\s*"([^"]*)"/)?.[1] ?? p.s, el('small', {}, `setting, line ${at + 1}`))); }
+      }
+    });
+    for (const p of own) if (out.some((o, i) => o.kind === 'word' && o.s === p.name && out[i + 1]?.s !== '=') && (p.from || p.line < a || p.line > z)) chips.push(el('button', { onclick: () => go(p.line, true) }, p.name, el('small', {}, p.from ? `component from ${p.from}` : `component, line ${p.line}`)));
+    if (/^(card|row|column|text|heading|kpi|image|box|chart|draw|web|html)\b/.test(lines[a - 1])) chips.push(el('button', { onclick: () => reuse(a, z) }, 'Make reusable'));
+    if (document.activeElement === area) chips.unshift(...meaning());
+    strip.replaceChildren(...chips);
+    strip.hidden = !chips.length;
+    strip.scrollLeft = 0;
+  }
+  /** Turn a statement into a component. Its words, colors and numbers become options. */
+  function reuse(a, z) {
+    const lines = area.value.split('\n'), from = lines.slice(0, a - 1).join('\n').length + (a > 1 ? 1 : 0), src = lines.slice(a - 1, z).join('\n');
+    const { out } = parts(src, from), props = [], taken = new Set();
+    let body = '', at = from;
+    out.forEach((p, i) => {
+      const key = out[i - 1]?.s === '=' && out[i - 2]?.kind === 'word' ? out[i - 2].s : '', text = p.kind === 'text' && /^"[^"\\]*"$/.test(p.s) ? p.s.slice(1, -1) : null;
+      const color = text != null && /^#[\da-f]{6}$/i.test(text), words = text != null && (!key || ['title', 'text', 'label', 'note'].includes(key)) && ['text', 'heading', 'note', 'kpi', 'chart'].includes(p.fn);
+      // Values that say how it looks stay. Those that say what it is become options.
+      const number = p.kind === 'number' && (!key && p.fn === 'kpi' || ['value', 'goal'].includes(key));
+      if (!color && !words && !number || props.length > 11) return;
+      // Names of tables and columns belong to the chart.
+      if (words && p.fn === 'chart' && key !== 'title') return;
+      let name = color ? 'color' : key || { text: 'text', heading: 'title', note: 'note', kpi: number ? 'value' : taken.has('label') ? 'value' : 'label' }[p.fn] || 'text';
+      const same = props.find(o => o.src === p.s && o.color === color && color);
+      if (!same) { const base = name; for (let n = 2; taken.has(name); n++) name = base + n; taken.add(name); props.push({ name, src: p.s, color }); } else name = same.name;
+      body += area.value.slice(at, p.at) + 'p.' + name;
+      at = p.to;
+    });
+    body += area.value.slice(at, from + src.length);
+    let name = 'Block';
+    for (let n = 2; own.some(p => p.name === name) || new RegExp(`\\b${name}\\b`).test(area.value); n++) name = 'Block' + n;
+    const def = `component("${name}", { ${props.map(o => `${o.name} = ${o.src}`).join(', ')} }, function(p)\n  return ${body.split('\n').join('\n  ')}\nend)\n${name}{ ${props.filter(o => !o.color).map(o => `${o.name} = ${o.src}`).join(', ')} }`.replace('{  }', '{ }').replace('{  }', '{ }');
+    put(from, from + src.length, def);
+    go(area.value.slice(0, from + def.lastIndexOf('\n')).split('\n').length + 1, true);
+  }
+  // The other way round: the lines at the cursor show their elements.
+  let where = 0;
+  document.addEventListener('selectionchange', () => {
+    if (document.activeElement !== area) return;
+    const n = area.value.slice(0, area.selectionStart).split('\n').length;
+    if (n === where) return;
+    where = n;
+    clearTimeout(document.at);
+    document.at = setTimeout(() => { const l = area.value.split('\n'); at(n, l); if (!offer && l[n - 1]?.trim()) values(n); }, 120);
+  });
+  // ---- find, replace, and the parts of the script to jump to
+  let hits = [], hit = 0;
+  /** The places where the words stand. Small letters find large ones too. */
+  function look_up() {
+    const q = what.value, t = area.value;
+    hits = [];
+    if (q) {
+      const same = q !== q.toLowerCase(), a = same ? t : t.toLowerCase(), b = same ? q : q.toLowerCase();
+      // Some letters change length when made small, and then places would be off.
+      if (a.length === t.length) for (let i = a.indexOf(b); i >= 0 && hits.length < 5000; i = a.indexOf(b, i + b.length)) hits.push(i);
+    }
+    hit = Math.min(hit, Math.max(0, hits.length - 1));
+    count.textContent = q ? hits.length ? say(`${hit + 1} of ${hits.length}`) : say('none') : '';
+    draw_hits();
+    parts_.hidden = !!q;
+    if (!q) outline();
+  }
+  function draw_hits() {
+    const h = parseFloat(getComputedStyle(area).lineHeight), t = area.value;
+    marks.replaceChildren(...find.hidden ? [] : hits.slice(0, 400).map((p, i) => {
+      const start = t.lastIndexOf('\n', p - 1) + 1, n = t.slice(0, p).split('\n').length;
+      const b = el('b', { className: i === hit ? 'on' : '' });
+      b.style.cssText = `top:${10 + (n - 1) * h}px;left:calc(10px + ${p - start}ch);width:${Math.min(what.value.length, 200)}ch;height:${h}px`;
+      return b;
+    }));
+  }
+  function step(d) {
+    if (!hits.length) return;
+    hit = (hit + d + hits.length) % hits.length;
+    look_up();
+    const n = area.value.slice(0, hits[hit]).split('\n').length;
+    go(n, true);
+    draw_hits();
+    const on = marks.querySelector('.on');
+    if (on) view.scrollLeft = Math.max(0, on.offsetLeft - view.clientWidth * 0.6);
+    at(n, area.value.split('\n'));
+  }
+  function swap(all) {
+    if (!hits.length) return;
+    const q = what.value.length, t = area.value;
+    if (all) {
+      const n = hits.length;
+      let out = '', from = 0;
+      for (const p of hits) { out += t.slice(from, p) + by.value; from = p + q; }
+      put(0, t.length, out + t.slice(from), 0);
+      look_up();
+      count.textContent = say(`${n} replaced`);
+    } else {
+      const p = hits[hit];
+      put(p, p + q, by.value);
+      look_up();
+      // On to the next one after what was just put in.
+      const next = hits.findIndex(x => x >= p + by.value.length);
+      hit = next < 0 ? 0 : next;
+      look_up();
+    }
+  }
+  function outline() {
+    const seen = [];
+    area.value.split('\n').forEach((l, i) => {
+      const m = /^\s*(?:local\s+\w+\s*=\s*)?(heading|data|sample|setting|newpage|page)\s*[({]?\s*"?([^"]*)/.exec(l), f = /^\s*(?:local\s+)?function\s+([\w.:]+)/.exec(l), c = /^-- +(.{2,40}?)\.?$/.exec(l);
+      const h = !m && /\bheading\s*\(\s*"([^"]+)"/.exec(l);
+      if (h) seen.push([h[1], 'heading', i + 1]);
+      else if (f) seen.push([f[1] + '()', 'function', i + 1]);
+      else if (m && m[1] === 'newpage') seen.push(['New page', '', i + 1]);
+      else if (m && m[1] === 'page') seen.push(['Page', 'size', i + 1]);
+      else if (m && m[1] === 'sample') seen.push(['Payload', 'example', i + 1]);
+      else if (m && (m[1] !== 'heading' || /"/.test(l))) seen.push([m[1] === 'setting' ? /label\s*=\s*"([^"]*)"/.exec(l)?.[1] ?? m[2] : m[2], m[1], i + 1]);
+      else if (c && i > 1) seen.push([c[1], '', i + 1]);
+    });
+    parts_.replaceChildren(...seen.slice(0, 200).map(([name, kind, n]) => el('button', { onclick: () => { if (box.clientWidth < 460) search(false); go(n, true); at(n, area.value.split('\n')); } }, name.slice(0, 40) || '…', el('small', {}, `${kind} ${n}`.trim()))));
+  }
+  function search(open) {
+    find.hidden = !open;
+    seek.setAttribute('aria-pressed', open);
+    if (open) {
+      const s = area.value.slice(area.selectionStart, area.selectionEnd);
+      if (s && !s.includes('\n')) what.value = s;
+      hit = 0;
+      look_up();
+      // On a phone the keyboard would hide the list of parts.
+      if (matchMedia('(pointer: fine)').matches) { what.focus(); what.select(); }
+    } else { hits = []; draw_hits(); }
+  }
+  what.oninput = () => { hit = 0; look_up(); if (hits.length) { go(area.value.slice(0, hits[0]).split('\n').length, true); draw_hits(); } };
+  what.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); step(e.shiftKey ? -1 : 1); } };
+  by.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); swap(false); } };
+  box.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); search(true); }
+    else if (e.key === 'Escape' && !find.hidden && !area.matches(':focus')) { e.preventDefault(); search(false); area.focus({ preventScroll: true }); }
+  });
+  /** Put an example on lines of its own, below the statement with the cursor. */
+  function insert(s) {
+    const t = area.value, lines = t.split('\n'), n = t.slice(0, area.selectionStart).split('\n').length;
+    let end = n;
+    while (end < lines.length && inside(lines.slice(0, end).join('\n'))) end++;
+    const at = lines.slice(0, end).join('\n').length;
+    put(at, at, (lines[end - 1].trim() ? '\n' : '') + s);
+    if (box.clientHeight < 500) read(false);
+    go(area.value.slice(0, at + 1).split('\n').length, true);
+  }
+  // ---- the guide, which follows the cursor while it is open
+  /** The word that the cursor is on or in, and the option. */
+  function here() {
+    const t = area.value, a = area.selectionStart;
+    if (t.length > 300000) return [];
+    const word = /\w*$/.exec(t.slice(0, a))[0] + /^\w*/.exec(t.slice(a))[0], { out, open } = parts(t.slice(0, a)), fn = open.at(-1)?.fn;
+    if (word in (OPTIONS[fn] ?? {})) return [fn, word];
+    if (OPTIONS[word]) return [word];
+    const from = out.findLastIndex(p => p.fn === fn && p.depth === open.length && p.s === ',');
+    return OPTIONS[fn] ? [fn, out.slice(from + 1).find((p, i, l) => p.kind === 'word' && l[i + 1]?.s === '=')?.s] : [];
+  }
+  function read(open) {
+    guide.box.hidden = !open;
+    book.setAttribute('aria-pressed', open);
+    if (open && !guide.show(...here())) guide.list();
+  }
+  /** What the word at the cursor means, in a line. A tap opens the guide there. */
+  function meaning() {
+    const [id, name] = here(), e = entry(id);
+    if (!guide.box.hidden) { if (id) guide.show(id, name); return []; }
+    if (!e) return [];
+    const o = [...e.options, ...e.shared].find(o => o.name === name), s = o?.text ?? e.words[0] ?? '';
+    return [el('button', { className: 'about', onpointerdown: e => e.preventDefault(), onclick: () => { read(true); guide.show(id, name); } }, name ?? id, el('small', {}, s.replace(/`/g, '').split(/(?<=[.:]) /)[0]))];
+  }
+  grip.onpointerdown = e => { grip.setPointerCapture(e.pointerId); grip.onpointermove = m => moved(m.clientX, m.clientY); };
+  grip.onpointerup = grip.onpointercancel = () => { grip.onpointermove = null; moved(); };
+  const api = {
+    parts(json) { if (json !== api.last) { api.last = json; learn(json); guide.learn(own); if (area.value === last) { last = null; show(); } } },
+    /** Whether the result is shown as pages or as on a phone. */
+    shape(phone) { shape.textContent = say(phone ? 'Phone' : 'Page'); shape.title = say(phone ? 'Shown as on a phone. Press for the page' : 'Shown as pages. Press for the phone layout'); },
+    flush, go, told: tell, undo: () => back(past, ahead), redo: () => back(ahead, past),
+    get focused() { return document.activeElement === area; },
+    /** Show the text as it is now, with the cursor at the same words. */
+    set(text, mistake) {
+      const was = area.value;
+      if (text !== was) {
+        let a = 0, z = 0;
+        const n = Math.min(text.length, was.length);
+        while (a < n && text[a] === was[a]) a++;
+        while (z < n - a && text[text.length - 1 - z] === was[was.length - 1 - z]) z++;
+        const map = p => p <= a ? p : p >= was.length - z ? p + text.length - was.length : Math.min(p, text.length - z), s = map(area.selectionStart), e = map(area.selectionEnd), top = view.scrollTop;
+        note();
+        since = 0;
+        area.value = text;
+        area.setSelectionRange(s, e);
+        note();
+        view.scrollTop = top;
+        mark(0);
+        if (!find.hidden) look_up();
+      }
+      tell(mistake);
+    },
+  };
+  return api;
+}
