@@ -28,6 +28,7 @@ impl App {
     /// Pointer, view and mode changes. Returns flags: 1 repaint the scene,
     /// 2 repaint the overlay, 4 start editing the selected text.
     pub fn input(&mut self, kind: u32, a: f32, b: f32, c: f32) -> u32 {
+        lilavati_core::fonts::set_base(self.desk.ed.doc.page.font);
         let e = &mut self.desk.ed;
         match kind {
             0 => e.pointer_down([a, b], c as u32),
@@ -62,6 +63,7 @@ impl App {
 
     /// Fill `out` with a display list: 0 scene, 1 overlay, 2 a page at a scale, 3 a sheet of the PDF.
     pub fn paint(&mut self, which: u32, page: u32, scale: f32) {
+        lilavati_core::fonts::set_base(self.desk.ed.doc.page.font);
         match which {
             0 => self.desk.ed.paint(&mut self.list),
             1 => self.desk.ed.paint_overlay(&mut self.list),
@@ -75,6 +77,7 @@ impl App {
     /// Text in, text out. The first byte of the reply is 1 for success.
     /// Commands starting with @ are for the page; the rest are editor commands.
     pub fn exec(&mut self, name: &str, raw: &[u8]) {
+        lilavati_core::fonts::set_base(self.desk.ed.doc.page.font);
         let arg = &*String::from_utf8_lossy(if name == "@unpack" { &[] } else { raw });
         // The phone layout is only for looking at. Everything else works on the
         // document itself, and the layout is made again from the result.
@@ -252,7 +255,16 @@ impl App {
             "@tools" => text(Json::Arr(lilavati_script::tools()).to_string()),
             "@state" => text(self.state().to_string()),
             "@asset" => text(arg.parse().ok().and_then(|i: usize| self.desk.ed.doc.assets.get(i)).map(|s| s.to_string()).unwrap_or_default()),
-            "@font" => Ok(arg.parse().ok().and_then(|i: usize| FILES.get(i)).ok_or("no such font")?.to_vec()),
+            "@font" => { let i: usize = arg.parse().map_err(|_| "no such font")?; Ok(FILES.get(i).copied().or_else(|| lilavati_core::fonts::get(i).map(|f| f.data)).ok_or("no such font")?.to_vec()) }
+            // All fonts that were brought in, and names without a file that documents ask for.
+            "@fonts" => text(Json::Arr(lilavati_core::fonts::list().into_iter().map(|(n, files)| Json::obj().with("name", n).with("files", files.into_iter().map(|(i, b, s)| Json::obj().with("file", i as f32).with("bold", b).with("italic", s)).collect::<Vec<_>>())).collect::<Vec<_>>()).to_string()),
+            // { data: base64, name: if it should be known by another }
+            "@addfont" => {
+                let j = Json::parse(arg)?;
+                let a = lilavati_core::fonts::add(&lilavati_core::image::base64(j.get("data").and_then(Json::str).ok_or("no data")?), j.get("name").and_then(Json::str))?;
+                text(Json::obj().with("name", a.family.as_str()).with("bold", a.bold).with("italic", a.italic).to_string())
+            }
+            "@dropfont" => { lilavati_core::fonts::remove(arg); Ok(vec![]) }
             "@data" => {
                 let j = Json::parse(arg)?;
                 let name = j.get("name").and_then(Json::str).ok_or("no name")?;

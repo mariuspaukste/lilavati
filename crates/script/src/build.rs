@@ -290,6 +290,8 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
         }
         Ok(())
     };
+    // Everything is measured in the font of the document.
+    lilavati_core::fonts::set_base(j.get("page").and_then(|p| p.get("font")).and_then(Json::str).and_then(|n| lilavati_core::fonts::number(n).ok()).unwrap_or(0));
     load(&mut ed, &j)?;
     if let Some(t) = tree {
         // What is only for the screen takes no room on paper, and the other way.

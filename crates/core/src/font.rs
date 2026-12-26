@@ -27,13 +27,21 @@ pub struct Face {
 }
 
 impl Face {
+    /// With the font of the document where none is named.
+    pub fn named(self) -> Face {
+        if self.font == 0 { Face { font: crate::fonts::base(), ..self } } else { self }
+    }
     pub fn file(self) -> usize {
-        if self.font == 3 { 6 } else { self.font.min(2) as usize * 2 + self.bold as usize }
+        let face = self.named();
+        match face.font { 0..=2 => face.font as usize * 2 + self.bold as usize, 3 => 6, f => crate::fonts::file(f, self.bold, self.italic).0 }
+    }
+    /// How much letters are leaned, if they don't lean by themselves.
+    pub fn slant(self) -> f32 {
+        let font = self.named().font;
+        if self.italic && !(font > 3 && crate::fonts::file(font, self.bold, true).1) { SLANT } else { 0.0 }
     }
     pub fn font(self) -> &'static Font {
-        static F: [OnceLock<Font>; 7] = [const { OnceLock::new() }; 7];
-        let i = self.file();
-        F[i].get_or_init(|| Font::parse(FILES[i]))
+        of_file(self.file())
     }
     pub fn width(self, s: &str, size: f32) -> f32 {
         let f = self.font();
@@ -47,6 +55,12 @@ impl Face {
         let f = self.font();
         size * ((leading - (f.ascent - f.descent)) / 2.0 + f.ascent)
     }
+}
+
+/// A font by the number of its file, built in or brought in.
+pub fn of_file(i: usize) -> &'static Font {
+    static F: [OnceLock<Font>; 7] = [const { OnceLock::new() }; 7];
+    match F.get(i) { Some(f) => f.get_or_init(|| Font::parse(FILES[i])), None => crate::fonts::get(i).unwrap_or_else(|| of_file(0)) }
 }
 
 pub struct Font {
@@ -74,12 +88,12 @@ fn i16be(b: &[u8], o: usize) -> f32 {
 const LOW: usize = 0x500;
 
 impl Font {
-    /// Byte range of a table. Only ever called on the bundled files.
+    /// Byte range of a table. Files that are brought in were checked before.
     pub fn table(&self, tag: &[u8; 4]) -> &'static [u8] {
         table(self.data, tag)
     }
 
-    fn parse(data: &'static [u8]) -> Font {
+    pub(crate) fn parse(data: &'static [u8]) -> Font {
         let (head, hhea, hmtx, cmap) =
             (table(data, b"head"), table(data, b"hhea"), table(data, b"hmtx"), table(data, b"cmap"));
         let units = u16be(head, 18) as f32;
@@ -88,37 +102,10 @@ impl Font {
         let adv = (0..n).map(|g| u16be(hmtx, g.min(nh - 1) * 4) as f32 / units).collect();
         let mut low = vec![0; LOW];
         let mut high = HashMap::new();
-        for t in 0..u16be(cmap, 2) as usize {
-            let s = &cmap[u32be(cmap, 8 + t * 8) as usize..];
-            if u16be(s, 0) != 4 {
-                continue;
-            }
-            let segs = u16be(s, 6) as usize / 2;
-            for k in 0..segs {
-                let end = u16be(s, 14 + k * 2) as u32;
-                let start = u16be(s, 16 + (segs + k) * 2) as u32;
-                let delta = u16be(s, 16 + (2 * segs + k) * 2);
-                let ro = 16 + (3 * segs + k) * 2;
-                let range = u16be(s, ro) as usize;
-                for c in start..=end.min(0xFFFE) {
-                    let mut g = c as u16;
-                    if range != 0 {
-                        g = u16be(s, ro + range + (c - start) as usize * 2);
-                        if g == 0 {
-                            continue;
-                        }
-                    }
-                    let g = g.wrapping_add(delta);
-                    match low.get_mut(c as usize) {
-                        Some(slot) => *slot = g,
-                        None => {
-                            high.insert(c, g);
-                        }
-                    }
-                }
-            }
-            break;
-        }
+        crate::fonts::letters(cmap, &mut |c, g| {
+            match low.get_mut(c as usize) { Some(slot) => *slot = g, None => { high.insert(c, g); } }
+            Some(())
+        });
         // Spaces of other widths look like the one there is.
         for c in (0x2000..=0x200A).chain([0x202F]) {
             high.entry(c).or_insert(low[32]);

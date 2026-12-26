@@ -42,6 +42,21 @@ const checks = {
     await press('badge: more', '#home main > section'); await press('Delete', '#pop'); await press('Delete', '#sheet'); await sleep(300);
     assert.deepEqual((await listed()).names, ['From Claude']);
   },
+  async 'a font of the server is there for all who open the document'() {
+    const file = readFileSync(new URL('../crates/core/fonts/serif-bold.ttf', import.meta.url)), shelf = link.match(/shelf=(.*)/)[1], at = decodeURIComponent(shelf).replace(/shelf$/, 'fonts');
+    const r = await (await fetch(at + '?name=Garden', { method: 'PUT', body: file })).json();
+    assert.deepEqual([r.name, r.bold], ['Garden', true], JSON.stringify(r));
+    assert.equal(JSON.parse(await use('fonts')).fonts.length, 1);
+    await use('open', { name: 'Fonts' }); await use('write_script', { script: 'page{ size = "A4", font = "Garden" }\ntext("**Hello**")\n' });
+    const other = await browser.open(JSON.parse(await use('links')).look, { width: 900, height: 700 });
+    await other.until(() => document.documentElement.dataset.ready);
+    assert.ok(await other.until(() => [...document.fonts].some(f => f.family === 'lila7')), 'the letters came along');
+    const pdf = Buffer.from(await (await fetch(JSON.parse(await use('links')).pdf)).arrayBuffer()).toString('latin1');
+    assert.match(pdf, /LILAVA\+Garden-Bold/);
+    await use('fonts', { do: 'remove', name: 'Garden' });
+    assert.equal(JSON.parse(await use('fonts')).fonts.length, 0);
+    await use('remove_document', { name: 'Fonts' }); await use('open', { name: 'From Claude' });
+  },
   async 'a Word file dropped on a shared document is there for Claude'() {
     await page.run(() => sessionStorage.clear());
     await press('From Claude: more', '#home main > section'); await press('Open', '#pop');

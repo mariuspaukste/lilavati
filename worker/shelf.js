@@ -30,6 +30,13 @@ export async function shelf(space, owner, request, what, more, home, mine) {
     if (what === 'shelf' && n && m === 'GET' && asks.has('versions')) return answer(space.versions(n));
     if (what === 'shelf' && n && m === 'GET' && asks.has('compare')) return answer({ name: n, ...space.compare(n, asks.get('compare'), asks.get('to')) });
     if (what === 'shelf' && n && m === 'GET' && asks.has('waiting')) return answer({ name: n, ask: space.info(n)?.ask !== false, waiting: space.waiting(n) });
+    if (what === 'fonts') {
+      if (m === 'PUT') { const b = new Uint8Array(await request.arrayBuffer()); let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return answer(space.addFont(btoa(s), asks.get('name') ?? undefined)); }
+      if (m === 'DELETE') return answer(space.dropFont(n));
+      if (!n) return answer(space.fonts());
+      const f = space.fontFile(n);
+      return f ? new Response(f, { headers: { ...OPEN, 'content-type': 'font/ttf' } }) : answer({ error: 'there is no such font' }, 404);
+    }
     if (what === 'waiting' && n && m === 'POST') { const a = await body(); return answer('ask' in a ? space.asks(n, a.ask) : space.answerDraft(n, a)); }
     if (what === 'mark' && n && m === 'POST') { const a = await body(); return answer(space.mark(n, a.rev, a.label)); }
     if (what === 'shelf' && n && m === 'GET' && asks.has('rev')) return answer({ name: n, script: space.version(n, asks.get('rev')) });

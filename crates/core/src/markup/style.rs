@@ -442,6 +442,7 @@ impl<'a> Page<'a> {
             b.margin[i] = len(v).unwrap_or(0.0);
         };
         let family = |v: &str| {
+            if let Some(f) = crate::fonts::among(v) { return f; }
             let v = v.to_ascii_lowercase();
             if v.contains("mono") || v.contains("courier") { 2 } else if v.contains("sans") || v.contains("arial") || v.contains("helvetica") { 0 } else { ["serif", "georgia", "times"].iter().any(|f| v.contains(f)) as u8 }
         };

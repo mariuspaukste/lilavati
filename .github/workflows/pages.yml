@@ -71,6 +71,8 @@ jobs:
         run: BARS=1 node tests/charts.mjs dist dist/lilavati.wasm
       - name: Looking at it as on other screens and on paper
         run: node tests/views.mjs dist
+      - name: Fonts that somebody brings in
+        run: node tests/fonts.mjs dist
       - name: The library of texts
         run: node tests/texts.mjs dist
       - name: What Claude shows in a chat

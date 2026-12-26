@@ -3,7 +3,7 @@
 use crate::art::{number_pages, Ink, Prim};
 use crate::deflate::png;
 use crate::editor::Editor;
-use crate::font::{u16be, u32be, Font, SLANT};
+use crate::font::{u16be, u32be, Font};
 use crate::image::{base64, decode, Picture as Photo};
 use crate::model::*;
 use std::collections::HashMap;
@@ -164,7 +164,7 @@ impl Canvas {
             Prim::Text { x, y, s, size, face, color, align } => {
                 let f = face.font();
                 let mut x = x - [0.0, 0.5, 1.0][*align as usize] * face.width(s, *size);
-                let slant = if face.italic { SLANT } else { 0.0 };
+                let slant = face.slant();
                 let mut all = vec![];
                 for c in s.chars() {
                     let g = f.glyph(c);

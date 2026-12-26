@@ -3,7 +3,7 @@
 // an end or without. Both kinds can be cancelled.
 const KINDS = ['edit', 'fill', 'view'];
 /** The parts of the owner's page. */
-export const PARTS = ['shelf', 'owner', 'links', 'tables', 'queries', 'waiting', 'mark'];
+export const PARTS = ['shelf', 'owner', 'links', 'tables', 'queries', 'waiting', 'mark', 'fonts'];
 
 export async function keyring(secret, store) {
   const enc = new TextEncoder(), k = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);

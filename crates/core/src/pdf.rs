@@ -4,7 +4,7 @@ use crate::art::{number_pages, repeat, Env, Ink, Mark, Prim};
 use crate::editor::Editor;
 use crate::props::{element_link, input_link, page_link};
 use crate::data::Cell;
-use crate::font::{u16be, u32be, Face, Font, SLANT};
+use crate::font::{of_file, u16be, u32be, Face, Font};
 use crate::deflate::zlib;
 use crate::image::{base64, decode, Picture};
 use crate::model::*;
@@ -107,7 +107,7 @@ struct Ctx {
     /// How deep the last heading was.
     level: u8,
     /// Glyphs used per font file, with the character each stands for.
-    used: [BTreeMap<u16, char>; 7],
+    used: BTreeMap<usize, BTreeMap<u16, char>>,
     missing: Vec<char>,
     alphas: Vec<u8>,
     /// Changing colors, and how much shows through if that changes too.
@@ -177,7 +177,7 @@ impl Ctx {
     #[allow(clippy::too_many_arguments)]
     fn word(&mut self, o: &mut String, [x, y]: [f32; 2], turn: f32, s: &str, size: f32, face: Face, color: Color, opacity: f32) {
         let (sin, cos) = turn.sin_cos();
-        let lean = if face.italic { SLANT } else { 0.0 };
+        let lean = face.slant();
         let [r, g, b] = rgb(color);
         self.alpha(o, (color.0 & 255) as f32 / 255.0 * opacity);
         let f = face.font();
@@ -201,7 +201,7 @@ impl Ctx {
                 let _ = write!(o, "> {:.0} <", -wide * 1000.0);
                 continue;
             }
-            self.used[face.file()].entry(g).or_insert(c);
+            self.used.entry(face.file()).or_default().entry(g).or_insert(c);
             let _ = write!(o, "{g:04X}");
             // Line widths were computed with a guess for missing glyphs. Keep to it.
             let gap = (f.glyph_width(g) - wide) * 1000.0;
@@ -211,7 +211,7 @@ impl Ctx {
         }
         if std::mem::take(&mut self.space) {
             let g = f.glyph(' ');
-            self.used[face.file()].entry(g).or_insert(' ');
+            self.used.entry(face.file()).or_default().entry(g).or_insert(' ');
             let _ = write!(o, "{g:04X}");
         }
         o.push_str(">] TJ ET\n");
@@ -695,7 +695,7 @@ impl Editor {
         out.buf.extend_from_slice(b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
         let (cat, tree, info, res) = (out.id(), out.id(), out.id(), out.id());
         let mut fonts = String::new();
-        for (i, used) in cx.used.iter().enumerate().filter(|(_, u)| !u.is_empty()) {
+        for (&i, used) in &cx.used {
             let id = write_font(&mut out, i, used);
             let _ = write!(fonts, "/F{i} {id} 0 R ");
         }
@@ -839,16 +839,20 @@ fn bookmarks(out: &mut Out, heads: &[Head], pages: &[usize]) -> Option<usize> {
 }
 
 fn write_font(out: &mut Out, file: usize, used: &BTreeMap<u16, char>) -> usize {
-    let face = Face { font: file as u8 / 2, bold: file % 2 == 1, italic: false };
-    let f = face.font();
-    let name = format!("LILAVA+Lila{}{}", ["Sans", "Serif", "Mono", "Math"][file / 2], if face.bold { "-Bold" } else { "" });
+    let f = of_file(file);
+    let own = crate::fonts::list().into_iter().find_map(|(n, files)| files.into_iter().find(|x| x.0 == file).map(|x| (n, x.1, x.2)));
+    let bold = own.map_or(file % 2 == 1, |o| o.1);
+    let name = match own {
+        Some((n, bold, italic)) => format!("LILAVA+{}{}", n.chars().filter(char::is_ascii_alphanumeric).collect::<String>(), ["", "-Bold", "-Italic", "-BoldItalic"][bold as usize + 2 * italic as usize]),
+        None => format!("LILAVA+Lila{}{}", ["Sans", "Serif", "Mono", "Math"][file.min(6) / 2], if bold { "-Bold" } else { "" }),
+    };
     let (id, cid, desc, data, uni) = (out.id(), out.id(), out.id(), out.id(), out.id());
     let bytes = subset(f, used);
     out.stream(data, &format!("/Length1 {}", bytes.len()), &bytes);
     let k = |v: f32| (v * 1000.0).round();
     out.obj(desc, &format!(
         "<</Type/FontDescriptor/FontName/{name}/Flags {}/FontBBox[{} {} {} {}]/ItalicAngle 0/Ascent {}/Descent {}/CapHeight 700/StemV {}/FontFile2 {data} 0 R>>",
-        [4, 6, 5, 4][file / 2], k(f.bbox[0]), k(f.bbox[1]), k(f.bbox[2]), k(f.bbox[3]), k(f.ascent), k(f.descent), if face.bold { 140 } else { 80 }
+        if own.is_some() { 4 } else { [4, 6, 5, 4][file.min(6) / 2] }, k(f.bbox[0]), k(f.bbox[1]), k(f.bbox[2]), k(f.bbox[3]), k(f.ascent), k(f.descent), if bold { 140 } else { 80 }
     ));
     let widths: String = used.keys().map(|g| format!("{g}[{}]", k(f.glyph_width(*g)))).collect();
     out.obj(cid, &format!(

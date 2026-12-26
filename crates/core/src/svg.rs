@@ -764,6 +764,7 @@ impl<'a> Page<'a> {
 }
 /// Which of the fonts here is nearest to a list of names.
 fn family(f: &str) -> u8 {
+    if let Some(f) = crate::fonts::among(f) { return f; }
     if f.contains("mono") || f.contains("Courier") { 2 } else if f.contains("serif") && !f.contains("sans") || f.contains("Times") || f.contains("Georgia") { 1 } else { 0 }
 }
 /// The parts of a line inside of an outline without dents.

@@ -617,5 +617,19 @@
  "Back by one letter": "Viena raide atgal",
  "On by one letter": "Viena raide pirmyn",
  "Report in sentences": "Ataskaita sakiniais",
- "Scores choose the words, in two languages. Another person, and pages end elsewhere": "Žodžius parenka įvertinimai, dviem kalbomis. Kitas žmogus, ir puslapiai baigiasi kitur"
+ "Scores choose the words, in two languages. Another person, and pages end elsewhere": "Žodžius parenka įvertinimai, dviem kalbomis. Kitas žmogus, ir puslapiai baigiasi kitur",
+ "Fonts": "Šriftai",
+ "Add font files": "Pridėti šrifto failus",
+ "From Google Fonts, by name": "Iš „Google Fonts“, pagal pavadinimą",
+ "Get it": "Gauti",
+ "Get it from Google Fonts": "Gauti iš „Google Fonts“",
+ "used here, but nobody brought it yet": "čia naudojamas, bet dar neįkeltas",
+ "Getting the font…": "Gaunamas šriftas…",
+ "is here.": "įkeltas.",
+ "regular": "įprastas",
+ "bold": "pusjuodis",
+ "italic": "kursyvas",
+ "bold italic": "pusjuodis kursyvas",
+ "Name of a font": "Šrifto pavadinimas",
+ "There is no font of this name in the collection": "Kolekcijoje tokio šrifto nėra"
 }

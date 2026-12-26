@@ -66,6 +66,7 @@ Size, margins and language of the document. Put it near the top, because it deci
 - `gap` (number) Space between elements.
 - `title` (text) Name of the document, for the window and the PDF.
 - `color` (color) Background.
+- `font` (font) Letters of everything that doesn't say its own: `sans`, `serif`, `mono`, or one that was brought in under Fonts in the menu, by the tool `fonts`, or by `PUT /api/fonts/Lato`.
 - `flow` ("pages" | "taller" | "off") What happens when it is full: new pages, one tall page as on a website, or nothing.
 - `lang` ("en" | "en-US" | "lt" | "lv" | "et" | "pl" | "de" | "fr" | "es" | "it" | "pt" | "nl" | "sv" | "nb" | "da" | "fi" | "cs" | "uk" | "ru") Language of numbers, dates and sorting. `lang = "payload.language or en"` follows the reader.
 - `langs` (list) Languages the document has, the first one being the usual. See `words`.
@@ -183,7 +184,7 @@ What `text`, `heading`, `note`, `footer` and `header` have in common.
 - `italic` (flag) Slanted letters.
 - `color` (color) Color of the letters.
 - `align` ("left" | "center" | "right" | "justify") Side the lines begin on.
-- `font` ("sans" | "serif" | "mono") Kind of letters.
+- `font` (font) `sans`, `serif`, `mono`, or the name of one that was brought in, such as "Lato".
 - `leading` (number) Distance of lines, such as 1.4.
 
 ## Options of any element {anywhere}

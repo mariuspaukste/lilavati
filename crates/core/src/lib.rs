@@ -18,6 +18,7 @@ pub mod editor;
 mod file;
 pub mod flow;
 pub mod font;
+pub mod fonts;
 pub mod grid;
 pub mod html;
 pub mod hyphen;

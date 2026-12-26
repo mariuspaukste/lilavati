@@ -91,10 +91,10 @@ struct Spot {
 /// Lays out a page, or remembers it: a long one is asked for again by each
 /// sheet of paper that a part of it stands on.
 pub(crate) fn still(html: &str, w: f32, ink: Color, paper: Option<Rc<Lang>>, assets: &mut Vec<Rc<str>>) -> Rc<Still> {
-    type Known = (String, f32, Color, Option<Rc<Lang>>, Rc<Still>);
+    type Known = (String, f32, Color, Option<Rc<Lang>>, Rc<Still>, u32);
     thread_local!(static LAST: std::cell::RefCell<Vec<Known>> = const { std::cell::RefCell::new(vec![]) });
     let same = |a: &Option<Rc<Lang>>, b: &Option<Rc<Lang>>| match (a, b) { (Some(a), Some(b)) => Rc::ptr_eq(a, b) || a.code == b.code, (None, None) => true, _ => false };
-    let known = LAST.with_borrow(|l| l.iter().find(|k| k.1 == w && k.2 == ink && k.0 == html && same(&k.3, &paper)).map(|k| k.4.clone()));
+    let known = LAST.with_borrow(|l| l.iter().find(|k| k.1 == w && k.2 == ink && k.0 == html && k.5 == crate::fonts::rev() && same(&k.3, &paper)).map(|k| k.4.clone()));
     if let Some(s) = known {
         return s;
     }
@@ -104,7 +104,7 @@ pub(crate) fn still(html: &str, w: f32, ink: Color, paper: Option<Rc<Lang>>, ass
     if assets.len() == had && !s.art.iter().any(|m| matches!(m.prim, Prim::Image { .. })) {
         LAST.with_borrow_mut(|l| {
             l.truncate(23);
-            l.insert(0, (html.into(), w, ink, paper, s.clone()));
+            l.insert(0, (html.into(), w, ink, paper, s.clone(), crate::fonts::rev()));
         });
     }
     s

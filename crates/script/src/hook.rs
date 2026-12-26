@@ -8,7 +8,7 @@ use lilavati_core::date;
 use lilavati_core::data::{Cell, Data, Table};
 use lilavati_core::json::Json;
 use lilavati_core::lang::{built_in, Lang};
-use lilavati_core::font::{Face, FONTS};
+use lilavati_core::font::Face;
 use lilavati_core::model::{Color, Rect};
 use lilavati_lua::{Lua, Result, TableRef, Value, Vals};
 use std::collections::HashMap;
@@ -593,7 +593,7 @@ fn setup(l: &mut Lua<Host>) {
                 v => of.iter().position(|o| *o == v.show()).map(|i| i as u8).ok_or_else(|| format!("{k} must be one of {}", of.join(", ")).into()),
             }
         };
-        let face = Face { font: pick("font", &FONTS)?, bold: t.get_str("bold").truthy(), italic: t.get_str("italic").truthy() };
+        let face = Face { font: match t.get_str("font") { Value::Nil => 0, v => lilavati_core::fonts::number(&v.show()).map_err(|e| e)? }, bold: t.get_str("bold").truthy(), italic: t.get_str("italic").truthy() };
         let align = pick("align", &["left", "center", "right"])?;
         let color = g.color("fill")?.unwrap_or(Color(0x1919_19ff));
         let (mut s, mut size) = (s.replace('\n', " "), g.num("size", 14.0)?.clamp(1.0, 2000.0));

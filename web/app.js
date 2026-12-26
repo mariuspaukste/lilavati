@@ -13,7 +13,8 @@ import { editor, statement } from './code.js';
 import { read as readGuide } from './guide.js';
 import { forms } from './form.js';
 import { texts } from './texts.js';
-import { home as listing } from './home.js';
+import { home as listing, keep as store } from './home.js';
+import { fonts } from './fonts.js';
 import { versions, waiting } from './history.js';
 import { theme, THEMES } from './theme.js';
 
@@ -22,6 +23,10 @@ import { theme, THEMES } from './theme.js';
 const native = new URLSearchParams(location.search).has('native');
 const E = charts.charted(native ? (await import('./engine-native.js')).connect() : await fromWasm(await fetch('lilavati.wasm')));
 await Promise.all(FAMILY.map(async (_, i) => document.fonts.add(await new FontFace('lila' + i, E.bytes('@font', '' + i).slice().buffer).load())));
+
+// Fonts that somebody brought in. What was laid out with others is made anew.
+const letters = fonts({ E, keep: store, sheet: (...a) => sheet(...a), done: () => done(), toast: m => toast(m), pick: (...a) => pick(...a), far: () => shelf.fonts(), again: () => { const s = E.text('@save'); if (state?.script) E.text('@write', s); else E.text('@resume', s); forgetPictures(); changed(); } });
+await letters.start();
 
 const scene = $('scene'), overlay = $('overlay'), stage = $('stage');
 const sc = scene.getContext('2d'), oc = overlay.getContext('2d');
@@ -183,7 +188,7 @@ const table = n => state.tables.find(t => t.name === n);
 const lines = v => (Array.isArray(v) ? v : []).join('\n');
 // key, label, type, extra
 const FIELDS = {
-  text: [['size', 'Size', 'number'], ['font', 'Font', ['sans', 'serif', 'mono']], ['align', 'Align', ['left', 'center', 'right']], ['leading', 'Line height', 'number'], ['fill', 'Color', 'color'], ['bold', 'Bold', 'check'], ['italic', 'Italic', 'check'], ['md', 'Use **bold**, # headings, - lists', 'check', 1], ['text', 'Text', 'area']],
+  text: [['size', 'Size', 'number'], ['font', 'Font', letters.names()], ['align', 'Align', ['left', 'center', 'right']], ['leading', 'Line height', 'number'], ['fill', 'Color', 'color'], ['bold', 'Bold', 'check'], ['italic', 'Italic', 'check'], ['md', 'Use **bold**, # headings, - lists', 'check', 1], ['text', 'Text', 'area']],
   rect: [['fill', 'Fill', 'paint'], ['stroke', 'Border', 'paint'], ['stroke_w', 'Border width', 'number'], ['radius', 'Corner radius', 'number']],
   ellipse: [['fill', 'Fill', 'paint'], ['stroke', 'Border', 'paint'], ['stroke_w', 'Border width', 'number']],
   line: [['stroke', 'Color', 'color'], ['stroke_w', 'Thickness', 'number']],
@@ -1170,7 +1175,7 @@ $('menu').onclick = () => {
   const r = $('menu').getBoundingClientRect();
   if (limited) return pop([r.right, r.bottom], [['Fit to screen', fit], ['Export PDF', () => exportPdf()], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua']], true);
   pop([r.right, r.bottom], [
-    ['Look of the tool', () => pop([r.right, r.bottom], THEMES.map(([k, l]) => [l, () => theme.choose(k), theme.chosen === k]), true), null, THEMES.find(t => t[0] === theme.chosen)[1]], ['Layers', () => { tab = 'layers'; propsOpen = true; propsKey = ''; changed(); }], ['Settings and components', () => { tab = 'settings'; propsOpen = true; propsKey = ''; changed(); }], ['Texts', () => library.open(), null, state.texts.length ? '' + state.texts.length : ''], ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''], ...(state.script ? [] : [['Run a command script', luaSheet]]), ['Check layout', checkSheet], ['Pages', pageSheet], ['Fit to screen', fit], '-',
+    ['Look of the tool', () => pop([r.right, r.bottom], THEMES.map(([k, l]) => [l, () => theme.choose(k), theme.chosen === k]), true), null, THEMES.find(t => t[0] === theme.chosen)[1]], ['Layers', () => { tab = 'layers'; propsOpen = true; propsKey = ''; changed(); }], ['Settings and components', () => { tab = 'settings'; propsOpen = true; propsKey = ''; changed(); }], ['Texts', () => library.open(), null, state.texts.length ? '' + state.texts.length : ''], ['Fonts', () => letters.open()], ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''], ...(state.script ? [] : [['Run a command script', luaSheet]]), ['Check layout', checkSheet], ['Pages', pageSheet], ['Fit to screen', fit], '-',
     ['Export PDF', () => exportPdf()], ['Export PDF for each…', eachSheet], ['Export web page', async () => { await layer.measure().catch(() => {}); download(await alone(E.text('@html')), fileName('.html'), 'text/html'); }, null, 'HTML'], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua, readable'], ...(state.script ? [] : [['Save packed', () => download(E.bytes('@pack').slice(), fileName('.lila'), 'application/octet-stream'), null, '.lila, small']]), ['Import', () => pick('.docx,.psd,.svg,.xlsx,.csv,.md,.markdown,.qmd,.ipynb,.tex,.bib,.html,.htm,.css,.png,.jpg,.jpeg', takeForeign, true), null, 'Word, Photoshop, SVG, LaTeX'], ['Open', () => pick('.lua,.lila,.csv,.tsv,.json,.html', f => /\.(lua|lila)$/i.test(f.name) ? replaceDoc('Open ' + f.name, () => takeFile(f)) : takeFile(f))], '-',
     ...(guest || shared ? [['Keep a copy here', async () => { if (await shelf.signed()) { shelf.begin(state.script ? E.text('@save') : E.bytes('@pack').slice(), state.title); return; } const i = await shelf.add(state.title, state.script ? E.text('@save') : E.bytes('@pack').slice()); toast('It is among your templates now.'); if (!shared) { guest = false; shelf.adopt(i); } }]] : []), ...(shared && !limited && shared.may === 'edit' ? [['History', () => versions({ sheet, done, toast }, state.title, { versions: () => shared.history({ versions: true }), compare: (from, to) => shared.history({ from, to }), mark: (rev, label) => shared.history({ rev, label }), restore: async rev => { const { script } = await shared.history({ rev }); E.text('@write', script); changed(); shared.touch(); } }).catch(e => toast(e.message))]] : []), ['All templates', () => $('back').onclick()], ['New document', () => { shelf.leave(); shelf.begin(BLANK); }], ['Examples', examplesSheet], ...(Object.keys(LANGS).length > 1 ? [['Language of this app', () => pop([innerWidth - 220, 60], Object.entries(LANGS).map(([c, n]) => [n, () => choose(c), c === ui])), null, LANGS[ui]]] : []), ['Share or publish', shareSheet],
   ], true);
@@ -1184,7 +1189,7 @@ const library = texts({ E, sheet, done, toast, pick, download, changed: () => { 
 /** The server of this page, whose owner signs in. On one's own computer it can be told in the address. */
 const SITE = (m => location.host === m?.dataset.for ? m.content : ['localhost', '127.0.0.1'].includes(location.hostname) ? new URLSearchParams(location.search).get('server') : null)(document.querySelector('meta[name=lilavati-server]'));
 /** Templates and documents, in the database or in this browser. */
-const shelf = listing({
+const shelf = listing({ letters,
   E, sheet, done, toast, pop, pick, download, give: l => E.text('@share', JSON.stringify(l)),
   open: (body, name) => { if (!load(body, name)) return false; guest = false; limited = false; savedRev = state.rev; setMode(state.script ? 'script' : 'edit'); return true; },
   now: () => state.script ? E.text('@save') : E.bytes('@pack').slice(),
@@ -1383,7 +1388,7 @@ if (meet && !shown) {
     shown = await new Promise(ok => {
       const late = setTimeout(() => { toast("The shared document doesn't answer. Check the connection and open the link again."); shared?.leave(); shared = null; ok(false); }, 8000);
       shared = together({
-        E, address: u, say: toast, library: given, waiting: suggests,
+        E, address: u, say: toast, library: given, waiting: suggests, fonts: async list => { if (await letters.take(list, async id => { const r = await fetch(u.replace(/^ws/, 'http').replace('/live/', '/font/') + '/' + id); if (!r.ok) throw 0; return new Uint8Array(await r.arrayBuffer()); })) letters.again(); },
         busy: () => { code.flush(); return !!editing || pressed > 0; },
         status: s => { badge.hidden = !s; badge.textContent = t(WORDS[s] ?? ''); badge.dataset.on = s ?? ''; },
         start: m => { E.text('@resume', m.text); forgetPictures(); fit(); changed(); watchData(); guest = true; clearTimeout(late); limited = m.may === 'fill'; setMode({ edit: 'script', fill: 'fill' }[m.may] ?? 'view'); ok(true); },

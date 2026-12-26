@@ -1,7 +1,7 @@
 //! The document: pages, data and a z-ordered list of nodes.
 use crate::art::Mark;
 use crate::data::{Cell, Data, Setting};
-use crate::font::{Face, FONTS};
+use crate::font::Face;
 use crate::json::Json;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -501,7 +501,7 @@ impl Node {
             Kind::Text(t) => j
                 .with("text", &*t.text)
                 .with("size", t.size)
-                .with("font", FONTS[t.face.font as usize])
+                .with("font", crate::fonts::name(t.face.font))
                 .with("bold", t.face.bold)
                 .with("italic", t.face.italic)
                 .with("align", ["left", "center", "right", "justify"][t.align as usize])
@@ -593,6 +593,8 @@ pub struct Page {
     /// Phones show the page as it is, smaller, instead of rearranging it.
     pub fixed: bool,
     pub flow: Flowing,
+    /// The font where none is named, see `fonts.rs`.
+    pub font: u8,
 }
 
 /// What happens when content outgrows the place it was drawn in.
@@ -655,7 +657,7 @@ pub struct Doc {
 impl Default for Doc {
     fn default() -> Self {
         Doc {
-            page: Page { w: 794.0, h: 1123.0, color: Color(0xFFFF_FFFF), count: 1, single: false, fixed: false, flow: Flowing::Off },
+            page: Page { w: 794.0, h: 1123.0, color: Color(0xFFFF_FFFF), count: 1, single: false, fixed: false, flow: Flowing::Off, font: 0 },
             nodes: vec![],
             bounds: vec![],
             index: HashMap::new(),

@@ -109,6 +109,13 @@ impl Editor {
             // Formulas need shapes that computers don't have.
             css += &format!("@font-face{{font-family:lilamath;src:url(data:font/ttf;base64,{})}}", crate::image::to_base64(crate::font::FILES[6]));
         }
+        for (name, files) in crate::fonts::list() {
+            // The page has to look the same where nobody has this font.
+            if !wide.contains(&format!("'{name}',Arial")) && !phone.contains(&format!("'{name}',Arial")) { continue; }
+            for (file, bold, italic) in files {
+                css += &format!("@font-face{{font-family:'{name}';font-weight:{};font-style:{};src:url(data:font/ttf;base64,{})}}", if bold { 700 } else { 400 }, if italic { "italic" } else { "normal" }, crate::image::to_base64(crate::font::of_file(file).data));
+            }
+        }
         format!(
             "<!DOCTYPE html>\n<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>{}</title>\n<meta name=\"generator\" content=\"Lilavati\">\n<style>{css}</style>\n</head>\n<body>\n{wide}{phone}</body>\n</html>\n",
             self.doc.data.lang().code,
@@ -255,7 +262,7 @@ fn shape(o: &mut String, p: &Prim, tip: &str, assets: &[std::rc::Rc<str>]) {
         }
         Prim::Text { x, y, s, size, face, color, align } => {
             // Lila's fonts have the widths of these, so lines keep their length.
-            let family = ["Arial,'Liberation Sans',sans-serif", "'Times New Roman','Liberation Serif',serif", "'Courier New','Liberation Mono',monospace", "lilamath,serif"][face.font.min(3) as usize];
+            let family = ["Arial,'Liberation Sans',sans-serif", "'Times New Roman','Liberation Serif',serif", "'Courier New','Liberation Mono',monospace", "lilamath,serif"].get(face.named().font as usize).map_or_else(|| format!("'{}',Arial,sans-serif", crate::fonts::name(face.named().font)), |s| s.to_string());
             let _ = write!(o, "<text x=\"{}\" y=\"{}\" font-size=\"{}\" font-family=\"{family}\"", n(*x), n(*y), n(*size));
             if face.bold {
                 o.push_str(" font-weight=\"700\"");

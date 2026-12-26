@@ -1,6 +1,7 @@
 // The HTTP interface against its own description: every answer has a status and
 // a shape that openapi.json tells of.
 //   node tests/api.mjs dist/lilavati.wasm
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { sleep, suite } from './chrome.mjs';
@@ -94,6 +95,20 @@ const checks = {
     assert.equal((await ask('DELETE', '/api/queries/Total')).status, 200);
     assert.equal((await ask('DELETE', '/api/tables/sales')).status, 200);
     assert.equal((await ask('DELETE', '/api/tables/sales')).status, 422);
+  },
+  async 'fonts, and what happened to a document'() {
+    const file = readFileSync(new URL('../crates/core/fonts/serif-italic.ttf', import.meta.url));
+    const put = await ask('PUT', '/api/fonts/Garden', file, { type: 'font/ttf' });
+    assert.deepEqual([put.got.name, put.got.bold, put.got.italic], ['Garden', false, true]);
+    assert.equal((await ask('PUT', '/api/fonts/Bad', 'no font', { type: 'font/ttf' })).status, 422);
+    assert.equal((await ask('GET', '/api/fonts')).got.length, 1);
+    assert.equal((await ask('DELETE', '/api/fonts/Garden')).status, 200);
+    assert.equal((await ask('DELETE', '/api/fonts/Garden')).status, 422);
+    await ask('PUT', '/api/documents/Twice', 'text("one")', lua); await ask('PUT', '/api/documents/Twice', 'text("two")', lua);
+    const v = (await ask('GET', '/api/documents/Twice/versions')).got;
+    assert.ok(v.length >= 2 && v[0].there, JSON.stringify(v));
+    assert.equal((await ask('GET', '/api/documents/Nothing/versions')).status, 404);
+    await ask('DELETE', '/api/documents/Twice');
   },
   async 'every operation was tried'() { assert.deepEqual(Object.values(spec.paths).flatMap(p => Object.values(p)).map(o => o.operationId).filter(o => o && !met.has(o)), []); },
 };

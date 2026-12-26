@@ -25,6 +25,7 @@ const OWN = [
   tool('share', 'Links to the open document for other people. Without do: all there are. do = new makes one that can be cancelled alone and may end by itself. do = cancel takes away one by its id, or with all = true every link of this document, also those of the tool links, which are other ones from then on. Ask the person before cancelling.', { do: { type: 'string', enum: ['list', 'new', 'cancel'] }, may: { type: 'string', enum: ['view', 'fill', 'edit'], description: 'fill changes only the settings' }, label: { type: 'string', description: 'for whom' }, days: { type: 'integer', minimum: 0, description: 'until it ends. 0 for no end' }, id: { type: 'string' }, all: { type: 'boolean' } }),
   tool('tables', 'The owner\'s private SQL tables, to look after and to work on. They are kept apart from all documents, which get only the answers of queries. Without do: names, columns and numbers of rows. do = put makes or replaces a whole table from CSV with a heading. do = add puts more rows from CSV at its end, columns found by name. do = change runs one INSERT, UPDATE or DELETE and says how many rows it touched. do = undo brings back the rows from before the last put, add or change. To look at rows, use queries with do = try. Before you delete or overwrite rows that you didn\'t make, say which and how many, and ask.', { do: { type: 'string', enum: ['list', 'put', 'add', 'change', 'undo', 'remove'] }, name: { type: 'string', description: 'letters, digits and _' }, csv: { type: 'string' }, sql: { type: 'string', description: 'for change' } }, [], { destructiveHint: true }),
   tool('queries', 'SQL questions (SQLite, SELECT only) to the owner\'s tables, each with a name. A document asks one with data("sales", { query = "Sales by month" }) and gets the answer as a table, never the SQL or what is behind it. Everyone with a link to the document can get at the whole answer, so add things up and leave out names of people who aren\'t shown. do = try shows the first rows. do = set keeps one for the documents in the list, or the open one. Answers follow the tables.', { do: { type: 'string', enum: ['list', 'try', 'set', 'remove'] }, name: { type: 'string' }, sql: { type: 'string' }, documents: { type: 'array', items: { type: 'string' }, description: 'names of documents that may ask it, or "*" for all' } }, [], { destructiveHint: true }),
+  tool('fonts', 'Fonts beside sans, serif and mono, for all documents. do = add brings one in from the https address of a .ttf or .woff, such as https://raw.githubusercontent.com/google/fonts/main/ofl/lato/Lato-Regular.ttf, one file for each style. Then page{ font = "Lato" } or font-family in HTML. do = remove takes a family away.', { do: { type: 'string', enum: ['list', 'add', 'remove'] }, url: { type: 'string' }, name: { type: 'string', description: 'the family it will be known by, if not its own name' } }),
   tool('remove_document', 'Delete a document for good. Ask the person first.', { name }, ['name'], { destructiveHint: true }),
 ];
 const text = (t, isError = false) => ({ content: [{ type: 'text', text: typeof t === 'string' ? t : JSON.stringify(t) }], isError });
@@ -57,7 +58,27 @@ export class Space {
     this.held = new Set();
     // Everyone who adds elements has numbers of their own. These are Claude's.
     engine.text('@block', '1');
+    for (const k of store.list('font:')) try { this.learn(store.get(k), JSON.parse(store.get('about:' + k)).name); } catch { /* it is damaged */ }
   }
+
+  // ---- fonts, for all documents
+
+  learn(data, name) { return JSON.parse(this.E.text('@addfont', JSON.stringify({ data, name }))); }
+  fonts() { return this.store.list('about:font:').map(k => JSON.parse(this.store.get(k))); }
+  /** A file, as base64. The same style of the same family is replaced. */
+  addFont(data, name) {
+    if (data.length > 1.9e6) throw new Error('a font may have 1.4 MB at most. Take one with fewer letters');
+    if (this.fonts().length >= 40) throw new Error('there are 40 font files already. Remove some first');
+    const a = this.learn(data, name), id = [...data].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7).toString(36) + data.length.toString(36), key = `font:${a.name}|${a.bold ? 'b' : ''}${a.italic ? 'i' : ''}`, about = { ...a, id };
+    this.store.put(key, data); this.store.put('about:' + key, JSON.stringify(about));
+    this.open = null;
+    for (const d of this.all()) { const f = this.fontsOf(d.name); if (f.some(f => f.id === id)) this.send(d.name, { type: 'fonts', fonts: f }); }
+    return about;
+  }
+  dropFont(name) { const all = this.fonts().filter(f => f.name.toLowerCase() === String(name).toLowerCase()); if (!all.length) throw new Error(`there is no font ${name}`); for (const f of all) { const key = `font:${f.name}|${f.bold ? 'b' : ''}${f.italic ? 'i' : ''}`; this.store.delete(key); this.store.delete('about:' + key); } this.E.text('@dropfont', all[0].name); this.open = null; return { removed: all[0].name }; }
+  fontFile(id) { const f = this.fonts().find(f => f.id === id); return f ? Uint8Array.from(atob(this.store.get(`font:${f.name}|${f.bold ? 'b' : ''}${f.italic ? 'i' : ''}`)), c => c.charCodeAt(0)) : null; }
+  /** Those that a document speaks of, or something that it uses. */
+  fontsOf(n) { const i = this.info(n); if (!i) return []; const text = this.store.get(`version:${n}:${i.rev}`), all = (text + (this.draft(n)?.text ?? '') + this.libraries(text, n).map(l => l.text ?? '').join('')).toLowerCase(); return this.fonts().filter(f => all.includes(f.name.toLowerCase())); }
 
   info(n) { const j = this.store.get('doc:' + n); return j ? JSON.parse(j) : null; }
   /** What another document gets of this one: its text, if it says that it shares. */
@@ -200,7 +221,7 @@ export class Space {
   hello(n, may) {
     const o = this.load(n), block = (+this.store.get('blocks') || 1) + 1;
     this.store.put('blocks', '' + block);
-    return { type: 'doc', name: n, rev: o.rev, text: o.text, may, block, done: o.done, library: this.libraries(o.text, n), waiting: may === 'edit' ? this.waiting(n) : null };
+    return { type: 'doc', name: n, rev: o.rev, text: o.text, may, block, done: o.done, library: this.libraries(o.text, n), waiting: may === 'edit' ? this.waiting(n) : null, fonts: this.fontsOf(n) };
   }
 
   /** Someone changed the document in the page, starting from version `rev`. */
@@ -502,6 +523,15 @@ export class Space {
         if (a.do === 'set') return this.ask_as(a.name, { sql: a.sql, documents: a.documents ?? (this.query(clean(a.name)) || !this.info(at) ? undefined : [at]) });
         if (a.do === 'remove') return this.forget(clean(a.name));
         return this.queries();
+      }
+      case 'fonts': {
+        if (a.do === 'remove') return this.dropFont(a.name);
+        if (a.do !== 'add') return { fonts: this.fonts(), wanted: this.E.call('@fonts').filter(f => !f.files.length).map(f => f.name) };
+        if (!/^https:\/\//.test(a.url ?? '')) throw new Error('give the https address of a .ttf or .woff file');
+        const r = await fetch(a.url).catch(() => null), b = r?.ok && new Uint8Array(await r.arrayBuffer());
+        if (!b) throw new Error(`this address gives no file${r ? `: ${r.status}` : ''}`);
+        let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192));
+        return this.addFont(btoa(s), a.name);
       }
       case 'remove_document': return this.remove(a.name);
     }

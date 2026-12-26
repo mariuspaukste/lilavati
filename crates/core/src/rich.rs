@@ -671,11 +671,11 @@ fn grow(part: &mut Vec<Bit>, c: char, look: &Look) {
 /// When there are many, those not asked for since the last clearing go.
 #[derive(Default)]
 struct Lately { now: Kept, before: Kept }
-type Kept = std::collections::HashMap<(String, Face, [u32; 2], bool, String), Rc<Ready>>;
+type Kept = std::collections::HashMap<(String, Face, [u32; 3], bool, String), Rc<Ready>>;
 thread_local!(static LATELY: std::cell::RefCell<Lately> = Default::default());
 
 fn paragraph(body: &str, base: &Look, justify: bool, lang: &str) -> Rc<Ready> {
-    let key = (body.to_string(), base.face, [base.size.to_bits(), base.color.0], justify, lang.to_string());
+    let key = (body.to_string(), base.face, [base.size.to_bits(), base.color.0, crate::fonts::rev()], justify, lang.to_string());
     LATELY.with_borrow_mut(|k| {
         if let Some(r) = k.now.get(&key) { return r.clone(); }
         let r = k.before.remove(&key).unwrap_or_else(|| {

@@ -13,7 +13,7 @@ const day = s => new Date(s).toLocaleDateString([], { day: 'numeric', month: 'sh
  * site: the server of this page, or null. changed(): the list has to be made anew.
  * local: what this browser keeps, with read() and remove(id). readable(body): its text.
  */
-export function server({ site, give, find, tile, sheet, done, toast, pop, pick, file, get, put, drop, copy, changed, local, readable }) {
+export function server({ letters, site, give, find, tile, sheet, done, toast, pop, pick, file, get, put, drop, copy, changed, local, readable }) {
   /** Its address, the word that signs in, what is there, and whether it answers. */
   let at = null, word = null, all = [], locked = false, up = false, alone = false, later = false, draw = () => {};
   const box = el('section', { hidden: true }), row = (...c) => el('div', { className: 'row' }, ...c), button = (label, onclick, className = '') => el('button', { onclick, className }, label);
@@ -26,6 +26,17 @@ export function server({ site, give, find, tile, sheet, done, toast, pop, pick, 
     return j;
   }
   const one = (part, name) => `${part}/${encodeURIComponent(name)}`;
+
+  /** The fonts of the server, once somebody is signed in. */
+  const raw = async (path, o = {}) => { const r = await fetch(at.replace(/shelf$/, 'fonts') + path, { ...o, headers: word ? { authorization: 'Bearer ' + word } : {} }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? r.status); return r; };
+  const fonts = () => on() ? { put: (bytes, name) => raw(name ? '?name=' + encodeURIComponent(name) : '', { method: 'PUT', body: bytes }), drop: name => raw('/' + encodeURIComponent(name), { method: 'DELETE' }) } : null;
+  let had = '';
+  async function lettered() {
+    const list = await (await raw('')).json(), now = JSON.stringify(list);
+    if (now === had) return;
+    had = now;
+    await letters.take(list, async id => new Uint8Array(await (await raw('/' + id)).arrayBuffer()));
+  }
 
   /** An address from a link. The person says whether this server belongs here. */
   function join(address) {
@@ -84,7 +95,7 @@ export function server({ site, give, find, tile, sheet, done, toast, pop, pick, 
     word ??= await get('word').catch(() => null) ?? null;
     alone = !word && !!await get('alone').catch(() => false);
     if (at && !alone) try {
-      if (word || !/\/me\/shelf$/.test(at)) { ({ documents: all, locked } = await ask('shelf', { first: true })); up = true; }
+      if (word || !/\/me\/shelf$/.test(at)) { ({ documents: all, locked } = await ask('shelf', { first: true })); up = true; await lettered().catch(() => {}); }
       else { const r = await fetch(at); locked = (await r.json()).locked !== false; up = false; all = []; }
     } catch (e) { all = []; if (!e.locked) { up = null; locked = !!word && locked; } if (word && !e.locked) toast(`${t('The server doesn’t answer')}: ${e.message}`); }
     else { up = false; all = []; }
@@ -219,5 +230,5 @@ export function server({ site, give, find, tile, sheet, done, toast, pop, pick, 
         button('Save', attempt(async () => { if (!n.value.trim()) return n.focus(); const r = await ask(one('queries', n.value.trim()), { method: 'PUT', body: { sql: sql.value, documents: docs.filter(d => d[0].checked).map(d => d[0].value) } }); if (r.error) throw new Error(r.error); data(); }), 'main')));
   }
 
-  return { box, login, badge, show, gate, join, make, take, move, has: n => has(n), draw: () => draw(), get on() { return on(); } };
+  return { fonts, box, login, badge, show, gate, join, make, take, move, has: n => has(n), draw: () => draw(), get on() { return on(); } };
 }

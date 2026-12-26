@@ -1,7 +1,7 @@
 //! Element properties: reading, checking and default values.
 use crate::data::Cell;
 use crate::editor::{Editor, Op};
-use crate::font::{Face, FONTS};
+use crate::font::Face;
 use crate::json::Json;
 use crate::model::*;
 use std::rc::Rc;
@@ -117,7 +117,7 @@ pub(crate) fn patch(n: &mut Node, a: &Json, assets: &mut Vec<Rc<str>>) -> Result
                 }
                 (Kind::Path { closed, .. }, "closed") => *closed = flag(v, k)?,
                 (Kind::Text(t), "text") => t.text = string(v, k)?.replace('\r', "").replace('\t', "    ").into(),
-                (Kind::Text(t), "font") => t.face.font = pick(v, k, &FONTS)?,
+                (Kind::Text(t), "font") => t.face.font = crate::fonts::number(&string(v, k)?)?,
                 (Kind::Text(t), "bold") => t.face.bold = flag(v, k)?,
                 (Kind::Text(t), "italic") => t.face.italic = flag(v, k)?,
                 (Kind::Text(t), "wrap") => t.wrap = [crate::rich::Wrap::Plain, crate::rich::Wrap::Pretty, crate::rich::Wrap::Balance][pick(v, k, &WRAPS)? as usize],

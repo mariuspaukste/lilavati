@@ -17,6 +17,10 @@ impl Json {
         Json::Obj(Vec::new())
     }
     /// Builder-style insert. Does nothing on non-objects.
+    /// The same if there is a value.
+    pub fn with_some(self, k: &str, v: Option<impl Into<Json>>) -> Json {
+        match v { Some(v) => self.with(k, v), None => self }
+    }
     pub fn with(mut self, key: &str, v: impl Into<Json>) -> Json {
         if let Json::Obj(o) = &mut self {
             o.push((key.into(), v.into()));

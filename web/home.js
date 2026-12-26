@@ -23,6 +23,8 @@ function shelf(mode, use) {
   });
 }
 const get = k => shelf('readonly', s => s.get(k)), put = (k, v) => shelf('readwrite', s => s.put(v, k));
+/** The same place, for fonts. */
+export const keep = { get, put, drop: k => shelf('readwrite', s => s.delete(k)), keys: () => shelf('readonly', s => s.getAllKeys()) };
 const fresh = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const when = ms => { const d = new Date(ms), days = Math.floor((new Date().setHours(24, 0, 0, 0) - ms) / 864e5); return days < 1 ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString([], { day: 'numeric', month: 'short', ...days > 300 && { year: 'numeric' } }); };
 const same = (a, b) => typeof a === typeof b && (typeof a === 'string' ? a === b : a.length === b.length && a.every((x, i) => x === b[i]));
@@ -31,7 +33,7 @@ const same = (a, b) => typeof a === typeof b && (typeof a === 'string' ? a === b
  * E: the engine. open(body, name): show it in the editor. now(): what is open, as text or bytes.
  * Everything else comes from the page: menus, dialogs, files.
  */
-export function home({ E, give, feed, open, now, title, blank, sheet, done, toast, pop, pick, download, port, examples, themes, site, readable }) {
+export function home({ E, give, feed, open, now, title, blank, sheet, done, toast, pop, pick, download, port, examples, themes, site, readable, letters }) {
   let current = null, body = null, held = Promise.resolve();
   /** One after another, so that a quick second save never overtakes the first. */
   const queue = f => (held = held.then(f, f));
@@ -111,7 +113,7 @@ export function home({ E, give, feed, open, now, title, blank, sheet, done, toas
   ]);
 
   const drop = k => shelf('readwrite', s => s.delete(k));
-  const far = server({ site, give, find, tile, sheet, done, toast, pop, pick, file: i => file(i), get, put, drop, changed: () => show(), readable, copy: async (name, text) => start(await add(name, text, { named: name })), local: { read, remove: async id => { await drop('item:' + id); if (current === id) { current = null; body = null; await drop('last'); } } } });
+  const far = server({ letters, site, give, find, tile, sheet, done, toast, pop, pick, file: i => file(i), get, put, drop, changed: () => show(), readable, copy: async (name, text) => start(await add(name, text, { named: name })), local: { read, remove: async id => { await drop('item:' + id); if (current === id) { current = null; body = null; await drop('last'); } } } });
   /** Something new, where templates are kept now. */
   const signed = async () => far.on || !!await get('word') && far.show();
   const begin = async (text, name = '') => await signed() ? far.make(name, text) : start(await add(name, text));
@@ -213,7 +215,7 @@ export function home({ E, give, feed, open, now, title, blank, sheet, done, toas
   addEventListener('popstate', e => { if (!e.state?.open && box.hidden && current) show(); });
   /** The text of the newest one with this name. */
   const text = async name => (await read()).find(i => i.name === name && typeof i.body === 'string')?.body ?? null;
-  return { text, show, begin, signed, join: far.join,
+  return { text, show, begin, signed, join: far.join, fonts: far.fonts,
     /** Whether the list comes first when the page is opened: someone has to sign in, or is. */
     first: async () => !!(await get('word') || (await get('server') ?? site) && !await get('alone')),
     hide, save, last, start, add, bring, leave: () => { current = null; body = null; }, adopt: i => { [current, body] = [i.id, i.body]; }, get listed() { return !box.hidden; }, count: async () => (await read()).length };

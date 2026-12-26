@@ -101,7 +101,7 @@ export class SpaceObject extends DurableObject {
     if (role === 'link') {
       key = decodeURIComponent(rest.shift());
       let name = '';
-      try { name = decodeURIComponent(rest[0] === 'live' ? rest.slice(1).join('/') : (rest[0] ?? '').replace(/\.\w+$/, '')); } catch { /* no name */ }
+      try { name = decodeURIComponent(rest[0] === 'font' ? rest[1] : rest[0] === 'live' ? rest.slice(1).join('/') : (rest[0] ?? '').replace(/\.\w+$/, '')); } catch { /* no name */ }
       // Everyone knows this address of the owner's part, so it opens only with a passkey.
       role = key === 'me' && PARTS.includes(rest[0]) ? 'me' : await this.ring.role(key, name);
       if (!role) return say('Not found', 404);
@@ -133,6 +133,7 @@ export class SpaceObject extends DurableObject {
         server.send(JSON.stringify(hello));
         return new Response(null, { status: 101, webSocket: client });
       }
+      if (what === 'font') { const f = space.fontsOf(decodeURIComponent(more[0])).some(f => f.id === more[1]) && space.fontFile(more[1]); return f ? new Response(f, { headers: { 'content-type': 'font/ttf', 'access-control-allow-origin': '*', 'cache-control': 'max-age=31536000, immutable' } }) : say('Not found', 404); }
       const [, n, ext] = decodeURIComponent(what).match(/^(.*)\.(\w+)$/) ?? [];
       const f = n && space.files(n, ext);
       if (f) return new Response(f[0], { headers: { 'content-type': f[1], 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': 'sandbox allow-scripts allow-popups' } });

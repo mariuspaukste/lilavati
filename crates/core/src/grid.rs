@@ -145,6 +145,7 @@ struct Known {
     w: f32,
     rows: Vec<u32>,
     lang: Rc<Lang>,
+    fonts: u32,
     shape: Rc<Shape>,
 }
 thread_local! {
@@ -371,11 +372,11 @@ impl<'a> Frame<'a> {
         // Scripts and live words may give something else each time.
         let steady = v.style.is_empty() && !v.heads.iter().chain(v.groups.iter()).any(|h| h.contains("{{"));
         let whole = TableView { cut: [0.0; 2], ..v.clone() };
-        let old = KNOWN.with_borrow(|k| k.as_ref().filter(|k| steady && k.w == w && Rc::ptr_eq(&k.t, t) && Rc::ptr_eq(&k.lang, &l) && k.v == whole && k.rows == all).map(|k| k.shape.clone()));
+        let old = KNOWN.with_borrow(|k| k.as_ref().filter(|k| steady && k.w == w && k.fonts == crate::fonts::rev() && Rc::ptr_eq(&k.t, t) && Rc::ptr_eq(&k.lang, &l) && k.v == whole && k.rows == all).map(|k| k.shape.clone()));
         let shape = old.unwrap_or_else(|| {
             let shape = Rc::new(Shape::new(v, w, t, &idx, &all, data, script));
             if steady {
-                KNOWN.set(Some(Known { t: t.clone(), v: whole, w, rows: all, lang: l, shape: shape.clone() }));
+                KNOWN.set(Some(Known { t: t.clone(), v: whole, w, rows: all, lang: l, fonts: crate::fonts::rev(), shape: shape.clone() }));
             }
             shape
         });

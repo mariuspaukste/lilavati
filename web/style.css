@@ -443,3 +443,5 @@ dialog .check input { width: auto; min-width: 18px; min-height: 18px; }
 #code .light { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 4px; background: #6fd79a; } #code .light.bad { background: #ff6b5e; }
 body.keys #code .keys { display: flex; } body.keys #code .bar { display: none; } body.keys #top, body.keys #stage, body.keys #tools, body.keys #code .grip { display: none; }
 body.keys { grid-template: "code" minmax(0, 1fr) / minmax(0, 1fr); } body.keys #code { border-top: 0; padding-top: env(safe-area-inset-top); } body.keys::after { display: none; }
+/* Fonts. */
+.row.between { justify-content: space-between; align-items: center; gap: 10px; } .row.between small { display: block; color: var(--soft); } .faces { display: grid; gap: 4px; margin: 8px 0; } .row .bad { color: var(--bad); }

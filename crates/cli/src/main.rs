@@ -18,6 +18,7 @@ OUT ends in .pdf, .html, .png, .lua, .lila or .json. Give -o more than once for 
   --filter COLUMN=VAL  show only the rows with this value
   --each COLUMN        repeat the PDF for every value of a column
   --today 2026-12-24   pretend it is another day
+  --font FILE          bring in a font (.ttf, .woff), or all in a folder
   --charts COMMAND     a program that draws the charts of echarts( ), such as
                        node web/charts.mjs. Without it they are left out
   --check              look for overlapping, cut off or tiny words
@@ -250,6 +251,11 @@ fn run(args: Vec<String>) -> Result<(), String> {
             "--payload" => payload = Some(next()?),
             "--split" => split = true,
             "--charts" => charts = Some(next()?),
+            "--font" => {
+                let at = std::path::PathBuf::from(next()?);
+                let files: Vec<_> = if at.is_dir() { std::fs::read_dir(&at).map_err(|e| format!("{}: {e}", at.display()))?.flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "ttf" || e == "woff")).collect() } else { vec![at] };
+                for f in files { lilavati_core::fonts::add(&std::fs::read(&f).map_err(|e| format!("{}: {e}", f.display()))?, None).map_err(|e| format!("{}: {e}", f.display()))?; }
+            }
             "--each" => each = Some(next()?),
             "--settings" => list = true,
             "--check" => check = true,
