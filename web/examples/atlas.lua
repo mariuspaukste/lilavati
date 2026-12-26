@@ -65,10 +65,10 @@ const colors = ['{{ color }}', '#f47230', '#00b894', '#f2a600', '#ee7fac'];
 const grid = towns.map(a => towns.map(b => rows.find(r => r.from === a && r.to === b)?.people ?? 0));
 const c = d3.chord().padAngle(.05).sortSubgroups(d3.descending)(grid);
 const g = d3.select('svg').append('g').attr('transform', 'translate(240,220)');
-const bands = g.append('g').selectAll('path').data(c).join('path').attr('d', d3.ribbon().radius(130)).attr('fill', d => colors[d.source.index]).attr('fill-opacity', .6);
-const ends = g.append('g').selectAll('path').data(c.groups).join('path').attr('d', d3.arc().innerRadius(134).outerRadius(148)).attr('fill', d => colors[d.index]);
+const bands = g.append('g').selectAll('path').data(c).join('path').attr('d', d3.ribbon().radius(120)).attr('fill', d => colors[d.source.index]).attr('fill-opacity', .6);
+const ends = g.append('g').selectAll('path').data(c.groups).join('path').attr('d', d3.arc().innerRadius(124).outerRadius(138)).attr('fill', d => colors[d.index]);
 g.append('g').selectAll('text').data(c.groups).join('text').each(d => { d.at = (d.startAngle + d.endAngle) / 2; })
-  .attr('transform', d => `rotate(${d.at * 180 / Math.PI - 90}) translate(156) ${d.at > Math.PI ? 'rotate(180)' : ''}`).attr('text-anchor', d => d.at > Math.PI ? 'end' : 'start').attr('dominant-baseline', 'central')
+  .attr('transform', d => `rotate(${d.at * 180 / Math.PI - 90}) translate(146) ${d.at > Math.PI ? 'rotate(180)' : ''}`).attr('text-anchor', d => d.at > Math.PI ? 'end' : 'start').attr('dominant-baseline', 'central')
   .text(d => `${towns[d.index]} ${d.value}`);
 ends.on('pointerenter', (e, d) => bands.classed('faint', b => b.source.index !== d.index && b.target.index !== d.index)).on('pointerleave', () => bands.classed('faint', false));
 </script>]=],
