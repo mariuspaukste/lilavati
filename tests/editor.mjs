@@ -199,11 +199,38 @@ const checks = {
     assert.ok(off[0] > 4 && Math.abs(off[0] - off[1]) < .5, off.join());
     assert.ok(await page.run(() => document.querySelector('#code .scroll').scrollWidth <= document.querySelector('#code .scroll').clientWidth + 1), 'nothing to scroll sideways');
     await page.run(() => { Object.defineProperty(window, 'innerHeight', { value: 1200 }); visualViewport.dispatchEvent(new Event('resize')); }); await settled();
-    assert.equal(await page.run(() => getComputedStyle(document.querySelector('#stage')).display), 'none');
+    // With room above the keys a strip of the result stays, and goes to the element of the line.
+    const strip = await page.run(() => { const s = document.querySelector('#stage').getBoundingClientRect(), c = document.querySelector('#code').getBoundingClientRect(); return [s.height, c.height, c.top - s.bottom]; });
+    assert.ok(strip[0] > 80 && strip[1] > strip[0] * 1.8 && strip[2] >= -1, strip.join());
     await cursor('text("last")'); await tap('{ }'); await settled();
     assert.match(await text(), /text\("last"\)\{  \}$/);
     await page.run(() => document.querySelector('#code textarea').blur()); await sleep(300);
     assert.notEqual(await page.run(() => getComputedStyle(document.querySelector('#stage')).display), 'none');
+  },
+  async 'words stay whole in long lines, in any script, and what is found is marked where it stands'() {
+    await fresh('page{ size = "A4" }\nlocal a = "' + 'यह रिपोर्ट व्यक्तित्व के बारे में है '.repeat(6) + '日本語の長い文章です。'.repeat(8) + '"\n\n  \nheading("Ends")', { width: 390, height: 844, mobile: true });
+    await settled();
+    const fits = () => page.run(() => { const a = document.querySelector('#code textarea'), u = document.querySelector('#code .sheet > pre:not(.nums)'), n = document.querySelector('#code .nums'); return [a.scrollHeight - u.scrollHeight, n.textContent.split('\n').length - 1 - Math.round((u.lastChild.getBoundingClientRect().bottom - u.firstChild.getBoundingClientRect().top) / 20), u.children.length - a.value.split('\n').length]; });
+    assert.deepEqual(await fits(), [0, 0, 0]);
+    // Lines that come, go and change are drawn one by one.
+    for (const s of ['-- new\n', '\n\n', 'text("x")\n']) { await cursor('heading('); await page.run(s => { const a = document.querySelector('#code textarea'), p = a.value.indexOf('heading('); a.setRangeText(s, p, p, 'end'); a.dispatchEvent(new Event('input')); }, s); await settled(); assert.deepEqual(await fits(), [0, 0, 0], s); }
+    await tap('Find');
+    await page.run(() => { const w = document.querySelector('#code .find input'); w.value = 'बारे'; w.oninput(); }); await settled();
+    const off = await page.run(() => { const u = document.querySelector('#code .sheet > pre:not(.nums)'), walk = document.createTreeWalker(u, NodeFilter.SHOW_TEXT), r = document.createRange(); while (walk.nextNode()) { const i = walk.currentNode.data.indexOf('बारे'); if (i >= 0) { r.setStart(walk.currentNode, i); r.setEnd(walk.currentNode, i + 4); break; } } const a = r.getBoundingClientRect(), b = document.querySelector('#code .hits b').getBoundingClientRect(); return [a.left - b.left, a.width - b.width, (a.top + a.bottom - b.top - b.bottom) / 2]; });
+    assert.ok(Math.abs(off[0]) < 1.5 && Math.abs(off[1]) < 1.5 && Math.abs(off[2]) < 6, off.join());
+  },
+  async 'Alt moves and copies lines, and says whether long ones go on below'() {
+    await fresh('page{ size = "A4" }\ntext("one")\ntext("two")\ntext("three")', { width: 1200, height: 800 });
+    const alt = (key, code, shiftKey = false) => page.run((key, code, shiftKey) => document.querySelector('#code textarea').dispatchEvent(new KeyboardEvent('keydown', { key, code, altKey: true, shiftKey, bubbles: true, cancelable: true })), key, code, shiftKey).then(settled);
+    await cursor('text("one")'); await alt('ArrowDown', 'ArrowDown');
+    assert.match(await text(), /"two"\)\ntext\("one"\)\ntext\("three"\)$/);
+    await alt('ArrowDown', 'ArrowDown'); await alt('ArrowDown', 'ArrowDown');
+    assert.match(await text(), /"three"\)\ntext\("one"\)$/, 'and stays at the end');
+    await alt('ArrowUp', 'ArrowUp'); await alt('ArrowDown', 'ArrowDown', true);
+    assert.match(await text(), /"two"\)\ntext\("one"\)\ntext\("one"\)\ntext\("three"\)$/);
+    const on = () => page.run(() => document.querySelector('#code').classList.contains('wraps')), was = await on();
+    await alt('z', 'KeyZ'); assert.notEqual(await on(), was); await alt('z', 'KeyZ'); assert.equal(await on(), was);
+    await page.run(() => localStorage.removeItem('lilavati.wrap'));
   },
   async 'a long table is one line in the editor, and whole in the document'() {
     const rows = Array.from({ length: 60 }, (_, i) => `Skill ${i},"You do ${i} well."`).join('\n'), whole = `page{ size = "A4", title = "T" }\ntexts("work", [==[\nskill,en\n${rows}\n]==])\ntext(say("work", { skill = "Skill 7" }))\ntext("end")\n`;
@@ -233,6 +260,9 @@ const checks = {
     await tap('Fold away'); await settled(); assert.match(await text(), /▸ 60 rows/);
   },
   async 'on a phone: editor and document in turn, nothing sticks out'() {
+    await fresh(SCRIPT, { width: 320, height: 568, phone: true });
+    const out = await page.run(() => [...document.querySelectorAll('#code .bar button, #top button')].filter(b => b.offsetParent && b.getBoundingClientRect().right > 320).map(b => b.ariaLabel || b.innerText));
+    assert.deepEqual(out, [], 'all buttons are in sight on the smallest phone');
     await fresh(SCRIPT, { width: 390, height: 800, phone: true });
     const wide = await page.run(() => [document.documentElement.scrollWidth, [...document.querySelectorAll('#code, #code .bar, #top')].map(e => Math.round(e.getBoundingClientRect().right))]);
     assert.ok(wide[0] <= 390 && wide[1].every(r => r <= 391), JSON.stringify(wide));

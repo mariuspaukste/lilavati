@@ -49,6 +49,7 @@ function complete(code, tables) {
   return entry('samples').examples[0].split(/^(?=data\()/m).filter(needs).map(d => d.trim() + '\n').join('') + code;
 }
 
+const KEYS = [['Tab', 'Take the suggestion, or move the chosen lines in'], ['Shift+Tab', 'Move the lines out'], ['Ctrl+/', 'Make a comment of the lines, and back'], ['Alt+↑ ↓', 'Move the lines'], ['Shift+Alt+↑ ↓', 'Copy the lines'], ['Alt+Z', 'Long lines go on below, or not'], ['Ctrl+F', 'Find, replace, and jump'], ['Ctrl+Z, Ctrl+Y', 'Undo, redo'], ['F1', 'What the word at the cursor means']];
 /** The panel: a search, the list of all words, and one of them in full. */
 export function pane({ el, sketch, insert, tables, close }) {
   const find = el('input', { type: 'search', placeholder: 'Search the guide', ariaLabel: 'Search the guide', autocapitalize: 'off', autocomplete: 'off', spellcheck: false });
@@ -79,6 +80,7 @@ export function pane({ el, sketch, insert, tables, close }) {
     const found = all.filter(e => e.id !== 'samples' && hit(e));
     if (q) body.replaceChildren(...mine.map(link), ...found.sort((a, b) => rank(a) - rank(b)).map(link), ...(mine.length + found.length ? [] : [el('p', {}, 'Nothing found')]));
     else body.replaceChildren(...(mine.length ? [el('h3', {}, 'Parts of this document'), ...mine.map(link)] : []), ...found.flatMap((e, i) => [...(e.chapter !== found[i - 1]?.chapter ? [el('h3', {}, e.chapter)] : []), link(e)]));
+    if (!q && matchMedia('(pointer: fine)').matches) body.append(el('h3', {}, 'Keys'), ...KEYS.map(([k, what]) => el('div', { className: 'option' }, el('b', {}, k), ' ', el('i', {}, what))));
     body.scrollTop = 0;
   }
   function show(id, name) {

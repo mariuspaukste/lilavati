@@ -1,6 +1,6 @@
 // The script of the document, beside what it makes.
 import { t as say } from './i18n.js';
-import { OURS, WORDS, paint, parts } from './paint.js';
+import { OURS, WORDS, paint, parts, safe } from './paint.js';
 import { OPTIONS, SHAPES, entry, pane } from './guide.js';
 import { behind, fold, inward, outward, token, unfold } from './fold.js';
 /** Components of the document: their options help like those of any element. */
@@ -36,6 +36,17 @@ function inside(src) {
   return depth > 0;
 }
 
+/** Each line of the painted script by itself, with its colors begun and ended in it. */
+function lined(html) {
+  const open = [], out = [''];
+  for (const [s] of html.replace(/\n$/, '').matchAll(/<[^>]*>|\n|[^<\n]+/g)) {
+    if (s === '\n') { out[out.length - 1] += open.map(o => `</${o.slice(1, 2)}>`).reverse().join(''); out.push(open.join('')); continue; }
+    if (s[0] === '<') { if (s[1] === '/') open.pop(); else open.push(s); }
+    out[out.length - 1] += s;
+  }
+  return out.map(l => l.replace(/<[^>]*>/g, '') ? l : l + '<br>');
+}
+
 export function editor(box, { el, write, moved, tables, look, tongue, library, at: shown_at, picture }) {
   const area = el('textarea', { spellcheck: false, autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off' }), under = el('pre', {}), nums = el('pre', { className: 'nums' });
   area.setAttribute('aria-label', 'Script');
@@ -53,48 +64,78 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
   const guide = pane({ el, sketch: picture, insert, tables: () => tables().map(t => t.name), close: () => read(false) });
   page.prepend(marks);
   // Above the keyboard of a phone: signs that are far away there, and moving by one letter.
-  const KEYS = [['⇥', 'Take the suggestion, or two spaces', () => offer ? offer() : type('  ')], ['"', '', () => pair('"')], ['( )', 'Round brackets', () => pair('(')], ['{ }', 'Curly brackets', () => pair('{')], ['=', '', () => type(area.value[area.selectionStart - 1] === ' ' ? '= ' : ' = ')], [',', '', () => type(', ')], ['←', 'Back by one letter', () => by_one(-1)], ['→', 'On by one letter', () => by_one(1)], ['↶', 'Undo', () => back(past, ahead)]];
+  const KEYS = [['⇥', 'Take the suggestion, or two spaces', () => offer ? offer() : type('  ')], ['↶', 'Undo', () => back(past, ahead)], ['"', '', () => pair('"')], ['( )', 'Round brackets', () => pair('(')], ['{ }', 'Curly brackets', () => pair('{')], ['=', '', () => type(area.value[area.selectionStart - 1] === ' ' ? '= ' : ' = ')], [',', '', () => type(', ')], ['←', 'Back by one letter', () => by_one(-1)], ['→', 'On by one letter', () => by_one(1)]];
   const hold = e => e.preventDefault(), light = el('b', { className: 'light' }), keys = el('div', { className: 'keys' }, ...KEYS.map(([k, name, f]) => { const b = el('button', { onclick: f }, k); b.onpointerdown = b.onmousedown = hold; if (name) b.setAttribute('aria-label', say(name)); return b; }), el('button', { className: 'main', onclick: () => area.blur() }, light, 'Done'));
   box.append(grip, view, guide.box, strip, keys, find, el('div', { className: 'bar' }, book, seek, said, speech, shape));
   let timer = 0, wrong = 0, marked = 0, last = null;
   // Outside, lines are counted in the whole script.
   const at = (n, lines) => { const t = lines.join('\n'); shown_at(outward(t, n), unfold(t).split('\n')); };
 
+  let drawn = [];
+  /** Only lines that look otherwise than before are drawn again, so that typing stays quick on a phone. */
+  function patch(now) {
+    if (!drawn.length) under.replaceChildren();
+    let a = 0, z = 0;
+    const n = Math.min(now.length, drawn.length);
+    while (a < n && now[a] === drawn[a]) a++;
+    while (z < n - a && now[now.length - 1 - z] === drawn[drawn.length - 1 - z]) z++;
+    const old = [...under.children].slice(a, drawn.length - z), next = under.children[drawn.length - z] ?? null, bag = document.createDocumentFragment();
+    for (const h of now.slice(a, now.length - z)) { const d = document.createElement('div'); d.innerHTML = h; bag.append(d); }
+    old.forEach(d => d.remove());
+    under.insertBefore(bag, next);
+    drawn = now;
+  }
   function show() {
     const t = area.value;
     if (t !== last) {
       last = t;
       // Very long files stay quick without colors.
-      if (t.length < 300000) under.innerHTML = paint(t).replace(/▸ ([^\n<]*) ·\w+/g, (m, s) => `<i class="fold">${m.slice(0, 2 + s.length)}</i><i class="fold no">${m.slice(2 + s.length)}</i>`); else under.textContent = t + '\n';
+      const html = t.length < 300000 ? paint(t).replace(/▸ ([^\n<]*) ·\w+/g, (m, s) => `<i class="fold">${m.slice(0, 2 + s.length)}</i><i class="fold no">${m.slice(2 + s.length)}</i>`) : safe(t) + '\n';
+      if (wide) patch(lined(html)); else { under.innerHTML = html; drawn = []; }
     }
     const at = tops(), n = at.length - 1;
     let whole = 0;
     const count = t.split('\n').map(l => { const n = whole + 1; whole += behind(l)?.n ?? 1; return n; });
-    nums.innerHTML = Array.from({ length: n }, (_, i) => (i + 1 === wrong ? `<b>${count[i]}</b>` : i + 1 === marked ? `<u>${count[i]}</u>` : count[i]) + '\n'.repeat(at[i + 1] - at[i])).join('');
+    const beside = Array.from({ length: n }, (_, i) => (i + 1 === wrong ? `<b>${count[i]}</b>` : i + 1 === marked ? `<u>${count[i]}</u>` : count[i]) + '\n'.repeat(at[i + 1] - at[i])).join('');
+    if (beside !== nums.said) nums.innerHTML = nums.said = beside;
   }
-  /** On a narrow screen long lines go on below, letter by letter, so that places can be counted: the row in which each line begins, and one more. */
-  let wide = 0, counted = ['', 0, [0, 1]];
+  /** Where fingers are used, and on narrow screens, long lines go on below. Alt+Z says otherwise. Then the rows
+   * are those that the browser makes, so that words stay whole and letters of any width are counted right. */
+  let wide = 0, counted = ['', 0, []], wraps = null;
+  try { wraps = JSON.parse(localStorage.getItem('lilavati.wrap')); } catch { /* storage is off */ }
   const measure = () => {
-    const c = getComputedStyle(area), narrow = box.clientWidth > 0 && box.clientWidth < 600;
-    box.classList.toggle('wraps', narrow);
-    if (!narrow) return 0;
-    measure.of ??= document.createElement('canvas').getContext('2d');
-    measure.of.font = `${c.fontSize} ${c.fontFamily}`;
-    return Math.max(10, Math.floor((area.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) + .01) / (measure.of.measureText('0'.repeat(100)).width / 100)));
+    const w = box.clientWidth, on = w > 0 && (wraps ?? (w < 600 || matchMedia('(pointer: coarse)').matches));
+    box.classList.toggle('wraps', on);
+    return on ? area.clientWidth : 0;
   };
+  const high = () => parseFloat(getComputedStyle(area).lineHeight);
+  /** The row in which each line begins, and one more. */
   function tops() {
     if (counted[0] === area.value && counted[1] === wide) return counted[2];
-    const out = [0];
-    for (const l of area.value.split('\n')) out.push(out.at(-1) + (wide ? Math.max(1, Math.ceil((l.length + (l.match(/\t/g)?.length ?? 0)) / wide)) : 1));
+    let out;
+    if (wide && under.firstElementChild) {
+      const h = high(), all = [...under.children], from = all[0].offsetTop, last = all.at(-1);
+      out = all.map(d => Math.round((d.offsetTop - from) / h));
+      out.push(out.at(-1) + Math.max(1, Math.round(last.offsetHeight / h)));
+    } else out = area.value.split('\n').concat('').map((_, i) => i);
     counted = [area.value, wide, out];
     return out;
   }
-  new ResizeObserver(() => { const w = measure(); if (w !== wide) { wide = w; if (last !== null) { show(); if (marked) mark(marked); } } }).observe(area);
-  /** Row and place in the row of a letter. */
-  const row_of = p => { const t = area.value, start = t.lastIndexOf('\n', p - 1) + 1, n = t.slice(0, p).split('\n').length, c = p - start; return [tops()[n - 1] + (wide ? Math.floor(c / wide) : 0), wide ? c % wide : c]; };
-  const high = () => parseFloat(getComputedStyle(area).lineHeight);
+  const refit = () => { const w = measure(); if (w !== wide) { wide = w; if (last !== null) { last = null; show(); if (marked) mark(marked); if (!find.hidden) draw_hits(); } } };
+  new ResizeObserver(refit).observe(area);
+  /** Where a letter stands, from the first one of the script. */
+  const spot = p => {
+    const t = area.value, start = t.lastIndexOf('\n', p - 1) + 1, n = t.slice(0, p).split('\n').length;
+    if (!wide) return { x: `${p - start}ch`, y: (n - 1) * high() };
+    const line = under.children[n - 1], r = document.createRange(), walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    let left = p - start, node = null, at;
+    while (walk.nextNode()) { node = walk.currentNode; if (left <= node.data.length) break; left -= node.data.length; }
+    if (node) { r.setStart(node, Math.min(left, node.data.length)); at = r.getClientRects()[0]; }
+    const from = under.getBoundingClientRect(), h = high();
+    return at ? { x: `${at.left - from.left - 8}px`, y: Math.floor((at.top + at.height / 2 - from.top - 10) / h) * h } : { x: '0px', y: tops()[n - 1] * h };
+  };
   /** The cursor stays where it can be seen, also when a keyboard comes up. */
-  const seen = () => { if (document.activeElement !== area) return; const h = high(), y = 10 + row_of(area.selectionEnd)[0] * h; if (y < view.scrollTop + 4) view.scrollTop = Math.max(0, y - h); else if (y + 2 * h > view.scrollTop + view.clientHeight) view.scrollTop = y + 2 * h - view.clientHeight; };
+  const seen = () => { if (document.activeElement !== area) return; const h = high(), y = 10 + spot(area.selectionEnd).y; if (y < view.scrollTop + 4) view.scrollTop = Math.max(0, y - h); else if (y + 2 * h > view.scrollTop + view.clientHeight) view.scrollTop = y + 2 * h - view.clientHeight; };
   // Undo that also knows changes made without typing, and by others.
   let past = [], ahead = [], now = { text: '', at: 0 }, since = 0;
   const note = () => {
@@ -138,6 +179,9 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     said.classList.toggle('bad', !!m);
     light.classList.toggle('bad', !!m);
     light.title = said.textContent;
+    // While somebody types there is always something unfinished. After a pause it is told above the keyboard too.
+    clearTimeout(tell.late);
+    if (!m) box.classList.remove('stuck'); else tell.late = setTimeout(() => { box.classList.add('stuck'); seen(); }, 1500);
     show();
   }
   const changed = () => { if (!find.hidden) queueMicrotask(look_up); note(); mark(0); show(); help(); seen(); clearTimeout(timer); timer = setTimeout(flush, 180); };
@@ -210,6 +254,19 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
       put(start, end, part.split('\n').map(l => off ? l.replace(/^(\s*)-- ?/, '$1') : l.trim() ? '-- ' + l : l).join('\n'));
       // Several lines stay chosen, to take it back at once.
       if (a !== b) area.setSelectionRange(start, start + area.value.length - t.length + end - start);
+    } else if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      // The lines go up or down, or with Shift a copy of them.
+      e.preventDefault();
+      const end = t.indexOf('\n', b) < 0 ? t.length : t.indexOf('\n', b), part = t.slice(start, end), up = e.key === 'ArrowUp';
+      if (e.shiftKey) { put(start, end, part + '\n' + part); const d = up ? 0 : part.length + 1; area.setSelectionRange(a + d, b + d); }
+      else if (up && start) { const p = t.lastIndexOf('\n', start - 2) + 1, d = p - start; put(p, end, part + '\n' + t.slice(p, start - 1)); area.setSelectionRange(a + d, b + d); }
+      else if (!up && end < t.length) { const z = t.indexOf('\n', end + 1) < 0 ? t.length : t.indexOf('\n', end + 1), d = z - end; put(start, z, t.slice(end + 1, z) + '\n' + part); area.setSelectionRange(a + d, b + d); }
+      seen();
+    } else if (e.altKey && e.code === 'KeyZ') {
+      e.preventDefault();
+      wraps = !wide;
+      try { localStorage.setItem('lilavati.wrap', wraps); } catch { /* storage is off */ }
+      refit(); seen();
     } else if (e.key === 'Escape') { if (offer) { offer = null; strip.hidden = true; } else area.blur(); }
   };
   /** Show a line, such as the one that made what was tapped. */
@@ -380,9 +437,9 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
   function draw_hits() {
     const h = high();
     marks.replaceChildren(...find.hidden ? [] : hits.slice(0, 400).map((p, i) => {
-      const [row, col] = row_of(p);
+      const { x, y } = spot(p), z = wide ? spot(p + what.value.length) : null, one = z && z.y === y && parseFloat(z.x) > parseFloat(x);
       const b = el('b', { className: i === hit ? 'on' : '' });
-      b.style.cssText = `top:${10 + row * h}px;left:calc(10px + ${col}ch);width:${Math.min(what.value.length, wide ? wide - col : 200)}ch;height:${h}px`;
+      b.style.cssText = `top:${10 + y}px;left:calc(${wide ? 8 : 10}px + ${x});width:${one ? parseFloat(z.x) - parseFloat(x) + 'px' : `min(${Math.min(what.value.length, 200)}ch, calc(100% - ${wide ? 8 : 0}px - ${x}))`};height:${h}px`;
       return b;
     }));
   }

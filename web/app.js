@@ -31,7 +31,7 @@ await letters.start();
 
 const scene = $('scene'), overlay = $('overlay'), stage = $('stage');
 const sc = scene.getContext('2d'), oc = overlay.getContext('2d');
-const wide = matchMedia('(min-width: 900px)');
+const wide = matchMedia('(min-width: 900px), (min-width: 600px) and (orientation: landscape)');
 let presenting = false;
 let mode = 'edit', tab = 'style', picked = null, dpr = 1, viewing = false, state, frame = 0, propsOpen = false, editing = null, savedRev = -1;
 let look;
@@ -1093,9 +1093,9 @@ $('title').onchange = () => cmd('page', { title: $('title').value.trim() || 'Unt
 $('title').onkeydown = e => { if (e.key === 'Enter') $('title').blur(); };
 /** The script and its result side by side. Typing shows at once. */
 let typing = false;
-/** Beside the script the page is shown whole, and above it as on a phone, until someone chooses. */
+/** Where there is room beside the script the page is shown whole, and otherwise as on a phone, until someone chooses. */
 let phone = null;
-const beside = () => $('code').offsetLeft + $('code').offsetWidth < innerWidth - 10, small = () => device.now ? device.now === 'phone' : phone ?? !beside();
+const beside = () => $('code').offsetLeft + $('code').offsetWidth < innerWidth - 10, small = () => device.now ? device.now === 'phone' : phone ?? (!beside() || stage.clientWidth < 560);
 const shapeUp = () => { send(13, viewing && device.now ? +(device.now !== 'phone') : mode === 'script' && !small() ? 1 : 0); code.shape(small()); changed(); fit(); };
 readGuide(E.text('@guide'));
 const code = editor($('code'), {
@@ -1135,6 +1135,7 @@ try { const s = localStorage.getItem('lilavati.split'); if (/^\d+(\.\d+)?%$/.tes
 // What is seen stays all that there is, with the last row right above the keys.
 const keyboard = () => {
   const v = visualViewport, up = innerHeight - v.height > 120 && v.scale < 1.05, own = up && matchMedia('(max-width: 899px)').matches && code.focused;
+  document.body.classList.toggle('peek', own && v.height >= 360 && v.height > v.width);
   document.body.style.height = up ? v.height + 'px' : '';
   document.body.style.transform = up && v.offsetTop > 0 ? `translateY(${v.offsetTop}px)` : '';
   if (document.body.classList.toggle('keys', own) || up) requestAnimationFrame(code.seen);
@@ -1213,7 +1214,9 @@ $('menu').onclick = () => {
   if (limited) return pop([r.right, r.bottom], [['Fit to screen', fit], ['Export PDF', () => exportPdf()], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua']], true);
   // What is needed most stands first and all of it fits on a phone. The rest is one step further.
   const at = [r.right, r.bottom], further = (name, items, hint) => [name + ' …', () => pop(at, [['‹ ' + t('Back'), $('menu').onclick], '-', ...items], true), null, hint];
+  const less = k => !$(k).offsetParent;
   pop(at, [
+    ...(less('redo') ? [['Redo', () => $('redo').onclick()]] : []), ...(less('ask') ? [['Ask Claude', () => $('ask').onclick()]] : []), ...(less('redo') ? ['-'] : []),
     ['Texts', () => library.open(), null, state.texts.length ? '' + state.texts.length : ''],
     ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''],
     ['Settings and components', () => { tab = 'settings'; if (mode === 'script') setMode('fill'); propsOpen = true; propsKey = ''; changed(); }],

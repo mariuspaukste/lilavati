@@ -179,7 +179,8 @@ dialog pre.bad { color: var(--bad); }
 
 #toast { position: fixed; z-index: 40; left: 50%; bottom: 90px; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); padding: 10px 16px; border-radius: 10px; background: var(--bar); color: var(--on-bar); box-shadow: var(--shadow); }
 
-@media (min-width: 900px) {
+/* A phone on its side has width and no height, so what is beside the page there stays beside it. */
+@media (min-width: 900px), (min-width: 600px) and (orientation: landscape) {
   body { grid-template: "top top top" auto "tools stage props" minmax(0, 1fr) / 76px minmax(0, 1fr) 0; }
   body.side { grid-template-columns: 76px minmax(0, 1fr) 300px; }
   body.side.talk { grid-template-columns: 76px minmax(0, 1fr) 360px; }
@@ -219,7 +220,7 @@ summary { padding: 8px 0; font-weight: 600; font-size: 14px; cursor: pointer; }
 #props img { width: 44px; height: 40px; object-fit: contain; border: 1px solid var(--edge); border-radius: 8px; background: #fff; }
 #props .tables .row { margin: 0; flex-wrap: nowrap; }
 body.viewing { --view: 1; }
-@media (min-width: 900px) { body.viewing { grid-template-columns: 0 minmax(0, 1fr) 0; } body.viewing.fill { grid-template-columns: 0 minmax(0, 1fr) 320px; } body.viewing.talk { grid-template-columns: 0 minmax(0, 1fr) 360px; } }
+@media (min-width: 900px), (min-width: 600px) and (orientation: landscape) { body.viewing { grid-template-columns: 0 minmax(0, 1fr) 0; } body.viewing.fill { grid-template-columns: 0 minmax(0, 1fr) 320px; } body.viewing.talk { grid-template-columns: 0 minmax(0, 1fr) 360px; } }
 
 #live-badge { position: absolute; top: 10px; right: 12px; z-index: 3; padding: 3px 10px 3px 22px; border-radius: 12px; font-size: 12px; background: var(--bar); color: var(--on-bar); opacity: .85; pointer-events: none; }
 #live-badge::before { content: ''; position: absolute; left: 9px; top: 50%; width: 7px; height: 7px; margin-top: -3.5px; border-radius: 50%; background: #35c27a; }
@@ -457,14 +458,25 @@ dialog .check input { width: auto; min-width: 18px; min-height: 18px; }
 #home header .logo { width: 48px; height: 48px; border-radius: 8px; position: relative; flex: none; }
 #login .logo { width: 144px; height: 144px; border-radius: 12px; display: block; margin: 0 0 14px; }
 /* The script on a phone: long lines go on below, and while the keyboard is up the script has all the room. */
-#code.wraps .sheet { min-width: 0; width: 100%; } #code.wraps textarea, #code.wraps .sheet > pre:not(.nums) { white-space: break-spaces; line-break: anywhere; word-break: break-all; overflow-wrap: anywhere; min-width: 0; }
+#code.wraps .sheet { min-width: 0; width: 100%; } #code.wraps textarea, #code.wraps .sheet > pre:not(.nums) { white-space: break-spaces; overflow-wrap: anywhere; min-width: 0; }
 #code.wraps textarea, #code.wraps .sheet > pre:not(.nums) { padding-left: 8px; padding-right: 8px; } #code.wraps .nums { padding: 10px 5px 60px 4px; min-width: 30px; font-size: 11px; }
 #code .keys { display: none; gap: 5px; padding: 5px 6px; border-top: 1px solid var(--edge); background: var(--hover); overflow-x: auto; scrollbar-width: none; }
 #code .keys button { flex: 1 0 auto; min-width: 34px; min-height: 40px; padding: 0 7px; font: 15px ui-monospace, monospace; box-shadow: none; }
 #code .keys .main { position: sticky; right: 0; font: 600 14px system-ui, sans-serif; padding: 0 12px; }
 #code .light { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 4px; background: #6fd79a; } #code .light.bad { background: #ff6b5e; }
-body.keys #code .keys { display: flex; } body.keys #code .bar { display: none; } body.keys #top, body.keys #stage, body.keys #tools, body.keys #code .grip { display: none; }
+body.keys #code .keys { display: flex; } body.keys #code .bar { display: none; } body.keys #top, body.keys:not(.peek) #stage, body.keys #tools, body.keys #code .grip { display: none; }
 body.keys { grid-template: "code" minmax(0, 1fr) / minmax(0, 1fr); } body.keys #code { border-top: 0; padding-top: env(safe-area-inset-top); } body.keys::after { display: none; }
+/* Where there is room above the keyboard, a strip of the result shows what is typed. */
+body.keys.peek { grid-template: "stage" 30% "code" minmax(0, 1fr) / minmax(0, 1fr); } body.keys.peek #stage { padding-top: 0; } body.keys.peek #code { border-top: 1px solid var(--edge); padding-top: 0; }
+body.keys.peek #chips, body.keys.peek #pager { display: none; }
+@media (max-width: 899px) and (pointer: coarse) { #code .guide { inset-block-end: calc(51px + env(safe-area-inset-bottom)); } }
+@media (pointer: coarse) { #code .bar button, #code .bar .said, #code .strip > *, #code .jump button { min-height: 40px; } }
+/* On a narrow screen the name of the document needs the room; the menu has these two. */
+@media (max-width: 460px) { #top :is(#redo, #ask) { display: none; } }
+/* What is wrong is told in full. */
+@media (max-width: 599px) { #code .bar:has(.said.bad) button:not(.said) { display: none; } #code .bar .said.bad { -webkit-line-clamp: 3; } }
+#code .bar .said.bad { color: var(--bad); } body.keys #code.stuck .bar { display: flex; padding: 2px 6px; } body.keys #code.stuck .bar button:not(.said) { display: none; }
+@media (max-width: 359px) { #code .bar .said:not(.bad) { visibility: hidden; padding: 0; } #code .bar { gap: 5px; } #code .bar button { padding: 0 10px; } }
 /* Fonts. */
 .row.between { justify-content: space-between; align-items: center; gap: 10px; } .row.between small { display: block; color: var(--soft); } .faces { display: grid; gap: 4px; margin: 8px 0; } .row .bad { color: var(--bad); }
 /* What is searched stays where it is while pictures come and the list gets shorter. */
