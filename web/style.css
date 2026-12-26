@@ -431,3 +431,6 @@ dialog .check input { width: auto; min-width: 18px; min-height: 18px; }
 .diff mark { background: light-dark(#a9e2bd, #2c6b49); color: inherit; border-radius: 2px; } .diff .minus mark { background: light-dark(#f5b9b3, #84352f); }
 #suggest { position: absolute; z-index: 5; left: 50%; transform: translateX(-50%); bottom: calc(14px + env(safe-area-inset-bottom)); display: flex; gap: 10px; align-items: center; width: max-content; max-width: calc(100% - 20px); padding: 6px 6px 6px 14px; background: var(--panel); border: 1px solid var(--edge); border-radius: 8px; box-shadow: var(--shadow); }
 #home .doc .wait { color: var(--accent); font-weight: 600; }
+/* A lady and her parrot. */
+#home header .logo { width: 48px; height: 48px; border-radius: 8px; position: relative; flex: none; }
+#login .logo { width: 144px; height: 144px; border-radius: 12px; display: block; margin: 0 0 14px; }

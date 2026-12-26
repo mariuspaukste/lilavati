@@ -60,7 +60,7 @@ export function server({ site, give, find, tile, sheet, done, toast, pop, pick, 
     login.hidden = !ask;
     if (!ask) return false;
     const without = button('Go on without signing in', async () => { alone = true; await put('alone', true); changed(); }, 'plain');
-    login.replaceChildren(el('div', {}, el('h1', {}, 'Lilavati'), ...(locked
+    login.replaceChildren(el('div', {}, el('img', { className: 'logo', src: 'logo.svg', alt: '' }), el('h1', {}, 'Lilavati'), ...(locked
       ? [el('p', {}, 'Your templates and data are in your database. Sign in with the fingerprint, face or code of your device.'), button('Sign in', () => sign(), 'main'), without]
       : own ? [el('p', {}, 'Create your passkey. From then on only you get to your templates and data, on any device, with a fingerprint, a face or a code.'), button('Create a passkey', () => sign(), 'main'), button('Later', () => { later = true; changed(); }, 'plain')]
         : up === null ? [el('p', {}, 'The server doesn’t answer. Look at your connection.'), button('Try again', () => changed(), 'main'), without]

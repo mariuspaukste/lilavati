@@ -57,6 +57,7 @@ fn main() -> std::io::Result<()> {
                     Some("html") => "text/html",
                     Some("js" | "mjs") => "text/javascript",
                     Some("css") => "text/css",
+                    Some("svg") => "image/svg+xml",
                     _ => "application/octet-stream",
                 };
                 match std::fs::read(root.join(p)) {

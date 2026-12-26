@@ -185,7 +185,7 @@ export function home({ E, give, feed, open, now, title, blank, sheet, done, toas
       ready = true;
       const look = el('button', {}, 'Look'), acc = '.lua,.lila,.json,.md,.markdown,.qmd,.ipynb,.tex,.bib,.html,.htm,.css,.docx,.psd,.svg,.csv,.xlsx,.png,.jpg,.jpeg';
       look.onclick = () => { const r = look.getBoundingClientRect(); pop([r.right, r.bottom], themes(), true); };
-      box.replaceChildren(far.login, el('header', {}, el('h1', {}, 'Lilavati'), far.badge, look), el('main', {}, el('div', { className: 'bar' }, find,
+      box.replaceChildren(far.login, el('header', {}, el('img', { className: 'logo', src: 'logo.svg', alt: '' }), el('h1', {}, 'Lilavati'), far.badge, look), el('main', {}, el('div', { className: 'bar' }, find,
         el('button', { className: 'main', onclick: () => begin(blank) }, 'New'),
         el('button', { onclick: () => pick(acc, bring, true) }, 'Import'), el('button', { onclick: () => everything() }, 'Export all')),
       far.box, here, list, el('h2', {}, 'Begin with an example'), examples(begin)));
