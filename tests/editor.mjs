@@ -205,6 +205,33 @@ const checks = {
     await page.run(() => document.querySelector('#code textarea').blur()); await sleep(300);
     assert.notEqual(await page.run(() => getComputedStyle(document.querySelector('#stage')).display), 'none');
   },
+  async 'a long table is one line in the editor, and whole in the document'() {
+    const rows = Array.from({ length: 60 }, (_, i) => `Skill ${i},"You do ${i} well."`).join('\n'), whole = `page{ size = "A4", title = "T" }\ntexts("work", [==[\nskill,en\n${rows}\n]==])\ntext(say("work", { skill = "Skill 7" }))\ntext("end")\n`;
+    await fresh();
+    const paste = s => page.run(s => { const a = document.querySelector('#code textarea'); a.focus(); a.value = s; a.setSelectionRange(s.length, s.length); a.dispatchEvent(new InputEvent('input', { inputType: 'insertFromPaste' })); }, s).then(settled);
+    const kept = () => page.run(() => { let s; const d = new DataTransfer(), a = document.querySelector('#code textarea'), at = [a.selectionStart, a.selectionEnd]; a.select(); a.dispatchEvent(new ClipboardEvent('copy', { clipboardData: d, bubbles: true, cancelable: true })); a.setSelectionRange(...at); return d.getData('text/plain') || a.value; });
+    await paste(whole);
+    assert.match(await text(), /texts\("work", \[==\[\n▸ 60 rows, \d KB ·\w+\n\]==\]\)\ntext\(say/);
+    assert.equal(await said(), 'Works'); assert.equal(await kept(), whole, 'copied as a whole');
+    // Lines are counted as if nothing was folded.
+    assert.match(await page.run(() => document.querySelector('#code .nums').textContent), /1\n2\n3\n64\n65\n66/);
+    await page.type('nothing("x")'); await settled();
+    assert.match(await said(), /^Line 67: /);
+    await page.key('Control+z'); await settled();
+    // The line itself can't be typed into.
+    await cursor('▸ 60 rows'); await page.type('zzz'); await settled();
+    assert.equal(await kept(), whole);
+    // Find looks into it.
+    await tap('Find'); await page.run(() => { const i = document.querySelector('#code .find input'); i.value = 'you do 33'; i.dispatchEvent(new Event('input')); }); await sleep(100);
+    assert.match(await page.run(() => document.querySelector('#code .jump').innerText), /work\s*1 ×/);
+    await page.run(() => { const [i, by] = document.querySelectorAll('#code .find input'); i.value = 'You do'; i.dispatchEvent(new Event('input')); by.value = 'You can do'; [...document.querySelectorAll('#code .find button')].find(b => b.innerText === 'All').click(); }); await settled();
+    assert.equal(await kept(), whole.replaceAll('You do', 'You can do')); assert.match(await text(), /▸ 60 rows/);
+    await tap('Find');
+    // Open and closed again.
+    await cursor('texts("work", [==[\n'); await tap('Show it here'); await settled();
+    assert.equal(await text(), whole.replaceAll('You do', 'You can do'));
+    await tap('Fold away'); await settled(); assert.match(await text(), /▸ 60 rows/);
+  },
   async 'on a phone: editor and document in turn, nothing sticks out'() {
     await fresh(SCRIPT, { width: 390, height: 800, phone: true });
     const wide = await page.run(() => [document.documentElement.scrollWidth, [...document.querySelectorAll('#code, #code .bar, #top')].map(e => Math.round(e.getBoundingClientRect().right))]);

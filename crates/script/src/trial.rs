@@ -12,10 +12,10 @@ pub struct Leaf { pub way: Vec<String>, pub values: Vec<Json> }
 
 pub struct Trial {
     desk: Desk,
-    base: Json,
-    pub leaves: Vec<Leaf>,
-    /// For each person which value each leaf has.
-    plan: Vec<Vec<usize>>,
+    /// Examples to begin with, one for each round, and what may change in it.
+    bases: Vec<(Json, Vec<Leaf>)>,
+    /// For each person which example it is, and which value each leaf has.
+    plan: Vec<(usize, Vec<usize>)>,
     /// Things that the example didn't have and the texts do.
     added: Vec<String>,
     langs: Vec<String>,
@@ -41,28 +41,36 @@ fn set(j: &mut Json, way: &[String], v: Json) {
     }
 }
 
+/// So many of them at least stand in one report, or as many as the example has.
+const ROOM: usize = 40;
 /// An example often has one skill of twelve. Lists of things that texts are
-/// written for get those that are not in it, made like the first one.
-fn fill_up(j: &mut Json, choices: &HashMap<String, Vec<String>>, added: &mut Vec<String>) {
+/// written for get those that are not in it, made like the first one. Where
+/// the texts know hundreds, each round takes the next ones. Gives how many
+/// rounds it takes.
+fn fill_up(j: &mut Json, choices: &HashMap<String, Vec<String>>, round: usize, added: &mut Vec<String>) -> usize {
     match j {
-        Json::Obj(o) => o.iter_mut().for_each(|(_, v)| fill_up(v, choices, added)),
+        Json::Obj(o) => o.iter_mut().map(|(_, v)| fill_up(v, choices, round, added)).max().unwrap_or(1),
         Json::Arr(a) => {
+            let mut rounds = 1;
             if let Some(Json::Obj(first)) = a.first().cloned() {
                 let of = |v: &Json| v.str().and_then(|s| choices.values().find(|c| c.len() > 1 && c.iter().any(|c| c.eq_ignore_ascii_case(s))));
                 if let Some((k, all)) = first.iter().find_map(|(k, v)| of(v).map(|c| (k.clone(), c))) {
                     let was = first.iter().find(|x| x.0 == k).map(|x| x.1.clone()).unwrap_or_default();
-                    for c in all {
-                        if a.len() < 60 && !a.iter().any(|x| x.get(&k).and_then(Json::str).is_some_and(|s| s.eq_ignore_ascii_case(c))) {
-                            // A name that is the same as the id changes with it.
-                            a.push(Json::Obj(first.iter().map(|(n, v)| (n.clone(), if *v == was { Json::from(&**c) } else { v.clone() })).collect()));
-                            added.push(c.clone());
-                        }
-                    }
+                    let gone: Vec<&String> = all.iter().filter(|c| !a.iter().any(|x| x.get(&k).and_then(Json::str).is_some_and(|s| s.eq_ignore_ascii_case(c)))).collect();
+                    let (have, room) = (a.len(), ROOM.max(a.len()));
+                    // The first round goes on from what the example has, the others have only new ones.
+                    let from = if round == 0 { 0 } else { room - have + (round - 1) * room };
+                    let new = gone.iter().skip(from).take(if round == 0 { room - have } else { room });
+                    // A name that is the same as the id changes with it.
+                    let made: Vec<Json> = new.map(|c| { added.push(c.to_string()); Json::Obj(first.iter().map(|(n, v)| (n.clone(), if *v == was { Json::from(&***c) } else { v.clone() })).collect()) }).collect();
+                    if round > 0 && !made.is_empty() { a.clear(); }
+                    a.extend(made);
+                    rounds = 1 + (gone.len() + have).saturating_sub(room).div_ceil(room);
                 }
             }
-            a.iter_mut().for_each(|v| fill_up(v, choices, added));
+            a.iter_mut().map(|v| fill_up(v, choices, round, added)).max().unwrap_or(1).max(rounds)
         }
-        _ => {}
+        _ => 1,
     }
 }
 
@@ -108,8 +116,8 @@ pub fn plan(sizes: &[usize], pairs: bool, most: usize) -> Vec<Vec<usize>> {
 impl Trial {
     /// `only`: names of fields that may change, all that look like a score if there are none.
     pub fn new(desk: &Desk, pairs: bool, only: &[String], most: usize) -> Result<Trial, String> {
-        let mut base = desk.sent();
-        if !matches!(base, Json::Obj(_) | Json::Arr(_)) {
+        let sent = desk.sent();
+        if !matches!(sent, Json::Obj(_) | Json::Arr(_)) {
             return Err("there is no payload to change. Put an example into the script, such as sample{ scores = { calm = 7 } }".into());
         }
         let (mut scales, mut choices): (Vec<Vec<f64>>, HashMap<String, Vec<String>>) = (vec![], HashMap::new());
@@ -118,44 +126,52 @@ impl Trial {
             for s in r.get("scales").and_then(Json::arr).unwrap_or(&[]) { scales.push(s.get("edges").and_then(Json::arr).unwrap_or(&[]).iter().filter_map(Json::num).collect()); }
             for c in r.get("choices").and_then(Json::arr).unwrap_or(&[]) { choices.entry(c.get("name").and_then(Json::str).unwrap_or("").into()).or_default().extend(c.get("values").and_then(Json::arr).unwrap_or(&[]).iter().filter_map(Json::str).map(String::from)); }
         }
-        let mut added = vec![];
-        fill_up(&mut base, &choices, &mut added);
-        let mut all = vec![];
-        leaves(&base, &mut vec![], &mut |way, v| {
-            let named = |n: &String| way.iter().any(|w| w == n);
-            if !only.is_empty() && !only.iter().any(named) { return; }
-            let mut values: Vec<Json> = vec![];
-            match v {
-                Json::Num(n) => {
-                    let whole = n.fract() == 0.0;
-                    let mut mids: Vec<f64> = scales.iter().filter(|e| e.len() > 1 && *n >= e[0] && *n <= e[e.len() - 1]).flat_map(|e| e.windows(2).map(|w| (w[0] + w[1]) / 2.0)).map(|m| if whole { m.round() } else { (m * 10.0).round() / 10.0 }).collect();
-                    // Scores that the script turns into the ones of its texts, such as 82 of 100.
-                    if mids.is_empty() && (0.0..=100.0).contains(n) && (!only.is_empty() || !scales.is_empty()) { mids = if *n <= 10.0 && scales.is_empty() { vec![1.0, 3.0, 5.0, 7.0, 9.0] } else { vec![5.0, 25.0, 50.0, 75.0, 95.0] }; }
-                    // Amounts, if someone names them: less, as it is, and more.
-                    if mids.is_empty() && !only.is_empty() { mids = [0.7, 1.0, 1.3].map(|f| if whole { (n * f).round() } else { n * f }).to_vec(); }
-                    mids.sort_by(f64::total_cmp);
-                    mids.dedup();
-                    values = mids.into_iter().map(Json::from).collect();
+        let (mut added, mut bases, mut people) = (vec![], vec![], vec![]);
+        let rounds = fill_up(&mut sent.clone(), &choices, 0, &mut vec![]);
+        for round in 0..rounds.min(100) {
+            let mut base = sent.clone();
+            fill_up(&mut base, &choices, round, &mut added);
+            let mut all = vec![];
+            leaves(&base, &mut vec![], &mut |way, v| {
+                let named = |n: &String| way.iter().any(|w| w == n);
+                if !only.is_empty() && !only.iter().any(named) { return; }
+                let mut values: Vec<Json> = vec![];
+                match v {
+                    Json::Num(n) => {
+                        let whole = n.fract() == 0.0;
+                        let mut mids: Vec<f64> = scales.iter().filter(|e| e.len() > 1 && *n >= e[0] && *n <= e[e.len() - 1]).flat_map(|e| e.windows(2).map(|w| (w[0] + w[1]) / 2.0)).map(|m| if whole { m.round() } else { (m * 10.0).round() / 10.0 }).collect();
+                        // Scores that the script turns into the ones of its texts, such as 82 of 100.
+                        if mids.is_empty() && (0.0..=100.0).contains(n) && (!only.is_empty() || !scales.is_empty()) { mids = if *n <= 10.0 && scales.is_empty() { vec![1.0, 3.0, 5.0, 7.0, 9.0] } else { vec![5.0, 25.0, 50.0, 75.0, 95.0] }; }
+                        // Amounts, if someone names them: less, as it is, and more.
+                        if mids.is_empty() && !only.is_empty() { mids = [0.7, 1.0, 1.3].map(|f| if whole { (n * f).round() } else { n * f }).to_vec(); }
+                        mids.sort_by(f64::total_cmp);
+                        mids.dedup();
+                        values = mids.into_iter().map(Json::from).collect();
+                    }
+                    Json::Str(s) => if let Some(c) = way.last().and_then(|k| choices.get(k)).filter(|c| c.iter().any(|c| c.eq_ignore_ascii_case(s))) { values = c.iter().map(|c| Json::from(&**c)).collect(); },
+                    _ => {}
                 }
-                Json::Str(s) => if let Some(c) = way.last().and_then(|k| choices.get(k)).filter(|c| c.iter().any(|c| c.eq_ignore_ascii_case(s))) { values = c.iter().map(|c| Json::from(&**c)).collect(); },
-                _ => {}
+                // What names a thing, such as { id = "calm", score = 7 }, stays: otherwise two would be one.
+                if values.len() > 1 && !(matches!(v, Json::Str(_)) && way.iter().any(|w| w.parse::<usize>().is_ok())) && all.len() < 200 { all.push(Leaf { way: way.to_vec(), values }); }
+            });
+            if all.is_empty() {
+                return Err("nothing in the payload looks like a score that texts are chosen by. Name the fields with vary".into());
             }
-            // What names a thing, such as { id = "calm", score = 7 }, stays: otherwise two would be one.
-            if values.len() > 1 && !(matches!(v, Json::Str(_)) && way.iter().any(|w| w.parse::<usize>().is_ok())) && all.len() < 80 { all.push(Leaf { way: way.to_vec(), values }); }
-        });
-        if all.is_empty() {
-            return Err("nothing in the payload looks like a score that texts are chosen by. Name the fields with vary".into());
+            let sizes: Vec<usize> = all.iter().map(|l| l.values.len()).collect();
+            people.extend(plan(&sizes, pairs, most.clamp(1, 500)).into_iter().map(|p| (round, p)));
+            bases.push((base, all));
         }
-        let sizes: Vec<usize> = all.iter().map(|l| l.values.len()).collect();
         let langs = desk.told.get("langs").and_then(Json::arr).unwrap_or(&[]).iter().filter_map(Json::str).map(String::from).collect::<Vec<_>>();
-        Ok(Trial { desk: desk.twin()?, base, added, plan: plan(&sizes, pairs, most.clamp(1, 500)), leaves: all, langs: if langs.is_empty() { vec![String::new()] } else { langs }, next: 0, said: HashSet::new(), found: vec![], pages: vec![] })
+        Ok(Trial { desk: desk.twin()?, bases, added, plan: people, langs: if langs.is_empty() { vec![String::new()] } else { langs }, next: 0, said: HashSet::new(), found: vec![], pages: vec![] })
     }
     pub fn runs(&self) -> usize { self.plan.len() * self.langs.len() }
     pub fn left(&self) -> usize { self.runs() - self.next }
     /// What the person of this run would have sent.
     pub fn person(&self, run: usize) -> Json {
-        let mut p = self.base.clone();
-        for (l, v) in self.leaves.iter().zip(&self.plan[run / self.langs.len()]) { set(&mut p, &l.way, l.values[*v].clone()); }
+        let (round, values) = &self.plan[run / self.langs.len()];
+        let (base, leaves) = &self.bases[*round];
+        let mut p = base.clone();
+        for (l, v) in leaves.iter().zip(values) { set(&mut p, &l.way, l.values[*v].clone()); }
         let lang = &self.langs[run % self.langs.len()];
         if !lang.is_empty() {
             let own = ["language", "lang", "locale"].into_iter().find(|k| p.get(k).and_then(Json::str).is_some());
@@ -207,7 +223,7 @@ impl Trial {
             let (short, long) = (mine().min_by_key(|p| (p.1, p.2))?, mine().max_by_key(|p| (p.1, p.2))?);
             Some(Json::obj().with("lang", &**l).with("fewest", short.1).with("most", long.1).with("shortest", short.3).with("longest", long.3))
         }).collect();
-        Json::obj().with("runs", self.next).with("left", self.left()).with("people", self.plan.len()).with("added", self.added.iter().map(|a| Json::from(&**a)).collect::<Vec<_>>()).with("vary", self.leaves.iter().map(|l| Json::from(l.way.join("."))).collect::<Vec<_>>())
+        Json::obj().with("runs", self.next).with("left", self.left()).with("people", self.plan.len()).with("added", self.added.iter().map(|a| Json::from(&**a)).collect::<Vec<_>>()).with("vary", self.bases[0].1.iter().map(|l| Json::from(l.way.join("."))).collect::<Vec<_>>())
             .with("texts", of).with("said", of - never.len()).with("never", never).with("pages", pages)
             .with("found", found.iter().map(|f| Json::obj().with("what", &*f.0).with("text", &*f.1).with("times", f.2).with("run", f.3)).collect::<Vec<_>>())
     }
@@ -218,7 +234,7 @@ impl Trial {
         let s = |j: &Json, k: &str| j.get(k).and_then(Json::str).unwrap_or("").to_string();
         let list = |k: &str| r.get(k).and_then(Json::arr).unwrap_or(&[]).to_vec();
         let mut o = format!("{} made-up people, {} reports laid out, {} left. {} of {} texts were said.\n", n(&r, "people"), n(&r, "runs"), n(&r, "left"), n(&r, "said"), n(&r, "texts"));
-        if !self.added.is_empty() { o += &format!("The example lacks these, so they were added: {}\n", self.added.join(", ")); }
+        if !self.added.is_empty() { o += &format!("The example lacks these, so they were added: {}{}\n", self.added[..self.added.len().min(20)].join(", "), if self.added.len() > 20 { format!(" and {} more", self.added.len() - 20) } else { String::new() }); }
         for p in list("pages") { o += &format!("{}{} to {} pages. Run {} is the shortest and run {} the longest.\n", if s(&p, "lang").is_empty() { String::new() } else { s(&p, "lang") + ": " }, n(&p, "fewest"), n(&p, "most"), n(&p, "shortest"), n(&p, "longest")); }
         let never = list("never");
         for t in never.iter().take(20) { o += &format!("never said: {} {}\n", s(t, "library"), s(t, "id")); }

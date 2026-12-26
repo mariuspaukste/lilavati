@@ -7,6 +7,8 @@ local edges = { 56, 56, 56, 56 }
 local look = { size = 14, color = "#1f2430", soft = "#667085", accent = "#257de0" }
 local given, count, flow = {}, 0, {}
 local loose = {}
+-- The shared document that runs at the moment, if it isn't this one.
+local home
 local langs
 local function fail(m) error("\1" .. m, 0) end
 local function merge(...) local o = {} for _, t in ipairs{...} do for k, v in pairs(t) do o[k] = v end end return o end
@@ -514,7 +516,7 @@ end
 
 -- Elements of one's own: component("Score", { title = "Skill", value = 5 }, function(p) return card{ … } end)
 -- and from then on Score{ title = "Listening", value = 8 }. What stands in { } without a name is p.inside.
-local home, made, makers = nil, {}, {}
+local made, makers = {}, {}
 local PASS = { w = 1, place = 1, show = 1, on = 1, before = 1, grow = 1, least = 1, stick = 1, keep = 1, newpage = 1, after = 1 }
 function component(name, props, make, about)
   if type(props) == "function" then props, make, about = {}, props, make end

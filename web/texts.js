@@ -7,7 +7,7 @@ import { zip } from './zip.js';
 const nice = n => n === 0 ? '1' : n < 6 ? Math.round(10 ** n).toLocaleString() : `${(10 ** (n % 1)).toFixed(1)} × 10^${Math.floor(n)}`;
 
 /** E: the engine. sheet, done, toast, pick, download, changed: from the page. */
-export function texts({ E, sheet, done, toast, pick, download, changed, limited, fill, speak }) {
+export function texts({ E, sheet, done, toast, pick, download, changed, limited, fill, speak, place, give, visit, title }) {
   const ask = (what, a = {}) => JSON.parse(E.text('@texts', JSON.stringify({ do: what, name, ...a })));
   let name = '', lang = '', view = 'bands', find = '', facts = {}, box, only = 'all', many = 40, tried = false;
   // Languages that reports are often asked for in. Any other code will do as well.
@@ -16,7 +16,8 @@ export function texts({ E, sheet, done, toast, pick, download, changed, limited,
   const doubt = d => DOUBT[d.kind](d.more), order = b => (b.match(/-?\d+(\.\d+)?/) ?? [0])[0];
   const change = a => { try { const r = ask(a.do, a); changed(); draw(); return r; } catch (e) { toast(e.message); } };
 
-  function open(which) {
+  function open(which, look) {
+    if (look !== undefined) { find = look; if (view === 'langs') view = 'rows'; }
     const all = E.call('@state').texts;
     if (!all.length) return sheet('Texts', 'This document has no library of texts yet. In a script, texts("name", [==[ … ]==]) holds sentences with the scores they are for, and say(…) takes the one that fits. The guide has an example.', el('div', { className: 'row' }, limited() ? null : el('button', { className: 'main', onclick: () => pick('.json,.xml,.csv,.xlsx', bring, true) }, 'Bring texts over')));
     name = all.some(x => x.name === which) ? which : all.some(x => x.name === name) ? name : (all.find(x => !/^words( \d+)?$/.test(x.name)) ?? all[0]).name;
@@ -95,6 +96,7 @@ export function texts({ E, sheet, done, toast, pick, download, changed, limited,
     search.setAttribute('aria-label', 'Search texts');
     const tongue = choose('Language', (view === 'side' ? langs.slice(1) : langs).map(l => [l, nameOf(l)]), lang, v => { lang = v; });
     box.replaceChildren(
+      r.from ? el('div', { className: 'row between from' }, el('p', { className: 'hint' }, `${t('These texts are in the document')} “${r.from}”.`), el('button', { onclick: () => visit(r.from) }, 'Change them there')) : '',
       all.length > 1 ? el('div', { className: 'tools' }, choose('Library', all.map(a => [a.name, a.name]), name, v => { name = v; facts = {}; })) : '', tabs,
       view === 'langs' ? '' : el('div', { className: 'tools' }, ...(langs.length > 1 ? [tongue] : []), el('label', {}, 'Find', search)),
       view === 'bands' && warn.length ? notes : '', view === 'bands' && r.when.length ? trial : '',
@@ -102,8 +104,7 @@ export function texts({ E, sheet, done, toast, pick, download, changed, limited,
       el('div', { className: 'row' }, ...(view === 'langs' ? [
         ...(langs.length > 1 ? [el('button', { onclick: () => translate(r, langs) }, 'For translators')] : []), el('button', { onclick: () => download(ask('csv'), `${name}.csv`, 'text/csv') }, 'Export CSV'),
         ...(shut ? [] : [el('button', { onclick: () => pick('.xlf,.xliff,.csv,.xml,.json,.xlsx', taken, true) }, 'Import'), el('button', { className: 'main', onclick: another }, 'Add languages')])]
-        : [...(shut || view === 'side' ? [] : [el('button', { onclick: () => pick('.xlf,.xliff,.csv,.xml,.json,.xlsx', taken, true) }, 'Import'), el('button', { onclick: () => edit(r, r.rows.length) }, 'Add a text')]), r.when.length && view !== 'side' ? el('button', { onclick: tryout }, 'Try with made-up people') : null])),
-      r.from ? el('p', { className: 'hint' }, `${t('These texts are in the document')} “${r.from}”. ${t('Change them there')}.`) : '');
+        : [...(shut || view === 'side' ? [] : [el('button', { onclick: () => pick('.xlf,.xliff,.csv,.xml,.json,.xlsx', taken, true) }, 'Import'), el('button', { onclick: lend }, 'Share with other reports'), el('button', { onclick: () => edit(r, r.rows.length) }, 'Add a text')]), r.when.length && view !== 'side' ? el('button', { onclick: tryout }, 'Try with made-up people') : null])));
     said();
     if (focus?.startsWith('texts-')) box.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
   }
@@ -160,6 +161,21 @@ export function texts({ E, sheet, done, toast, pick, download, changed, limited,
     requestAnimationFrame(() => cards.forEach(c => c.fit()));
     return el('div', { className: 'side' }, top, ...cards.map(c => c.e), mine.length ? '' : el('p', { className: 'hint' }, only === 'todo' ? 'Everything is translated.' : 'There is nothing here.'),
       mine.length > many ? more(mine.length - many) : '');
+  }
+  /** One library for many reports: it gets a document of its own, and this one uses it. */
+  function lend() {
+    const called = el('input', { value: `${title()} – ${t('texts')}`.replace(/["\\]/g, ''), autocomplete: 'off' });
+    const go = async () => {
+      const to = called.value.trim().replace(/["\\]/g, '');
+      if (!to) return called.focus();
+      try {
+        const n = await place(to, ask('lend', { to }).library), { library } = ask('lend', { to: n });
+        give(n, library); ask('lend', { to: n, put: true }); changed(); open(name);
+        toast(`${t('Other reports get these texts with')} use("${n}")`);
+      } catch (e) { toast(e.message); }
+    };
+    sheet.back = () => open(name);
+    sheet('Share with other reports', 'The texts move into a document of their own. This report uses them from there, and others can as well. What is changed or translated there changes in all of them.', el('label', {}, 'Name of that document', called), el('div', { className: 'row' }, el('button', { className: 'main', onclick: go }, 'Move them')));
   }
   function another() {
     const have = ask('report').languages.map(l => l.code), code = el('input', { placeholder: 'ro, sr, zh-TW', autocapitalize: 'off', autocomplete: 'off', spellcheck: false });

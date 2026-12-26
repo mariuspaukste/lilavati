@@ -135,6 +135,16 @@ const checks = {
     await press('The longest');
     assert.match(await page.run(() => document.querySelector('#toast')?.textContent ?? document.body.innerText), /made-up people/);
   },
+  async 'one library for several reports'() {
+    await fresh();
+    await press('Share with other reports');
+    await page.run(() => { document.querySelector('#sheet input').value = 'Our texts'; }); await press('Move them'); await sleep(300);
+    assert.match(await script(), /use\("Our texts"\)/); assert.doesNotMatch(await script(), /hears, and asks/);
+    assert.equal(await page.run(() => document.querySelector('#code .said').textContent), 'Works');
+    await press('Change them there'); await sleep(500);
+    assert.match(await script(), /library\(\)[\s\S]*hears, and asks/);
+    assert.equal(await page.run(() => document.querySelector('#title').value), 'Our texts');
+  },
   async 'on a phone it has room'() { await fresh({ width: 390, height: 800, phone: true }); assert.ok(await page.run(() => { const s = document.querySelector('#sheet'); return s.scrollWidth <= s.clientWidth + 1; })); },
 };
 for (const k of Object.keys(checks)) { const f = checks[k]; checks[k] = async () => { await f(); assert.deepEqual(page.errors, []); }; }

@@ -72,3 +72,37 @@ fn the_example_says_all_of_its_texts() {
     assert_eq!(r.get("said"), r.get("texts"));
     assert_eq!(r.get("found").unwrap().arr().unwrap().len(), 0, "{:?}", r.get("found"));
 }
+/// Texts for hundreds of things don't fit into one report. They are shared out.
+#[test]
+fn hundreds_of_things_are_shared_out() {
+    let mut s = String::from("page{ size = \"A4\" }\nsample{ list = { { id = \"T0\", score = 5 }, { id = \"T1\", score = 5 } } }\ntexts(\"t\", [==[\nid,score,en\n");
+    for i in 0..130 { for b in ["1-3", "4-7", "8-10"] { s += &format!("T{i},{b},Text {i} for {b}.\n"); } }
+    s += "]==])\nfor _, x in ipairs(payload.list) do text(say(\"t\", { id = x.id, score = x.score })) end\n";
+    let mut d = Desk::default();
+    d.open(&s).unwrap();
+    let r = d.tryout(&Json::parse(r#"{"count":1000}"#).unwrap()).unwrap().report();
+    let n = |k: &str| r.get(k).and_then(Json::num).unwrap();
+    assert_eq!((n("texts"), n("said"), n("people")), (390.0, 390.0, 12.0));
+}
+/// Texts move into a document that several reports use.
+#[test]
+fn texts_get_a_document_of_their_own() {
+    let mut d = Desk::default();
+    d.open(ONLY_LT).unwrap();
+    let before = shown(&mut d);
+    let (lib, script) = d.lend("t", "Our \"texts\"").unwrap();
+    assert!(script.contains("name = \"Rasa\"") && !script.contains("yra patenkinta") && script.lines().any(|l| l == r#"use("Our \"texts\"")"#), "{script}");
+    assert!(lib.contains("high = \"8-10\" } } })") && lib.starts_with("--"));
+    let mut own = Desk::default();
+    own.open(&lib).unwrap();
+    assert!(own.mistake.is_none());
+    d.share("Our \"texts\"", Ok(lib.as_str().into()));
+    d.narrate(&Json::parse(r#"{"do":"lend","name":"t","to":"Our \"texts\"","put":true}"#).unwrap()).unwrap();
+    assert_eq!(shown(&mut d), before);
+    assert!(d.lend("t", "again").unwrap_err().contains("already"));
+    // Words that stand in brackets alone.
+    let mut w = Desk::default();
+    w.open("page{ size = \"A4\" }\nwords[==[\nkey,en\na,One\n]==]\ntext(tr(\"a\"))\n").unwrap();
+    let (lib, script) = w.lend("words", "W").unwrap();
+    assert!(lib.ends_with("a,One\n]==]\n") && script == "page{ size = \"A4\" }\nuse(\"W\")\ntext(tr(\"a\"))\n", "{script}");
+}

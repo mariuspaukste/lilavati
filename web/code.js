@@ -2,6 +2,7 @@
 import { t as say } from './i18n.js';
 import { OURS, WORDS, paint, parts } from './paint.js';
 import { OPTIONS, SHAPES, entry, pane } from './guide.js';
+import { behind, fold, inward, outward, token, unfold } from './fold.js';
 /** Components of the document: their options help like those of any element. */
 let own = [];
 function learn(json) {
@@ -35,7 +36,7 @@ function inside(src) {
   return depth > 0;
 }
 
-export function editor(box, { el, write, moved, tables, look, tongue, library, at, picture }) {
+export function editor(box, { el, write, moved, tables, look, tongue, library, at: shown_at, picture }) {
   const area = el('textarea', { spellcheck: false, autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off' }), under = el('pre', {}), nums = el('pre', { className: 'nums' });
   area.setAttribute('aria-label', 'Script');
   under.setAttribute('aria-hidden', 'true');
@@ -56,16 +57,20 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
   const hold = e => e.preventDefault(), light = el('b', { className: 'light' }), keys = el('div', { className: 'keys' }, ...KEYS.map(([k, name, f]) => { const b = el('button', { onclick: f }, k); b.onpointerdown = b.onmousedown = hold; if (name) b.setAttribute('aria-label', say(name)); return b; }), el('button', { className: 'main', onclick: () => area.blur() }, light, 'Done'));
   box.append(grip, view, guide.box, strip, keys, find, el('div', { className: 'bar' }, book, seek, said, speech, shape));
   let timer = 0, wrong = 0, marked = 0, last = null;
+  // Outside, lines are counted in the whole script.
+  const at = (n, lines) => { const t = lines.join('\n'); shown_at(outward(t, n), unfold(t).split('\n')); };
 
   function show() {
     const t = area.value;
     if (t !== last) {
       last = t;
       // Very long files stay quick without colors.
-      if (t.length < 300000) under.innerHTML = paint(t); else under.textContent = t + '\n';
+      if (t.length < 300000) under.innerHTML = paint(t).replace(/▸ ([^\n<]*) ·\w+/g, (m, s) => `<i class="fold">${m.slice(0, 2 + s.length)}</i><i class="fold no">${m.slice(2 + s.length)}</i>`); else under.textContent = t + '\n';
     }
     const at = tops(), n = at.length - 1;
-    nums.innerHTML = Array.from({ length: n }, (_, i) => (i + 1 === wrong ? `<b>${i + 1}</b>` : i + 1 === marked ? `<u>${i + 1}</u>` : i + 1) + '\n'.repeat(at[i + 1] - at[i])).join('');
+    let whole = 0;
+    const count = t.split('\n').map(l => { const n = whole + 1; whole += behind(l)?.n ?? 1; return n; });
+    nums.innerHTML = Array.from({ length: n }, (_, i) => (i + 1 === wrong ? `<b>${count[i]}</b>` : i + 1 === marked ? `<u>${count[i]}</u>` : count[i]) + '\n'.repeat(at[i + 1] - at[i])).join('');
   }
   /** On a narrow screen long lines go on below, letter by letter, so that places can be counted: the row in which each line begins, and one more. */
   let wide = 0, counted = ['', 0, [0, 1]];
@@ -125,10 +130,10 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     if (!timer) return;
     clearTimeout(timer);
     timer = 0;
-    tell(write(area.value));
+    tell(write(api.whole = unfold(area.value)));
   }
   function tell(m) {
-    wrong = m?.line ?? 0;
+    wrong = m?.line ? inward(area.value, m.line) : 0;
     said.textContent = m ? (m.line ? `Line ${m.line}: ` : '') + m.what : say('Works');
     said.classList.toggle('bad', !!m);
     light.classList.toggle('bad', !!m);
@@ -136,7 +141,19 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     show();
   }
   const changed = () => { if (!find.hidden) queueMicrotask(look_up); note(); mark(0); show(); help(); seen(); clearTimeout(timer); timer = setTimeout(flush, 180); };
-  area.oninput = changed;
+  area.oninput = e => {
+    // What was pasted has its long tables folded at once.
+    if (e.inputType === 'insertFromPaste') { const short = fold(area.value); if (short !== area.value) { const left = area.value.length - area.selectionStart; area.value = short; const p = Math.max(0, short.length - left); area.setSelectionRange(p, p); } }
+    changed();
+  };
+  // Elsewhere nobody knows what a folded line stands for.
+  for (const k of ['copy', 'cut']) area.addEventListener(k, e => {
+    const { selectionStart: a, selectionEnd: z } = area, s = area.value.slice(a, z), whole = unfold(s);
+    if (whole === s) return;
+    e.preventDefault();
+    e.clipboardData.setData('text/plain', whole);
+    if (k === 'cut') { put(a, z, ''); help(); }
+  });
   const type = s => { put(area.selectionStart, area.selectionEnd, s); help(); seen(); };
   const by_one = d => { const p = Math.max(0, Math.min(area.value.length, (d < 0 ? area.selectionStart : area.selectionEnd) + d)); area.setSelectionRange(p, p); seen(); };
   const PAIRS = { '(': ')', '{': '}', '[': ']', '"': '"' };
@@ -153,6 +170,9 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
   area.addEventListener('beforeinput', e => {
     const { selectionStart: a, selectionEnd: z, value: t } = area;
     if (e.isComposing) return;
+    // The line of a fold can go as a whole, but not in parts.
+    const from = t.lastIndexOf('\n', a - 1) + 1, to = (t.indexOf('\n', z) + 1 || t.length + 1) - 1;
+    if (behind(t.slice(from, to)) && !(a === from && z >= to && a !== z)) { e.preventDefault(); return help(); }
     if (e.inputType === 'deleteContentBackward' && a === z && PAIRS[t[a - 1]] === t[a] && closing.at(-1) === t.length - a) { e.preventDefault(); closing.pop(); put(a - 1, a + 1, ''); help(); return; }
     if (e.inputType !== 'insertText' || !e.data || e.data.length > 2) return;
     // A phone makes nice quotes and dashes of plain ones. A script needs the plain ones.
@@ -212,9 +232,12 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
   }
   /** A table of texts is easier to change as a table than between commas. */
   function table_of(at) {
-    const t = area.value.slice(0, at), all = [...t.matchAll(/^[ \t]*(?:texts\s*\(\s*"([^"]+)"\s*,\s*|words\s*\(?\s*)\[(=*)\[/gm)], m = all.at(-1);
-    if (!m || t.slice(m.index).includes(`]${m[2]}]`)) return null;
-    return el('button', { className: 'first', onpointerdown: e => e.preventDefault(), onclick: () => library(m[1] ?? 'words') }, 'Open as a table', el('small', {}, m[1] ?? 'words'));
+    const t = area.value.slice(0, at), all = [...t.matchAll(/^[ \t]*(?:local\s+\w+\s*=\s*)?(?:texts\s*\(\s*"([^"]+)"\s*,\s*|words\s*\(?\s*|(data)\s*\(\s*"[^"]*"\s*,\s*)\[(=*)\[/gm)], m = all.at(-1);
+    if (!m || t.slice(m.index).includes(`]${m[3]}]`)) return null;
+    const chip = (words, onclick, small) => el('button', { className: 'first', onpointerdown: e => e.preventDefault(), onclick }, words, small ? el('small', {}, small) : null), v = area.value, a = m.index + m[0].length + 1, z = v.indexOf(`\n]${m[3]}]`, a - 1), body = v.slice(a, z), there = behind(body);
+    const swap = s => { put(a, z, s, 0); mark(0); help(); };
+    return [m[2] ? null : chip('Open as a table', () => library(m[1] ?? 'words'), m[1] ?? 'words'),
+      z < a ? null : there ? chip('Show it here', () => swap(there.body)) : body.split('\n').length > 8 ? chip('Fold away', () => swap(token(body))) : null].filter(Boolean);
   }
   /** What fits where the cursor is. Tab takes the first. */
   let offer = null;
@@ -223,7 +246,7 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     const at = area.selectionStart, t = area.value;
     if (at !== area.selectionEnd) return;
     const table = table_of(at);
-    if (table) { strip.replaceChildren(table); strip.hidden = false; return; }
+    if (table) { strip.replaceChildren(...table); strip.hidden = false; return; }
     if (t.length > 300000) return;
     const { out, open } = parts(t.slice(0, at)), last = out.at(-1), fn = open.at(-1)?.fn, before = out.at(-2);
     if (!last || last.to !== at) { if (!last || last.s !== '=') return values(0); }
@@ -293,7 +316,7 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     if (/^(card|row|column|text|heading|kpi|image|box|chart|draw|web|html)\b/.test(lines[a - 1])) chips.push(el('button', { onclick: () => reuse(a, z) }, 'Make reusable'));
     if (document.activeElement === area) chips.unshift(...meaning());
     const table = table_of(document.activeElement === area ? area.selectionStart : from + (lines[a - 1].match(/^.*?\[=*\[/)?.[0].length ?? 0));
-    if (table) chips.unshift(table);
+    if (table) chips.unshift(...table);
     strip.replaceChildren(...chips);
     strip.hidden = !chips.length;
     strip.scrollLeft = 0;
@@ -336,6 +359,7 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
   });
   // ---- find, replace, and the parts of the script to jump to
   let hits = [], hit = 0;
+  const times = (s, q) => { if (q === q.toLowerCase()) s = s.toLowerCase(); let n = 0; for (let i = s.indexOf(q); i >= 0; i = s.indexOf(q, i + q.length)) n++; return n; };
   /** The places where the words stand. Small letters find large ones too. */
   function look_up() {
     const q = what.value, t = area.value;
@@ -348,8 +372,10 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     hit = Math.min(hit, Math.max(0, hits.length - 1));
     count.textContent = q ? hits.length ? say(`${hit + 1} of ${hits.length}`) : say('none') : '';
     draw_hits();
-    parts_.hidden = !!q;
-    if (!q) outline();
+    // What is folded away is looked through as well.
+    const lines = t.split('\n'), tucked = !q ? [] : lines.flatMap((l, i) => { const n = behind(l) ? times(behind(l).body, q) : 0; return n ? [[i + 1, n, /^[^"[]*"([^"]+)"/.exec(lines[i - 1])?.[1] ?? 'words', /^\s*(?:local\s+\w+\s*=\s*)?data\b/.test(lines[i - 1])]] : []; });
+    parts_.hidden = !!q && !tucked.length;
+    if (!q) outline(); else parts_.replaceChildren(...tucked.map(([n, many, name, rows]) => el('button', { onclick: () => { if (!rows) return library(name, q); const a = lines.slice(0, n - 1).join('\n').length + 1, b = behind(lines[n - 1]).body; put(a, a + lines[n - 1].length, b, 0); hit = 0; look_up(); step(0); } }, name, el('small', {}, `${many} ×`))));
   }
   function draw_hits() {
     const h = high();
@@ -372,16 +398,18 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     at(n, area.value.split('\n'));
   }
   function swap(all) {
-    if (!hits.length) return;
     const q = what.value.length, t = area.value;
-    if (all) {
-      const n = hits.length;
+    if (all && q) {
+      let n = hits.length;
       let out = '', from = 0;
       for (const p of hits) { out += t.slice(from, p) + by.value; from = p + q; }
-      put(0, t.length, out + t.slice(from), 0);
+      const inner = new RegExp(what.value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), what.value === what.value.toLowerCase() ? 'gi' : 'g');
+      out = (out + t.slice(from)).split('\n').map(l => { const b = behind(l)?.body, k = b ? times(b, what.value) : 0; n += k; return k ? token(b.replace(inner, () => by.value)) : l; }).join('\n');
+      if (!n) return;
+      put(0, t.length, out, 0);
       look_up();
       count.textContent = say(`${n} replaced`);
-    } else {
+    } else if (hits.length) {
       const p = hits[hit];
       put(p, p + q, by.value);
       look_up();
@@ -469,11 +497,13 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     /** The language on show, or nothing if there is no choice. */
     speech(code) { speech.hidden = !code; speech.textContent = `${code.toUpperCase()} ▾`; },
     shape(phone) { shape.textContent = say(phone ? 'Phone' : 'Page'); shape.title = say(phone ? 'Shown as on a phone. Press for the page' : 'Shown as pages. Press for the phone layout'); },
-    flush, go, seen, told: tell, undo: () => back(past, ahead), redo: () => back(ahead, past),
+    flush, seen, told: tell,
+    go: (n, only) => go(n && inward(area.value, n), only), undo: () => back(past, ahead), redo: () => back(ahead, past),
     get focused() { return document.activeElement === area; },
     /** Show the text as it is now, with the cursor at the same words. */
     set(text, mistake) {
       const was = area.value;
+      if (text !== api.whole || !was) { api.whole = text; text = text === unfold(was) ? was : fold(text, was); } else text = was;
       if (text !== was) {
         let a = 0, z = 0;
         const n = Math.min(text.length, was.length);

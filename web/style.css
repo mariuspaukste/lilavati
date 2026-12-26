@@ -384,6 +384,8 @@ label.check input.switch:checked::before { background: var(--on-accent); }
 
 .ask { display: flex; gap: 8px; align-items: end; margin-top: 10px; } .ask label { flex: 1; } .ask button { min-height: 44px; }
 
+#code .fold { font-style: normal; background: var(--hover); color: var(--ink); border-radius: 4px; box-shadow: 0 0 0 3px var(--hover); } #code .fold.no { opacity: 0; box-shadow: none; }
+
 /* The library of texts. */
 #sheet[data-kind=full] { width: min(1180px, 100vw - 16px); max-width: none; max-height: calc(100dvh - 16px); }
 .texts .tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin: 8px 0; }

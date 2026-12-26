@@ -341,6 +341,38 @@ impl Desk {
         self.write(&src);
         Err(e)
     }
+    /// The same texts as a document of their own that others `use`, and this
+    /// script with the one line that does so in their place.
+    pub fn lend(&self, name: &str, to: &str) -> Result<(String, String), String> {
+        let (name, csv, from) = self.sheet(name)?;
+        if let Some(f) = from { return Err(format!("the texts {name} are in the document \"{f}\" already")); }
+        let src = self.text();
+        let csv = csv.trim_end_matches('\n');
+        let odd = || format!("the texts {name} aren't written in the script as they are, so they can't be moved");
+        if csv.is_empty() || src.matches(csv).count() != 1 { return Err(odd()); }
+        let at = src.find(csv).ok_or_else(odd)?;
+        let a = src[..at].trim_end().rfind('\n').map_or(0, |i| i + 1);
+        // Behind it: the bracket that closes the text, and what else the call is given.
+        let (mut z, mut depth, mut quote) = (at + csv.len(), 0i32, None::<char>);
+        let call = src[a..at].contains('(');
+        let close = src[z..].find(']').and_then(|i| { let s = &src[z + i + 1..]; s.find(']').filter(|k| s[..*k].bytes().all(|b| b == b'=')).map(|k| z + i + k + 2) }).ok_or_else(odd)?;
+        z = close;
+        if call {
+            let end = src[close..].char_indices().find(|(_, c)| {
+                match (quote, c) { (Some(q), c) => { if q == *c { quote = None } } (None, '"' | '\'') => quote = Some(*c), (None, '(' | '{') => depth += 1, (None, ')' | '}') => { depth -= 1; return depth < 0; } _ => {} }
+                false
+            }).ok_or_else(odd)?;
+            z = close + end.0 + 1;
+        }
+        let langs: Vec<String> = self.library(&name)?.1.languages().iter().map(|l| quoted(l)).collect();
+        let part = &src[a..z];
+        if !part.trim_start().starts_with("texts") && !part.trim_start().starts_with("words") { return Err(odd()); }
+        let lib = format!("-- Texts for several reports. Each brings them in with use({}).\nlibrary()\npage{{ size = \"A4\", title = {}, langs = {{ {} }} }}\nheading({})\ntext(\"Open **Texts** in the menu to read, translate and try them. All reports that use them follow.\")\n\n{part}\n", quoted(to), quoted(to), langs.join(", "), quoted(to));
+        let line = format!("use({})", quoted(to));
+        // One line does for all that come from there.
+        let new = if src.contains(&line) { String::new() } else { line };
+        Ok((lib, format!("{}{new}{}", &src[..a], &src[z..])))
+    }
     /// What the page and Claude do with texts: { do, name, … }.
     pub fn narrate(&mut self, j: &Json) -> Result<Json, String> {
         let of = |k: &str| j.get(k).and_then(Json::str).unwrap_or("");
@@ -362,6 +394,12 @@ impl Desk {
                 let told = t.take(of("file"))?;
                 self.retext(&name, &t.csv())?;
                 told
+            }
+            // As a document of their own, for other reports too.
+            "lend" => {
+                let (library, script) = self.lend(&name, of("to"))?;
+                if j.get("put").and_then(Json::bool) == Some(true) && !self.write(&script) { return Err(self.mistake.as_ref().map_or(String::new(), said)); }
+                Json::obj().with("library", library)
             }
             // An empty column for one more language.
             "language" => {

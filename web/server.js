@@ -135,6 +135,9 @@ export function server({ letters, site, give, find, tile, sheet, done, toast, po
     return r;
   }
   /** Something new in the database, opened. */
+  /** Something new that isn't opened. Gives the name that it got: none that is there is written over. */
+  const place = async (name, body) => { ({ documents: all } = await ask('shelf')); return (await write(free(name), body)).name; };
+  const visit = async name => { if (!has(name)) ({ documents: all } = await ask('shelf')); const d = all.find(d => d.name === name); if (!d) throw new Error(`there is no document "${name}"`); location.assign(d.links.edit); };
   const make = tell(async (name, body) => { const r = await write(free(name), readable(body)); location.assign(r.links.edit); });
   /** Files that become documents. One that has the name of another is a new version of it if `replace` says so. */
   const take = tell(async (news, replace) => { let r; for (const n of news) r = await write(replace && has(n.name) ? n.name : free(n.name), readable(n.body)); if (news.length === 1) location.assign(r.links.edit); else { toast(`${news.length} ${t('imported')}.`); changed(); } });
@@ -230,5 +233,5 @@ export function server({ letters, site, give, find, tile, sheet, done, toast, po
         button('Save', attempt(async () => { if (!n.value.trim()) return n.focus(); const r = await ask(one('queries', n.value.trim()), { method: 'PUT', body: { sql: sql.value, documents: docs.filter(d => d[0].checked).map(d => d[0].value) } }); if (r.error) throw new Error(r.error); data(); }), 'main')));
   }
 
-  return { fonts, box, login, badge, show, gate, join, make, take, move, has: n => has(n), draw: () => draw(), get on() { return on(); } };
+  return { fonts, box, login, badge, show, gate, join, make, place, visit, take, move, has: n => has(n), draw: () => draw(), get on() { return on(); } };
 }

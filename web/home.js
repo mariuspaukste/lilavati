@@ -116,6 +116,17 @@ export function home({ E, give, feed, open, now, title, blank, sheet, done, toas
   const far = server({ letters, site, give, find, tile, sheet, done, toast, pop, pick, file: i => file(i), get, put, drop, changed: () => show(), readable, copy: async (name, text) => start(await add(name, text, { named: name })), local: { read, remove: async id => { await drop('item:' + id); if (current === id) { current = null; body = null; await drop('last'); } } } });
   /** Something new, where templates are kept now. */
   const signed = async () => far.on || !!await get('word') && far.show();
+  /** A document beside the one that is open, and the way to it by its name. `online`: that one is on a server. */
+  const place = async (name, text, online) => {
+    if (await signed()) return far.place(name, text);
+    if (online) throw new Error(t('Only the owner of the server can add a document to it. Sign in under All templates first'));
+    const all = await read();
+    let n = name, i = 1;
+    while (all.some(x => x.name === n)) n = `${name} (${++i})`;
+    await add(n, text, { named: n });
+    return n;
+  };
+  const visit = async name => { if (await signed()) return far.visit(name); const i = (await read()).find(i => i.name === name); if (!i) throw new Error(`${t('There is no document of this name here')}: ${name}`); await save(); return start(i, true); };
   const begin = async (text, name = '') => await signed() ? far.make(name, text) : start(await add(name, text));
 
   function fill() {
@@ -215,7 +226,7 @@ export function home({ E, give, feed, open, now, title, blank, sheet, done, toas
   addEventListener('popstate', e => { if (!e.state?.open && box.hidden && current) show(); });
   /** The text of the newest one with this name. */
   const text = async name => (await read()).find(i => i.name === name && typeof i.body === 'string')?.body ?? null;
-  return { text, show, begin, signed, join: far.join, fonts: far.fonts,
+  return { text, show, begin, place, visit, signed, join: far.join, fonts: far.fonts,
     /** Whether the list comes first when the page is opened: someone has to sign in, or is. */
     first: async () => !!(await get('word') || (await get('server') ?? site) && !await get('alone')),
     hide, save, last, start, add, bring, leave: () => { current = null; body = null; }, adopt: i => { [current, body] = [i.id, i.body]; }, get listed() { return !box.hidden; }, count: async () => (await read()).length };
