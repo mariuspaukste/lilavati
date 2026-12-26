@@ -173,6 +173,30 @@ for src in sorted(glob.glob(f"{HERE}/../web/examples/*.lua") + glob.glob(f"{HERE
     pages, worst = look(name, path, own)
     print(f"{name:14} {pages:3} pages  {os.path.getsize(path) // 1024:5} KB  {worst:.2f} % different")
 
+# A password, files inside, an author.
+if not args.names:
+    src, path = f"{out}/shut.lua", f"{out}/shut.pdf"
+    body = 'sample{ code = "ąžuolas-7", n = 4 }\npage{ title = "Shut" }\nwatermark("DRAFT")\npdf{ author = "Ann (A) \\\\ Žy", keywords = { "a", "b" }, attach = { ["answers.json"] = payload }%s }\nheading("Only for you")\ntext("[A link](https://example.com/a?b=1)")\n'
+    open(src, "w").write(body % ", password = payload.code, copy = false")
+    r = run(args.lilavati, src, "-o", path)
+    say = lambda s: bad.append(f"shut: {s}")
+    if r.returncode: say(r.stderr[:300])
+    if "invalid password" not in run("qpdf", "--check", path).stderr: say("it opens without its password")
+    if run("qpdf", "--password=ąžuolas-7", "--check", path).returncode: say("qpdf doesn't open it")
+    if "Only for you" not in run("pdftotext", "-upw", "ąžuolas-7", path, "-").stdout: say("poppler doesn't read it")
+    with pikepdf.open(path, password="ąžuolas-7") as pdf:
+        if str(pdf.docinfo.Author) != "Ann (A) \\ Žy": say(f"author is {pdf.docinfo.Author}")
+        if bytes(pdf.attachments["answers.json"].get_file().read_bytes()) != '{"code":"ąžuolas-7","n":4}'.encode(): say("the file inside is another")
+        if pdf.allow.extract or not pdf.allow.accessibility or not pdf.allow.print_highres: say(f"it allows {pdf.allow}")
+        if str(pdf.pages[0].Annots[0].A.URI) != "https://example.com/a?b=1": say("the link is another")
+    open(src, "w").write(body % "")
+    run(args.lilavati, src, "-o", path)
+    with pikepdf.open(path) as pdf:
+        structure("open", pdf)
+        with pdf.open_metadata() as m:
+            if m.pdfa_status != "3A": say(f"it says {m.pdfa_status}")
+            if m.get("dc:creator") != ["Ann (A) \\ Žy"]: say(f"creator is {m.get('dc:creator')}")
+
 if args.verapdf:
     for flavour in ("2a", "ua1"):
         said = run(*args.verapdf.split(), "--format", "xml", "--flavour", flavour, *files).stdout

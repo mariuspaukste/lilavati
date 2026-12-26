@@ -18,17 +18,19 @@ fn escape(s: &str) -> String {
 
 /// `day` as 2026-12-24. Whether the file can be kept as it is for decades
 /// depends on its pictures, so that is said only if it is `lasting`.
-pub fn describe(title: &str, producer: &str, day: Option<&str>, lasting: bool) -> String {
+pub fn describe(title: &str, [author, subject, keywords]: &[&str; 3], day: Option<&str>, part_of: Option<u8>) -> String {
     let mut o = String::from("<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n");
     let mut part = |name: &str, at: &str, body: &str| o.push_str(&format!("<rdf:Description rdf:about=\"\" xmlns:{name}=\"{at}\">{body}</rdf:Description>\n"));
-    part("dc", "http://purl.org/dc/elements/1.1/", &format!("<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">{}</rdf:li></rdf:Alt></dc:title>", escape(title)));
-    part("pdf", "http://ns.adobe.com/pdf/1.3/", &format!("<pdf:Producer>{producer}</pdf:Producer>"));
+    let given = |s: &str, f: &str| if s.is_empty() { String::new() } else { f.replace('$', &escape(s)) };
+    part("dc", "http://purl.org/dc/elements/1.1/", &(given(title, "<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">$</rdf:li></rdf:Alt></dc:title>")
+        + &given(author, "<dc:creator><rdf:Seq><rdf:li>$</rdf:li></rdf:Seq></dc:creator>") + &given(subject, "<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">$</rdf:li></rdf:Alt></dc:description>")));
+    part("pdf", "http://ns.adobe.com/pdf/1.3/", &(given(keywords, "<pdf:Keywords>$</pdf:Keywords>") + "<pdf:Producer>Lilavati</pdf:Producer>"));
     if let Some(d) = day {
         part("xmp", "http://ns.adobe.com/xap/1.0/", &format!("<xmp:CreateDate>{d}T00:00:00Z</xmp:CreateDate>"));
     }
     part("pdfuaid", "http://www.aiim.org/pdfua/ns/id/", "<pdfuaid:part>1</pdfuaid:part>");
-    if lasting {
-        part("pdfaid", "http://www.aiim.org/pdfa/ns/id/", "<pdfaid:part>2</pdfaid:part><pdfaid:conformance>A</pdfaid:conformance>");
+    if let Some(n) = part_of {
+        part("pdfaid", "http://www.aiim.org/pdfa/ns/id/", &format!("<pdfaid:part>{n}</pdfaid:part><pdfaid:conformance>A</pdfaid:conformance>"));
         // PDF/A doesn't know PDF/UA's mark, so it has to be explained.
         o.push_str("<rdf:Description rdf:about=\"\" xmlns:pdfaExtension=\"http://www.aiim.org/pdfa/ns/extension/\" xmlns:pdfaSchema=\"http://www.aiim.org/pdfa/ns/schema#\" xmlns:pdfaProperty=\"http://www.aiim.org/pdfa/ns/property#\"><pdfaExtension:schemas><rdf:Bag><rdf:li rdf:parseType=\"Resource\"><pdfaSchema:schema>PDF/UA identification</pdfaSchema:schema><pdfaSchema:namespaceURI>http://www.aiim.org/pdfua/ns/id/</pdfaSchema:namespaceURI><pdfaSchema:prefix>pdfuaid</pdfaSchema:prefix><pdfaSchema:property><rdf:Seq><rdf:li rdf:parseType=\"Resource\"><pdfaProperty:name>part</pdfaProperty:name><pdfaProperty:valueType>Integer</pdfaProperty:valueType><pdfaProperty:category>internal</pdfaProperty:category><pdfaProperty:description>Part of ISO 14289 that the file keeps to</pdfaProperty:description></rdf:li></rdf:Seq></pdfaSchema:property></rdf:li></rdf:Bag></pdfaExtension:schemas></rdf:Description>\n");
     }

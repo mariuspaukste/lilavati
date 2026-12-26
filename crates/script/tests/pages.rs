@@ -270,3 +270,18 @@ fn a_tall_row_goes_on() {
         }
     }
 }
+
+/// A password, files inside, and what the file says about itself.
+#[test]
+fn shut_files() {
+    let of = |more: &str| {
+        let mut b = lilavati_script::build(&format!("sample{{ code = 'oak-tree', n = 3 }}\npdf{{ author = 'Ann (A)', {more} }}\nwatermark('DRAFT')\ntext('Secret words')"), &Default::default()).ok().unwrap();
+        b.ed.pdf().bytes
+    };
+    let has = |b: &[u8], s: &str| b.windows(s.len()).any(|w| w == s.as_bytes());
+    let open = of("attach = { ['a.json'] = payload }");
+    assert!(has(&open, "/EmbeddedFile/Subtype/application#2Fjson") && has(&open, "<pdfaid:part>3") && has(&open, "Ann (A)"));
+    let shut = of("password = payload.code, copy = false");
+    assert!(has(&shut, "/Encrypt") && has(&shut, "/AESV3") && !has(&shut, "Ann (A)") && !has(&shut, "pdfaid") && !has(&shut, "Secret"));
+    assert_eq!(shut, of("password = payload.code, copy = false"), "the same content gives the same file");
+}

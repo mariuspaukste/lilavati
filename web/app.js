@@ -1388,7 +1388,7 @@ if (meet && !shown) {
     shown = await new Promise(ok => {
       const late = setTimeout(() => { toast("The shared document doesn't answer. Check the connection and open the link again."); shared?.leave(); shared = null; ok(false); }, 8000);
       shared = together({
-        E, address: u, say: toast, library: given, waiting: suggests, fonts: async list => { if (await letters.take(list, async id => { const r = await fetch(u.replace(/^ws/, 'http').replace('/live/', '/font/') + '/' + id); if (!r.ok) throw 0; return new Uint8Array(await r.arrayBuffer()); })) letters.again(); },
+        E, address: u, say: toast, library: given, waiting: suggests, fonts: async list => { if (await letters.take(list, async id => { const r = await fetch(u.href.replace(/^ws/, 'http').replace('/live/', '/font/') + '/' + id); if (!r.ok) throw 0; return new Uint8Array(await r.arrayBuffer()); })) letters.again(); },
         busy: () => { code.flush(); return !!editing || pressed > 0; },
         status: s => { badge.hidden = !s; badge.textContent = t(WORDS[s] ?? ''); badge.dataset.on = s ?? ''; },
         start: m => { E.text('@resume', m.text); forgetPictures(); fit(); changed(); watchData(); guest = true; clearTimeout(late); limited = m.may === 'fill'; setMode({ edit: 'script', fill: 'fill' }[m.may] ?? 'view'); ok(true); },

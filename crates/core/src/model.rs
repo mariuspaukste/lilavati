@@ -646,6 +646,8 @@ pub struct Doc {
     pub data: Data,
     pub components: Rc<[Rc<Component>]>,
     pub title: String,
+    /// What the PDF says about itself, its password, and files inside it.
+    pub file: Rc<Json>,
     /// Which texts a script made as headings, and their levels. Not saved either.
     pub heads: Option<Rc<[(Id, u8)]>>,
     /// What a script put into rows, cards and columns. Not saved, since the script says it.
@@ -667,6 +669,7 @@ impl Default for Doc {
             data: Data::default(),
             components: Rc::new([]),
             title: "Untitled".into(),
+            file: Rc::new(Json::Null),
             extra: vec![],
             groups: None,
             heads: None,

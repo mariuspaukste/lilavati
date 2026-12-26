@@ -3,6 +3,7 @@
 pub mod breaks;
 pub mod chart;
 pub mod check;
+pub mod crypt;
 mod css;
 mod dom;
 pub mod csv;

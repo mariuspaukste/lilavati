@@ -69,6 +69,31 @@ function page(a, b)
   if doc.lang or doc.languages then lang = _language(doc.lang or "en", doc.languages or {}) end
 end
 function title(s) doc.title = tostring(s) end
+-- What the PDF says about itself, who may open it, and files inside it.
+function pdf(t)
+  t = args("pdf", nil, t)
+  local KNOWN = { title = 1, author = 1, subject = 1, keywords = 1, password = 1, print = 1, copy = 1, attach = 1 }
+  for k in pairs(t) do if not KNOWN[k] then fail("pdf has title, author, subject, keywords, password, print, copy and attach, but no " .. tostring(k)) end end
+  if t.title then doc.title, t.title = tostring(t.title), nil end
+  if type(t.keywords) == "table" then t.keywords = table.concat(t.keywords, ", ") end
+  if t.password ~= nil then
+    t.password = tostring(t.password)
+    if #t.password < 4 then fail("pdf: a password has 4 signs at least") end
+  end
+  if t.attach then
+    local list, KINDS = {}, { json = "application/json", csv = "text/csv", xml = "text/xml", txt = "text/plain", pdf = "application/pdf", png = "image/png", jpg = "image/jpeg" }
+    local names = {}
+    for name in pairs(t.attach) do names[#names + 1] = tostring(name) end
+    table.sort(names)
+    for _, name in ipairs(names) do
+      local v = t.attach[name]
+      if type(name) ~= "string" or tonumber(name) then fail('pdf: attach is { ["answers.json"] = payload }, names and what is in them') end
+      list[#list + 1] = { name = name, kind = KINDS[name:match("%.(%w+)$") or ""], text = type(v) == "table" and (v._raw or _json(v)) or tostring(v) }
+    end
+    t.attach = list
+  end
+  doc.pdf = merge(doc.pdf or {}, t)
+end
 function theme(t) for k, v in pairs(args("theme", nil, t)) do if look[k] == nil and k ~= "font" and k ~= "colors" and k ~= "leading" then fail("theme has size, leading, color, soft, accent, colors and font, but no " .. tostring(k)) end look[k] = v end end
 
 -- What people may change without the script. Gives the value it has now.
@@ -409,6 +434,15 @@ local function always(what, a, b, y)
 end
 function footer(a, b) return always("footer", a, b, doc.page.h - 40) end
 function header(a, b) return always("header", a, b, 22) end
+-- Large pale words across every page. They stand above all else, so that no card covers them.
+function watermark(a, b)
+  local t = args("watermark", "text", a, b)
+  local w, h, s = doc.page.w, doc.page.h, tostring(t.text or "")
+  local size = t.size or math.min(190, 1.25 * math.sqrt(w * w + h * h) / math.max(utf8.len(s) or #s, 4))
+  local x, y = w / 2, h / 2
+  return html{ every = true, x = 0, y = 0, w = w, h = h, on = t.on, show = t.show,
+    html = ('<svg viewBox="0 0 %g %g" width="%g" height="%g" style="display:block"><text x="%g" y="%g" text-anchor="middle" dominant-baseline="central" transform="rotate(%g %g %g)" font-size="%g" font-weight="bold" fill="%s" fill-opacity="%g">%s</text></svg>'):format(w, h, w, h, x, y, t.angle or -math.deg(math.atan(h, w)), x, y, size, t.color or "#8a94a6", t.opacity or 0.16, _esc(s)) }
+end
 
 -- Elements of one's own: component("Score", { title = "Skill", value = 5 }, function(p) return card{ … } end)
 -- and from then on Score{ title = "Listening", value = 8 }. What stands in { } without a name is p.inside.

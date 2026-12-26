@@ -121,6 +121,37 @@ With `from = 2` it begins on the second page, below a cover for instance. `html`
 
 The same at the top of every page.
 
+### watermark
+`watermark("DRAFT…")`
+
+Large pale words across every page, above everything so that no card hides them.
+- `color` (color) Gray unless you say otherwise.
+- `opacity` (number) How strong, 0.16 as usual.
+- `size` (number) Height of the letters. They fill the page if you leave it out.
+- `angle` (number) Degrees, from corner to corner if you leave it out.
+```lua
+watermark("SAMPLE", { color = "#c5352b", show = "not payload.final" })
+```
+
+### pdf
+`pdf{ … }`
+
+What the PDF says about itself, who may open it, and files that travel inside it.
+- `author` (text) Who wrote it.
+- `subject` (text) What it is about.
+- `keywords` (list) Words to find it by.
+- `title` (text) The same as in `page`.
+- `password` (text) The file opens only with it. Take it from the payload, so that each reader has another: `password = payload.code`. AES with 256 bits, which all readers since 2010 know. Someone who has the script or the payload can read the password there.
+- `print` (flag) `false` asks readers not to print it.
+- `copy` (flag) `false` asks readers not to copy words from it. Reading aloud always works.
+- `attach` (table) Files by name: words, or a table that becomes JSON.
+A file with a password or such a request can't be an archive file (PDF/A). With files inside it is PDF/A-3, otherwise PDF/A-2.
+```lua
+sample{ code = "elm-and-oak", scores = { calm = 7 } }
+pdf{ author = "Birch & Vale", subject = "Assessment", password = payload.code, attach = { ["answers.json"] = payload } }
+text("For one reader only.")
+```
+
 ### contents
 `contents("…")`
 

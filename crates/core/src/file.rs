@@ -121,6 +121,7 @@ impl Editor {
         let j = if self.doc.data.lang.is_empty() { j } else { j.with("lang", &*self.doc.data.lang) };
         let own = &self.doc.data.languages;
         let j = if own.is_empty() { j } else { j.with("languages", own.iter().map(|l| l.given.clone()).collect::<Vec<_>>()) };
+        let j = if *self.doc.file == Json::Null { j } else { j.with("pdf", (*self.doc.file).clone()) };
         let j = if *self.doc.data.payload == Json::Null { j } else { j.with("payload", (*self.doc.data.payload).clone()) };
         j.with("filters", self.filters())
             .with("settings", self.doc.data.settings.iter().map(Setting::to_json).collect::<Vec<_>>())
@@ -183,7 +184,7 @@ impl Editor {
     }
 
     fn fill(&mut self, j: &Json, tables: Vec<Table>) -> Result<(), String> {
-        const KNOWN: [&str; 12] = ["lilavati", "title", "lang", "languages", "page", "settings", "components", "data", "nodes", "filters", "payload", "pictures"];
+        const KNOWN: [&str; 13] = ["lilavati", "title", "pdf", "lang", "languages", "page", "settings", "components", "data", "nodes", "filters", "payload", "pictures"];
         if let Json::Obj(o) = j {
             self.doc.extra = o.iter().filter(|(k, _)| !KNOWN.contains(&&**k)).cloned().collect();
             let names: Vec<String> = self.doc.extra.iter().map(|(k, _)| format!("the document has \"{k}\", which this version doesn't know")).collect();
@@ -192,6 +193,7 @@ impl Editor {
         if let Some(t) = j.get("title").and_then(Json::str) {
             self.doc.title = t.into();
         }
+        self.doc.file = std::rc::Rc::new(j.get("pdf").cloned().unwrap_or(Json::Null));
         if let Some(p) = j.get("page") {
             self.run("page", p)?;
         }

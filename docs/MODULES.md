@@ -29,6 +29,7 @@ The engine: documents, layout, drawing, PDF. It has no script language of its ow
 | [`check.rs`](../crates/core/src/check.rs) | Looks a document over as a reader would meet it: on a page, on a phone and on paper. Finds words that overlap, are hidden, cut off, tiny, faint or missing from the fonts, so that nobody has to look through every page. |
 | [`column.rs`](../crates/core/src/column.rs) | Columns of a data table, stored by type. Numbers sit in plain arrays and repeated words are kept once, so large tables stay small and quick to scan. |
 | [`commands.rs`](../crates/core/src/commands.rs) | The commands that the page, Lua, MCP and Claude share. |
+| [`crypt.rs`](../crates/core/src/crypt.rs) | A password for a PDF: SHA-2 (FIPS 180-4), AES (FIPS 197) and the way in which ISO 32000-2 uses them (7.6, revision 6, AES with 256 bits). |
 | [`css.rs`](../crates/core/src/css.rs) | The part of CSS that is drawn: selectors, media, variables, and values. |
 | [`csv.rs`](../crates/core/src/csv.rs) | Reads CSV files the way people have them: with commas, semicolons or tabs, "1 234,50 €" or "$1,234.50", and dates such as 24.12.2026. How a column is written is decided from the whole column. If its cells disagree or could mean two things, they stay as they are. |
 | [`data.rs`](../crates/core/src/data.rs) | Tables, filters and input values that widgets read. |
@@ -57,7 +58,12 @@ The engine: documents, layout, drawing, PDF. It has no script language of its ow
 | [`merge.rs`](../crates/core/src/merge.rs) | Comparing and merging documents by what they contain, not by lines: an element is the same element wherever it stands in the file, by its id, and a table, setting or component by its name. |
 | [`model.rs`](../crates/core/src/model.rs) | The document: pages, data and a z-ordered list of nodes. |
 | [`pack.rs`](../crates/core/src/pack.rs) | The packed document format, `.lila`: small, quick to read, one file. |
-| [`pdf.rs`](../crates/core/src/pdf.rs) | PDF export with embedded, subset fonts, selectable text and links. |
+| [`pdf.rs`](../crates/core/src/pdf.rs) | PDF export: which pages there are and what goes on each. The parts: `draw` (what stands on a page), `tags` (what it means), `font`, `file` (everything together), `objects` (how a file is written). |
+| [`pdf/draw.rs`](../crates/core/src/pdf/draw.rs) | What stands on a page, as drawing orders. |
+| [`pdf/file.rs`](../crates/core/src/pdf/file.rs) | The finished file: pages, pictures, links, bookmarks and what it says about itself. |
+| [`pdf/font.rs`](../crates/core/src/pdf/font.rs) | Fonts inside a PDF, with only the letters that are used. |
+| [`pdf/objects.rs`](../crates/core/src/pdf/objects.rs) | The pieces that a PDF file is made of: numbered objects, streams, strings. |
+| [`pdf/tags.rs`](../crates/core/src/pdf/tags.rs) | What is what, for screen readers and for copying text in order (PDF/UA). |
 | [`picture.rs`](../crates/core/src/picture.rs) | Pages as pixels, without a browser: so that Claude can see what it made, and tests can compare the page with the PDF. |
 | [`props.rs`](../crates/core/src/props.rs) | Element properties: reading, checking and default values. |
 | [`qr.rs`](../crates/core/src/qr.rs) | QR codes, so paper can lead to what only a screen can show. Bytes only, medium error correction, up to version 20 (about 660 bytes). |
