@@ -23,6 +23,7 @@ The engine: documents, layout, drawing, PDF. It has no script language of its ow
 | [`adopt.rs`](../crates/core/src/adopt.rs) | Taking over another state of the same document as one step that can be undone, such as what someone else, or Claude, made of it meanwhile. |
 | [`archive.rs`](../crates/core/src/archive.rs) | What archives and screen readers ask of a PDF beside its pages: a description in XML (XMP, ISO 16684-1) and what its colors mean (ICC.1). With them files keep to PDF/A-2a (ISO 19005-2) and PDF/UA-1 (ISO 14289-1). |
 | [`art.rs`](../crates/core/src/art.rs) | Turns nodes into drawing primitives. The screen and the PDF writer draw nothing but these, so every widget works in both. |
+| [`bidi.rs`](../crates/core/src/bidi.rs) | Text that runs from right to left: the order of what stands in a line, and Arabic letters, which change their shape beside others. Marks keep words as they are read. A browser puts them in order by itself, and here `visual` does the same for measuring, for PDFs and for pictures. |
 | [`breaks.rs`](../crates/core/src/breaks.rs) | Where a line of text may end: the Unicode Line Breaking Algorithm (UAX #14) in full, checked against Unicode's own test file, and on top of it a few habits of typographers that depend on the language. |
 | [`breaks/classes.rs`](../crates/core/src/breaks/classes.rs) | Line breaking classes of all characters, from the Unicode Character Database. Made by a program from ICU 78 (Unicode licence, see docs/LICENCES.md). Each entry is where a stretch begins and its class: bits 0-5 index `Class`, 64 is East Asian width, 128 an opening quote or a sign not yet assigned to a picture, 256 a closing quote. |
 | [`chart.rs`](../crates/core/src/chart.rs) | Charts: rows of a table grouped, put in order, and drawn. |
@@ -160,6 +161,7 @@ The page.
 | [`draw.js`](../web/draw.js) | Draws the engine's display lists on a canvas. The codes match render.rs. |
 | [`engine-native.js`](../web/engine-native.js) | Talks to the native engine in `devserver`, for work without a WASM build. |
 | [`engine.js`](../web/engine.js) | The compiled editor. Numbers go in, bytes come out of one shared buffer. |
+| [`fold.js`](../web/fold.js) | Long tables inside a script, folded away to one line while it is edited. The document keeps them as they are; only the field on the page is shorter, which also keeps typing quick. A fold is known by what is in it, so undo and changes by others find it again. |
 | [`fonts.js`](../web/fonts.js) | Fonts that people bring in: kept in this browser and, for those who are signed in, in the database of the server. The engine measures with the same files that are drawn here and put into PDFs. |
 | [`form.js`](../web/form.js) | The form for people who change a document without its script: settings, with controls that the author may draw in HTML, and elements that they look up, put in, fill in, move and save for later. |
 | [`guide.js`](../web/guide.js) | The documentation beside the script. All of it comes from guide.md, which Claude's help and the suggestions while writing read as well. |

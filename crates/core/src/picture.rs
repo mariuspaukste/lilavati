@@ -167,7 +167,7 @@ impl Canvas {
                 let slant = face.slant();
                 let mut all = vec![];
                 let mut last = '\n';
-                for c in s.chars() {
+                for c in crate::bidi::visual(s, f).chars() {
                     x += face.between(last, c) * size;
                     last = c;
                     let g = f.glyph(c);

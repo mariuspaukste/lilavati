@@ -11,7 +11,7 @@ export function texts({ E, sheet, done, toast, pick, download, changed, limited,
   const ask = (what, a = {}) => JSON.parse(E.text('@texts', JSON.stringify({ do: what, name, ...a })));
   let name = '', lang = '', view = 'bands', find = '', facts = {}, box, only = 'all', many = 40, tried = false;
   // Languages that reports are often asked for in. Any other code will do as well.
-  const COMMON = ['en', 'es', 'fr', 'de', 'it', 'pt', 'pt-BR', 'nl', 'pl', 'cs', 'sv', 'nb', 'da', 'fi', 'el', 'uk', 'ro', 'hu', 'tr', 'ja', 'zh', 'ko'];
+  const COMMON = ['en', 'es', 'fr', 'de', 'it', 'pt', 'pt-BR', 'nl', 'pl', 'cs', 'sv', 'nb', 'da', 'fi', 'el', 'uk', 'ro', 'hu', 'tr', 'he', 'ar', 'ja', 'zh', 'ko'];
   const DOUBT = { names: m => `${t('Only one of the two has')} ${m}`, numbers: m => `${t('Different numbers')}: ${m}`, ending: () => 'The sentence ends in another way', markup: () => 'Bold words, links or tags differ', same: () => 'The same as the original', length: m => `${t('An unusual length')}: ${m}`, twice: m => `${t('Said in another way elsewhere')}: ${m}` };
   const doubt = d => DOUBT[d.kind](d.more), order = b => (b.match(/-?\d+(\.\d+)?/) ?? [0])[0];
   const change = a => { try { const r = ask(a.do, a); changed(); draw(); return r; } catch (e) { toast(e.message); } };

@@ -92,8 +92,13 @@ fn stand_in(face: crate::font::Face, c: char) -> Option<crate::font::Face> {
 /// texts are, gives None. So a Japanese name can stand in an English line.
 pub fn split(s: &str, face: crate::font::Face) -> Option<Vec<(String, crate::font::Face)>> {
     let f = face.font();
-    let lacks = |c: char| c >= '\u{a0}' && f.glyph(c) == 0 && !c.is_control() && !c.is_whitespace() && !matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{fe00}'..='\u{fe0f}');
+    let lacks = |c: char| c >= '\u{a0}' && f.glyph(c) == 0 && !c.is_control() && !c.is_whitespace() && !matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{2066}'..='\u{2069}' | '\u{fe00}'..='\u{fe0f}');
     if s.is_ascii() || !s.chars().any(lacks) { return None; }
+    // What is read from the right is cut in the order in which it stands.
+    if let Some(inner) = s.strip_prefix(crate::bidi::RTL) {
+        let inner = inner.trim_end_matches(crate::bidi::END);
+        return split(inner, face).map(|p| p.into_iter().rev().map(|(s, f)| (format!("{}{s}{}", crate::bidi::RTL, crate::bidi::END), f)).collect());
+    }
     let mut out: Vec<(String, crate::font::Face)> = vec![];
     let mut last = None;
     for c in s.chars() {

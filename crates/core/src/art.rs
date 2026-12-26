@@ -209,8 +209,12 @@ pub struct Env<'a> {
 /// Words in charts, tables and drawings whose font lacks a letter, in pieces
 /// of fonts that have it. Wrapped text comes in such pieces already.
 pub(crate) fn lettered(marks: Vec<Mark>) -> Vec<Mark> {
-    if !marks.iter().any(|m| matches!(&m.prim, Prim::Text { s, face, .. } if !s.is_ascii() && crate::fonts::split(s, *face).is_some())) { return marks; }
-    marks.into_iter().flat_map(|m| match &m.prim {
+    if !marks.iter().any(|m| matches!(&m.prim, Prim::Text { s, face, .. } if !s.is_ascii() && (crate::bidi::any(s) || crate::fonts::split(s, *face).is_some()))) { return marks; }
+    marks.into_iter().map(|mut m| {
+        // The signs at its ends stand on the right side of such words too.
+        if let Prim::Text { s, .. } = &mut m.prim { if crate::bidi::any(s) && !s.contains(crate::bidi::RTL) && crate::bidi::right(s.chars()) { *s = format!("{}{s}{}", crate::bidi::RTL, crate::bidi::END).into(); } }
+        m
+    }).flat_map(|m| match &m.prim {
         Prim::Text { x, y, s, size, face, color, align } => match crate::fonts::split(s, *face) {
             Some(parts) => {
                 let all: f32 = parts.iter().map(|(s, f)| f.width(s, *size)).sum();
@@ -268,6 +272,8 @@ pub fn build(n: &mut Node, env: &mut Env) {
             n.h = lh * lines.len() as f32;
             let base = t.face.baseline_in(t.size, t.leading);
             let align = if t.align > 2 { 0 } else { t.align };
+            // One that is read from the right begins there.
+            let align = if align == 0 && crate::bidi::any(&s) && crate::bidi::right(s.chars()) { 2 } else { align };
             let x = [0.0, w / 2.0, w][align as usize];
             lines
                 .iter()

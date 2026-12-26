@@ -177,6 +177,8 @@ pub(crate) struct Column {
     pub align: u8,
     pub tall: Tall,
     pub wrap: Wrap,
+    /// Whether it is read from right to left. None if the first letter decides.
+    pub rtl: Option<bool>,
     /// How far to the left the sign of a list stands, if somebody said it.
     pub hang: f32,
 }
@@ -301,7 +303,11 @@ impl Ready {
         // What is wider than all of a line has to be cut.
         let cut: Vec<Unit>;
         let units = if self.units.iter().any(|u| u.w > at.width + 0.5) { cut = self.units.iter().flat_map(|u| u.cut(at.width, lang)).collect(); &cut } else { &self.units };
-        let mut set = Setter { base, at, y, right: at.x, line: vec![], used: 0.0, more: 0.0, out };
+        let rtl = at.rtl.unwrap_or_else(|| crate::bidi::right(units.iter().flat_map(|u| &u.bits).filter_map(|b| if let Bit::Text(s, _) = b { Some(s) } else { None }).flat_map(|s| s.chars())));
+        // Then it begins at the right, and so does the sign of a list.
+        let turned = Column { align: if at.align == 0 { 2 } else { at.align }, x: if bullet.is_some() { 0.0 } else { at.x }, tall: at.tall, ..*at };
+        let at = if rtl && at.rtl.is_none() { &turned } else { at };
+        let mut set = Setter { rtl, base, at, y, right: at.x, line: vec![], used: 0.0, more: 0.0, out };
         if let Some(b) = bullet {
             let look = Look { link: "".into(), skin: None, ..base.clone() };
             let w = look.width(b);
@@ -517,6 +523,7 @@ fn evenly(units: &[Unit], width: f32) -> Vec<usize> {
 
 /// Puts one line after another.
 struct Setter<'a> {
+    rtl: bool,
     base: &'a Look,
     at: &'a Column,
     y: f32,
@@ -556,8 +563,48 @@ impl Setter<'_> {
             self.used += w;
         }
     }
+    /// What was put in as it is read, in the places where it stands.
+    fn turn(&mut self) {
+        use crate::bidi;
+        let sign = self.line.first().is_some_and(|l| l.1 < 0.0).then(|| self.line.remove(0));
+        let line = std::mem::take(&mut self.line);
+        // Each sign with its piece. Room between pieces is a piece too.
+        let mut chars: Vec<(usize, char)> = vec![];
+        let mut bits: Vec<Bit> = vec![];
+        let mut end = 0.0;
+        for (bit, x) in line {
+            if x > end + 0.01 { chars.push((bits.len(), ' ')); bits.push(Bit::Room(x - end, self.base.clone())); }
+            end = x + bit.width();
+            match &bit { Bit::Text(s, _) => chars.extend(s.chars().map(|c| (bits.len(), c))), Bit::Room(..) => chars.push((bits.len(), ' ')), _ => chars.push((bits.len(), '\u{fffc}')) }
+            bits.push(bit);
+        }
+        let levels = bidi::levels(&chars.iter().map(|c| c.1).collect::<Vec<_>>(), self.rtl);
+        let mut parts: Vec<(usize, u8, String)> = vec![];
+        for ((i, c), l) in chars.iter().zip(&levels) { match parts.last_mut() { Some(p) if p.0 == *i && p.1 == *l => p.2.push(*c), _ => parts.push((*i, *l, c.to_string())) } }
+        // Spaces at the ends of a piece are room of their own: a browser would put them elsewhere.
+        let parts: Vec<(usize, u8, String)> = parts.into_iter().flat_map(|(i, l, s)| {
+            let (a, z) = (s.len() - s.trim_start_matches(' ').len(), s.trim_end_matches(' ').len());
+            if l & 1 == 0 || a >= z || a == 0 && z == s.len() { return vec![(i, l, s)]; }
+            [&s[..a], &s[a..z], &s[z..]].into_iter().filter(|p| !p.is_empty()).map(|p| (i, l, p.to_string())).collect()
+        }).collect();
+        let mut x = 0.0;
+        for k in bidi::order(&parts.iter().map(|p| p.1).collect::<Vec<_>>()) {
+            let (i, level, s) = &parts[k];
+            let bit = match &bits[*i] {
+                Bit::Text(_, l) if level & 1 == 1 && !s.trim().is_empty() => Bit::Text(format!("{}{s}{}", bidi::RTL, bidi::END), l.clone()),
+                Bit::Text(_, l) => Bit::Text(s.clone(), l.clone()),
+                b => b.clone(),
+            };
+            let w = bit.width();
+            self.line.push((bit, x));
+            x += w;
+        }
+        self.used = x;
+        if let Some((b, x)) = sign { let w = b.width(); self.line.insert(0, if self.rtl { (b, self.used - x - w) } else { (b, x) }); }
+    }
     fn flush(&mut self) {
         let at = self.at;
+        if self.rtl || self.line.iter().any(|l| matches!(&l.0, Bit::Text(s, _) if crate::bidi::any(s))) { self.turn(); }
         let (mut up, mut down) = at.tall.around(self.base.face, self.base.size);
         for (b, _) in &self.line {
             let (u, d) = match b {
@@ -604,6 +651,7 @@ impl Setter<'_> {
             let number = s.contains("{page");
             let mut m: Vec<Mark> = if look.spacing != 0.0 && !number {
                 let mut to = x;
+                let s = crate::bidi::visual(&s, look.face.font());
                 s.split_inclusive(|_| true).map(|c| { let m = text(to, c, 0); to += look.width(c); m }).collect()
             } else if number && at.align == 2 && i == last {
                 vec![text(x + wide, &s, 2)]
@@ -804,7 +852,7 @@ fn paragraphs(s: &str, t: &Text, color: Color, width: f32, lang: &str, parts: &m
         };
         let hang = if bullet.is_some() { t.indent } else { 0.0 };
         let indent = if hang > 0.0 { hang * (1 + deep / 2) as f32 } else if bullet.is_some() { indent + size * 1.1 * (deep / 2) as f32 } else { 0.0 };
-        let at = Column { hang, x: indent, width: width - indent, align: t.align, tall: Tall::Times(t.leading), wrap: if scale > 1.0 && t.wrap == Wrap::Pretty { Wrap::Balance } else { t.wrap } };
+        let at = Column { rtl: None, hang, x: indent, width: width - indent, align: t.align, tall: Tall::Times(t.leading), wrap: if scale > 1.0 && t.wrap == Wrap::Pretty { Wrap::Balance } else { t.wrap } };
         y = paragraph(body, &base, t.align == JUSTIFY, lang).set(&base, &at, y, bullet, lang, &mut out).end;
         if scale > 1.0 {
             y += size * 0.15;

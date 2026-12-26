@@ -29,9 +29,9 @@ pub(super) fn write_font(out: &mut Out, file: usize, used: &BTreeMap<u16, char>)
     for part in list.chunks(100) {
         let _ = writeln!(m, "{} beginbfchar", part.len());
         for (g, c) in part {
-            let mut b = [0; 2];
             let _ = write!(m, "<{g:04X}><");
-            for u in crate::math::meant(**c).encode_utf16(&mut b) {
+            let said = crate::bidi::meant(**c).unwrap_or_else(|| crate::math::meant(**c).to_string());
+            for u in said.encode_utf16() {
                 let _ = write!(m, "{u:04X}");
             }
             m.push_str(">\n");

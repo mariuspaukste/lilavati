@@ -150,7 +150,7 @@ impl Editor {
                             let shown = if s.contains("{page") { s.replace("{pages}", "99").replace("{page}", "99") } else { s.to_string() };
                             let w = face.width(&shown, size);
                             let x0 = x - w * align as f32 / 2.0;
-                            if let Some(c) = shown.chars().find(|c| !c.is_control() && !c.is_whitespace() && face.font().glyph(*c) == 0) {
+                            if let Some(c) = crate::bidi::visual(&shown, face.font()).chars().find(|c| !c.is_control() && !c.is_whitespace() && face.font().glyph(*c) == 0) {
                                 // The browser may know the letter. The PDF doesn't.
                                 out.push(Problem { id: n.id, layout: "paper", page: page.at(y) + 1, what: "missing letter", text: format!("{c} in {shown}") });
                             }

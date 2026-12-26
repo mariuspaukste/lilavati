@@ -13,18 +13,39 @@ pub struct Kern {
 /// Glyphs in groups, and a value for each two groups.
 struct Classes { covers: HashMap<u16, u16>, second: HashMap<u16, u16>, n: usize, values: Vec<i16> }
 
-struct Data<'a>(&'a [u8]);
+pub(crate) struct Data<'a>(pub &'a [u8]);
 impl<'a> Data<'a> {
-    fn u(&self, o: usize) -> Option<usize> { Some(u16::from_be_bytes(self.0.get(o..o + 2)?.try_into().ok()?) as usize) }
-    fn i(&self, o: usize) -> Option<i16> { Some(self.u(o)? as u16 as i16) }
-    fn at(&self, o: usize) -> Option<Data<'a>> { self.0.get(o..).map(Data) }
+    pub fn u(&self, o: usize) -> Option<usize> { Some(u16::from_be_bytes(self.0.get(o..o + 2)?.try_into().ok()?) as usize) }
+    pub fn i(&self, o: usize) -> Option<i16> { Some(self.u(o)? as u16 as i16) }
+    pub fn at(&self, o: usize) -> Option<Data<'a>> { self.0.get(o..).map(Data) }
     /// Glyphs of a coverage table, with their number in it.
-    fn coverage(&self) -> Option<Vec<u16>> {
+    pub fn coverage(&self) -> Option<Vec<u16>> {
         let n = self.u(2)?;
         let mut out = vec![];
         if self.u(0)? == 1 { for i in 0..n { out.push(self.u(4 + 2 * i)? as u16) } return Some(out) }
         for i in 0..n { let (a, b) = (self.u(4 + 6 * i)?, self.u(6 + 6 * i)?); if out.len() > 70_000 { return None } out.extend((a..=b).map(|g| g as u16)) }
         Some(out)
+    }
+    /// Every subtable of one kind that a feature of GSUB uses.
+    pub fn each(&self, feature: &[u8; 4], kind: usize, f: &mut dyn FnMut(&Data) -> Option<()>) -> Option<()> {
+        let (features, lookups) = (self.at(self.u(6)?)?, self.at(self.u(8)?)?);
+        let mut met = vec![];
+        for i in 0..features.u(0)? {
+            if features.0.get(2 + i * 6..6 + i * 6)? != feature { continue; }
+            let one = features.at(features.u(6 + i * 6)?)?;
+            for k in 0..one.u(2)? {
+                let n = one.u(4 + k * 2)?;
+                if met.contains(&n) { continue; }
+                met.push(n);
+                let l = lookups.at(lookups.u(2 + n * 2)?)?;
+                for s in 0..l.u(4)? {
+                    let t = l.at(l.u(6 + s * 2)?)?;
+                    // 7 says where a table of another kind is.
+                    if l.u(0)? == 7 && t.u(2)? == kind { f(&t.at(t.u(4)? << 16 | t.u(6)?)?); } else if l.u(0)? == kind { f(&t); }
+                }
+            }
+        }
+        Some(())
     }
     fn classes(&self) -> Option<HashMap<u16, u16>> {
         let mut out = HashMap::new();

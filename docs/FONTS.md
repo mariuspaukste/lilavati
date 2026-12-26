@@ -51,4 +51,12 @@ Code: `crates/core/src/fonts.rs` (registry), `font.rs` (reading, measuring), `pd
 
 A Japanese name in an English line, or a Greek translation in a font that has only Latin: letters that the chosen font lacks are taken from another font that was brought in, and from the built-in sans if none has them. The same one goes on for a whole word. Page, PDF and picture do the same, also in charts and tables. So one font for each script is enough: bring in a Noto font for Japanese, Chinese or Korean, and leave `font` as it is.
 
-What nobody has is told of by *Check layout* as a missing letter. Scripts whose letters join, such as Arabic or Hindi, need more than this and aren't drawn rightly yet. Hebrew runs from right to left.
+What nobody has is told of by *Check layout* as a missing letter.
+
+## From right to left
+
+Hebrew works with the built-in fonts. Arabic, Persian and Urdu need a font that has their letters, such as Noto Sans Arabic. A paragraph whose first letter is of these scripts is read from the right: it begins there, and the signs of a list stand there. Numbers and names in Latin letters run from left to right inside it, as UAX #9 says. In `html`, `dir="rtl"` or `direction: rtl` says it, and tables turn round as well.
+
+Arabic letters get the shape that they have beside others, from the font's own tables or from the places that Unicode has for them. Copied and searched for in the PDF, they are ordinary letters.
+
+What is missing: vowel signs stand where the font puts them by itself, `row{ … }` keeps its order from left to right, and scripts whose letters change places, such as Hindi, Bengali, Tamil or Thai with stacked marks, aren't drawn rightly in PDFs. On the page the browser does draw them.

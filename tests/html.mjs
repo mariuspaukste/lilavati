@@ -38,7 +38,10 @@ await page.run(async native => {
     const ctx = new Proxy(font, { get: (_, k) => k === 'setTransform' ? (...a) => { m = a; } : k === 'fillText' ? (s, x, y) => {
       measure.font = font.font; measure.fontKerning = font.fontKerning;
       const from = x - { left: 0, center: .5, right: 1 }[font.textAlign] * measure.measureText(s).width;
-      for (const n of words(s, (i, word) => ({ word, w: measure.measureText(word).width, x: m[0] * (from + measure.measureText(s.slice(0, i)).width) + m[4], y: m[3] * y + m[5] }))) {
+      // A piece that is read from the right has its first word at the right.
+      const turned = s[0] === '\u2067', whole = measure.measureText(s).width;
+      if (turned) s = s.slice(1, -1);
+      for (const n of words(s, (i, word) => ({ word, w: measure.measureText(word).width, x: m[0] * (turned ? from + whole - measure.measureText(s.slice(0, i + word.length)).width : from + measure.measureText(s.slice(0, i)).width) + m[4], y: m[3] * y + m[5] }))) {
         // Letters that are set apart come one by one.
         const p = said.at(-1);
         if (p && s.length === 1 && Math.abs(p.y - n.y) < .1 && n.x - p.x - p.w < 3 && n.x > p.x) { p.word += n.word; p.w = n.x + n.w - p.x; } else said.push(n);
@@ -70,7 +73,7 @@ await page.run(async native => {
           const r = [...range.getClientRects()].at(-1);
           if (!r || !r.width) continue;
           const y = r.top - top + (r.height - size) / 2 + f.fontBoundingBoxAscent;
-          if (parts.length && Math.abs(parts.at(-1).y - y) < 1) { parts.at(-1).word += word[k]; parts.at(-1).w = r.right - parts.at(-1).x; } else parts.push({ word: word[k], x: r.left, y, w: r.width });
+          if (parts.length && Math.abs(parts.at(-1).y - y) < 1) { const p = parts.at(-1), end = Math.max(p.x + p.w, r.right); p.word += word[k]; p.x = Math.min(p.x, r.left); p.w = end - p.x; } else parts.push({ word: word[k], x: r.left, y, w: r.width });
         }
         return parts;
       }).flat());
@@ -101,7 +104,9 @@ async function off(html, by = 1.5) {
   const say = (w, dy) => w ? `${w.word} at ${w.x.toFixed(1)}, ${(w.y + dy).toFixed(1)}` : 'nothing';
   for (let k = 0; k < Math.max(own.length, theirs.length) && out.length < 4; k++) {
     const [m, t] = [own[k], theirs[k]];
-    if (!m || !t || m.word !== t.word || Math.abs(m.x - t.x) > by || Math.abs(m.y + dy - t.y) > by) out.push(`${say(t, 0)} but drawn ${say(m, dy)}`);
+    // Words from the right are cut in other pieces, so there the letters of a line count.
+    const letters = w => /[\u0590-\u08ff]/.test(w) ? [...w].sort().join('') : w;
+    if (!m || !t || letters(m.word) !== letters(t.word) || Math.abs(m.x - t.x) > by || Math.abs(m.y + dy - t.y) > by) out.push(`${say(t, 0)} but drawn ${say(m, dy)}`);
   }
   return out;
 }

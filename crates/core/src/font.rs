@@ -45,6 +45,7 @@ impl Face {
     }
     pub fn width(self, s: &str, size: f32) -> f32 {
         let f = self.font();
+        let s = &*crate::bidi::visual(s, f);
         let mut w = s.chars().map(|c| f.advance(c)).sum::<f32>();
         if f.has_pairs() && crate::fonts::kerning() {
             let mut last = '\n';
@@ -119,6 +120,10 @@ impl Font {
         // Spaces of other widths look like the one there is.
         for c in (0x2000..=0x200A).chain([0x202F]) {
             high.entry(c).or_insert(low[32]);
+        }
+        // Shapes of Arabic letters that this font keeps in another way.
+        if high.contains_key(&0x628) && !high.contains_key(&0xFE91) {
+            for (c, g) in crate::bidi::shapes(table(data, b"GSUB"), &|c| high.get(&c).copied().unwrap_or(0)) { if (g as usize) < n { high.entry(c).or_insert(g); } }
         }
         let bbox = [36, 38, 40, 42].map(|o| i16be(head, o) / units);
         Font { data, units, ascent: i16be(hhea, 4) / units, descent: i16be(hhea, 6) / units, bbox, low, high, adv, kern: crate::kern::Kern::read(table(data, b"kern"), table(data, b"GPOS"), n) }

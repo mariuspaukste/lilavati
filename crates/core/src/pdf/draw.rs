@@ -44,6 +44,7 @@ impl Ctx {
         let [r, g, b] = rgb(color);
         self.alpha(o, (color.0 & 255) as f32 / 255.0 * opacity);
         let f = face.font();
+        let s = &*crate::bidi::visual(s, f);
         // A character that no font has is drawn as a box and says what it is.
         let gone = s.chars().any(|c| f.glyph(c) == 0);
         let mut boxes = vec![];

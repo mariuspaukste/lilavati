@@ -68,7 +68,7 @@ impl<'a> Page<'a> {
         if c.text {
             let mut bits = vec![];
             self.words(&c.st.mark, &c.st, &mut bits);
-            let col = crate::rich::Column { hang: 0.0, x: at.x, width: at.w, align: if self.loose { 0 } else { c.st.align }, tall: c.st.tall, wrap: c.st.wrap };
+            let col = crate::rich::Column { rtl: Some(c.st.rtl), hang: 0.0, x: at.x, width: at.w, align: if self.loose { 0 } else { c.st.align }, tall: c.st.tall, wrap: c.st.wrap };
             if let Some(crate::rich::Bit::Text(s, _)) = bits.last_mut() {
                 s.truncate(s.trim_end().len());
             }
