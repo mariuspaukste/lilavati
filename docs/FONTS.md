@@ -41,7 +41,6 @@ licence bits forbid embedding (`OS/2.fsType` = 2).
 ## Not there yet
 
 - A variable font shows its default weight only.
-- A letter that the font lacks isn't taken from another font.
 - No scripts that need shaping (Arabic joins, Devanagari clusters).
 
 Code: `crates/core/src/fonts.rs` (registry), `font.rs` (reading, measuring), `pdf.rs` (embedding),

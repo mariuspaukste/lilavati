@@ -159,7 +159,7 @@ export function server({ letters, site, give, find, tile, sheet, done, toast, po
   async function asks(d) {
     const { ask: now } = await ask(one('shelf', d.name), { query: '?waiting' });
     const pick = v => tell(async () => { await post('waiting', d.name, { ask: v }); done(); toast(v ? 'Claude asks before it changes this document.' : 'Claude changes this document at once.'); });
-    sheet('Changes by Claude', d.name, el('div', { className: 'cards' }, ...[[true, 'Ask me first', 'You see what changes, and keep or discard it'], [false, 'Change at once', 'Each version is still in the history']].map(([v, l, h]) => { const b = el('button', { onclick: pick(v) }, el('b', {}, l), el('small', {}, h)); b.setAttribute('aria-pressed', v === now); return b; })), row(button('Close', done)));
+    sheet('Changes by Claude', d.name, el('div', { className: 'cards' }, ...[[true, 'Ask me first', 'You see what changes, and keep or discard it'], [false, 'Change at once', 'Each version is still in the history']].map(([v, l, h]) => { const b = el('button', { onclick: pick(v) }, el('b', {}, l), el('small', {}, h)); b.setAttribute('aria-pressed', v === now); return b; })));
   }
 
   /** All that this browser keeps goes into the database, with its earlier versions. Each is taken out here once it is read back the same. */
@@ -181,7 +181,7 @@ export function server({ letters, site, give, find, tile, sheet, done, toast, po
       }
       done();
       await changed();
-      if (left.length) sheet('Some are still in this browser', '', el('pre', {}, left.join('\n')), row(button('Close', done))); else toast('All of them are in your database now.');
+      if (left.length) sheet('Some are still in this browser', '', el('pre', {}, left.join('\n'))); else toast('All of them are in your database now.');
     }, 'main'), no = button('Not now', done);
     sheet(`${t('Move templates to your database')}: ${items.length}`, 'They go there with their earlier versions, and are taken out of this browser once they are safely there. Then you have them on every device.', say, row(no, go));
   }
@@ -201,7 +201,7 @@ export function server({ letters, site, give, find, tile, sheet, done, toast, po
       el('h3', {}, 'A new link'),
       el('label', {}, 'For', who), el('label', {}, 'They may', may), el('label', {}, 'Ends', ends),
       row(button('Cancel all links', () => sheet('Cancel all links?', `${t('Nobody gets to this document with a link they have, and whoever has it open is sent away. You get new links here.')}`, row(button('Back', again), button('Cancel all links', tell(async () => { await ask(one('links', name), { method: 'DELETE', query: '?all' }); await changed(); again(); }), 'bad'))), 'bad'),
-        button('Close', done), button('Make a link', tell(async () => { await ask(one('links', name), { method: 'POST', body: { may: may.value, label: who.value, days: +ends.value } }); again(); }), 'main')));
+        button('Make a link', tell(async () => { await ask(one('links', name), { method: 'POST', body: { may: may.value, label: who.value, days: +ends.value } }); again(); }), 'main')));
   }
 
   // ---- tables that only the owner sees, and what documents may ask of them
@@ -215,7 +215,7 @@ export function server({ letters, site, give, find, tile, sheet, done, toast, po
       row(button('Add a CSV file', () => pick('.csv,.tsv,.txt', bring, true))),
       el('h3', {}, 'Queries'),
       el('div', { className: 'links' }, ...queries.map(q => line(q.name, q.error ? q.error : `${t('rows')}: ${q.rows} · ${t('for')} ${q.documents.includes('*') ? t('all documents') : q.documents.join(', ') || t('no document')}`, button('Change', () => query(q)))), ...queries.length ? [] : [el('p', {}, 'None yet. A document gets one with data("sales", { query = "Sales by month" }).')]),
-      row(button('Close', done), button('New query', () => query({ name: '', sql: `SELECT *\nFROM ${tables[0]?.name ?? 'sales'}`, documents: [] }), 'main')));
+      row(button('New query', () => query({ name: '', sql: `SELECT *\nFROM ${tables[0]?.name ?? 'sales'}`, documents: [] }), 'main')));
   }
   function query(q) {
     const n = el('input', { value: q.name, placeholder: 'Sales by month', readOnly: !!q.name }), sql = el('textarea', { className: 'code', rows: 8, value: q.sql, spellcheck: false, autocapitalize: 'off' }), out = el('pre', { hidden: true });

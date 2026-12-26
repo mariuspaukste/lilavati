@@ -396,12 +396,14 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     area.value.split('\n').forEach((l, i) => {
       const m = /^\s*(?:local\s+\w+\s*=\s*)?(heading|data|sample|setting|newpage|page)\s*[({]?\s*"?([^"]*)/.exec(l), f = /^\s*(?:local\s+)?function\s+([\w.:]+)/.exec(l), c = /^-- +(.{2,40}?)\.?$/.exec(l);
       const h = !m && /\bheading\s*\(\s*"([^"]+)"/.exec(l);
-      if (h) seen.push([h[1], 'heading', i + 1]);
+      const w = /^\s*(?:texts\s*\(\s*"([^"]+)"|words\s*[({[])/.exec(l);
+      if (w) seen.push([w[1] ?? 'words', 'texts', i + 1]);
+      else if (h) seen.push([h[1], 'heading', i + 1]);
       else if (f) seen.push([f[1] + '()', 'function', i + 1]);
       else if (m && m[1] === 'newpage') seen.push(['New page', '', i + 1]);
       else if (m && m[1] === 'page') seen.push(['Page', 'size', i + 1]);
       else if (m && m[1] === 'sample') seen.push(['Payload', 'example', i + 1]);
-      else if (m && (m[1] !== 'heading' || /"/.test(l))) seen.push([m[1] === 'setting' ? /label\s*=\s*"([^"]*)"/.exec(l)?.[1] ?? m[2] : m[2], m[1], i + 1]);
+      else if (m && (m[1] !== 'heading' || /heading\s*[({]?\s*"/.test(l))) seen.push([m[1] === 'setting' ? /label\s*=\s*"([^"]*)"/.exec(l)?.[1] ?? m[2] : m[2], m[1], i + 1]);
       else if (c && i > 1) seen.push([c[1], '', i + 1]);
     });
     parts_.replaceChildren(...seen.slice(0, 200).map(([name, kind, n]) => el('button', { onclick: () => { if (box.clientWidth < 460) search(false); go(n, true); at(n, area.value.split('\n')); } }, name.slice(0, 40) || '…', el('small', {}, `${kind} ${n}`.trim()))));

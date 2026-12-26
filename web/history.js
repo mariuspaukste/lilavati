@@ -55,5 +55,5 @@ export async function versions({ sheet, done, toast }, name, api) {
     list.append(el('div', {}, open, more));
   });
   sheet.kind = 'wide';
-  sheet('History', name, all.length ? list : el('p', {}, 'There are none yet.'), row(button('Close', done)));
+  sheet('History', name, all.length ? list : el('p', {}, 'There are none yet.'));
 }

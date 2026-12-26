@@ -692,7 +692,7 @@ function press(p) {
 /** A small menu. Items are [label, action, checked, note], '-', or elements. */
 function pop([x, y], items, right) {
   const box = $('pop');
-  box.replaceChildren(...items.map(i => {
+  box.replaceChildren(...items.filter(Boolean).map(i => {
     if (i === '-') return el('hr');
     if (i instanceof Node) return i;
     const b = el('button', { onclick: () => { closePop(); i[1](); } }, i[0], i[3] ? el('small', {}, i[3]) : null);
@@ -1025,7 +1025,7 @@ function dataSheet() {
   sheet.kind = 'data';
   sheet('Data', 'Charts, tables and live text read these. A table with a name already in use is replaced.', list,
     el('div', { className: 'fields' }, el('label', {}, 'Table name', name), el('label', {}, 'Source', kind), often), el('label', {}, what, csv),
-    el('div', { className: 'row' }, el('button', { onclick: done }, 'Close'),
+    el('div', { className: 'row' }, 
       el('button', { onclick: () => pick('.csv,.tsv,.json,text/csv', async f => { await takeFile(f); dataSheet(); }) }, 'Choose file'),
       el('button', { className: 'main', onclick: () => { if (!csv.value.trim()) return csv.focus(); if (kind.value === 'payload') { if (sendPayload(csv.value)) dataSheet(); return; } const v = csv.value, k = kind.value, a = { name: k === 'lua' ? name.value || 'computed' : tableName(name.value || 'data') }; a[k] = k === 'url' ? v.trim() : v; if (k === 'url') a.every = +every.value; const r = attempt(() => E.call('data', a) ?? {}); changed(); if (r) { if (r.notes) added(a.name, r); dataSheet(); if (k === 'url') watchData(true); } } }, 'Add table')));
 }
@@ -1043,7 +1043,7 @@ function luaSheet() {
   const run = () => { try { say(E.text('@lua', code.value) || 'Done.'); } catch (e) { say(e.message, true); } changed(); };
   code.onkeydown = e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') run(); };
   sheet('Lua script', 'Changes the document. If it fails, nothing changes.', code, out,
-    el('div', { className: 'row' }, el('button', { onclick: done }, 'Close'), el('button', { className: 'main', onclick: run }, 'Run')));
+    el('div', { className: 'row' }, el('button', { className: 'main', onclick: run }, 'Run')));
 }
 const PAPER = { 'A4 portrait': [794, 1123], 'A4 landscape': [1123, 794], 'Screen 16:9': [1280, 720], 'Phone': [390, 844], 'Square': [1080, 1080], 'Letter': [816, 1056] };
 /** Every rule of a language is configuration: names, order, signs, plurals. */
@@ -1203,7 +1203,7 @@ $('endshow').onclick = endPresent;
 $('mode').textContent = t('Edit') + ' ▾';
 $('mode').onclick = () => {
   const r = $('mode').getBoundingClientRect();
-  pop([r.right, r.bottom], [...(limited ? [] : [['Script', () => setMode('script'), mode === 'script', 'beside the result'], ...(state.script ? [] : [['Arrange', () => setMode('edit'), mode === 'edit', 'by hand']])]), ['Customize', () => setMode('fill'), mode === 'fill', 'exposed settings'], ['View', () => { device.choose(''); setMode('view'); }, mode === 'view' && !device.now, 'read and filter'], ['Present', present, null, 'full screen'], '-', ...[['', 'This screen'], ...Object.entries(DEVICES).map(([k, d]) => [k, d[0]])].slice(mode === 'view' ? 1 : 0).map(([k, n]) => [n, () => seeAs(k), viewing && device.now === k, { paper: 'as in the PDF' }[k] ?? (DEVICES[k] ? DEVICES[k][1] + ' px' : '')]), ...(choice().length ? ['-', ...tongues()] : [])], true);
+  pop([r.right, r.bottom], [...(limited ? [] : [['Script', () => setMode('script'), mode === 'script', 'beside the result'], ...(state.script ? [] : [['Arrange', () => setMode('edit'), mode === 'edit', 'by hand']])]), ['Customize', () => setMode('fill'), mode === 'fill', 'exposed settings'], ['View', () => { device.choose(''); setMode('view'); }, mode === 'view' && !device.now, 'read and filter'], ['Present', present, null, 'full screen'], '-', ...[['', 'This screen'], ...Object.entries(DEVICES).map(([k, d]) => [k, d[0]])].slice(mode === 'view' ? 1 : 0).map(([k, n]) => [n, () => seeAs(k), viewing && device.now === k, { paper: 'as in the PDF' }[k] ?? (DEVICES[k] ? DEVICES[k][1] + ' px' : '')]), ...(choice().length && mode !== 'script' ? ['-', ...tongues()] : [])], true);
 };
 $('fillbar').onclick = () => { propsOpen = !propsOpen; propsKey = ''; changed(); };
 const talk = chat($('chat'), { engine: E, el, icon: n => icon(ICONS[n]), changed, close: () => { $('chat').hidden = true; changed(); } });
@@ -1216,7 +1216,7 @@ $('menu').onclick = () => {
   pop(at, [
     ['Texts', () => library.open(), null, state.texts.length ? '' + state.texts.length : ''],
     ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''],
-    ['Settings and components', () => { tab = 'settings'; propsOpen = true; propsKey = ''; changed(); }],
+    ['Settings and components', () => { tab = 'settings'; if (mode === 'script') setMode('fill'); propsOpen = true; propsKey = ''; changed(); }],
     ['Fonts', () => letters.open()],
     ['Check layout', checkSheet], '-',
     ['Export PDF', () => exportPdf()],
@@ -1241,7 +1241,7 @@ $('menu').onclick = () => {
     further('More', [
       ['Fit to screen', fit],
       ['Pages', pageSheet],
-      ['Layers', () => { tab = 'layers'; propsOpen = true; propsKey = ''; changed(); }],
+      state.script ? null : ['Layers', () => { tab = 'layers'; propsOpen = true; propsKey = ''; changed(); }],
       ...(state.script ? [] : [['Run a command script', luaSheet]]),
       ['Look of the tool', () => pop([r.right, r.bottom], THEMES.map(([k, l]) => [l, () => theme.choose(k), theme.chosen === k]), true), null, THEMES.find(t => t[0] === theme.chosen)[1]],
       ...(Object.keys(LANGS).length > 1 ? [['Language of this app', () => pop([innerWidth - 220, 60], Object.entries(LANGS).map(([c, n]) => [n, () => choose(c), c === ui])), null, LANGS[ui]]] : []),
@@ -1274,8 +1274,7 @@ const shelf = listing({ letters,
 $('back').append(icon(ICONS.home));
 $('back').onclick = async () => { code.flush(); if (!guest && !shared && state.rev !== savedRev) { await shelf.save().catch(() => {}); savedRev = state.rev; } shelf.show(); };
 function examplesSheet() {
-  sheet('Examples', 'Open one to see how it is made. All data in them is made up. What you have open stays on your list.', el('div', { className: 'cards' }, ...EXAMPLES.map(([f, n, d]) => el('button', { onclick: () => { done(); replaceDoc('Open ' + n, async () => load(await (await fetch(f)).text(), n, new URL(f, location.href).href)); } }, el('b', {}, n), el('small', {}, d)))),
-    el('div', { className: 'row' }, el('button', { onclick: done }, 'Close')));
+  sheet('Examples', 'Open one to see how it is made. All data in them is made up. What you have open stays on your list.', el('div', { className: 'cards' }, ...EXAMPLES.map(([f, n, d]) => el('button', { onclick: () => { done(); replaceDoc('Open ' + n, async () => load(await (await fetch(f)).text(), n, new URL(f, location.href).href)); } }, el('b', {}, n), el('small', {}, d)))));
 }
 const PROBLEMS = { overlap: 'Words overlap', covered: 'Hidden behind something', 'cut off': 'Runs off the page', tiny: 'Too small to read', faint: 'Hard to tell from its background', 'missing letter': 'The PDF font lacks a letter', 'not understood': 'Kept in the file, but not used', 'not in the payload': 'The payload has no such field', 'not translated': 'No translation for this language', error: 'Error' };
 /** What a reader would stumble over, on the page, on a phone and on paper. */
@@ -1296,8 +1295,7 @@ function checkSheet() {
   };
   sheet('Check layout', found.length ? 'What a reader could stumble over. Tap one to go there.' : 'All good: no words overlap, are cut off, hidden or too small, on the page, on a phone or in the PDF.',
     el('div', { className: 'cards' }, ...found.map(p => el('button', { onclick: () => show(p) },
-      el('b', {}, PROBLEMS[p.problem] ?? p.problem), el('small', {}, `${p.in === 'phone' ? 'On a phone' : (p.in === 'paper' ? 'PDF page ' : 'Page ') + p.page}: ${p.text.slice(0, 120)}`)))),
-    el('div', { className: 'row' }, el('button', { onclick: done }, 'Close')));
+      el('b', {}, PROBLEMS[p.problem] ?? p.problem), el('small', {}, `${p.in === 'phone' ? 'On a phone' : (p.in === 'paper' ? 'PDF page ' : 'Page ') + p.page}: ${p.text.slice(0, 120)}`)))));
 }
 function eachSheet() {
   const cols = [...new Set(state.tables.filter(t => !t.lua).flatMap(t => t.cols))];
@@ -1313,7 +1311,7 @@ function shareSheet() {
   u.oninput = make;
   sheet('Share or publish', 'Save the document, put the .lua file anywhere public, such as a GitHub repository, and paste its address here. The link opens it ready to read, as a report or a website. Anyone with the link can see the document and its data.',
     el('label', {}, 'Address of the .lua file', u), el('label', {}, 'People can', how), out,
-    el('div', { className: 'row' }, el('button', { onclick: done }, 'Close'), el('button', { onclick: save }, 'Save the file'), el('button', { className: 'main', onclick: async () => { if (!out.textContent) return u.focus(); try { await navigator.clipboard.writeText(out.textContent); toast('Link copied.'); } catch { toast('Select the link and copy it.'); } } }, 'Copy link')));
+    el('div', { className: 'row' }, el('button', { onclick: save }, 'Save the file'), el('button', { className: 'main', onclick: async () => { if (!out.textContent) return u.focus(); try { await navigator.clipboard.writeText(out.textContent); toast('Link copied.'); } catch { toast('Select the link and copy it.'); } } }, 'Copy link')));
 }
 
 // ---- data that loads itself
