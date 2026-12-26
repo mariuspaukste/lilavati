@@ -1094,7 +1094,16 @@ const code = editor($('code'), {
 });
 try { const s = localStorage.getItem('lilavati.split'); if (/^\d+(\.\d+)?%$/.test(s)) document.body.style.setProperty('--split', s); } catch { /* storage is off */ }
 // The keyboard of a phone covers the page. Use what is left.
-visualViewport?.addEventListener('resize', () => { document.body.style.height = innerHeight - visualViewport.height > 80 ? visualViewport.height + 'px' : ''; });
+// The keyboard of a phone lies over the page, and Safari moves the page up for it.
+// What is seen stays all that there is, with the last row right above the keys.
+const keyboard = () => {
+  const v = visualViewport, up = innerHeight - v.height > 120 && v.scale < 1.05, own = up && matchMedia('(max-width: 899px)').matches && code.focused;
+  document.body.style.height = up ? v.height + 'px' : '';
+  document.body.style.transform = up && v.offsetTop > 0 ? `translateY(${v.offsetTop}px)` : '';
+  if (document.body.classList.toggle('keys', own) || up) requestAnimationFrame(code.seen);
+};
+for (const e of ['resize', 'scroll']) visualViewport?.addEventListener(e, keyboard);
+document.addEventListener('focusout', () => setTimeout(keyboard, 60));
 /** Frames around elements, as long as their lines are marked. */
 let framed = [];
 function outline(ids, follow) {

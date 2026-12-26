@@ -36,7 +36,7 @@ function inside(src) {
 }
 
 export function editor(box, { el, write, moved, tables, look, at, picture }) {
-  const area = el('textarea', { spellcheck: false, autocapitalize: 'off', autocomplete: 'off' }), under = el('pre', {}), nums = el('pre', { className: 'nums' });
+  const area = el('textarea', { spellcheck: false, autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off' }), under = el('pre', {}), nums = el('pre', { className: 'nums' });
   area.setAttribute('aria-label', 'Script');
   under.setAttribute('aria-hidden', 'true');
   nums.setAttribute('aria-hidden', 'true');
@@ -51,7 +51,10 @@ export function editor(box, { el, write, moved, tables, look, at, picture }) {
     el('div', {}, by, el('button', { onclick: () => swap(false) }, 'Replace'), el('button', { onclick: () => swap(true) }, 'All')), parts_);
   const guide = pane({ el, sketch: picture, insert, tables: () => tables().map(t => t.name), close: () => read(false) });
   page.prepend(marks);
-  box.append(grip, view, guide.box, strip, find, el('div', { className: 'bar' }, book, seek, said, shape));
+  // Above the keyboard of a phone: signs that are far away there, and moving by one letter.
+  const KEYS = [['⇥', 'Take the suggestion, or two spaces', () => offer ? offer() : type('  ')], ['"', '', () => pair('"')], ['( )', 'Round brackets', () => pair('(')], ['{ }', 'Curly brackets', () => pair('{')], ['=', '', () => type(area.value[area.selectionStart - 1] === ' ' ? '= ' : ' = ')], [',', '', () => type(', ')], ['←', 'Back by one letter', () => by_one(-1)], ['→', 'On by one letter', () => by_one(1)], ['↶', 'Undo', () => back(past, ahead)]];
+  const hold = e => e.preventDefault(), light = el('b', { className: 'light' }), keys = el('div', { className: 'keys' }, ...KEYS.map(([k, name, f]) => { const b = el('button', { onclick: f }, k); b.onpointerdown = b.onmousedown = hold; if (name) b.setAttribute('aria-label', say(name)); return b; }), el('button', { className: 'main', onclick: () => area.blur() }, light, 'Done'));
+  box.append(grip, view, guide.box, strip, keys, find, el('div', { className: 'bar' }, book, seek, said, shape));
   let timer = 0, wrong = 0, marked = 0, last = null;
 
   function show() {
@@ -61,9 +64,32 @@ export function editor(box, { el, write, moved, tables, look, at, picture }) {
       // Very long files stay quick without colors.
       if (t.length < 300000) under.innerHTML = paint(t); else under.textContent = t + '\n';
     }
-    const n = t.split('\n').length;
-    nums.innerHTML = Array.from({ length: n }, (_, i) => i + 1 === wrong ? `<b>${i + 1}</b>` : i + 1 === marked ? `<u>${i + 1}</u>` : i + 1).join('\n');
+    const at = tops(), n = at.length - 1;
+    nums.innerHTML = Array.from({ length: n }, (_, i) => (i + 1 === wrong ? `<b>${i + 1}</b>` : i + 1 === marked ? `<u>${i + 1}</u>` : i + 1) + '\n'.repeat(at[i + 1] - at[i])).join('');
   }
+  /** On a narrow screen long lines go on below, letter by letter, so that places can be counted: the row in which each line begins, and one more. */
+  let wide = 0, counted = ['', 0, [0, 1]];
+  const measure = () => {
+    const c = getComputedStyle(area), narrow = box.clientWidth > 0 && box.clientWidth < 600;
+    box.classList.toggle('wraps', narrow);
+    if (!narrow) return 0;
+    measure.of ??= document.createElement('canvas').getContext('2d');
+    measure.of.font = `${c.fontSize} ${c.fontFamily}`;
+    return Math.max(10, Math.floor((area.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight) + .01) / (measure.of.measureText('0'.repeat(100)).width / 100)));
+  };
+  function tops() {
+    if (counted[0] === area.value && counted[1] === wide) return counted[2];
+    const out = [0];
+    for (const l of area.value.split('\n')) out.push(out.at(-1) + (wide ? Math.max(1, Math.ceil((l.length + (l.match(/\t/g)?.length ?? 0)) / wide)) : 1));
+    counted = [area.value, wide, out];
+    return out;
+  }
+  new ResizeObserver(() => { const w = measure(); if (w !== wide) { wide = w; if (last !== null) { show(); if (marked) mark(marked); } } }).observe(area);
+  /** Row and place in the row of a letter. */
+  const row_of = p => { const t = area.value, start = t.lastIndexOf('\n', p - 1) + 1, n = t.slice(0, p).split('\n').length, c = p - start; return [tops()[n - 1] + (wide ? Math.floor(c / wide) : 0), wide ? c % wide : c]; };
+  const high = () => parseFloat(getComputedStyle(area).lineHeight);
+  /** The cursor stays where it can be seen, also when a keyboard comes up. */
+  const seen = () => { if (document.activeElement !== area) return; const h = high(), y = 10 + row_of(area.selectionEnd)[0] * h; if (y < view.scrollTop + 4) view.scrollTop = Math.max(0, y - h); else if (y + 2 * h > view.scrollTop + view.clientHeight) view.scrollTop = y + 2 * h - view.clientHeight; };
   // Undo that also knows changes made without typing, and by others.
   let past = [], ahead = [], now = { text: '', at: 0 }, since = 0;
   const note = () => {
@@ -105,11 +131,44 @@ export function editor(box, { el, write, moved, tables, look, at, picture }) {
     wrong = m?.line ?? 0;
     said.textContent = m ? (m.line ? `Line ${m.line}: ` : '') + m.what : say('Works');
     said.classList.toggle('bad', !!m);
+    light.classList.toggle('bad', !!m);
+    light.title = said.textContent;
     show();
   }
-  const changed = () => { if (!find.hidden) queueMicrotask(look_up); note(); mark(0); show(); help(); clearTimeout(timer); timer = setTimeout(flush, 180); };
+  const changed = () => { if (!find.hidden) queueMicrotask(look_up); note(); mark(0); show(); help(); seen(); clearTimeout(timer); timer = setTimeout(flush, 180); };
   area.oninput = changed;
-  const type = s => put(area.selectionStart, area.selectionEnd, s);
+  const type = s => { put(area.selectionStart, area.selectionEnd, s); help(); seen(); };
+  const by_one = d => { const p = Math.max(0, Math.min(area.value.length, (d < 0 ? area.selectionStart : area.selectionEnd) + d)); area.setSelectionRange(p, p); seen(); };
+  const PAIRS = { '(': ')', '{': '}', '[': ']', '"': '"' };
+  /** Two signs that belong together, around what is chosen, with the cursor between them. */
+  function pair(c) {
+    const { selectionStart: a, selectionEnd: z, value: t } = area;
+    if (a === z && t[a] === c && c === '"') return area.setSelectionRange(a + 1, a + 1);
+    const inner = t.slice(a, z), gap = c === '{' && !inner ? ' ' : '';
+    put(a, z, c + gap + inner + gap + PAIRS[c], inner ? undefined : 1 + gap.length);
+    help(); seen();
+  }
+  // What closes something can be typed over if it was put there by itself.
+  let closing = [];
+  area.addEventListener('beforeinput', e => {
+    const { selectionStart: a, selectionEnd: z, value: t } = area;
+    if (e.isComposing) return;
+    if (e.inputType === 'deleteContentBackward' && a === z && PAIRS[t[a - 1]] === t[a] && closing.at(-1) === t.length - a) { e.preventDefault(); closing.pop(); put(a - 1, a + 1, ''); help(); return; }
+    if (e.inputType !== 'insertText' || !e.data || e.data.length > 2) return;
+    // A phone makes nice quotes and dashes of plain ones. A script needs the plain ones.
+    const plain = { '\u201c': '"', '\u201d': '"', '\u2018': "'", '\u2019': "'", '\u2014': '--' }[e.data], words = parts(t.slice(0, a)).out.at(-1), inside = words?.kind === 'text' && words.to === a && !/^(["']).*\1$/s.test(words.s);
+    const c = plain && !(inside && (/\u201e|\u201c/.test(words.s) || e.data !== '\u201d' && e.data !== '\u201c')) ? plain : e.data;
+    if (a === z && closing.length && closing.at(-1) === t.length - a && t[a] === c) { e.preventDefault(); closing.pop(); area.setSelectionRange(a + 1, a + 1); help(); return; }
+    if (c === '--' && t[a - 1] === '-') { e.preventDefault(); return type('-'); }
+    if (PAIRS[c] && !inside && (a !== z || /^$|[\s)}\],]/.test(t[a] ?? ''))) {
+      e.preventDefault();
+      if (a !== z) return pair(c);
+      put(a, a, c + PAIRS[c], 1);
+      closing.push(t.length - a + 1);
+      help(); seen();
+    } else if (c !== e.data) { e.preventDefault(); type(c); }
+  });
+  area.addEventListener('blur', () => { closing = []; });
   area.onkeydown = e => {
     const { selectionStart: a, selectionEnd: b, value: t } = area, start = t.lastIndexOf('\n', a - 1) + 1;
     if (e.key === 'F1') { e.preventDefault(); return read(true); }
@@ -137,17 +196,17 @@ export function editor(box, { el, write, moved, tables, look, at, picture }) {
   function go(n, only) {
     const t = area.value.split('\n'), at = t.slice(0, n - 1).join('\n').length + (n > 1 ? 1 : 0);
     if (only) { mark(n); if (!n) return show(); } else { area.focus({ preventScroll: true }); area.setSelectionRange(at, at + (t[n - 1] ?? '').length); }
-    const h = parseFloat(getComputedStyle(area).lineHeight);
-    view.scrollTo({ top: Math.max(0, (n - 1) * h - view.clientHeight / 2 + h), behavior: 'auto' });
+    const h = high();
+    view.scrollTo({ top: Math.max(0, (tops()[n - 1] ?? 0) * h - view.clientHeight / 2 + h), behavior: 'auto' });
   }
   /** Color the lines of a statement. */
   function mark(n) {
     marked = n;
     band.hidden = !n;
     if (!n) { strip.hidden = true; return; }
-    const [a, z] = statement(area.value.split('\n'), n), h = parseFloat(getComputedStyle(area).lineHeight);
-    band.style.marginTop = 10 + (a - 1) * h + 'px';
-    band.style.height = (z - a + 1) * h + 'px';
+    const [a, z] = statement(area.value.split('\n'), n), h = high(), y = tops();
+    band.style.marginTop = 10 + y[a - 1] * h + 'px';
+    band.style.height = (y[Math.min(z, y.length - 1)] - y[a - 1]) * h + 'px';
     show();
     values(n);
   }
@@ -282,11 +341,11 @@ export function editor(box, { el, write, moved, tables, look, at, picture }) {
     if (!q) outline();
   }
   function draw_hits() {
-    const h = parseFloat(getComputedStyle(area).lineHeight), t = area.value;
+    const h = high();
     marks.replaceChildren(...find.hidden ? [] : hits.slice(0, 400).map((p, i) => {
-      const start = t.lastIndexOf('\n', p - 1) + 1, n = t.slice(0, p).split('\n').length;
+      const [row, col] = row_of(p);
       const b = el('b', { className: i === hit ? 'on' : '' });
-      b.style.cssText = `top:${10 + (n - 1) * h}px;left:calc(10px + ${p - start}ch);width:${Math.min(what.value.length, 200)}ch;height:${h}px`;
+      b.style.cssText = `top:${10 + row * h}px;left:calc(10px + ${col}ch);width:${Math.min(what.value.length, wide ? wide - col : 200)}ch;height:${h}px`;
       return b;
     }));
   }
@@ -395,7 +454,7 @@ export function editor(box, { el, write, moved, tables, look, at, picture }) {
     parts(json) { if (json !== api.last) { api.last = json; learn(json); guide.learn(own); if (area.value === last) { last = null; show(); } } },
     /** Whether the result is shown as pages or as on a phone. */
     shape(phone) { shape.textContent = say(phone ? 'Phone' : 'Page'); shape.title = say(phone ? 'Shown as on a phone. Press for the page' : 'Shown as pages. Press for the phone layout'); },
-    flush, go, told: tell, undo: () => back(past, ahead), redo: () => back(ahead, past),
+    flush, go, seen, told: tell, undo: () => back(past, ahead), redo: () => back(ahead, past),
     get focused() { return document.activeElement === area; },
     /** Show the text as it is now, with the cursor at the same words. */
     set(text, mistake) {

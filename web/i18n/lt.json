@@ -610,5 +610,12 @@
  "Each version is still in the history": "Kiekviena versija vis tiek lieka istorijoje",
  "Claude asks before it changes this document.": "Prieš keisdamas šį dokumentą Claude paklaus.",
  "Claude changes this document at once.": "Claude šį dokumentą keičia iš karto.",
- "Changed by both at once, and the other stayed": "Pakeitė abu vienu metu, liko kito"
+ "Changed by both at once, and the other stayed": "Pakeitė abu vienu metu, liko kito",
+ "Take the suggestion, or two spaces": "Priimti pasiūlymą arba du tarpai",
+ "Round brackets": "Lenktiniai skliaustai",
+ "Curly brackets": "Riestiniai skliaustai",
+ "Back by one letter": "Viena raide atgal",
+ "On by one letter": "Viena raide pirmyn",
+ "Report in sentences": "Ataskaita sakiniais",
+ "Scores choose the words, in two languages. Another person, and pages end elsewhere": "Žodžius parenka įvertinimai, dviem kalbomis. Kitas žmogus, ir puslapiai baigiasi kitur"
 }

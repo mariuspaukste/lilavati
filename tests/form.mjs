@@ -39,6 +39,7 @@ const add = async (slot, find, name) => {
   await sleep(300);
   await page.type(find);
   await sleep(500);
+  await page.until(() => document.querySelector('#sheet .part b'));
   const found = await page.run(() => [...document.querySelectorAll('#sheet .part b')].map(b => b.textContent));
   await press(name, '#sheet');
   return found;

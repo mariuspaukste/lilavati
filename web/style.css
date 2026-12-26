@@ -434,3 +434,12 @@ dialog .check input { width: auto; min-width: 18px; min-height: 18px; }
 /* A lady and her parrot. */
 #home header .logo { width: 48px; height: 48px; border-radius: 8px; position: relative; flex: none; }
 #login .logo { width: 144px; height: 144px; border-radius: 12px; display: block; margin: 0 0 14px; }
+/* The script on a phone: long lines go on below, and while the keyboard is up the script has all the room. */
+#code.wraps .sheet { min-width: 0; width: 100%; } #code.wraps textarea, #code.wraps .sheet > pre:not(.nums) { white-space: break-spaces; line-break: anywhere; word-break: break-all; overflow-wrap: anywhere; min-width: 0; }
+#code.wraps textarea, #code.wraps .sheet > pre:not(.nums) { padding-left: 8px; padding-right: 8px; } #code.wraps .nums { padding: 10px 5px 60px 4px; min-width: 30px; font-size: 11px; }
+#code .keys { display: none; gap: 5px; padding: 5px 6px; border-top: 1px solid var(--edge); background: var(--hover); overflow-x: auto; scrollbar-width: none; }
+#code .keys button { flex: 1 0 auto; min-width: 34px; min-height: 40px; padding: 0 7px; font: 15px ui-monospace, monospace; box-shadow: none; }
+#code .keys .main { position: sticky; right: 0; font: 600 14px system-ui, sans-serif; padding: 0 12px; }
+#code .light { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 4px; background: #6fd79a; } #code .light.bad { background: #ff6b5e; }
+body.keys #code .keys { display: flex; } body.keys #code .bar { display: none; } body.keys #top, body.keys #stage, body.keys #tools, body.keys #code .grip { display: none; }
+body.keys { grid-template: "code" minmax(0, 1fr) / minmax(0, 1fr); } body.keys #code { border-top: 0; padding-top: env(safe-area-inset-top); } body.keys::after { display: none; }

@@ -38,6 +38,8 @@ const tap = name => page.run(n => { const b = [...document.querySelectorAll('#co
 /** Colors on the canvas: how many dots of this one there are. */
 const dots = hex => page.run(hex => { const c = document.getElementById('scene'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, [r, g, b] = hex.match(/\w\w/g).map(h => parseInt(h, 16)); let n = 0; for (let i = 0; i < d.length; i += 4) n += Math.abs(d[i] - r) + Math.abs(d[i + 1] - g) + Math.abs(d[i + 2] - b) < 12; return n; }, hex);
 
+/** One key after the other, as a person types. */
+const letters = async s => { for (const c of s) await page.type(c); };
 const checks = {
   async 'what is typed shows in the document'() {
     await fresh();
@@ -171,6 +173,37 @@ const checks = {
     await fresh(SCRIPT + Array.from({ length: 4000 }, (_, i) => `-- line ${i}`).join('\n') + '\n');
     const t = await page.run(() => { const a = document.querySelector('#code textarea'), t = performance.now(); for (let i = 0; i < 10; i++) { a.setRangeText('x'); a.dispatchEvent(new Event('input')); } return (performance.now() - t) / 10; });
     assert.ok(t < 120, `${t.toFixed(0)} ms for a letter`);
+  },
+  async 'signs that belong together, and plain quotes from a phone'() {
+    await fresh('');
+    await letters('text("a")');
+    assert.equal(await text(), 'text("a")', 'what closes is typed over');
+    await fresh('');
+    await letters('card{ text(');
+    assert.equal(await text(), 'card{ text()}');
+    await page.key('Backspace');
+    assert.equal(await text(), 'card{ text}', 'both go when the first goes');
+    await fresh('');
+    // Phones put curly quotes and long dashes in place of plain ones.
+    await letters('note(\u201cHi\u201d)\n\u2014 a note');
+    assert.equal(await text(), 'note("Hi")\n-- a note');
+    await fresh('');
+    await letters('text("\u201eLabas\u201c")');
+    assert.equal(await text(), 'text("\u201eLabas\u201c")', 'quotes of a language stay in words');
+  },
+  async 'on a phone long lines go on below, and the keyboard leaves room'() {
+    await fresh('page{ size = "A4" }\nlocal a = "' + 'long words '.repeat(12) + '"\nheading("Ends")\ntext("last")', { width: 390, height: 844, mobile: true });
+    await settled();
+    // The number of a line stands beside its first row.
+    const off = await page.run(() => { const h = 20, pre = document.querySelector('#code .sheet > pre:not(.nums)'), box = pre.getBoundingClientRect().top + 10, walk = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT); let n; while ((n = walk.nextNode()) && !n.data.includes('Ends')); const r = document.createRange(); r.setStart(n, 0); r.setEnd(n, 4); const row = Math.round((r.getBoundingClientRect().top - box) / h), nums = document.querySelector('#code .nums').textContent.split('\n'); return [row, nums.findIndex(x => x === '3')]; });
+    assert.ok(off[0] > 4 && Math.abs(off[0] - off[1]) < .5, off.join());
+    assert.ok(await page.run(() => document.querySelector('#code .scroll').scrollWidth <= document.querySelector('#code .scroll').clientWidth + 1), 'nothing to scroll sideways');
+    await page.run(() => { Object.defineProperty(window, 'innerHeight', { value: 1200 }); visualViewport.dispatchEvent(new Event('resize')); }); await settled();
+    assert.equal(await page.run(() => getComputedStyle(document.querySelector('#stage')).display), 'none');
+    await cursor('text("last")'); await tap('{ }'); await settled();
+    assert.match(await text(), /text\("last"\)\{  \}$/);
+    await page.run(() => document.querySelector('#code textarea').blur()); await sleep(300);
+    assert.notEqual(await page.run(() => getComputedStyle(document.querySelector('#stage')).display), 'none');
   },
   async 'on a phone: editor and document in turn, nothing sticks out'() {
     await fresh(SCRIPT, { width: 390, height: 800, phone: true });
