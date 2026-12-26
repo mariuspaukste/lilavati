@@ -29,6 +29,8 @@ pub struct Built {
     pub placed: Json,
     /// Tables of texts: name, line, csv, and the document they are from.
     pub texts: Json,
+    /// Which of them were said: [name, row].
+    pub told: Json,
 }
 pub struct Mistake {
     /// 0 when no line can be named.
@@ -109,7 +111,8 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     });
     l.set_native("_texts", |l, a| {
         let of = |i: usize| a.get(i).map_or(String::new(), |v| v.show().to_string());
-        Ok(match crate::texts::Texts::read(&of(1)) {
+        let bands = a.get(2).map_or(Ok(Json::Null), |v| crate::to_json(v, 0))?;
+        Ok(match crate::texts::Texts::with(&of(1), &bands) {
             Ok(t) => {
                 let all: Vec<Json> = t.languages().into_iter().map(Json::from).collect();
                 l.host.texts.retain(|x| x.0 != of(0));
@@ -124,10 +127,11 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
         let name = a.first().map_or(String::new(), |v| v.show().to_string());
         let Some(t) = l.host.texts.iter().find(|t| t.0 == name).map(|t| t.1.clone()) else { return Ok(Value::Nil.into()) };
         let facts = a.get(1).cloned().unwrap_or(Value::Nil);
-        let found = t.find(&|k| if let Value::Table(f) = &facts { let v = f.borrow().get_str(k); (!matches!(v, Value::Nil)).then(|| v.show().to_string()) } else { None });
-        let (ids, code) = (t.ids(), l.host.lang.code.clone());
-        let all = found.into_iter().map(|(i, w)| { let (s, own) = t.text(i, &code); Json::obj().with("text", s).with("id", &*ids[i]).with("weight", w).with("own", own) }).collect::<Vec<_>>();
-        Ok(crate::from_json(l, &Json::Arr(all)).into())
+        let (found, lost) = t.told(&l.host.lang.code, &|k| if let Value::Table(f) = &facts { let v = f.borrow().get_str(k); (!matches!(v, Value::Nil)).then(|| v.show().to_string()) } else { None });
+        let (ids, code) = (t.named(), l.host.lang.code.clone());
+        let all = found.into_iter().map(|(i, w)| { let (s, own) = t.text(i, &code); Json::obj().with("text", s).with("id", &*ids[i]).with("row", i).with("weight", w).with("own", own) }).collect::<Vec<_>>();
+        let lost: Vec<Json> = lost.into_iter().map(|i| Json::from(&*ids[i])).collect();
+        Ok(lilavati_lua::Vals::Many(vec![crate::from_json(l, &Json::Arr(all)), crate::from_json(l, &Json::Arr(lost))]))
     });
     l.set_native("_none", |l, _| Ok(Value::from(l.host.lang.words.none.clone()).into()));
     l.set_native("_asked", |l, _| {
@@ -243,6 +247,7 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     let parts = pull("parts").unwrap_or(Json::Arr(vec![]));
     let placed = Json::obj().with("placed", pull("placed").unwrap_or(Json::Arr(vec![]))).with("saved", pull("saved").unwrap_or(Json::Arr(vec![])));
     let texts = pull("texts").unwrap_or(Json::Arr(vec![]));
+    let told = pull("said").unwrap_or(Json::Arr(vec![]));
     let heads: Option<Rc<[(u32, u8)]>> = pull("heads").as_ref().and_then(Json::arr).map(|a| a.iter().filter_map(|h| Some((h.arr()?.first()?.num()? as u32, h.arr()?.get(1)?.num()? as u8))).collect());
     let gaps: Vec<String> = pull("gaps").as_ref().and_then(Json::arr).unwrap_or(&[]).iter().filter_map(Json::str).map(String::from).collect();
     if let Json::Obj(o) = &mut j {
@@ -318,7 +323,7 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     }
     ed.doc.heads = heads;
     ed.doc.scripted = true;
-    Ok(Built { ed, lines, asked, starts, parts, placed, texts })
+    Ok(Built { ed, lines, asked, starts, parts, placed, texts, told })
 }
 
 /// The document with everything in its place, on the screen or on paper.

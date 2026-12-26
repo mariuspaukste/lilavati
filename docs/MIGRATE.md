@@ -86,6 +86,16 @@ What it always does: `1_3` and `1 - 3` become `1-3`, entities become signs, and 
 
 Claude reads instructions such as "scores are stens, 1 to 3 is low; texts in the sheet Archive are not used; [X] is the first name" and writes them as rules. The rules are the record of what was agreed: keep them beside the narratives, and the next version of the library comes over by the same call.
 
+## Which people to compare
+
+Ten real reports leave most texts unseen. Make the people instead:
+
+```sh
+lilavati tryout report.lua --payload one-real.json --pairs -o people/
+```
+
+Send `people/*.json` to the old system, keep its PDFs in `old/`, and give both folders to `tools/compare.py`. Then every text and every pair of bands was compared, with the fewest calls. [NARRATIVE.md](NARRATIVE.md) tells how they are chosen.
+
 ## Over HTTP
 
 `POST /api/narrative` with `{ "files": { "en.json": "…" }, "rules": { … } }` answers with `csv`, `rows`, `languages`, `ways`, `notes` and the `rules` that were used. Nothing is kept. `POST /api/documents/{name}/pdf` with `{ "payload": … }` makes the PDF of one person. [HTTP.md](HTTP.md) has all of it.

@@ -5,6 +5,7 @@
 use lilavati_core::csv;
 use lilavati_core::json::Json;
 use lilavati_core::xml;
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -56,7 +57,7 @@ impl When {
             When::Within(a, b, whole) => n().is_some_and(|n| { let n = if *whole { n.round() } else { n }; n >= *a && n <= *b }),
             When::More(a, with) => n().is_some_and(|n| n > *a || *with && n == *a),
             When::Less(a, with) => n().is_some_and(|n| n < *a || *with && n == *a),
-            When::Is(s) => v.is_some_and(|v| v.trim().to_lowercase() == *s),
+            When::Is(s) => v.is_some_and(|v| v.trim().chars().flat_map(char::to_lowercase).eq(s.chars())),
             When::Not(w) => v.is_some() && !w.fits(v),
             When::Or(all) => all.iter().any(|w| w.fits(v)),
         }
@@ -89,12 +90,55 @@ impl When {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Role { Id, Note, When, Language }
 
+/// Something in a translation that is worth a second look.
+pub struct Doubt { pub row: usize, pub lang: usize, pub kind: &'static str, pub more: String }
+impl Doubt {
+    pub fn told(&self, t: &Texts, ids: &[String]) -> String {
+        let (id, l, m) = (&ids[self.row], &t.cols[self.lang], &self.more);
+        let first = t.of(Role::Language).next().map_or("", |i| &t.cols[i]);
+        match self.kind {
+            "names" => format!("{id}: {first} and {l} don't both have {m}"),
+            "numbers" => format!("{id}: {first} and {l} have different numbers: {m}"),
+            "ending" => format!("{id}: {l} doesn't end as {first} does"),
+            "markup" => format!("{id}: bold words, links or tags of {first} and {l} differ"),
+            "same" => format!("{id}: {l} is the same as {first}"),
+            "length" => format!("{id}: {l} is much longer or shorter than usual, {m} of {first}"),
+            _ => format!("{id}: the same words are said in another way elsewhere in {l}: {m}"),
+        }
+    }
+}
+/// Numbers without the marks that languages set differently, so that 1,000 is 1.000 and 1 000.
+fn numbers(s: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut inside = 0;
+    let c: Vec<char> = s.chars().collect();
+    let mut now = String::new();
+    for (i, &ch) in c.iter().enumerate() {
+        match ch { '{' => inside += 1, '}' => inside -= 1, _ => {} }
+        let digit = |i: usize| c.get(i).is_some_and(char::is_ascii_digit);
+        if inside == 0 && ch.is_ascii_digit() {
+            now.push(ch);
+        } else if now.is_empty() || !(matches!(ch, ',' | '.' | '\u{a0}' | '\u{202f}' | '\'' | '’') && digit(i + 1) || ch == ' ' && digit(i + 1) && digit(i + 2) && digit(i + 3) && !digit(i + 4)) {
+            if !now.is_empty() { out.push(std::mem::take(&mut now)) }
+        }
+    }
+    if !now.is_empty() { out.push(now) }
+    out.sort();
+    out
+}
+/// The sign that a sentence ends with, whichever script it is in.
+fn ending(s: &str) -> Option<&'static str> {
+    let c = s.trim_end_matches(['"', '”', '“', '»', '’', '\'', ')', '*', ' ']).chars().last()?;
+    match c { '.' | '。' | '।' => Some("."), '!' | '！' => Some("!"), '?' | '？' | '؟' | ';' => Some("?"), ':' | '：' => Some(":"), _ => None }
+}
+
 pub struct Texts {
     pub cols: Vec<String>,
     roles: Vec<Role>,
     pub rows: Vec<Vec<String>>,
     when: Vec<Vec<When>>,
     sep: char,
+    named: OnceCell<Vec<String>>,
 }
 
 /// Names in { } that a text wants filled.
@@ -104,11 +148,15 @@ fn holes(s: &str) -> Vec<&str> {
 
 impl Texts {
     pub fn read(src: &str) -> Result<Texts, String> {
+        Texts::with(src, &Json::Null)
+    }
+    /// `bands` has names for stretches of a scale: { score: { low: "1-3", high: "8-10" } }.
+    pub fn with(src: &str, bands: &Json) -> Result<Texts, String> {
         let (sep, rows) = csv::raw(src);
         let mut rows = rows.into_iter().filter(|r| r.iter().any(|c| !c.trim().is_empty()));
         let cols: Vec<String> = rows.next().ok_or("texts need a heading, such as part,score,en,lt")?.iter().map(|c| c.trim().to_string()).collect();
         let known = lilavati_core::lang::known;
-        let roles: Vec<Role> = cols.iter().map(|c| match &*c.to_lowercase() { "id" => Role::Id, "note" | "notes" | "comment" => Role::Note, _ if known(c) => Role::Language, _ => Role::When }).collect();
+        let roles: Vec<Role> = cols.iter().map(|c| match &*c.to_lowercase() { "id" | "key" => Role::Id, "note" | "notes" | "comment" => Role::Note, _ if known(c) => Role::Language, _ => Role::When }).collect();
         if !roles.contains(&Role::Language) {
             return Err(format!("texts need a column for a language, such as en or lt. There are {}", cols.join(", ")));
         }
@@ -118,8 +166,18 @@ impl Texts {
             }
         }
         let rows: Vec<Vec<String>> = rows.map(|mut r| { r.resize(cols.len(), String::new()); r }).collect();
-        let when = rows.iter().map(|r| r.iter().zip(&roles).map(|(c, k)| if *k == Role::When { When::read(c) } else { When::Any }).collect()).collect();
-        Ok(Texts { cols, roles, rows, when, sep })
+        // Each condition is read once: a library has many rows and few of these.
+        let named: Vec<Vec<(String, String)>> = cols.iter().map(|c| match bands.get(c) { Some(Json::Obj(o)) => o.iter().map(|(k, v)| (k.to_lowercase(), v.str().map_or_else(|| v.to_string(), String::from))).collect(), _ => vec![] }).collect();
+        if let Json::Obj(o) = bands {
+            if let Some((k, _)) = o.iter().find(|(k, _)| !cols.contains(k)) { return Err(format!("bands are for a column {k}, and there is none")); }
+        }
+        let read = |c: &str, n: &[(String, String)]| {
+            if n.is_empty() || c.trim().is_empty() { return When::read(c); }
+            let one = |c: &str| { let c = c.trim(); let (no, w) = c.strip_prefix('!').map_or((false, c), |w| (true, w.trim())); let w = When::read(n.iter().find(|b| b.0 == w.to_lowercase()).map_or(w, |b| &b.1)); if no { When::Not(Box::new(w)) } else { w } };
+            if c.contains('|') { When::Or(c.split('|').map(one).collect()) } else { one(c) }
+        };
+        let when = rows.iter().map(|r| r.iter().zip(&roles).zip(&named).map(|((c, k), n)| if *k == Role::When { read(c, n) } else { When::Any }).collect()).collect();
+        Ok(Texts { cols, roles, rows, when, sep, named: OnceCell::new() })
     }
     fn of(&self, role: Role) -> impl Iterator<Item = usize> + '_ {
         self.roles.iter().enumerate().filter(move |r| *r.1 == role).map(|r| r.0)
@@ -146,12 +204,35 @@ impl Texts {
             format!("{base}#{k}")
         }).collect()
     }
+    /// The same, worked out once, for those who only read.
+    pub fn named(&self) -> &[String] {
+        self.named.get_or_init(|| self.ids())
+    }
     /// The rows that fit these facts, the most exact ones first.
     pub fn find(&self, facts: &dyn Fn(&str) -> Option<String>) -> Vec<(usize, f64)> {
         let v: Vec<Option<String>> = self.cols.iter().zip(&self.roles).map(|(c, r)| if *r == Role::When { facts(c) } else { None }).collect();
         let mut out: Vec<(usize, f64)> = self.when.iter().enumerate().filter(|(_, w)| w.iter().zip(&v).all(|(w, v)| w.fits(v.as_deref()))).map(|(i, w)| (i, w.iter().map(When::weight).sum())).collect();
         out.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
         out
+    }
+    /// The same for a reader of one language. A row that isn't filled in for
+    /// it is passed over if another one is, so that a language may have texts
+    /// that only it needs, such as one for women. Also gives the rows that
+    /// should have been said and lack a translation.
+    pub fn told(&self, lang: &str, facts: &dyn Fn(&str) -> Option<String>) -> (Vec<(usize, f64)>, Vec<usize>) {
+        let mut all = self.find(facts);
+        let (Some(l), Some(a)) = (self.language(lang), self.of(Role::Language).next()) else { return (all, vec![]) };
+        let has = |r: usize, l: usize| !self.rows[r][l].trim().is_empty();
+        let Some(best) = all.iter().find(|f| has(f.0, l)).map(|f| f.1) else { return (all, vec![]) };
+        let lost = all.iter().take_while(|f| f.1 >= best).filter(|f| !has(f.0, l) && has(f.0, a)).map(|f| f.0).collect();
+        all.retain(|f| has(f.0, l));
+        (all, lost)
+    }
+    /// A row that says nothing in this language on purpose: the originals
+    /// don't have it either, and a more general one is there.
+    fn spared(&self, row: usize, l: usize) -> bool {
+        let a = self.of(Role::Language).next().unwrap_or(l);
+        self.rows[row][a].trim().is_empty() && self.rows.iter().enumerate().any(|(o, r)| o != row && !r[l].trim().is_empty() && self.when[o].iter().zip(&self.when[row]).all(|(g, w)| *g == When::Any || g == w))
     }
     /// The words of a row in a language, or in the first one that has them.
     pub fn text(&self, row: usize, lang: &str) -> (&str, bool) {
@@ -199,13 +280,21 @@ impl Texts {
             }
         }
         let mut many = 0.0f64;
+        // Rows with the same choices are asked once, or thousands of texts take seconds.
+        let mut alike: Vec<Vec<usize>> = vec![];
+        let mut place: HashMap<Vec<&str>, usize> = HashMap::new();
+        for (i, r) in self.rows.iter().enumerate() {
+            let at = *place.entry(choices.iter().map(|(c, _)| r[*c].trim()).collect()).or_insert_with(|| { alike.push(vec![]); alike.len() - 1 });
+            alike[at].push(i);
+        }
         for k in &kinds {
+            let here: Vec<usize> = alike.iter().filter(|g| choices.iter().zip(k).all(|((c, _), v)| self.when[g[0]][*c].fits((!v.is_empty()).then_some(&**v)))).flatten().copied().collect();
             for (c, edges) in &scales {
                 let mut said = HashSet::new();
                 for w in edges.windows(2) {
                     let mid = (w[0] + w[1]) / 2.0;
-                    let facts = |n: &str| if n == self.cols[*c] { Some(mid.to_string()) } else { choices.iter().zip(k).find(|(x, _)| self.cols[x.0] == n).map(|x| x.1.clone()).filter(|v| !v.is_empty()) };
-                    let all: Vec<usize> = self.find(&facts).into_iter().map(|f| f.0).collect();
+                    let mid = mid.to_string();
+                    let all: Vec<usize> = here.iter().copied().filter(|i| scales.iter().all(|(x, _)| self.when[*i][*x].fits((x == c).then_some(&*mid)))).collect();
                     if all.is_empty() {
                         let half = |v: f64| if v.fract().abs() == 0.5 { v } else { f64::NAN };
                         let (a, b) = (if half(w[0]).is_nan() { w[0] } else { w[0] + 0.5 }, if half(w[1]).is_nan() { w[1] } else { w[1] - 0.5 });
@@ -218,22 +307,15 @@ impl Texts {
                 many += (said.len().max(1) as f64).log10();
             }
         }
-        let missing = |l: usize| self.rows.iter().zip(&ids).filter(|(r, _)| r[l].trim().is_empty()).map(|(_, id)| Json::from(&**id)).collect::<Vec<_>>();
-        let langs: Vec<Json> = self.of(Role::Language).map(|l| Json::obj().with("code", &*self.cols[l]).with("missing", missing(l))).collect();
-        // A name that one language fills and another forgets.
-        let mut odd = vec![];
-        for (r, id) in self.rows.iter().zip(&ids) {
-            let of = |l: usize| holes(&r[l]).into_iter().collect::<HashSet<_>>();
-            let all: Vec<usize> = self.of(Role::Language).filter(|l| !r[*l].trim().is_empty()).collect();
-            for l in all.iter().skip(1) {
-                let (a, b) = (of(all[0]), of(*l));
-                if a != b {
-                    let mut names: Vec<&str> = a.symmetric_difference(&b).copied().collect();
-                    names.sort();
-                    odd.push(Json::from(format!("{id}: {} and {} don't both have {{{}}}", self.cols[all[0]], self.cols[*l], names.join("}, {"))));
-                }
-            }
-        }
+        let missing = |l: usize| (0..self.rows.len()).filter(|r| self.rows[*r][l].trim().is_empty() && !self.spared(*r, l)).map(|r| Json::from(&*ids[r])).collect::<Vec<_>>();
+        let first = self.of(Role::Language).next().unwrap_or(0);
+        let langs: Vec<Json> = self.of(Role::Language).map(|l| {
+            let words = self.rows.iter().map(|r| r[l].split_whitespace().count()).sum::<usize>();
+            Json::obj().with("code", &*self.cols[l]).with("missing", missing(l)).with("words", words).with("length", (self.usual(first, l) * 100.0).round() as f64)
+        }).collect();
+        let doubts = self.doubts();
+        let odd: Vec<Json> = doubts.iter().filter(|d| d.kind == "names").map(|d| Json::from(d.told(self, &ids))).collect();
+        let doubts: Vec<Json> = doubts.iter().map(|d| Json::obj().with("row", d.row).with("lang", &*self.cols[d.lang]).with("kind", d.kind).with("more", &*d.more)).collect();
         let list = |v: &[String]| v.iter().map(|s| Json::from(&**s)).collect::<Vec<_>>();
         Json::obj()
             .with("cols", list(&self.cols))
@@ -244,8 +326,84 @@ impl Texts {
             .with("rows", self.rows.iter().zip(&ids).map(|(r, id)| Json::obj().with("id", &**id).with("cells", list(r))).collect::<Vec<_>>())
             .with("empty", empty)
             .with("odd", odd)
+            .with("doubts", doubts)
             // Powers of ten: how many different reports can come of it.
             .with("reports", many)
+    }
+
+    /// How long a language usually gets, against the originals: 1.2 is a fifth longer.
+    fn usual(&self, from: usize, to: usize) -> f64 {
+        let mut all: Vec<f64> = self.rows.iter().filter_map(|r| { let (a, b) = (r[from].trim().chars().count(), r[to].trim().chars().count()); (a >= 20 && b > 0).then(|| b as f64 / a as f64) }).collect();
+        all.sort_by(f64::total_cmp);
+        all.get(all.len() / 2).copied().unwrap_or(1.0)
+    }
+    /// What a second reader would ask about the translations. The first
+    /// language is the original. Each of these is a question and no verdict.
+    pub fn doubts(&self) -> Vec<Doubt> {
+        let langs: Vec<usize> = self.of(Role::Language).collect();
+        let Some((&a, others)) = langs.split_first() else { return vec![] };
+        let mut out = vec![];
+        for &l in others {
+            let usual = self.usual(a, l);
+            let mut same: HashMap<&str, usize> = HashMap::new();
+            for (row, r) in self.rows.iter().enumerate() {
+                let (was, is) = (r[a].trim(), r[l].trim());
+                if was.is_empty() || is.is_empty() {
+                    continue;
+                }
+                let mut ask = |kind: &'static str, more: String| out.push(Doubt { row, lang: l, kind, more });
+                let (x, y): (HashSet<&str>, HashSet<&str>) = (holes(was).into_iter().collect(), holes(is).into_iter().collect());
+                if x != y {
+                    let mut n: Vec<&str> = x.symmetric_difference(&y).copied().collect();
+                    n.sort();
+                    ask("names", format!("{{{}}}", n.join("}, {")));
+                }
+                let (x, y) = (numbers(was), numbers(is));
+                if x != y {
+                    let mut n: Vec<String> = x.iter().filter(|n| !y.contains(n)).chain(y.iter().filter(|n| !x.contains(n))).cloned().collect();
+                    n.dedup();
+                    if !n.is_empty() { ask("numbers", n.join(", ")) }
+                }
+                if ending(was) != ending(is) {
+                    ask("ending", ending(was).map_or(String::new(), String::from));
+                }
+                let marks = |s: &str| (s.matches("**").count(), s.matches("](").count(), s.matches('<').count());
+                if marks(was) != marks(is) {
+                    ask("markup", String::new());
+                }
+                if was == is && was.split_whitespace().filter(|w| !w.starts_with('{')).count() > 3 {
+                    ask("same", String::new());
+                }
+                let (n, m) = (was.chars().count() as f64, is.chars().count() as f64);
+                if n >= 30.0 && self.rows.len() >= 5 && !(0.5..=1.8).contains(&(m / n / usual)) {
+                    ask("length", format!("{:.0} %", m / n * 100.0));
+                }
+                // The same words said in two ways, unless a condition may be the reason.
+                match same.get(was) {
+                    Some(&o) if self.rows[o][l].trim() != is => ask("twice", self.rows[o][l].trim().to_string()),
+                    Some(_) => {}
+                    None => { same.insert(was, row); }
+                }
+            }
+        }
+        out
+    }
+    /// What still has to be done for a language, as a small CSV that comes
+    /// back through `take`: the id, when it is said, and the original.
+    pub fn todo(&self, to: &str) -> Result<String, String> {
+        let a = self.of(Role::Language).next().ok_or("there is no language")?;
+        let l = self.language(to);
+        if l == Some(a) {
+            return Err(format!("{to} is the language of the originals"));
+        }
+        let ids = self.ids();
+        let cell = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+        let mut out = format!("id,note,original,{to}\n");
+        for (r, id) in self.rows.iter().zip(&ids).filter(|(r, _)| !r[a].trim().is_empty() && l.is_none_or(|l| r[l].trim().is_empty())) {
+            let about = self.of(Role::Note).map(|c| r[c].trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("; ");
+            out += &format!("{},{},{},\n", cell(id), cell(&about), cell(r[a].trim()));
+        }
+        Ok(out)
     }
 
     /// For programs that translators use. Names in { } can't be changed there by accident.
@@ -342,7 +500,7 @@ impl Texts {
                 }
             }
         }
-        Ok(Json::obj().with("changed", changed).with("notes", notes.into_iter().map(Json::from).collect::<Vec<_>>()))
+        Ok(Json::obj().with("changed", changed as f64).with("notes", notes.into_iter().map(Json::from).collect::<Vec<_>>()))
     }
 }
 
@@ -385,6 +543,23 @@ mod tests {
         assert_eq!((r.get("changed").and_then(Json::num), t.languages().len()), (Some(2.0), 3));
         let again = Texts::read(&t.csv()).unwrap();
         assert_eq!((again.rows.clone(), again.csv()), (t.rows.clone(), t.csv()));
+    }
+    #[test]
+    fn a_second_look() {
+        let t = Texts::read("id,en,lt\na,\"{name} has 1,000 points.\",\"{name} turi 1.000 taškų.\"\nb,Ask 3 people.,Paklauskite 4 žmonių.\nc,Is it so?,Taip.\nd,**Now** or later.,Dabar arba vėliau.\ne,This is still in English.,This is still in English.\nf,Ask 3 people.,Paklausk 3 žmonių.\ng,{name} sees it.,Mato.\nh,Of course it is a sentence of a usual length.,Žinoma.\ni,Of course it is a sentence of a usual length too.,\"Žinoma, tai sakinys, kurio ilgis įprastas.\"\nj,In 2026 it is a sentence of a usual length too.,\"Tai 2026 sakinys, kurio ilgis yra įprastas.\"\n").unwrap();
+        let got: Vec<(usize, &str, String)> = t.doubts().into_iter().map(|d| (d.row, d.kind, d.more)).collect();
+        let want = [(1, "numbers", "3, 4"), (2, "ending", "?"), (3, "markup", ""), (4, "same", ""), (5, "twice", "Paklauskite 4 žmonių."), (6, "names", "{name}"), (7, "length", "16 %")];
+        assert_eq!(got.iter().map(|g| (g.0, g.1, &*g.2)).collect::<Vec<_>>(), want);
+    }
+    #[test]
+    fn only_what_is_left_to_do() {
+        let mut t = Texts::read(T).unwrap();
+        let out = t.todo("lt").unwrap();
+        assert_eq!(out.lines().count(), 4);
+        let back = out.replace("\"Look at it together.\",", "\"Look at it together.\",Pažiūrėkite kartu.");
+        assert_eq!(t.take(&back).unwrap().get("changed").and_then(Json::num), Some(1.0));
+        assert_eq!((t.languages(), t.text(3, "lt")), (vec!["en", "lt"], ("Pažiūrėkite kartu.", true)));
+        assert_eq!(t.todo("de").unwrap().lines().count(), 7);
     }
     #[test]
     fn what_is_missing() {

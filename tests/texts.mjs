@@ -16,12 +16,12 @@ Listening,tip,1-3,Count to three.,
 for _, s in ipairs{ 9, 5, 2 } do text(say("skills", { skill = "Listening", part = "line", score = s, name = "Rasa" })) end
 `;
 let page;
-async function fresh(size) {
+async function fresh(size, script = SCRIPT) {
   await page?.close();
   page = await browser.open(place.url, size);
   await page.until(() => document.documentElement.dataset.ready);
   await page.run(() => { window.files = []; const make = URL.createObjectURL; URL.createObjectURL = b => { if (b.type !== 'image/png') b.text().then(t => window.files.push(t)); return make(b); }; });
-  await page.run(s => { const a = document.querySelector('#code textarea'); a.focus(); a.value = s; a.dispatchEvent(new Event('input')); }, SCRIPT);
+  await page.run(s => { const a = document.querySelector('#code textarea'); a.focus(); a.value = s; a.dispatchEvent(new Event('input')); }, script);
   await sleep(500);
   await page.click('#menu'); await sleep(200);
   await page.run(() => [...document.querySelectorAll('#pop button')].find(b => b.textContent.startsWith('Texts')).click());
@@ -74,6 +74,41 @@ const checks = {
     await press('Take them over'); await sleep(300);
     assert.match(await script(), /texts\("tips", \[==\[\n\w+,score,en,lt\nOrder,1-3,Begin with one drawer\.,Pradėkite nuo vieno stalčiaus\./);
     assert.match(await script(), /texts\("skills"/, 'the others stay');
+  },
+  async 'a translator goes through what is left'() {
+    await fresh({ width: 390, height: 800, phone: true });
+    await put('Show', 'side');
+    assert.equal(await page.run(() => document.querySelector('.side output').textContent), '50 %');
+    await press('To do 2');
+    assert.equal(await page.run(() => document.querySelectorAll('.side .pair').length), 2);
+    const write = (n, v) => page.run((n, v) => { const t = document.querySelectorAll('.side textarea')[n]; t.focus(); t.value = v; t.dispatchEvent(new Event('change')); }, n, v);
+    await write(0, 'Pirmas kalba.');
+    assert.match(await page.run(() => document.querySelector('.side .pair .bad').textContent), /Only one of the two has \{name\}/);
+    // The name that was forgotten is one tap away.
+    await page.run(() => { const t = document.querySelector('.side textarea'); t.focus(); t.setSelectionRange(0, 0); });
+    await press('{name}'); await page.run(() => { const t = document.querySelector('.side textarea'); t.dispatchEvent(new Event('change')); });
+    assert.equal(await page.run(() => document.querySelectorAll('.side .pair .bad').length), 0);
+    await write(1, 'Suskaičiuokite iki trijų.');
+    assert.equal(await page.run(() => document.querySelector('.side output').textContent), '100 %');
+    assert.match(await script(), /talks first\.,\{name\} Pirmas kalba\./);
+    assert.ok(await page.run(() => { const s = document.querySelector('#sheet'); return s.scrollWidth <= s.clientWidth + 1; }));
+  },
+  async 'one more language'() {
+    await fresh();
+    await put('Language', '+');
+    await page.run(() => { document.querySelector('#sheet input').value = 'klingon'; }); await press('Add');
+    assert.match(await page.run(() => document.querySelector('#toast')?.textContent ?? document.body.innerText), /no code of a language/);
+    await page.run(() => { document.querySelector('#sheet input').value = 'de'; }); await press('Add');
+    assert.match(await script(), /skill,part,score,en,lt,de\n/);
+    assert.equal(await page.run(() => document.querySelectorAll('.side .pair').length), 4);
+  },
+  async 'a few made-up people get every text'() {
+    await fresh(undefined, SCRIPT.replace('texts("skills"', 'sample{ listening = 5 }\ntexts("skills"').replace('ipairs{ 9, 5, 2 }', 'ipairs{ payload.listening }'));
+    await press('Try with made-up people'); await press('Try');
+    const said = await page.until(() => { const b = document.querySelector('#sheet p b'); return b && document.querySelector('#sheet').innerText; });
+    assert.match(said, /3 of 4 texts were said/); assert.match(said, /Never said\s+skills: Listening\/tip/);
+    await press('The longest');
+    assert.match(await page.run(() => document.querySelector('#toast')?.textContent ?? document.body.innerText), /made-up people/);
   },
   async 'on a phone it has room'() { await fresh({ width: 390, height: 800, phone: true }); assert.ok(await page.run(() => { const s = document.querySelector('#sheet'); return s.scrollWidth <= s.clientWidth + 1; })); },
 };

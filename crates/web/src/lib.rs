@@ -220,6 +220,7 @@ impl App {
                 Ok(vec![])
             }
             // Texts chosen by data: look through them, try them, give them to translators and take them back.
+            "@tryout" => { let a = Json::parse(arg)?; text(if let Some(n) = a.get("run").and_then(Json::num) { self.desk.person(n as usize)?.to_string() } else { self.desk.tryout(&a)?.report().to_string() }) }
             "@texts" => text(self.desk.narrate(&Json::parse(arg)?)?.to_string()),
             "@parts" => text(self.desk.parts.to_string()),
             // A picture of a component by itself: { name, props }.

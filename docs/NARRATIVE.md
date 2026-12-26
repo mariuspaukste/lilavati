@@ -32,9 +32,65 @@ Four forms, looked at with the library of `drivers.lua`: 152 texts for 18 driver
 
 So sentences are kept one a row, and shown as a table by score. MessageFormat 2 went the same way: whole sentences picked by several conditions at once, instead of choices nested inside a sentence.
 
+## Why permutations are never listed
+
+Rows add up, reports multiply. 18 scales with 5 bands are 90 rows and 5^18, about 3.8 × 10^12, reports. A library that keeps whole reports, or a test that looks at all of them, can't work. So three things are kept apart:
+
+| | Where | Changes when |
+|---|---|---|
+| Which texts there are, and for whom | rows with conditions | somebody writes |
+| Where a band begins and ends | `bands`, once | the norm changes |
+| What goes where in the report | the script | the design changes |
+
+```lua
+texts("drivers", [==[
+driver,part,score,gender,en,lt
+Calm,line,high,,{name} is calm under pressure.,{name} išlieka ramus spaudimo metu.
+Calm,line,high,f,,{name} išlieka rami spaudimo metu.
+]==], { bands = { score = { low = "1-3", middle = "4-7", high = "8-10" } } })
+```
+
+The second row is for Lithuanian alone, which says "calm" differently of a woman. English leaves it empty, and that isn't counted as missing, because the row above says it already. Before, an English reader would have got the Lithuanian words here. The rule now: **a row counts for a language only if it is filled in for it, unless no fitting row is.** If the original is there and only the translation is missing, the check still tells of it.
+
+### Testing them
+
+`lilavati tryout report.lua --payload example.json` makes few people out of one example and lays their reports out in each language.
+
+- Each score takes the middle of each band in turn, one step further from score to score. So as many people as there are bands get **every text**.
+- `--pairs` adds people until each two scores have met in each two bands. Most faults that depend on a mix depend on two things, and this finds pages that break only when two long texts meet.
+- If the example lacks things that the texts know, such as eleven of twelve skills, they are added to its list.
+- Scores are fields within a scale of the texts, or from 0 to 100 if none fits. `--vary income,costs` names others.
+- `-o DIR` keeps the payloads. Send the same ones to the old system while moving a report, and compare the PDFs.
+
+| Report | Texts | Possible reports | People for every text | For every pair |
+|---|---|---|---|---|
+| `web/examples/drivers.lua` | 152 | 3^18 = 387,420,489 | 3 (0.2 s) | 23 (1.1 s) |
+| `tests/migrate/bigfive`, 5 languages | 90 | 3^5 = 243, with 30 bars that go from 0 to 100 | 9 | 92 |
+| `tests/migrate/profile` | 36 | 3^6 = 729 | 3 | 15 |
+
+In the first of them, 3 people always get 10 pages. With each pair it is 8 to 13, so the pairs are worth their second.
+
+What it can't see: whether a text is true, and fields that aren't in the example.
+
 ## Texts in the page
 
 **Texts** in the menu shows the library by score or as a list. Move the score, choose a driver, and it shows what would be said, best match first. It says for which scores there is nothing, what isn't translated, and where a language forgot a `{name}`. A tap on a text changes it. It is changed in the script itself, so nothing else has to be saved.
+
+**Show: Translate** puts original and translation side by side, on a phone below each other. *To do* leaves only what is missing. Ctrl+Enter goes to the next one. A name in `{ }` that is missing is one tap away, and so is the translation of the same words elsewhere. **Add a language** makes an empty column. The tables of `words[==[ … ]==]` are there too.
+
+Below a translation stands what a second reader would ask:
+
+| | |
+|---|---|
+| A name in `{ }` in only one of the two | `{name}` was forgotten |
+| Different numbers | 3 became 4. 1,000 and 1.000 count as the same |
+| Another ending | a question became a statement |
+| Bold words, links or tags | the marks were lost |
+| The same as the original | pasted and not translated |
+| An unusual length | less than half or more than 1.8 times of what **this** language usually takes, so German isn't blamed for being longer |
+| Said in another way elsewhere | the same original has two translations |
+
+They are questions, and nothing is held back because of them.
 
 ## Translation
 
@@ -45,5 +101,7 @@ So sentences are kept one a row, and shown as a table by score. MessageFormat 2 
 | **Import** | XLIFF 1.2 or 2, or CSV. Rows find each other by `id`. A new language becomes a column. It tells which originals changed meanwhile, and which `{name}` got lost |
 
 Rows without an `id` are known by their conditions and their number among the same ones, such as `Clear goals/tip/7-10#2`. Give ids to texts whose order may change while they are being translated.
+
+For Claude there is a short way: the tool `texts` with `do = todo, to = lt` gives only what is left, with ids; it fills in the last column and gives it back with `do = take`; `do = check` asks the questions above.
 
 On the command line: `lilavati texts FILE.lua` reports, `--xliff lt -o drivers.lt.xlf` takes them out, `--take drivers.lt.xlf` puts them back. Claude has the same as the tool `texts`.

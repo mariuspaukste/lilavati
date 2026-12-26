@@ -117,6 +117,7 @@ Scripts that make documents, on top of the two above.
 | [`prelude.lua`](../crates/script/src/prelude.lua) | What a document script can say. Everything lands on the page from top to bottom, unless it is given an x and a y. |
 | [`texts.rs`](../crates/script/src/texts.rs) | Texts chosen by data: a table with one whole sentence a row, columns that say when it is used, and a column for each language. `texts` and `say` in a script read it, people look through it by score, and translators get it as CSV or XLIFF and give it back. |
 | [`tools.rs`](../crates/script/src/tools.rs) | What Claude can do with a document. It works on the script, like a person. |
+| [`trial.rs`](../crates/script/src/trial.rs) | Lays a report out for made-up people, few of them, who together get every text to see. Reports multiply with each score and nobody can look at all, but a mistake sits in one text or between two, so it is enough that every band of every score comes up once, or every pair of bands. |
 
 ## crates/mcp
 

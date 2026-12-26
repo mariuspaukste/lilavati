@@ -33,6 +33,10 @@ lilavati narrative FILES [--rules FILE] [-o OUT.csv | --into TEMPLATE.lua --name
                                    texts of another system (JSON, XML, CSV, Excel, one
                                    file or one a language) as a library. Without rules
                                    they are guessed and shown
+lilavati tryout FILE.lua [--pairs] [--payload FILE] [--vary NAMES] [-o DIR]
+                                  lay it out for few made-up people who together get
+                                  every text, and tell what breaks or is never said.
+                                  -o keeps their payloads and PDFs.
 lilavati texts FILE.lua [NAME]     look over texts chosen by data: gaps, languages.
                                    --xliff LANG or --csv with -o OUT for translators,
                                    --take FILE to put back what they send
@@ -223,6 +227,25 @@ fn run(args: Vec<String>) -> Result<(), String> {
             }
             return Ok(());
         }
+        Some("tryout") => {
+            let from = args.get(1).ok_or("tryout needs a FILE")?;
+            let ask = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1));
+            let mut desk = lilavati_script::Desk::default();
+            desk.ed.set_today(lilavati_script::today());
+            open(&mut desk, from, &[])?;
+            if let Some(p) = ask("--payload") { desk.send(Json::parse(&text(p)?)?)?; }
+            let vary: Vec<Json> = ask("--vary").map_or(vec![], |v| v.split(',').map(|v| Json::from(v.trim())).collect());
+            let j = Json::obj().with("pairs", args.iter().any(|a| a == "--pairs")).with("vary", vary).with("count", 100_000usize);
+            let t = desk.tryout(&j)?;
+            print!("{}", t.told());
+            if let Some(dir) = ask("-o") {
+                std::fs::create_dir_all(dir).map_err(|e| format!("{dir}: {e}"))?;
+                for run in 0..t.runs() {
+                    std::fs::write(format!("{dir}/{run:03}.json"), t.person(run).to_string()).map_err(|e| format!("{dir}: {e}"))?;
+                }
+            }
+            return Ok(());
+        }
         Some("texts") => {
             let from = args.get(1).ok_or("texts needs a FILE")?;
             let ask = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1));
@@ -248,7 +271,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     println!("{}: {} missing", l.get("code").and_then(Json::str).unwrap_or(""), l.get("missing").and_then(Json::arr).map_or(0, <[Json]>::len));
                 }
                 list("empty").iter().filter_map(Json::str).for_each(|e| println!("nothing for {e}"));
-                list("odd").iter().filter_map(Json::str).for_each(|e| println!("{e}"));
+                list("doubts").len().gt(&0).then(|| desk.narrate(&Json::obj().with("name", name).with("do", "check"))).transpose()?.as_ref().and_then(Json::arr).unwrap_or(&[]).iter().filter_map(Json::str).for_each(|e| println!("{e}"));
             }
             return Ok(());
         }

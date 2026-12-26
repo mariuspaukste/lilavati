@@ -200,16 +200,16 @@ Turn a document of another tool into the script of the open document, all of it 
 
 ## texts
 
-The narrative library of a document: texts(…) chosen by score and other data. Without do: every text with its conditions, where nothing is said for a score, what isn't translated. do = find tries facts such as { driver: "Goals", score: 8 }. do = xliff or csv gives a file for translators, and take puts what they send back into the script. do = set changes one cell.
+The narrative library of a document: texts(…) chosen by score and other data. Without do: every text with its conditions, where nothing is said for a score, what isn't translated. do = find tries facts such as { driver: "Goals", score: 8 }. do = todo with to = lt gives only what still needs translating, as CSV with id, note, original and an empty column to fill in; do = take puts that back, or an XLIFF or CSV of a translator. do = check asks what a second reader would: lost names, other numbers, a length that is odd. do = xliff or csv gives a file for translators. do = set changes one cell.
 
 | Argument | Type | |
 |---|---|---|
-| `do` | `report`, `find`, `csv`, `xliff`, `take`, `set` |  |
+| `do` | `report`, `find`, `todo`, `check`, `csv`, `xliff`, `take`, `set` |  |
 | `name` | string | which texts, if there are several |
 | `facts` | object |  |
 | `language` | string |  |
 | `from` | string | xliff: language of the originals |
-| `to` | string | xliff: language to translate into |
+| `to` | string | xliff, todo: language to translate into |
 | `file` | string | take: the XLIFF or CSV |
 | `row` | integer | set: from 0; one more than there are makes a new one |
 | `col` | integer | set: from 0 |
@@ -227,6 +227,18 @@ Bring over texts that another system keeps, in whatever form: JSON, XML, CSV or 
 | `library` | string | name of the texts in the document, library as usual |
 | `do` | `look`, `put` | put without rules takes the guessed ones |
 | `note` | string | for the history: what you change and why, in a few words the person understands |
+
+## tryout
+
+Lay the report out for a few made-up people who together get every text: each score goes through all its bands, in every language. Tells which texts are never said, what breaks on which page, and how many pages it gets. A report with 18 scores has billions of forms, and 5 people show all of its texts. With pairs, each two scores meet in all their bands. Give run to see one of them in the document.
+
+| Argument | Type | |
+|---|---|---|
+| `pairs` | boolean |  |
+| `vary` | array of strings | names of fields in the payload to change; those that look like scores if left out |
+| `most` | integer | people at most, 200 as usual |
+| `more` | boolean | go on where the last call ended |
+| `run` | integer | fill the document with the payload of this run |
 
 ## look
 

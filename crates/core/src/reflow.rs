@@ -149,6 +149,8 @@ impl Editor {
         f.kids = kids;
         let (script, mut assets) = (&mut *self.script, doc.assets.clone());
         let grows = page.flow != Flowing::Off;
+        // The measures of another program are for its paper, not for a phone.
+        crate::fonts::set_like(0);
         let mut build = |n: &mut Node| {
             if let (Kind::Table(t), true) = (&n.kind, grows) {
                 if !t.clip {
@@ -191,7 +193,7 @@ impl Editor {
             }
         }
         let mut phone = Doc::default();
-        phone.page = Page { w, h, count: if page.single { page.count } else { 1 }, ..page };
+        phone.page = Page { w, h, count: if page.single { page.count } else { 1 }, like: 0, ..page };
         phone.title = doc.title.clone();
         phone.assets = assets;
         phone.components = doc.components.clone();
@@ -212,6 +214,7 @@ impl Editor {
         let Some(wide) = self.wide.take() else { return false };
         let data = std::mem::take(&mut self.doc.data);
         self.doc = wide;
+        crate::fonts::of_page(&self.doc.page);
         self.doc.data = data;
         self.heights.clear();
         self.starts.clear();

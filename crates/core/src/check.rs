@@ -221,7 +221,7 @@ impl Editor {
             for s in under {
                 back = if s.fill.0 == 0 { None } else if s.fill.0 & 255 == 255 { Some(s.fill) } else { back.map(|b| over(s.fill, b)) };
             }
-            if back.is_some_and(|b| contrast(over(w.ink, b), b) < 2.2) {
+            if w.s.chars().any(char::is_alphanumeric) && back.is_some_and(|b| contrast(over(w.ink, b), b) < 2.2) {
                 tell(w, "faint", w.s.to_string());
             }
         }

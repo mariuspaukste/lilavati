@@ -394,6 +394,15 @@ label.check input.switch:checked::before { background: var(--on-accent); }
 .texts .text { display: block; width: 100%; min-height: 0; padding: 5px 7px; margin-bottom: 4px; text-align: left; border: 1px solid transparent; font-size: 13px; line-height: 1.35; user-select: text; }
 .texts .text:hover { border-color: var(--edge); } .texts .missing { color: var(--bad); font-style: italic; } .texts .hit { background: color-mix(in srgb, var(--accent) 18%, var(--panel)); }
 .texts .said small { font-weight: 400; font-size: 12px; }
+button.link { display: inline-block; min-height: 32px; padding: 2px 10px; margin: 2px 4px 2px 0; font-size: 13px; }
+/* Original and translation */
+.side .ahead { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 8px 0; background: var(--panel); }
+.side .pick { display: flex; } .side .pick button { border-radius: 0; margin-left: -1px; } .side .pick [aria-pressed=true] { background: var(--accent); color: var(--on-accent, #fff); }
+progress { flex: 1 1 120px; accent-color: var(--accent); min-width: 80px; }
+.side .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 14px; padding: 10px 0; border-top: 1px solid var(--edge); } .side .pair small { grid-column: 1 / -1; color: var(--soft); }
+.side .pair p { margin: 6px 0; font-size: 15px; line-height: 1.45; user-select: text; white-space: pre-wrap; } .side textarea { width: 100%; resize: none; overflow: hidden; font: inherit; font-size: 16px; line-height: 1.4; }
+.side .foot { display: flex; flex-wrap: wrap; gap: 6px; } .side .foot p { flex-basis: 100%; margin: 4px 0 0; font-size: 13px; color: var(--bad); } .side .foot button { font-size: 13px; }
+@media (max-width: 640px) { .side .pair { grid-template-columns: 1fr; } }
 @media (max-width: 899px) { .texts .scroll { max-height: none; } .texts .tools label { flex-basis: 40%; } }
 /* Links, tables and queries of one's own server. */
 dialog .links ~ label { margin-top: 8px; }

@@ -25,6 +25,9 @@ pub struct Desk {
     pub placed: Json,
     /// Tables of texts: name, line, csv, and the document they are from.
     pub texts: Json,
+    /// Which of them were said: [name, row].
+    pub told: Json,
+    trial: Option<Box<crate::trial::Trial>>,
     asked: bool,
     begun: Vec<(Rc<str>, Cell)>,
     seen: (Vec<(String, Cell)>, Vec<(Rc<str>, Cell)>),
@@ -33,7 +36,7 @@ pub struct Desk {
 
 impl Default for Desk {
     fn default() -> Desk {
-        Desk { ed: crate::editor(), script: None, payload: Rc::new(Json::Null), tables: vec![], lines: vec![], parts: Json::Arr(vec![]), placed: Json::Null, texts: Json::Null, asked: false, begun: vec![], seen: (vec![], vec![]), mistake: None }
+        Desk { ed: crate::editor(), script: None, payload: Rc::new(Json::Null), tables: vec![], lines: vec![], parts: Json::Arr(vec![]), placed: Json::Null, texts: Json::Null, told: Json::Null, trial: None, asked: false, begun: vec![], seen: (vec![], vec![]), mistake: None }
     }
 }
 
@@ -63,7 +66,7 @@ impl Desk {
             self.start(&b.starts);
             self.ed.notes = b.ed.notes.clone();
             self.ed.gaps = b.ed.gaps.clone();
-            (self.lines, self.asked, self.parts, self.placed, self.texts) = (b.lines, b.asked, b.parts, b.placed, b.texts);
+            (self.lines, self.asked, self.parts, self.placed, self.texts, self.told) = (b.lines, b.asked, b.parts, b.placed, b.texts, b.told);
             self.script = Some(src.into());
         }
         self.payload = Rc::new(Json::Null);
@@ -165,7 +168,7 @@ impl Desk {
                 self.ed.gaps = b.ed.gaps.clone();
                 self.parts = b.parts;
                 self.placed = b.placed;
-                self.texts = b.texts;
+                (self.texts, self.told) = (b.texts, b.told);
                 self.ed.adopt(b.ed);
                 self.start(&b.starts);
                 self.settle(&before);
@@ -278,6 +281,41 @@ impl Desk {
         let t = t.ok_or_else(|| if all.is_empty() { "this document has no texts(…)".into() } else if name.is_empty() { format!("which texts? There are {}", names()) } else { format!("there are no texts called {name}. There are {}", names()) })?;
         Ok((of(t, "name").unwrap_or_default(), of(t, "csv").unwrap_or_default(), of(t, "from")))
     }
+    /// The same, read, with its names for bands.
+    pub fn library(&self, name: &str) -> Result<(String, crate::texts::Texts, Option<String>), String> {
+        let (name, csv, from) = self.sheet(name)?;
+        let bands = self.texts.arr().and_then(|a| a.iter().find(|t| t.get("name").and_then(Json::str) == Some(&name))).and_then(|t| t.get("bands")).cloned().unwrap_or(Json::Null);
+        Ok((name, crate::texts::Texts::with(&csv, &bands)?, from))
+    }
+    /// What the document is filled with at the moment.
+    pub fn sent(&self) -> Json {
+        if *self.payload == Json::Null { (*self.ed.doc.data.payload).clone() } else { (*self.payload).clone() }
+    }
+    /// The same document once more, to try something out.
+    pub fn twin(&self) -> Result<Desk, String> {
+        let mut d = Desk::default();
+        d.ed.set_today(self.ed.doc.data.today);
+        (d.ed.doc.data.library, d.ed.doc.data.charts, d.tables) = (self.ed.doc.data.library.clone(), self.ed.doc.data.charts.clone(), self.tables.clone());
+        d.open(&self.text())?;
+        Ok(d)
+    }
+    /// Lay the report out for made-up people: { pairs, vary, most, count, more, person }.
+    pub fn tryout(&mut self, j: &Json) -> Result<&crate::trial::Trial, String> {
+        let n = |k: &str| j.get(k).and_then(Json::num).map(|n| n.max(0.0) as usize);
+        if j.get("more").and_then(Json::bool) != Some(true) || self.trial.is_none() {
+            let vary: Vec<String> = j.get("vary").and_then(Json::arr).unwrap_or(&[]).iter().filter_map(Json::str).map(String::from).collect();
+            self.trial = Some(Box::new(crate::trial::Trial::new(self, j.get("pairs").and_then(Json::bool) == Some(true), &vary, n("most").unwrap_or(200))?));
+        }
+        let t = self.trial.as_mut().unwrap();
+        t.go(n("count").unwrap_or(40));
+        Ok(t)
+    }
+    /// The payload of one of those people.
+    pub fn person(&self, run: usize) -> Result<Json, String> {
+        let t = self.trial.as_ref().ok_or("try the report out first")?;
+        if run >= t.runs() { return Err(format!("there are {} runs", t.runs())); }
+        Ok(t.person(run))
+    }
     /// Put another CSV in the place of a table of texts, in the script itself.
     pub fn retext(&mut self, name: &str, csv: &str) -> Result<(), String> {
         let (name, old, from) = self.sheet(name)?;
@@ -305,24 +343,36 @@ impl Desk {
     }
     /// What the page and Claude do with texts: { do, name, … }.
     pub fn narrate(&mut self, j: &Json) -> Result<Json, String> {
-        use crate::texts::Texts;
         let of = |k: &str| j.get(k).and_then(Json::str).unwrap_or("");
-        let (name, csv, from) = self.sheet(of("name"))?;
-        let mut t = Texts::read(&csv)?;
+        let (name, mut t, from) = self.library(of("name"))?;
         Ok(match of("do") {
             "find" => {
                 let facts = j.get("facts").cloned().unwrap_or(Json::obj());
                 let ids = t.ids();
-                let all = t.find(&|k| facts.get(k).filter(|v| **v != Json::Null).map(|v| v.str().map_or_else(|| v.to_string(), String::from)));
+                let lang = if of("language").is_empty() { t.languages()[0].to_string() } else { of("language").to_string() };
+                let (all, _) = t.told(&lang, &|k| facts.get(k).filter(|v| **v != Json::Null).map(|v| v.str().map_or_else(|| v.to_string(), String::from)));
                 let best = all.first().map_or(0.0, |f| f.1);
                 all.into_iter().map(|(i, w)| Json::obj().with("best", w == best).with("id", &*ids[i]).with("row", i).with("text", t.text(i, of("language")).0)).collect::<Vec<_>>().into()
             }
             "csv" => t.csv().into(),
+            "todo" => t.todo(of("to"))?.into(),
+            "check" => { let ids = t.ids(); t.doubts().iter().map(|d| Json::from(d.told(&t, &ids))).collect::<Vec<_>>().into() }
             "xliff" => t.xliff(&name, j.get("from").and_then(Json::str).unwrap_or(t.languages()[0]), of("to"))?.into(),
             "take" => {
                 let told = t.take(of("file"))?;
                 self.retext(&name, &t.csv())?;
                 told
+            }
+            // An empty column for one more language.
+            "language" => {
+                let to = of("to").trim().to_string();
+                if t.cols.iter().any(|c| c.eq_ignore_ascii_case(&to)) { return Err(format!("{to} is there already")); }
+                if !lilavati_core::lang::known(&to) { return Err(format!("\"{to}\" is no code of a language. They look like lt, de or pt-BR")); }
+                t.cols.push(to.clone());
+                t.rows.iter_mut().for_each(|r| r.push(String::new()));
+                self.retext(&name, &t.csv())?;
+                let own = self.told.get("langs").and_then(Json::arr).unwrap_or(&[]).iter().any(|l| l.str() == Some(&to));
+                Json::obj().with("offered", own)
             }
             // One cell, or a row that is new or goes.
             "set" => {
@@ -339,7 +389,7 @@ impl Desk {
                 self.retext(&name, &t.csv())?;
                 Json::Null
             }
-            _ => t.report().with("name", &*name).with("from", from.map_or(Json::Null, Json::from)),
+            _ => t.report().with("bands", self.texts.arr().and_then(|a| a.iter().find(|x| x.get("name").and_then(Json::str) == Some(&name))).and_then(|x| x.get("bands")).cloned().unwrap_or(Json::obj())).with("name", &*name).with("from", from.map_or(Json::Null, Json::from)),
         })
     }
     /// A picture of a component by itself, with these values or its own sample ones.

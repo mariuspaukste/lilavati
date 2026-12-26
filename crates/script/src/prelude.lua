@@ -298,7 +298,7 @@ setmetatable(table, { __call = function(_, a, b)
 end })
 -- All words in one place: words{ en = { hello = "Hello, {name}" }, lt = { hello = "Labas, {name}" } }
 -- or CSV with a column for each language. A list holds the forms for numbers.
-local book, order, spoken = {}, {}, {}
+local book, order, spoken, counted = {}, {}, {}, 0
 function words(a, b)
   local opt, sheets = b or {}, 0
   local function put_in(code, key, s)
@@ -311,6 +311,13 @@ function words(a, b)
   if type(a) == "string" then
     local e = _table{ name = "_words" .. #order, csv = a }
     if e then fail("words: " .. e) end
+    -- They stand among the texts too, for those who translate.
+    counted = counted + 1
+    local called = "words" .. (counted > 1 and " " .. counted or "")
+    if type(_texts(called, a)) ~= "string" then
+      doc.texts = doc.texts or {}
+      doc.texts[#doc.texts + 1] = { name = called, line = _line(), csv = a, from = home }
+    end
     local first
     for _, r in ipairs(rows(data["_words" .. #order])) do
       if r.key == nil then fail("words: the first column is called key, and the others are languages, such as key,en,lt") end
@@ -355,20 +362,29 @@ local sheets, lost = {}, {}
 function texts(a, b, c)
   local t = type(a) == "table" and merge(a) or type(b) == "string" and merge(c or {}, { name = a, csv = b }) or { name = "texts", csv = a }
   if type(t.csv) ~= "string" then fail('texts needs CSV, such as texts("drivers", [[part,score,en,lt\n…]])') end
-  local langs_of = _texts(t.name, t.csv)
+  local langs_of = _texts(t.name, t.csv, t.bands)
   if type(langs_of) == "string" then fail("texts " .. t.name .. ": " .. langs_of) end
   if not doc.lang then page{ langs = langs_of } end
   doc.texts = doc.texts or {}
   for i, s in ipairs(doc.texts) do if s.name == t.name then table.remove(doc.texts, i) break end end
-  doc.texts[#doc.texts + 1] = { name = t.name, line = _line(), csv = t.csv, from = home }
+  doc.texts[#doc.texts + 1] = { name = t.name, line = _line(), csv = t.csv, bands = t.bands, from = home }
   sheets[t.name], sheets.last = true, t.name
+end
+-- Which texts were said, for those who try a report out.
+local spoke, known = {}, {}
+local function speak(r)
+  local k = r.of .. "\0" .. r.row
+  if not known[k] then known[k] = true spoke[#spoke + 1] = { r.of, r.row } end
+  return r.text
 end
 local function told(a, b)
   local name, facts = a, b
   if type(a) == "table" then name, facts = sheets.last, a end
   if not name or not sheets[name] then fail('say looks in a table of texts, such as say("drivers", { part = "line", score = 8 }). There is no texts("' .. tostring(name) .. '", …) above it') end
   facts = facts or {}
-  local all = _say(name, facts)
+  local all, skipped = _say(name, facts)
+  for _, id in ipairs(skipped) do lost[lang .. ": " .. id] = true end
+  for _, r in ipairs(all) do r.of = name end
   for _, r in ipairs(all) do
     if not r.own then lost[lang .. ": " .. r.id] = true end
     r.text = r.text:gsub("{([%w_%.]+)}", function(k)
@@ -397,16 +413,18 @@ function say(a, b)
   -- Of several that fit equally well, one for each person, always the same.
   local n = 1
   while all[n + 1] and all[n + 1].weight == all[1].weight do n = n + 1 end
-  if n == 1 or facts.seed == nil then return all[1].text end
+  if n == 1 or facts.seed == nil then return speak(all[1]) end
   local h = 7
   for i, c in ipairs{ tostring(facts.seed):byte(1, -1) } do h = (h * 31 + c) % 1000003 end
-  return all[h % n + 1].text
+  return speak(all[h % n + 1])
 end
 function says(a, b)
+  -- A list may be empty: not every score has a tip.
+  if type(a) == "table" then a = merge({ quiet = true }, a) else b = merge({ quiet = true }, b or {}) end
   local all, facts = told(a, b)
   local out = {}
   -- What is said for this case takes the place of what is said in general.
-  for i, r in ipairs(all) do if facts.all or r.weight == all[1].weight then out[#out + 1] = r.text end end
+  for i, r in ipairs(all) do if facts.all or r.weight == all[1].weight then out[#out + 1] = speak(r) end end
   return out
 end
 local ask, first = input, {}
@@ -718,6 +736,7 @@ function _finish(result)
     doc.gaps = doc.gaps or {}
     for k in pairs(lost) do doc.gaps[#doc.gaps + 1] = k end
   end
+  doc.said = { said = spoke, langs = langs }
   doc.placed = {}
   for _, s in ipairs(slots) do each({ s[1] }, function(e) doc.placed[#doc.placed + 1] = { e._id, s[2], s[3] } end) end
   for _, m in pairs(made) do doc.parts[#doc.parts + 1] = m end

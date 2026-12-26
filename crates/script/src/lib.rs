@@ -9,6 +9,7 @@ mod literal;
 pub mod narrative;
 pub mod port;
 pub mod texts;
+pub mod trial;
 mod tools;
 
 use lilavati_core::commands::COMMANDS;
