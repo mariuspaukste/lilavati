@@ -265,7 +265,7 @@ pub fn put(script: &str, name: &str, csv: &str) -> String {
     let (mut open, mut n) = (0i32, 0);
     for l in script.split_inclusive('\n') {
         n += l.len();
-        let top = open > 0 || l.trim().is_empty() || ["--", "page", "theme", "sample", "local", "words", "}", "setting", "pdf"].iter().any(|w| l.starts_with(w));
+        let top = open > 0 || l.trim().is_empty() || !l.starts_with("local function") && ["--", "page", "theme", "sample", "local", "words", "}", "setting", "pdf"].iter().any(|w| l.starts_with(w));
         open += l.matches(['{', '(', '[']).count() as i32 - l.matches(['}', ')', ']']).count() as i32;
         if !top { break }
         at = n;

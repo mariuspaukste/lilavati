@@ -189,7 +189,7 @@ Replace the whole script. For a new document, or when most of it changes.
 
 ## import
 
-Turn a document of another tool into the script of the open document, all of it at once: Word, Photoshop, SVG from Figma or Illustrator, Excel, Markdown, a Jupyter notebook, LaTeX, a web page or CSV. In designs {name} is a field of the payload, {#list} … {/list} repeats, and {say library part={name} score={score}} takes a text from the narrative library. Much quicker than writing it anew. Then change the script as you like.
+Turn a document of another tool into the script of the open document, all of it at once: Word, Photoshop, SVG from Figma or Illustrator, Excel, Markdown, a Jupyter notebook, LaTeX, a web page or CSV. A .lua is a script of Lilavati and is taken as it is. In designs {name} is a field of the payload, {#list} … {/list} repeats, and {say library part={name} score={score}} takes a text from the narrative library. Much quicker than writing it anew. Then change the script as you like.
 
 | Argument | Type | |
 |---|---|---|

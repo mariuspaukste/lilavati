@@ -45,6 +45,8 @@ pub fn port(name: &str, src: &str, beside: Beside) -> Result<String, String> {
     let src = &src.trim_start_matches('\u{feff}').replace("\r\n", "\n");
     let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let (stem, ext) = file.rsplit_once('.').map_or((file, String::new()), |(s, e)| (s, e.to_ascii_lowercase()));
+    // One of our own scripts comes over as it is.
+    if ext == "lua" { return if src.trim().is_empty() { Err("there is nothing in it".into()) } else { Ok(src.to_string()) } }
     let stem = stem.replace(['_', '-'], " ");
     let start = src.trim_start();
     let kind = match &*ext {

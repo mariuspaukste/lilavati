@@ -12,6 +12,7 @@
 | Jupyter notebooks (nbformat 3 and 4) | Text, code, printed output, pictures, HTML tables, errors | Widgets. Nothing is run again |
 | LaTeX | Title, abstract, columns, sections, lists, `equation`, `align`, inline formulas, `figure`, `table`, theorems and proofs, footnotes, `\ref`, `\cite`, `thebibliography` and `.bib` files, `\newcommand`, `\input` | Packages are not run. TikZ leaves a note where the drawing was. Page breaks fall elsewhere |
 | Web pages | Markup and style sheets as one `web` element, pictures beside the file | Scripts of the page |
+| Scripts of Lilavati (.lua) | All of it, as it is | |
 | CSV | A table, and a chart if there are names and numbers | |
 
 ## A design as a template

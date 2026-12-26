@@ -108,3 +108,10 @@ fn designs_cut_short() {
         }
     }
 }
+
+/// A script of our own is taken as it is, to the last sign.
+#[test]
+fn own_scripts() {
+    let s = "page{ size = \"A4\" }\ntext(\"Hello\")  -- a note\n";
+    assert_eq!(lilavati_script::port::port("x.lua", s, &|_| None).unwrap(), s);
+}
