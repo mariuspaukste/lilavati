@@ -26,12 +26,14 @@ function numbers(der) {
 export class Owner {
   /** store: as for the documents. mark: changes with the KEY of the server, and passkeys of another KEY don't count. */
   constructor(store, mark, now = () => Date.now()) { this.store = store; this.mark = mark; this.now = now; }
-  get state() { const s = JSON.parse(this.store.get('owner') ?? 'null'); return s?.mark === this.mark ? s : { mark: this.mark, id: random(), keys: [], open: {}, asked: {} }; }
+  get state() { const s = JSON.parse(this.store.get('owner') ?? 'null'); return s?.mark === this.mark ? { used: {}, ...s } : { mark: this.mark, keys: [], open: {}, used: {} }; }
   set state(s) {
     const now = this.now();
-    for (const k of ['open', 'asked']) for (const [n, until] of Object.entries(s[k])) if ((until.until ?? until) < now) delete s[k][n];
+    for (const k of ['open', 'used']) for (const [n, until] of Object.entries(s[k])) if (until < now) delete s[k][n];
     this.store.put('owner', JSON.stringify(s));
   }
+  /** Something that only this server can have said. */
+  async sign(b) { const k = await crypto.subtle.importKey('raw', enc.encode(this.mark), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']); return new Uint8Array(await crypto.subtle.sign('HMAC', k, b)).slice(0, 16); }
   get locked() { return this.state.keys.length > 0; }
   /** Whether a request comes from someone who is signed in, or needn't be. */
   async allowed(header) {
@@ -42,21 +44,31 @@ export class Owner {
   }
   async signedIn(header) { return this.locked && this.allowed(header); }
 
-  /** What the device is asked for: a new passkey, or one that is known. */
-  async start(add, header, host) {
-    const s = this.state, fresh = !s.keys.length || add;
+  /**
+   * What the device is asked for: a new passkey, or one that is known. Anyone may
+   * come to sign in, so nothing is written down here: the question itself says when
+   * it was asked and what for, with the server's mark. mine: the owner's link was used.
+   */
+  async start(add, header, host, mine = true) {
+    const s = this.state;
+    if (!s.keys.length && !mine) throw new Error('this server has no passkey yet. Open the owner’s link first');
     if (add && s.keys.length && !await this.allowed(header)) throw new Error('sign in first, then add another passkey');
-    const challenge = random();
-    if (Object.keys(s.asked).length > 200) throw new Error('too many tries. Wait some minutes');
-    s.asked[challenge] = { until: this.now() + MINUTES * 60e3, fresh };
-    this.state = s;
-    return { challenge, fresh, host, user: s.id, known: s.keys.map(k => k.id) };
+    const kind = !s.keys.length ? 1 : add ? 2 : 0, body = new Uint8Array(25);
+    crypto.getRandomValues(body.subarray(0, 16));
+    new DataView(body.buffer).setFloat64(16, this.now());
+    body[24] = kind;
+    const all = new Uint8Array(41);
+    all.set(body); all.set(await this.sign(body), 25);
+    return { challenge: b64(all), fresh: kind > 0, host, user: b64(await this.sign(enc.encode('user'))), known: kind === 2 ? s.keys.map(k => k.id) : [] };
   }
   /** What the device answered. Gives a word that opens the list for a month. */
   async finish(a, origin) {
-    const s = this.state, client = unb64(a.client), said = JSON.parse(new TextDecoder().decode(client)), asked = s.asked[said.challenge];
-    if (asked) { delete s.asked[said.challenge]; this.state = s; }
-    if (!asked || asked.until < this.now()) throw new Error('this took too long. Try again');
+    const s = this.state, client = unb64(a.client), said = JSON.parse(new TextDecoder().decode(client)), all0 = unb64(said.challenge ?? ''), body = all0.slice(0, 25);
+    const at = all0.length === 41 && same(all0.slice(25), await this.sign(body)) ? new DataView(body.buffer).getFloat64(16) : 0;
+    if (Math.abs(this.now() - at) > MINUTES * 60e3 || s.used[said.challenge]) throw new Error('this took too long. Try again');
+    const asked = { fresh: body[24] > 0 };
+    // Two people with the owner's link: the first one has it.
+    if (body[24] === 1 && s.keys.length) throw new Error('this server got a passkey in the meantime');
     if (said.type !== (asked.fresh ? 'webauthn.create' : 'webauthn.get') || said.origin !== origin || said.crossOrigin) throw new Error('this passkey answered to another page');
     const data = unb64(a.data);
     if (data.length < 37 || !same(data.slice(0, 32), await hash(new URL(origin).hostname))) throw new Error('this passkey belongs to another address');
@@ -78,11 +90,12 @@ export class Owner {
     }
     const word = random(), until = this.now() + DAYS * 864e5;
     s.open[b64(await hash(word))] = until;
+    s.used[said.challenge] = this.now() + MINUTES * 120e3;
     this.state = s;
     return { word, until };
   }
-  /** Everyone who is signed in has to do it again. */
-  out() { const s = this.state; s.open = {}; this.state = s; return 'signed out'; }
+  /** This one is signed out, or everyone. */
+  async out(header) { const s = this.state; if (header) delete s.open[b64(await hash(header.replace(/^Bearer /, '')))]; else s.open = {}; this.state = s; return 'signed out'; }
 }
 const key = k => crypto.subtle.importKey('spki', unb64(k.open), k.kind === -7 ? { name: 'ECDSA', namedCurve: 'P-256' } : { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
 
@@ -100,7 +113,7 @@ go.onclick = async () => {
   try {
     const q = await ask('start', { add }), challenge = un(q.challenge), known = q.known.map(id => ({ type: 'public-key', id: un(id) }));
     const c = q.fresh
-      ? await navigator.credentials.create({ publicKey: { challenge, rp: { id: q.host, name: 'Lilavati' }, user: { id: un(q.user), name: 'Owner of ' + q.host, displayName: 'Owner' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], excludeCredentials: known, authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' } } })
+      ? await navigator.credentials.create({ publicKey: { challenge, rp: { id: q.host, name: 'Lilavati' }, user: { id: un(q.user), name: 'Owner of ' + q.host, displayName: 'Owner' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], excludeCredentials: known, authenticatorSelection: { residentKey: 'required', userVerification: 'required' } } })
       : await navigator.credentials.get({ publicKey: { challenge, rpId: q.host, allowCredentials: known, userVerification: 'required' } });
     const r = c.response;
     const got = await ask('finish', { id: c.id, client: b64(r.clientDataJSON), ...q.fresh ? { data: b64(r.getAuthenticatorData()), open: b64(r.getPublicKey()), kind: r.getPublicKeyAlgorithm(), name: navigator.platform } : { data: b64(r.authenticatorData), sign: b64(r.signature) } });
@@ -111,6 +124,6 @@ go.onclick = async () => {
   } catch (e) { say(e.name === 'NotAllowedError' ? 'That was stopped. Try again.' : e.message); go.disabled = false; }
 };
 ask('state', {}).then(s => { document.querySelector('h1').textContent = go.textContent = s.locked ? add ? 'Add a passkey' : 'Sign in' : 'Protect with a passkey'; say(s.locked ? add ? 'On this device, or on another one that you hold next to it.' : 'Use the passkey of this server.' : 'From then on, only you get to the list of documents and the data tables: with the fingerprint, face or code of your device. Links to single documents work as before.'); go.hidden = false; }, e => say(e.message));`;
-  return new Response(`<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Lilavati</title><style nonce="${nonce}">body{font:17px/1.5 system-ui,sans-serif;max-width:26em;margin:12vh auto;padding:0 20px;color:#1c2340;background:#f4f6f2}h1{font-size:22px}button{font:inherit;padding:12px 20px;border:0;background:#1f6b4a;color:#fff;min-height:48px}button:disabled{opacity:.5}@media(prefers-color-scheme:dark){body{color:#e8ebf0;background:#161b26}}</style><h1>Lilavati</h1><p role="status"></p><button hidden></button><script nonce="${nonce}">${script}</script></html>`, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff', 'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` } });
+  return new Response(`<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Lilavati</title><style nonce="${nonce}">body{font:17px/1.5 system-ui,sans-serif;max-width:22em;margin:12vh auto;padding:20px 24px;color:#1c2340;background:#fff;border:4px solid;box-shadow:8px 8px 0 #1c234040}html{background:#c5e4f1;padding:0 16px}h1{font-size:22px;margin:0}button{font:inherit;padding:12px 20px;border:2px solid #1c2340;background:#1f6b4a;color:#fff;min-height:48px;width:100%}button:disabled{opacity:.5}@media(prefers-color-scheme:dark){html{background:#12162a}body{color:#e8ebf0;background:#1c2340}}</style><body><h1>Lilavati</h1><p role="status"></p><button hidden></button><script nonce="${nonce}">${script}</script></html>`, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff', 'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` } });
 }
 export const nonce = random;

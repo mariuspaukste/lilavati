@@ -1,7 +1,9 @@
 // Who may open what. Every document has three links that follow from the secret
 // of the server, and any number of others that are given out one by one, with
 // an end or without. Both kinds can be cancelled.
-const KINDS = ['edit', 'fill', 'view'], PARTS = ['shelf', 'owner', 'links', 'tables', 'queries'];
+const KINDS = ['edit', 'fill', 'view'];
+/** The parts of the owner's page. */
+export const PARTS = ['shelf', 'owner', 'links', 'tables', 'queries'];
 
 export async function keyring(secret, store) {
   const enc = new TextEncoder(), k = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -41,6 +43,11 @@ export async function keyring(secret, store) {
     given(origin, page, name) {
       return store.list('link:').map(k => [k.slice(5), JSON.parse(store.get(k))]).filter(([, l]) => l.name === name).sort((a, b) => b[1].made - a[1].made)
         .map(([key, l]) => ({ id: key.slice(0, 12), for: l.label, may: l.may, until: l.until ? new Date(l.until).toISOString() : null, over: !!l.until && l.until < Date.now(), link: live(origin, page, key, name), ...l.may === 'view' && files(origin, key, name) }));
+    },
+    /** A document has another name now. The links of its old name are over. */
+    move(from, to) {
+      for (const k of store.list('link:')) { const l = JSON.parse(store.get(k)); if (l.name === from) store.put(k, JSON.stringify({ ...l, name: to })); }
+      store.put('links:' + from, '' + (time(from) + 1));
     },
     /** Cancel one link of a document, or all, also those that follow from the secret. */
     cancel(name, id) {

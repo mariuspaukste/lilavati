@@ -147,11 +147,11 @@ The page.
 | [`engine.js`](../web/engine.js) | The compiled editor. Numbers go in, bytes come out of one shared buffer. |
 | [`form.js`](../web/form.js) | The form for people who change a document without its script: settings, with controls that the author may draw in HTML, and elements that they look up, put in, fill in, move and save for later. |
 | [`guide.js`](../web/guide.js) | The documentation beside the script. All of it comes from guide.md, which Claude's help and the suggestions while writing read as well. |
-| [`home.js`](../web/home.js) | The listing page: templates and documents kept in this browser. They are made, opened, copied, renamed, brought in and taken out here. Changes save themselves, and a few earlier states of each are kept. |
+| [`home.js`](../web/home.js) | The listing page. Someone who is signed in has the templates in the database of a server, see server.js. Without that they are kept in this browser: made, opened, copied, renamed, brought in and taken out here. Changes save themselves, and a few earlier states of each are kept. |
 | [`i18n.js`](../web/i18n.js) | The language of the app itself. Each is one JSON file in i18n/, with the English phrase and what it is in that language; {0} stands for what is filled in. A phrase that is missing stays English. To add a language, add a file and a line in i18n/index.json. |
 | [`live.js`](../web/live.js) | Live versions of elements, above the canvas. The engine always has a still version to draw; this only takes over while something is really running, so a page that can't run frames still shows every document whole. |
 | [`paint.js`](../web/paint.js) | The words of a script: their places, and their colors. |
-| [`server.js`](../web/server.js) | The part of the listing page about a server of one's own, such as the one that Claude writes to: its documents, who may open them, the owner's tables, and signing in. |
+| [`server.js`](../web/server.js) | Signing in, and the documents that are kept in the database of a server, such as the one that Claude writes to: the list, who may open them, and the owner's tables. |
 | [`texts.js`](../web/texts.js) | The narrative library of a document: every text by score, a try-out with any facts, what is missing, and the way to translators and back. |
 | [`theme.js`](../web/theme.js) | How the tool itself looks: pixel art, in four seasons of light. Documents keep their own looks. Its pictures are SVG, painted here dot by dot. |
 | [`together.js`](../web/together.js) | A document that lives on a server, open in several places at once. Changes travel as whole documents and are joined element by element by the engine. |

@@ -118,24 +118,27 @@ const checks = {
     const page = await browser.open((await use('documents')).templates_page.replace('127.0.0.1%3A' + port, 'localhost%3A' + port), { width: 420, height: 900, phone: true });
     const press = async (words, within) => { await page.click(await page.until((w, q) => { const b = [...document.querySelectorAll(q + ' button')].find(b => b.offsetParent && (b.getAttribute('aria-label') === w || b.innerText.trim().startsWith(w))); if (!b) return; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, words, within)); await sleep(300); };
     await press('Show them', '#sheet');
-    await page.until(() => document.querySelector('#home section .doc'));
     // A device that says yes, in the window that opens.
-    const locks = (async () => { const w = await browser.next(); await w.to('WebAuthn.enable'); await w.to('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } }); await w.until(() => !document.querySelector('button').hidden); await w.click('button'); await sleep(600); if (process.env.LOOK) console.log(await w.run(() => document.body.innerText).catch(e => e.message)); })();
-    await press('Protect with a passkey', '#home section'); await locks;
+    const locks = (async () => { const w = await browser.next(); await w.to('WebAuthn.enable'); await w.to('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } }); await w.until(() => !document.querySelector('button').hidden); await w.click('button'); await sleep(600); })();
+    await press('Create a passkey', '#login'); await locks;
     await page.until(() => document.querySelector('#toast')?.textContent.includes('signed in'));
     const part = await owners();
     assert.equal((await fetch(part + 'shelf')).status, 401, 'the link alone isn’t enough any more');
     for (const p of ['tables', 'queries', 'links/Report']) assert.equal((await fetch(part + p)).status, 401, p);
     assert.equal((await fetch(part + 'shelf', { headers: { authorization: 'Bearer ' + 'a'.repeat(43) } })).status, 401);
     assert.equal((await fetch(part + 'owner/start', { method: 'POST', body: '{"add":true}', headers: { origin: home } })).status, 403, 'another address');
-    await page.until(() => document.querySelector('#home section .doc'));
+    await page.until(() => document.querySelector('#home .doc'));
     // Links and data, by hand.
-    await press('Report: more', '#home section'); await press('Links for others', '#pop');
+    await press('Report: more', '#home'); await press('Links for others', '#pop');
     await page.run(() => { document.querySelector('#sheet input').value = 'Eglė'; });
     await press('Make a link', '#sheet');
     assert.match(await page.until(() => document.querySelector('#sheet .links')?.innerText.includes('Eglė') && document.querySelector('#sheet').innerText), /Read/);
     if (process.env.LOOK) (await import('node:fs')).writeFileSync('/tmp/w/p1.png', await page.picture());
-    await press('Close', '#sheet'); await press('Server', '#home section'); await press('Data tables', '#pop');
+    await page.run(() => { document.querySelector('#sheet input').value = 'Jonas'; }); await press('Make a link', '#sheet');
+    await page.until(() => document.querySelector('#sheet .links')?.innerText.includes('Jonas'));
+    await press('End it', '#sheet'); await sleep(300);
+    assert.deepEqual(await page.run(() => ['Jonas', 'Eglė'].map(n => document.querySelector('#sheet .links').innerText.includes(n))), [false, true], 'only the one that was ended');
+    await press('Close', '#sheet'); await press('Server', '#home header'); await press('Data tables', '#pop');
     assert.match(await page.until(() => document.querySelector('#sheet').innerText.includes('people') && document.querySelector('#sheet').innerText), /By team/);
     if (process.env.LOOK) (await import('node:fs')).writeFileSync('/tmp/w/p2.png', await page.picture());
     await press('New query', '#sheet');
@@ -143,8 +146,8 @@ const checks = {
     assert.match(await page.until(() => { const o = document.querySelector('#sheet pre'); return !o.hidden && o.innerText; }), /SELECT/);
     if (process.env.LOOK) (await import('node:fs')).writeFileSync('/tmp/w/p3.png', await page.picture());
     await press('Back', '#sheet'); await press('Close', '#sheet');
-    await press('Server', '#home section'); await press('Sign out everywhere', '#pop');
-    await page.until(() => document.querySelector('#home section').innerText.includes('Sign in') && !document.querySelector('#home section .doc'));
+    await press('Server', '#home header'); await press('Sign out', '#pop'); await press('Everywhere', '#sheet');
+    await page.until(() => document.querySelector('#login')?.hidden === false && !document.querySelector('#home .doc'));
     assert.deepEqual(page.errors, []);
   },
   async 'a passkey of nobody, an old question and a changed answer don’t get in'() {
@@ -160,12 +163,18 @@ const checks = {
       return { id: b64(id), client: b64(client), data: b64(data), sign: b64(der(new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, by.privateKey, Uint8Array.from([...data, ...await hash(client)]))))) };
     };
     assert.ok(await o.allowed(null));
-    const q = await o.start(false, null, 'a.example'), first = await o.finish(await make(q.challenge, { type: 'webauthn.create' }), origin);
+    await assert.rejects(o.start(false, null, 'a.example', false), /no passkey yet/, 'without the owner’s link');
+    const q = await o.start(false, null, 'a.example'), two = await o.start(false, null, 'a.example'), first = await o.finish(await make(q.challenge, { type: 'webauthn.create' }), origin);
     assert.ok(!await o.allowed(null) && await o.allowed('Bearer ' + first.word));
+    await assert.rejects(o.finish(await make(two.challenge, { type: 'webauthn.create' }), origin), /in the meantime/);
     await assert.rejects(o.start(true, null, 'a.example'), /sign in/);
     for (let i = 0; i < 20; i++) { const c = (await o.start(false, null, 'a.example')).challenge; await o.finish(await make(c), origin); }
     const other = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
     for (const [why, bad] of Object.entries({ 'another page': { from: 'https://b.example' }, 'another address': { host: 'b.example' }, 'who you are': { flags: 1 }, 'signature': { by: other }, 'answered': { type: 'webauthn.create' } })) { const c = (await o.start(false, null, 'a.example')).challenge; await assert.rejects(o.finish(await make(c, bad), origin), undefined, why); }
+    // A question that this server never asked, or changed.
+    { const c = Buffer.from((await o.start(false, null, 'a.example')).challenge, 'base64url'); c[24] = 2; await assert.rejects(o.finish(await make(b64(c), { type: 'webauthn.create', by: other }), origin), /too long/); await assert.rejects(o.finish(await make(b64(crypto.getRandomValues(new Uint8Array(41)))), origin), /too long/); }
+    // Nobody learns which passkeys there are, or can fill the store with questions.
+    { const had = kept.get('owner'), a = await o.start(false, null, 'a.example', false); assert.deepEqual(a.known, []); assert.equal(kept.get('owner'), had); }
     const c = (await o.start(false, null, 'a.example')).challenge, good = await make(c);
     await o.finish(good, origin); await assert.rejects(o.finish(good, origin), /too long/, 'a second time');
     const late = (await o.start(false, null, 'a.example')).challenge; now += 6 * 60e3; await assert.rejects(o.finish(await make(late), origin), /too long/);

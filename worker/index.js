@@ -5,7 +5,7 @@ import module from './lilavati.wasm';
 import { fromWasm } from './engine.js';
 import { Space } from './space.js';
 import { api, openapi } from './api.js';
-import { keyring } from './links.js';
+import { keyring, PARTS } from './links.js';
 import { Tables } from './tables.js';
 import { Owner } from './owner.js';
 import { shelf } from './shelf.js';
@@ -28,7 +28,7 @@ export default {
     if (url.pathname === '/') return say('Lilavati runs. In Claude, add a custom connector with this address, followed by /your key/mcp');
     const [, key, ...rest] = url.pathname.split('/');
     // The secret itself is for Claude. Other keys are for one document, or for the owner's page.
-    const inner = new Request(`https://space/${key === env.KEY ? 'claude' : 'link/' + encodeURIComponent(key ?? '')}/${rest.join('/')}`, request);
+    const inner = new Request(`https://space/${key === env.KEY ? 'claude' : 'link/' + encodeURIComponent(key ?? '')}/${rest.join('/')}${url.search}`, request);
     inner.headers.set('x-origin', url.origin);
     return env.SPACE.get(env.SPACE.idFromName('main')).fetch(inner);
   },
@@ -69,7 +69,7 @@ export class SpaceObject extends DurableObject {
         const s = JSON.stringify(m);
         for (const ws of this.ctx.getWebSockets()) { const a = ws.deserializeAttachment(); if (a?.name === n && !(a.until && a.until < Date.now())) try { ws.send(s); } catch { /* it left */ } }
       };
-      const links = { give: (n, o) => ring.give(here(), page, n, o), given: n => ring.given(here(), page, n), cancel: (n, id) => { ring.cancel(n, id); this.ctx.waitUntil(this.part(n)); } };
+      const links = { give: (n, o) => ring.give(here(), page, n, o), given: n => ring.given(here(), page, n), cancel: (n, id) => { ring.cancel(n, id); this.ctx.waitUntil(this.part(n)); }, move: (a, b) => { ring.move(a, b); this.ctx.waitUntil(this.part(a)); } };
       // The tables are in an object of their own, whose database holds nothing else.
       const tables = async o => { const r = await (await this.env.SPACE.get(this.env.SPACE.idFromName('data')).fetch(new Request('https://space/data', { method: 'POST', body: JSON.stringify(o) }))).json(); if (r.error) throw new Error(r.error); return r.is; };
       this.ring = ring;
@@ -99,7 +99,8 @@ export class SpaceObject extends DurableObject {
       key = decodeURIComponent(rest.shift());
       let name = '';
       try { name = decodeURIComponent(rest[0] === 'live' ? rest.slice(1).join('/') : (rest[0] ?? '').replace(/\.\w+$/, '')); } catch { /* no name */ }
-      role = await this.ring.role(key, name);
+      // Everyone knows this address of the owner's part, so it opens only with a passkey.
+      role = key === 'me' && PARTS.includes(rest[0]) ? 'me' : await this.ring.role(key, name);
       if (!role) return say('Not found', 404);
     }
     const [what, ...more] = rest;
@@ -118,7 +119,7 @@ export class SpaceObject extends DurableObject {
       return r ? Response.json(r, { headers: session ? { 'mcp-session-id': session } : {} }) : new Response(null, { status: 202 });
     }
     if (role === 'claude') return say('Not found', 404);
-    if (role === 'shelf') return shelf(space, this.owner, request, what, more, new URL(this.env.PAGE).origin);
+    if (role === 'shelf' || role === 'me') return shelf(space, this.owner, request, what, more, new URL(this.env.PAGE).origin, role === 'shelf');
     try {
       if (what === 'live') {
         if (request.headers.get('upgrade') !== 'websocket') return say('Open this address in the Lilavati page.', 426);

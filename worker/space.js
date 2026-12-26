@@ -92,7 +92,7 @@ export class Space {
     if (reply) o.done = [...o.done, reply].slice(-30);
     o.rev++;
     this.store.put(`version:${o.name}:${o.rev}`, now);
-    this.store.put('doc:' + o.name, JSON.stringify({ rev: o.rev, time: Date.now(), done: o.done }));
+    this.store.put('doc:' + o.name, JSON.stringify({ rev: o.rev, time: Date.now(), done: o.done, times: [...this.info(o.name)?.times ?? [], Date.now()].slice(-KEEP) }));
     this.store.delete(`version:${o.name}:${o.rev - KEEP}`);
     if (news.length) for (const l of this.libraries(now, o.name)) this.send(o.name, { type: 'library', ...l });
     this.send(o.name, { type: 'doc', rev: o.rev, text: now, by, for: reply });
@@ -208,7 +208,7 @@ export class Space {
   remove(name) {
     const n = clean(name);
     if (!this.info(n)) throw new Error(`there is no document "${n}"`);
-    for (const k of this.store.list(`version:${n}:`)) this.store.delete(k);
+    for (const k of this.kept(n)) this.store.delete(k);
     this.store.delete('doc:' + n);
     this.pass(n);
     if (this.open?.name === n) this.open = null;
@@ -217,6 +217,32 @@ export class Space {
     this.links?.cancel(n);
     for (const q of this.queries()) if (q.documents.includes(n)) this.store.put('query:' + q.name, JSON.stringify({ ...this.query(q.name), documents: q.documents.filter(d => d !== n) }));
     return 'removed';
+  }
+  /** The versions of this document, and not of one whose name goes on after it, such as "Plan:2". */
+  kept(n) { const p = `version:${n}:`; return this.store.list(p).filter(k => /^\d+$/.test(k.slice(p.length))); }
+  /** What is kept of it, the newest first. The last of `times` belongs to the last version. */
+  versions(n) {
+    const i = this.info(n);
+    if (!i) throw new Error(`there is no document "${n}"`);
+    return this.kept(n).map(k => +k.slice(n.length + 9)).sort((a, b) => b - a).map(rev => ({ rev, time: i.times?.at(rev - i.rev - 1) ?? (rev === i.rev ? i.time : null) }));
+  }
+  version(n, rev) { const s = this.store.get(`version:${n}:${+rev}`); if (s === null) throw new Error('this version isn’t kept any more'); return s; }
+  /** Another name. Links that were given out go along; those that follow from the name are others from then on. */
+  async rename(from, to) {
+    const n = clean(to), i = this.info(from);
+    if (!i) throw new Error(`there is no document "${from}"`);
+    if (!n || n.startsWith(QUERY)) throw new Error('a document needs a name');
+    if (n === from) return { name: n, links: await this.address(n) };
+    if (this.info(n)) throw new Error(`there is already a document "${n}"`);
+    for (const k of this.kept(from)) { this.store.put(`version:${n}:${k.slice(from.length + 9)}`, this.store.get(k)); this.store.delete(k); }
+    this.store.put('doc:' + n, JSON.stringify(i));
+    this.store.delete('doc:' + from);
+    for (const q of this.queries()) if (q.documents.includes(from)) this.store.put('query:' + q.name, JSON.stringify({ ...this.query(q.name), documents: q.documents.map(d => d === from ? n : d) }));
+    this.open = null;
+    this.send(from, { type: 'gone' });
+    this.links?.move(from, n);
+    this.pass(from); this.pass(n);
+    return { name: n, links: await this.address(n) };
   }
   /** The documents for the listing page: GET the list or a script, PUT one, DELETE one. */
   async shelved(method, name, body) {

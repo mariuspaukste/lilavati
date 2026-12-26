@@ -333,15 +333,11 @@ label.check input.switch:checked::before { left: 23px; }
 .part small { margin: 0; }
 
 /* Pixel art is for the tool itself: its header, its menus and the listing
-   page. What people make, and where they write, has plain letters. */
+   page. Its frames and pictures are pixels; letters are plain everywhere. */
 :is(#top, #pop, #home), :is(#top, #pop, #home) *, #top::after { border-radius: 0 !important; }
-:is(#top, #pop, #home) :is(button, h1, h2, h3), #title { font-family: 'Lila Pixel', system-ui, sans-serif; font-size: 13.5px; font-weight: 400; }
 #pop, #home dialog { border: 2px solid var(--ink) !important; }
-#pop b, #home b { font-weight: 400; }
 #top { position: relative; z-index: 6; }
 #top::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 12px; background: var(--fringe) 0 0 / 32px 12px repeat-x; pointer-events: none; }
-/* Where a dot of the letters is one and a half on the screen, make it two. */
-@media (max-resolution: 1.2dppx) and (min-width: 900px) { :is(#top, #pop, #home) :is(button, h3), #title { font-size: 18px; line-height: 1.1; } }
 #props { padding-top: 20px; } #props .title { top: -20px; margin-top: -8px; padding-top: 8px; }
 #props .slot { margin-bottom: 14px; }
 .item .head b { display: block; }
@@ -359,7 +355,7 @@ label.check input.switch:checked::before { background: var(--on-accent); }
 #home main { background: var(--panel); padding: 16px max(16px, env(safe-area-inset-right)) 40px max(16px, env(safe-area-inset-left)); }
 #home .bar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
 #home .bar input { flex: 1 1 180px; min-width: 0; min-height: 40px; padding: 0 12px; border: 2px solid var(--ink); background: var(--panel); }
-#home h2 { font-size: 18px; margin: 26px 0 12px; }
+#home h2 { font-size: 17px; margin: 26px 0 12px; }
 #home section .line { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 26px 0 12px; }
 #home section .line h2 { margin: 0; }
 #home .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px 14px; }
@@ -368,7 +364,7 @@ label.check input.switch:checked::before { background: var(--on-accent); }
 #home .doc img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
 #home .doc .line { display: flex; align-items: center; gap: 4px; }
 #home .doc .line div { flex: 1; min-width: 0; }
-#home .doc b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: 'Lila Pixel', system-ui, sans-serif; font-size: 13.5px; }
+#home .doc b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #home .doc small { color: var(--soft); font-size: 12px; }
 #home .doc .icon { border: 0; box-shadow: none; background: none; min-height: 44px; }
 #home .none { color: var(--soft); max-width: 46ch; }
@@ -402,3 +398,15 @@ dialog .link small { display: block; color: var(--soft); }
 dialog .checks { display: grid; gap: 4px; max-height: 180px; overflow: auto; margin: 6px 0; }
 dialog .check { display: flex; align-items: center; gap: 8px; min-height: 32px; }
 dialog .check input { width: auto; min-width: 18px; min-height: 18px; }
+
+/* Signing in. */
+#login { position: fixed; inset: 0; z-index: 3; overflow: auto; display: grid; place-items: center; padding: 24px 16px 150px; background: var(--desk) var(--scene) 0 100% / 640px 144px repeat-x; }
+#login[hidden] { display: none; }
+#login > div { width: min(400px, 100%); display: grid; gap: 14px; padding: 26px 24px; background: var(--panel); border: 4px solid var(--ink); box-shadow: 8px 8px 0 var(--lift); }
+#login h1 { line-height: 1.2; font-size: 28px; }
+#login p { margin: 0; color: var(--soft); }
+#login button { min-height: 48px; font-size: 16px; }
+#login .plain { border-color: transparent; box-shadow: none; background: none; min-height: 44px; }
+#login .bad { color: var(--bad); }
+#home .move { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 16px; padding: 12px; border: 2px dashed var(--ink); }
+#home .move p { flex: 1 1 200px; margin: 0; }

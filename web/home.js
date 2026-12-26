@@ -1,5 +1,6 @@
-// The listing page: templates and documents kept in this browser. They are
-// made, opened, copied, renamed, brought in and taken out here. Changes save
+// The listing page. Someone who is signed in has the templates in the database
+// of a server, see server.js. Without that they are kept in this browser: made,
+// opened, copied, renamed, brought in and taken out here. Changes save
 // themselves, and a few earlier states of each are kept.
 import { el, icon, ICONS, $ } from './dom.js';
 import { t } from './i18n.js';
@@ -27,7 +28,7 @@ const same = (a, b) => typeof a === typeof b && (typeof a === 'string' ? a === b
  * E: the engine. open(body, name): show it in the editor. now(): what is open, as text or bytes.
  * Everything else comes from the page: menus, dialogs, files.
  */
-export function home({ E, give, feed, open, now, title, sheet, done, toast, pop, pick, download, port, examples, themes }) {
+export function home({ E, give, feed, open, now, title, blank, sheet, done, toast, pop, pick, download, port, examples, themes, site, readable }) {
   let current = null, body = null, held = Promise.resolve();
   /** One after another, so that a quick second save never overtakes the first. */
   const queue = f => (held = held.then(f, f));
@@ -82,6 +83,7 @@ export function home({ E, give, feed, open, now, title, sheet, done, toast, pop,
   const box = $('home'), list = el('div', { className: 'list' }), find = el('input', { type: 'search', placeholder: 'Search', oninput: () => fill() });
   find.setAttribute('aria-label', 'Search templates');
   let all = [];
+  const here = el('div', { className: 'move', hidden: true }, el('p', {}, 'These are still only in this browser:'), el('button', { className: 'main', onclick: () => far.move() }, 'Move all to the database'));
   const cover = async i => { try { const s = await text_of(i); await feed(s); return URL.createObjectURL(new Blob([E.bytes('@cover', s).slice()], { type: 'image/png' })); } catch { return null; } };
   const covers = new Map(), text_of = async i => typeof i.body === 'function' ? i.body() : i.body;
   /** One on a list: its first page, its name, and a menu. */
@@ -101,11 +103,15 @@ export function home({ E, give, feed, open, now, title, sheet, done, toast, pop,
       ['Make a copy', async () => { await add(`${i.name} (${t('copy')})`, i.body, { named: `${i.name} (${t('copy')})` }); show(); }],
       ...(i.old.length ? [['Earlier versions', () => earlier(i)]] : []),
       ['Save to a file', () => file(i)],
-      ...(far.on && typeof i.body === 'string' ? [['Put on my server', () => far.send(i)]] : []), '-',
+      '-',
       ['Delete', () => remove(i)],
   ]);
 
-  const far = server({ E, give, find, tile, sheet, done, toast, pop, pick, file: i => file(i), get, put, drop: k => shelf('readwrite', s => s.delete(k)), copy: async (name, text) => start(await add(name, text, { named: name })) });
+  const drop = k => shelf('readwrite', s => s.delete(k));
+  const far = server({ site, give, find, tile, sheet, done, toast, pop, pick, file: i => file(i), get, put, drop, changed: () => show(), readable, copy: async (name, text) => start(await add(name, text, { named: name })), local: { read, remove: async id => { await drop('item:' + id); if (current === id) { current = null; body = null; await drop('last'); } } } });
+  /** Something new, where templates are kept now. */
+  const signed = async () => far.on || !!await get('word') && far.show();
+  const begin = async (text, name = '') => await signed() ? far.make(name, text) : start(await add(name, text));
 
   function fill() {
     far.draw();
@@ -146,9 +152,10 @@ export function home({ E, give, feed, open, now, title, sheet, done, toast, pop,
         else throw new Error(`${f.name}: ${t('this kind of file can’t become a template')}`);
       }
     } catch (e) { return toast(e.message); }
-    const have = await read(), again = news.filter(n => have.some(h => h.name === n.name && !same(h.body, n.body)));
+    const have = far.on ? [] : await read(), again = news.filter(n => far.on ? far.has(n.name) : have.some(h => h.name === n.name && !same(h.body, n.body)));
     const go = async replace => {
       done();
+      if (far.on) return far.take(news, replace);
       let one;
       for (const n of news) {
         const h = have.find(h => h.name === n.name);
@@ -169,18 +176,23 @@ export function home({ E, give, feed, open, now, title, sheet, done, toast, pop,
       ready = true;
       const look = el('button', {}, 'Look'), acc = '.lua,.lila,.json,.md,.markdown,.qmd,.ipynb,.tex,.bib,.html,.htm,.css,.docx,.psd,.svg,.csv,.xlsx,.png,.jpg,.jpeg';
       look.onclick = () => { const r = look.getBoundingClientRect(); pop([r.right, r.bottom], themes(), true); };
-      box.replaceChildren(el('header', {}, el('h1', {}, 'Lilavati'), look), el('main', {}, el('div', { className: 'bar' }, find,
-        el('button', { className: 'main', onclick: async () => start(await add('', 'page{ size = "A4", title = "Untitled" }\n\nheading("Hello")\ntext("Write here. **Guide** has every word, with examples to put in.")\n')) }, 'New'),
+      box.replaceChildren(far.login, el('header', {}, el('h1', {}, 'Lilavati'), far.badge, look), el('main', {}, el('div', { className: 'bar' }, find,
+        el('button', { className: 'main', onclick: () => begin(blank) }, 'New'),
         el('button', { onclick: () => pick(acc, bring, true) }, 'Import'), el('button', { onclick: () => everything() }, 'Export all')),
-      list, far.box, el('h2', {}, 'Begin with an example'), examples(async (text, name) => start(await add(name, text)))));
+      far.box, here, list, el('h2', {}, 'Begin with an example'), examples(begin)));
       box.ondragover = e => e.preventDefault();
       box.ondrop = e => { e.preventDefault(); e.stopPropagation(); if (e.dataTransfer.files.length) bring([...e.dataTransfer.files]); };
     }
+    // Nothing of the list is seen before it is known whose it is.
+    if (box.hidden) { far.login.hidden = true; }
     all = await read().catch(() => { toast('This browser won’t keep documents. Save them to files.'); return []; });
     box.hidden = false;
     try { sessionStorage.removeItem('lilavati.open'); } catch { /* storage is off */ }
+    const kept = await far.show();
+    far.gate();
+    list.hidden = kept && !all.length;
+    here.hidden = !kept || !all.length;
     fill();
-    far.show();
   }
   function hide(step) {
     if (box.hidden) return;
@@ -192,5 +204,8 @@ export function home({ E, give, feed, open, now, title, sheet, done, toast, pop,
   addEventListener('popstate', e => { if (!e.state?.open && box.hidden && current) show(); });
   /** The text of the newest one with this name. */
   const text = async name => (await read()).find(i => i.name === name && typeof i.body === 'string')?.body ?? null;
-  return { text, show, join: far.join, hide, save, last, start, add, bring, leave: () => { current = null; body = null; }, adopt: i => { [current, body] = [i.id, i.body]; }, get listed() { return !box.hidden; }, count: async () => (await read()).length };
+  return { text, show, begin, signed, join: far.join,
+    /** Whether the list comes first when the page is opened: someone has to sign in, or is. */
+    first: async () => !!(await get('word') || (await get('server') ?? site) && !await get('alone')),
+    hide, save, last, start, add, bring, leave: () => { current = null; body = null; }, adopt: i => { [current, body] = [i.id, i.body]; }, get listed() { return !box.hidden; }, count: async () => (await read()).length };
 }

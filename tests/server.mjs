@@ -18,7 +18,7 @@ await use('write_script', { script: 'page{ size = "A4", title = "From Claude" }\
 const { page: link } = await listed();
 const page = await browser.open(link, { width: 1100, height: 800 });
 const press = async (words, within) => { await page.click(await page.until((w, q) => { const b = [...document.querySelectorAll(q + ' button')].find(b => b.offsetParent && (b.getAttribute('aria-label') === w || b.innerText.trim().startsWith(w))); if (!b) return; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, words, within)); await sleep(300); };
-const far = () => page.until(() => { const s = document.querySelector('#home section'); return s && !s.hidden && s.querySelector('.doc') && [...s.querySelectorAll('.doc b')].map(b => b.textContent); });
+const far = () => page.until(() => { const s = document.querySelector('#home main > section'); return s && !s.hidden && s.querySelector('.doc') && [...s.querySelectorAll('.doc b')].map(b => b.textContent); });
 const files = (where, ...names) => page.run((where, all) => { const d = new DataTransfer(); for (const [n, b] of all) d.items.add(new File([Uint8Array.from(atob(b), c => c.charCodeAt(0))], n)); document.querySelector(where).dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })); }, where, names.map(n => [n, readFileSync(new URL('import/' + n, import.meta.url)).toString('base64')]));
 
 const checks = {
@@ -26,26 +26,25 @@ const checks = {
     await page.until(() => document.documentElement.dataset.ready);
     assert.match(await page.until(() => document.querySelector('#sheet').innerText), /127\.0\.0\.1/);
     assert.equal(await page.run(() => location.hash), '', 'the key doesn’t stay in the address');
-    await press('Show them', '#sheet');
-    if (process.env.LOOK) { await sleep(1500); console.log(await page.run(() => document.querySelector('#home section')?.innerText + ' / ' + document.querySelector('#toast')?.textContent), page.errors); }
+    await press('Show them', '#sheet'); await press('Later', '#login');
+    if (process.env.LOOK) { await sleep(1500); console.log(await page.run(() => document.querySelector('#home main > section')?.innerText + ' / ' + document.querySelector('#toast')?.textContent), page.errors); }
     assert.deepEqual(await far(), ['From Claude']);
   },
   async 'a document of the server becomes a template here'() {
-    await press('From Claude: more', '#home section'); await press('Copy to this browser', '#pop');
+    await press('From Claude: more', '#home main > section'); await press('Copy to this browser', '#pop');
     assert.match(await page.run(() => document.querySelector('#code textarea').value), /Rivers/);
   },
-  async 'a template goes to the server'() {
+  async 'a file goes into the database'() {
     await page.click('#back'); await far();
-    await files('#home', 'badge.svg'); await sleep(600); await page.click('#back'); await far();
-    await press('badge: more', '#home .list'); await press('Put on my server', '#pop'); await sleep(400);
+    await files('#home', 'badge.svg'); await page.until(() => location.hash.includes('badge') && document.documentElement.dataset.ready); await sleep(600);
     assert.ok((await listed()).names.includes('badge'));
-    assert.ok((await far()).includes('badge'));
-    await press('badge: more', '#home section'); await press('Delete', '#pop'); await press('Delete', '#sheet'); await sleep(300);
+    await page.click('#back'); await sleep(500); await press('Later', '#login'); await far();
+    await press('badge: more', '#home main > section'); await press('Delete', '#pop'); await press('Delete', '#sheet'); await sleep(300);
     assert.deepEqual((await listed()).names, ['From Claude']);
   },
   async 'a Word file dropped on a shared document is there for Claude'() {
     await page.run(() => sessionStorage.clear());
-    await press('From Claude: more', '#home section'); await press('Open together', '#pop');
+    await press('From Claude: more', '#home main > section'); await press('Open', '#pop');
     await page.until(() => document.querySelector('#live-badge')?.dataset.on === 'edit' && document.documentElement.dataset.ready);
     await files('body', 'feedback.docx', 'feedback.texts.xlsx'); await press('Replace it', '#sheet'); await sleep(1500);
     await use('open', { name: 'From Claude', existing: true });

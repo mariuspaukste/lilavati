@@ -106,8 +106,6 @@ export const theme = {
   /** Call f now and whenever the look changes. */
   follow(f) { told.push(f); f(); },
 };
-// The letters come as a file of ours. Until they are here, the usual ones do.
-fetch('pixel.ttf').then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error('no letters'))).then(b => new FontFace('Lila Pixel', b).load()).then(f => document.fonts.add(f)).catch(() => {});
 
 /** An icon drawn with lines, set in dots. */
 const drawn = new Map(), DOTS = 16;

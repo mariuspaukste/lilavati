@@ -1,22 +1,26 @@
-// The part of the listing page about a server of one's own, such as the one that
-// Claude writes to: its documents, who may open them, the owner's tables, and
-// signing in.
-import { el, icon, ICONS } from './dom.js';
+// Signing in, and the documents that are kept in the database of a server, such
+// as the one that Claude writes to: the list, who may open them, and the
+// owner's tables.
+import { el } from './dom.js';
 import { t } from './i18n.js';
 
 const MAY = { view: 'Read', fill: 'Fill in the settings', edit: 'Change everything' };
 const ENDS = [[0, 'Never'], [1, 'In a day'], [7, 'In a week'], [30, 'In 30 days'], [90, 'In 90 days'], [365, 'In a year']];
 const day = s => new Date(s).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
 
-export function server({ E, give, find, tile, sheet, done, toast, pop, pick, file, get, put, drop, copy }) {
-  /** Its address with the owner's key, the word that signs in, and what is there. */
-  let at = null, word = null, all = [], locked = false, draw = () => {};
+/**
+ * site: the server of this page, or null. changed(): the list has to be made anew.
+ * local: what this browser keeps, with read() and remove(id). readable(body): its text.
+ */
+export function server({ site, give, find, tile, sheet, done, toast, pop, pick, file, get, put, drop, copy, changed, local, readable }) {
+  /** Its address, the word that signs in, what is there, and whether it answers. */
+  let at = null, word = null, all = [], locked = false, up = false, alone = false, later = false, draw = () => {};
   const box = el('section', { hidden: true }), row = (...c) => el('div', { className: 'row' }, ...c), button = (label, onclick, className = '') => el('button', { onclick, className }, label);
   const tell = f => async (...a) => { try { return await f(...a); } catch (e) { if (!e.locked) toast(e.message); } };
 
-  async function ask(part, { method = 'GET', body, query = '' } = {}) {
+  async function ask(part, { method = 'GET', body, query = '', first = false } = {}) {
     const r = await fetch(at.replace(/shelf$/, part) + query, { method, body: typeof body === 'string' || !body ? body : JSON.stringify(body), headers: word ? { authorization: 'Bearer ' + word } : {} }), j = await r.json().catch(() => ({ error: t('it doesn’t answer as a Lilavati server') }));
-    if (r.status === 401) { word = null; await drop('word'); shut(); throw Object.assign(new Error(t('Sign in first.')), { locked: true }); }
+    if (r.status === 401) { word = null; await drop('word'); locked = j.locked !== false; up = false; if (!first) await changed(); throw Object.assign(new Error(t('Sign in first.')), { locked: true }); }
     if (!r.ok || j.error && !j.name) throw new Error(j.error ?? r.status);
     return j;
   }
@@ -27,7 +31,7 @@ export function server({ E, give, find, tile, sheet, done, toast, pop, pick, fil
     const u = URL.canParse(address) && new URL(address);
     if (!u || u.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(u.hostname) || !/\/shelf$/.test(u.pathname)) return toast('This isn’t the address of a server.');
     if (address === at) return;
-    sheet('Show the documents of a server here?', `${u.host} ${t('will be on this list. What you put there is kept there, and everyone who has this link can change it, unless it is protected with a passkey.')}`, row(button('Cancel', done), button('Show them', async () => { await put('server', address); await drop('word'); [at, word] = [address, null]; done(); show(); }, 'main')));
+    sheet('Show the documents of a server here?', `${u.host} ${t('will be on this list. What you put there is kept there, and everyone who has this link can change it, unless it is protected with a passkey.')}`, row(button('Cancel', done), button('Show them', async () => { await put('server', address); await drop('word'); await drop('alone'); [at, word, alone, later] = [address, null, false, false]; done(); changed(); }, 'main')));
   }
 
   /** The server's own page, where the device is asked who holds it. */
@@ -40,53 +44,119 @@ export function server({ E, give, find, tile, sheet, done, toast, pop, pick, fil
       if (e.data?.lilavati === 'ready' && word) w.postMessage({ word }, from);
       if (e.data?.lilavati !== 'in') return;
       removeEventListener('message', sign.hears);
-      word = e.data.word;
-      await put('word', word);
+      // The passkey opens the list from now on, so the owner's link isn't kept here.
+      [word, at, alone] = [e.data.word, from + '/me/shelf', false];
+      await put('word', word); await put('server', at); await drop('alone');
       toast('You are signed in for 30 days.');
-      show();
+      await changed();
+      if ((await local.read()).length) move();
     });
   }
-  const off = () => sheet('Take the server off this list?', 'Its documents stay on it. The link brings them back.', row(button('Cancel', done), button('Take off', async () => { await drop('server'); await drop('word'); at = word = null; done(); show(); }, 'main')));
-  function head(open) {
-    const more = el('button', {}, 'Server');
-    more.onclick = () => { const r = more.getBoundingClientRect(); pop([r.right, r.bottom], [
-      ...(open ? [['Data tables', tell(data)], '-', ...(locked ? [['Add another passkey', () => sign(true)], ['Sign out everywhere', tell(async () => { await ask('shelf', { method: 'DELETE' }); await drop('word'); word = null; show(); })]] : [['Protect with a passkey', () => sign()]]), '-'] : []),
-      ['Take off this list', off],
-    ], true); };
-    return el('div', { className: 'line' }, el('h2', {}, 'On your server'), more);
+  /** The first thing that is seen: who are you? Without a server, or for someone who works without one, there is no question. */
+  const login = el('section', { id: 'login', hidden: true });
+  function gate() {
+    const own = at && !/\/me\/shelf$/.test(at), ask = !!at && !word && !alone && (locked || (own ? !later && up : true));
+    login.hidden = !ask;
+    if (!ask) return false;
+    const without = button('Go on without signing in', async () => { alone = true; await put('alone', true); changed(); }, 'plain');
+    login.replaceChildren(el('div', {}, el('h1', {}, 'Lilavati'), ...(locked
+      ? [el('p', {}, 'Your templates and data are in your database. Sign in with the fingerprint, face or code of your device.'), button('Sign in', () => sign(), 'main'), without]
+      : own ? [el('p', {}, 'Create your passkey. From then on only you get to your templates and data, on any device, with a fingerprint, a face or a code.'), button('Create a passkey', () => sign(), 'main'), button('Later', () => { later = true; changed(); }, 'plain')]
+        : up === null ? [el('p', {}, 'The server doesn’t answer. Look at your connection.'), button('Try again', () => changed(), 'main'), without]
+          : [el('p', {}, 'This server has no passkey yet. Open its owner’s link once on this device, the one that Claude gives as templates_page.'), without])));
+    return true;
   }
-  function shut() {
-    all = []; locked = true; draw = () => {};
-    box.replaceChildren(head(false), el('p', { className: 'none' }, 'Its documents are protected with a passkey.'), button('Sign in', () => sign(), 'main'));
-  }
+  const out = () => sheet('Sign out?', 'Your templates stay in the database.', row(button('Cancel', done), button('Everywhere', tell(async () => { done(); await ask('shelf', { method: 'DELETE', query: '?all' }); await gone(); })), button('Sign out', tell(async () => { done(); await ask('shelf', { method: 'DELETE' }).catch(() => {}); await gone(); }), 'main')));
+  const gone = async () => { word = null; locked = true; await drop('word'); changed(); };
+  /** The button at the top right of the list. */
+  const badge = el('button', { hidden: true });
+  badge.onclick = () => {
+    if (!word && !on()) { alone = false; drop('alone').then(changed); return; }
+    const r = badge.getBoundingClientRect();
+    pop([r.right, r.bottom], [['Data tables', tell(data)], '-', ...(locked ? [['Add another passkey', () => sign(true)], ['Sign out', out]] : [['Create a passkey', () => sign()], ['Take off this list', async () => { await drop('server'); at = null; changed(); }]])], true);
+  };
+  const on = () => up === true;
 
+  /** Asks the server for its list. True if the templates are kept there. */
   async function show() {
-    if (!at) [at, word] = [await get('server').catch(() => null) ?? null, await get('word').catch(() => null) ?? null];
-    box.hidden = !at;
-    if (!at) return;
-    try { ({ documents: all, locked } = await ask('shelf')); } catch (e) { if (!e.locked) box.replaceChildren(head(false), el('p', { className: 'none' }, `${t('The server doesn’t answer')}: ${e.message}`)); return; }
-    const list = el('div', { className: 'list' });
-    const script = async d => { const r = await ask(one('shelf', d.name)); for (const l of r.libraries) give(l); return r.script; };
-    box.replaceChildren(head(true), ...locked ? [] : [el('p', { className: 'none' }, 'Everyone who has the link to this list can change all of it.', ' ', button('Protect with a passkey', () => sign()))], all.length ? list : el('p', { className: 'none' }, 'Nothing there yet.'));
+    if (!at) at = await get('server').catch(() => null) ?? (site ? site + '/me/shelf' : null);
+    word ??= await get('word').catch(() => null) ?? null;
+    alone = !word && !!await get('alone').catch(() => false);
+    if (at && !alone) try {
+      if (word || !/\/me\/shelf$/.test(at)) { ({ documents: all, locked } = await ask('shelf', { first: true })); up = true; }
+      else { const r = await fetch(at); locked = (await r.json()).locked !== false; up = false; all = []; }
+    } catch (e) { all = []; if (!e.locked) { up = null; locked = !!word && locked; } if (word && !e.locked) toast(`${t('The server doesn’t answer')}: ${e.message}`); }
+    else { up = false; all = []; }
+    badge.hidden = !at;
+    badge.textContent = t(on() ? 'Server' : 'Sign in');
+    box.hidden = !on();
+    const list = el('div', { className: 'list' }), script = async d => { const r = await ask(one('shelf', d.name)); for (const l of r.libraries) give(l); return r.script; };
+    box.replaceChildren(...all.length ? [list] : [el('p', { className: 'none' }, 'Nothing here yet. Make something new, bring in a file, or begin with an example.')]);
     draw = () => {
       const q = find.value.toLowerCase().trim();
       list.replaceChildren(...all.filter(d => d.name.toLowerCase().includes(q)).map(d => tile({ name: d.name, key: 'far:' + d.name + d.changed, changed: Date.parse(d.changed), body: () => script(d), open: () => location.assign(d.links.edit) }, [
-        ['Open together', () => location.assign(d.links.edit)],
+        ['Open', () => location.assign(d.links.edit)],
+        ['Rename', () => rename(d)],
+        ['Make a copy', tell(async () => { await write(free(`${d.name} (${t('copy')})`), await script(d)); changed(); })],
+        ['Earlier versions', tell(() => earlier(d))],
         ['Links for others', tell(() => links(d.name))],
-        ['Copy to this browser', tell(async () => copy(d.name, await script(d)))],
         ['Save to a file', tell(async () => file({ name: d.name, body: await script(d) }))],
-        ['PDF', () => open(d.links.pdf, '_blank', 'noopener')], '-',
-        ['Delete', () => sheet(`${t('Delete')} “${d.name}”?`, 'It is deleted for everyone who has a link to it.', row(button('Cancel', done), button('Delete', tell(async () => { done(); await ask(one('shelf', d.name), { method: 'DELETE' }); show(); }), 'bad')))],
+        ['PDF', () => open(d.links.pdf, '_blank', 'noopener')],
+        ['Copy to this browser', tell(async () => copy(d.name, await script(d)))], '-',
+        ['Delete', () => sheet(`${t('Delete')} “${d.name}”?`, 'It is deleted for everyone who has a link to it.', row(button('Cancel', done), button('Save to a file', tell(async () => file({ name: d.name, body: await script(d) }))), button('Delete', tell(async () => { done(); await ask(one('shelf', d.name), { method: 'DELETE' }); changed(); }), 'bad')))],
       ])));
     };
     draw();
+    return on();
   }
 
-  /** Puts a template on the server. What is there under this name gets a new version. */
-  async function send(i) {
-    const go = tell(async () => { done(); await ask(one('shelf', i.name), { method: 'PUT', body: i.body }); toast('It is on your server now.'); show(); });
-    if (!all.some(d => d.name === i.name)) return go();
-    sheet(`“${i.name}” ${t('is there already')}`, 'An update changes it for everyone who has a link to it.', row(button('Cancel', done), button('Update', go, 'main')));
+  // ---- changing what is there
+
+  const has = name => all.some(d => d.name === name);
+  /** This name, or with a number if it is taken. */
+  const free = name => { const n = (name || t('Untitled')).trim().replace(/[\s/\\]+/g, ' ').slice(0, 74); let i = 1, x = n; while (has(x)) x = `${n} (${++i})`; return x; };
+  async function write(name, body) {
+    const r = await ask(one('shelf', name), { method: 'PUT', body });
+    if (!has(r.name)) all.push({ name: r.name, changed: new Date().toISOString(), links: r.links });
+    return r;
+  }
+  /** Something new in the database, opened. */
+  const make = tell(async (name, body) => { const r = await write(free(name), readable(body)); location.assign(r.links.edit); });
+  /** Files that become documents. One that has the name of another is a new version of it if `replace` says so. */
+  const take = tell(async (news, replace) => { let r; for (const n of news) r = await write(replace && has(n.name) ? n.name : free(n.name), readable(n.body)); if (news.length === 1) location.assign(r.links.edit); else { toast(`${news.length} ${t('imported')}.`); changed(); } });
+  function rename(d) {
+    const n = el('input', { value: d.name, maxLength: 80, onkeydown: e => { if (e.key === 'Enter') go(); } });
+    const go = tell(async () => { if (!n.value.trim()) return n.focus(); await ask(one('shelf', d.name), { method: 'POST', body: { name: n.value } }); done(); changed(); });
+    sheet('Rename', 'The links in “For anyone” change with the name. Those that you gave to somebody still work.', el('label', { className: 'full' }, 'Name', n), row(button('Cancel', done), button('Rename', go, 'main')));
+    n.select();
+  }
+  async function earlier(d) {
+    const [now, ...old] = await ask(one('shelf', d.name), { query: '?versions' });
+    sheet('Earlier versions', d.name, el('div', { className: 'cards' }, ...old.map(v => button(v.time ? new Date(v.time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : `${now.rev - v.rev} ${t('changes ago')}`, tell(async () => { const { script } = await ask(one('shelf', d.name), { query: '?rev=' + v.rev }); await write(d.name, script); done(); toast('It is back as it was. The version before is kept too.'); changed(); }))), ...old.length ? [] : [el('p', {}, 'There are none yet.')]), row(button('Close', done)));
+  }
+
+  /** All that this browser keeps goes into the database, with its earlier versions. Each is taken out here once it is read back the same. */
+  async function move() {
+    const items = await local.read();
+    if (!items.length) return;
+    const say = el('p', { role: 'status' }), go = button('Move all', async () => {
+      go.disabled = no.disabled = true;
+      let n = 0; const left = [];
+      for (const i of items) {
+        say.textContent = `${++n} / ${items.length}: ${i.name}`;
+        try {
+          const last = readable(i.body), name = free(i.name);
+          for (const o of [...i.old ?? []].reverse()) { let s; try { s = readable(o.body); } catch { continue; } if (s !== last) await write(name, s).catch(() => {}); }
+          const r = await write(name, last);
+          if ((await ask(one('shelf', r.name))).script.trim() !== last.trim()) throw new Error(t('what came back isn’t the same'));
+          await local.remove(i.id);
+        } catch (e) { if (e.locked) return; left.push(`${i.name}: ${e.message}`); }
+      }
+      done();
+      await changed();
+      if (left.length) sheet('Some are still in this browser', '', el('pre', {}, left.join('\n')), row(button('Close', done))); else toast('All of them are in your database now.');
+    }, 'main'), no = button('Not now', done);
+    sheet(`${t('Move templates to your database')}: ${items.length}`, 'They go there with their earlier versions, and are taken out of this browser once they are safely there. Then you have them on every device.', say, row(no, go));
   }
 
   // ---- who may open a document
@@ -103,7 +173,7 @@ export function server({ E, give, find, tile, sheet, done, toast, pop, pick, fil
         ...[['look', 'view'], ['customize', 'fill'], ['edit', 'edit']].map(([k, m]) => line('For anyone', `${t(MAY[m])} · ${t('no end')}`, copier(now.links[k])))),
       el('h3', {}, 'A new link'),
       el('label', {}, 'For', who), el('label', {}, 'They may', may), el('label', {}, 'Ends', ends),
-      row(button('Cancel all links', () => sheet('Cancel all links?', `${t('Nobody gets to this document with a link they have, and whoever has it open is sent away. You get new links here.')}`, row(button('Back', again), button('Cancel all links', tell(async () => { await ask(one('links', name), { method: 'DELETE' }); await show(); again(); }), 'bad'))), 'bad'),
+      row(button('Cancel all links', () => sheet('Cancel all links?', `${t('Nobody gets to this document with a link they have, and whoever has it open is sent away. You get new links here.')}`, row(button('Back', again), button('Cancel all links', tell(async () => { await ask(one('links', name), { method: 'DELETE', query: '?all' }); await changed(); again(); }), 'bad'))), 'bad'),
         button('Close', done), button('Make a link', tell(async () => { await ask(one('links', name), { method: 'POST', body: { may: may.value, label: who.value, days: +ends.value } }); again(); }), 'main')));
   }
 
@@ -133,5 +203,5 @@ export function server({ E, give, find, tile, sheet, done, toast, pop, pick, fil
         button('Save', attempt(async () => { if (!n.value.trim()) return n.focus(); const r = await ask(one('queries', n.value.trim()), { method: 'PUT', body: { sql: sql.value, documents: docs.filter(d => d[0].checked).map(d => d[0].value) } }); if (r.error) throw new Error(r.error); data(); }), 'main')));
   }
 
-  return { box, show, send, join, draw: () => draw(), get on() { return !!at && (!locked || !!word); } };
+  return { box, login, badge, show, gate, join, make, take, move, has: n => has(n), draw: () => draw(), get on() { return on(); } };
 }

@@ -1,25 +1,28 @@
 # A server of one's own
 
-The page works without a server. With one, on Cloudflare's free plan, documents are also kept online: Claude writes them through MCP, programs fill them over [HTTP](HTTP.md), and several people change one at the same time.
+The page works without a server. With one, on Cloudflare's free plan, templates are kept in its database: the same list on every device, Claude writes them through MCP, programs fill them over [HTTP](HTTP.md), and several people change one at the same time.
 
-## Where things are kept
+## Signing in
 
-| | In the browser | On the server |
+The list begins with a login screen when the page has a server. The page of this repository has one, named in `web/index.html` in `<meta name="lilavati-server">`: `content` is the server, `data-for` the host of the page. Take the line out, or put in your own, for a page of your own.
+
+1. Once, on one device: open the owner's link, which the tool `documents` gives as `templates_page`, and choose Create a passkey.
+2. From then on, on any device: open the page and choose Sign in. The passkey of an iPhone, an Android phone or a password manager is there on all devices that share it. For others there is Server, Add another passkey.
+3. Whoever goes on without signing in has templates in the browser only.
+
+## Where templates are kept
+
+| | Signed in | Not signed in |
 |---|---|---|
-| What | Templates on the list, with six earlier versions of each | Documents, with their earlier versions |
-| In | IndexedDB | The SQL database (SQLite) of the Durable Object `SpaceObject`, in the table `kept` |
-| Seen by | Only this browser | Everyone who has a link |
+| In | The SQL database (SQLite) of the Durable Object `SpaceObject`, in the table `kept` | IndexedDB of this browser |
+| Earlier versions | The last twenty changes | Six |
+| Seen by | The owner, Claude, and those who got a link | Only this browser |
 
-The Durable Object has the database inside of it, so nothing has to be set up, and what is written is seen by all who have a document open. The owner's data tables have a second one of the same kind. Cloudflare's other SQL database, D1, is made for many Workers that read the same tables, and has to be set up first.
+Move all to the database takes what is in the browser there, with earlier versions. One that has the name of another gets a number. Each is taken out of the browser only after it was read back and is the same.
 
-## The documents on the list of templates
+On the list each has Open, Rename, Make a copy, Earlier versions, Links for others, Save to a file, PDF, Copy to this browser and Delete. New, Import and the examples make documents in the database.
 
-The tool `documents` gives `templates_page`: a link with `#shelf=` that puts all documents of the server on the list in the page. It asks first, and names the server. Then:
-
-- Open together: the live document, the same that Claude sees.
-- Copy to this browser: a template of one's own. The server keeps its document.
-- Put on my server, in the menu of a template: under its name. One that is there gets a new version.
-- Save to a file, PDF, Delete.
+A second database of the same kind has the owner's data tables. Cloudflare's other SQL database, D1, is made for many Workers that read the same tables, and has to be set up first.
 
 ## What is private
 
@@ -33,7 +36,7 @@ The database has no address of its own. Everything goes through the server, whic
 
 ### The owner's passkey
 
-Server, Protect with a passkey, on the list. A window of the server itself asks the device for a fingerprint, a face or its code. From then on the owner's link alone opens nothing. Signing in lasts 30 days. Someone who is signed in can add passkeys for other devices and sign out everywhere.
+A window of the server itself asks the device for a fingerprint, a face or its code. From then on the owner's link alone opens nothing, and the page doesn't keep it any more. Signing in lasts 30 days. Someone who is signed in can add passkeys for other devices, and sign out here or everywhere.
 
 Until there is a passkey, whoever has the owner's link can add the first one, so do it before you give the link to another device. If all passkeys are lost, set another `KEY` in Cloudflare: passkeys of the old one don't count any more. The documents and tables stay, every link changes, and so does the address for Claude.
 
@@ -64,15 +67,17 @@ At most 50,000 rows and 90 columns a table, and 20,000 rows an answer. On the co
 
 ## Requests of the list
 
-The address in the owner's link is `/{key}/shelf`, with a key of its own, made from `KEY`. Once there is a passkey, `Authorization: Bearer` with the word from signing in has to come along; without it the answer is 401.
+The address is `/me/shelf`, with `Authorization: Bearer` and the word from signing in. Without it the answer is 401. The address in the owner's link has a key in place of `me`, made from `KEY`, and works without a word as long as there is no passkey.
 
 | Request | Gives |
 |---|---|
-| `GET /{key}/shelf` | `documents`, with name, time and links, and whether it is `locked` |
-| `GET`, `PUT`, `DELETE /{key}/shelf/{name}` | The script and the `libraries` it uses, keeps the one in the body, deletes it |
-| `DELETE /{key}/shelf` | Signs out everywhere |
-| `GET`, `POST`, `DELETE /{key}/links/{name}` | The links, makes one from `may`, `label` and `days`, cancels one by `?id=`, or all |
-| `GET /{key}/tables`, `PUT`, `DELETE /{key}/tables/{name}` | The tables, keeps one from CSV, deletes it |
-| `GET`, `POST /{key}/queries` | The queries, tries the `sql` in the body |
-| `PUT`, `DELETE /{key}/queries/{name}` | Keeps `sql` and `documents`, deletes it |
-| `GET /{key}/owner` | The window for the passkey |
+| `GET /me/shelf` | `documents`, with name, time and links, and whether it is `locked` |
+| `GET`, `PUT`, `DELETE /me/shelf/{name}` | The script and the `libraries` it uses, keeps the one in the body, deletes it |
+| `POST /me/shelf/{name}` | Another name: `{"name": "…"}` |
+| `GET /me/shelf/{name}?versions`, `?rev=` | What is kept of it, and the script of one version |
+| `DELETE /me/shelf`, `?all` | Signs out, or signs out everyone |
+| `GET`, `POST`, `DELETE /me/links/{name}` | The links, makes one from `may`, `label` and `days`, cancels one by `?id=`, or `?all` |
+| `GET /me/tables`, `PUT`, `DELETE /me/tables/{name}` | The tables, keeps one from CSV, deletes it |
+| `GET`, `POST /me/queries` | The queries, tries the `sql` in the body |
+| `PUT`, `DELETE /me/queries/{name}` | Keeps `sql` and `documents`, deletes it |
+| `GET /me/owner` | The window for the passkey |
