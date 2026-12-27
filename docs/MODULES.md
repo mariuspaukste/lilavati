@@ -28,6 +28,7 @@ The engine: documents, layout, drawing, PDF. It has no script language of its ow
 | [`breaks/classes.rs`](../crates/core/src/breaks/classes.rs) | Line breaking classes of all characters, from the Unicode Character Database. Made by a program from ICU 78 (Unicode licence, see docs/LICENCES.md). Each entry is where a stretch begins and its class: bits 0-5 index `Class`, 64 is East Asian width, 128 an opening quote or a sign not yet assigned to a picture, 256 a closing quote. |
 | [`chart.rs`](../crates/core/src/chart.rs) | Charts: rows of a table grouped, put in order, and drawn. |
 | [`check.rs`](../crates/core/src/check.rs) | Looks a document over as a reader would meet it: on a page, on a phone and on paper. Finds words that overlap, are hidden, cut off, tiny, faint or missing from the fonts, so that nobody has to look through every page. |
+| [`color.rs`](../crates/core/src/color.rs) | A color, as `#rgb`, `#rrggbb` or `#rrggbbaa`. |
 | [`column.rs`](../crates/core/src/column.rs) | Columns of a data table, stored by type. Numbers sit in plain arrays and repeated words are kept once, so large tables stay small and quick to scan. |
 | [`commands.rs`](../crates/core/src/commands.rs) | The commands that the page, Lua, MCP and Claude share. |
 | [`compare.rs`](../crates/core/src/compare.rs) | Whether two PDFs say the same, in the same places, in the same letters, with the same lines and fills around. The page, Claude, the server and the command line all ask here. docs/COMPARE.md says what is measured. |
