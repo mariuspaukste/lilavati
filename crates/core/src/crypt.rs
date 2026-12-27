@@ -274,3 +274,90 @@ mod tests {
         assert!(s.starts_with("<</A<") && s.ends_with(">/C 5 0 R/D[<</E/F>>]>>") && !s.contains("one"), "{s}");
     }
 }
+
+/// Files that open without a password although they are shut, as many makers
+/// write them so that nobody changes them.
+pub struct Opener { c: Crypt, key: Vec<u8>, back: [u8; 256], how: How }
+#[derive(Clone, Copy, PartialEq)]
+pub enum How { Plain, Rc4, Aes, Aes256 }
+impl Opener {
+    /// `v` and `r` say which kind it is. None if a password is needed.
+    pub fn new(how: How, r: u32, bytes: usize, o: &[u8], u: &[u8], ue: &[u8], p: i32, id: &[u8], meta: bool) -> Option<Opener> {
+        let c = Crypt::default();
+        let mut back = [0; 256];
+        for (i, s) in c.sbox.iter().enumerate() { back[*s as usize] = i as u8; }
+        let mut a = Opener { c, key: vec![], back, how };
+        if r >= 5 {
+            let (u, ue) = (u.get(..48)?, ue.get(..32)?);
+            let of = |salt: &[u8]| if r == 5 { a.c.sha256(salt) } else { a.c.hash(b"", salt, b"") };
+            if of(&u[32..40]) != u[..32] { return None; }
+            a.key = a.uncbc(&of(&u[40..48]), [0; 16], ue);
+            return Some(a);
+        }
+        const PAD: [u8; 32] = [0x28, 0xBF, 0x4E, 0x5E, 0x4E, 0x75, 0x8A, 0x41, 0x64, 0x00, 0x4E, 0x56, 0xFF, 0xFA, 0x01, 0x08, 0x2E, 0x2E, 0x00, 0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE, 0x64, 0x53, 0x69, 0x7A];
+        let n = if r == 2 { 5 } else { bytes.clamp(5, 16) };
+        let mut k = md5(&[&PAD[..], o.get(..32)?, &p.to_le_bytes(), id, if r >= 4 && !meta { &[0xFF; 4][..] } else { &[] }].concat());
+        if r >= 3 { for _ in 0..50 { k = md5(&k[..n]); } }
+        a.key = k[..n].to_vec();
+        let right = if r == 2 { rc4(&a.key, &PAD) == u } else {
+            let mut x = rc4(&a.key, &md5(&[&PAD[..], id].concat()));
+            for i in 1..20u8 { x = rc4(&a.key.iter().map(|b| b ^ i).collect::<Vec<_>>(), &x); }
+            u.get(..16)? == x
+        };
+        right.then_some(a)
+    }
+    pub fn open(&self, b: &[u8], object: u32, generation: u32) -> Vec<u8> {
+        let own = |salt: &[u8]| { let k = md5(&[&self.key[..], &object.to_le_bytes()[..3], &generation.to_le_bytes()[..2], salt].concat()); k[..(self.key.len() + 5).min(16)].to_vec() };
+        let aes = |k: &[u8]| {
+            let Some((iv, b)) = b.split_first_chunk::<16>() else { return vec![] };
+            let mut o = self.uncbc(k, *iv, b);
+            let n = o.last().map_or(0, |n| *n as usize);
+            if (1..=16).contains(&n) && n <= o.len() { o.truncate(o.len() - n); }
+            o
+        };
+        match self.how { How::Plain => b.to_vec(), How::Rc4 => rc4(&own(b""), b), How::Aes => aes(&own(b"sAlT")), How::Aes256 => aes(&self.key) }
+    }
+    fn uncbc(&self, key: &[u8], iv: [u8; 16], b: &[u8]) -> Vec<u8> {
+        let (k, mut last) = (self.c.rounds(key), iv);
+        let times = |a: u8, mut n: u8| { let (mut a, mut o) = (a, 0); while n > 0 { if n & 1 == 1 { o ^= a; } a = a << 1 ^ if a & 0x80 != 0 { 0x1B } else { 0 }; n >>= 1; } o };
+        let table: Vec<[u8; 256]> = [14, 11, 13, 9].iter().map(|n| std::array::from_fn(|i| times(i as u8, *n))).collect();
+        let mut out = Vec::with_capacity(b.len());
+        for c in b.chunks_exact(16) {
+            let mut s: [u8; 16] = std::array::from_fn(|i| c[i] ^ k[k.len() - 1][i]);
+            for r in (0..k.len() - 1).rev() {
+                let t: [u8; 16] = std::array::from_fn(|j| self.back[s[(j + 16 - 4 * (j % 4)) % 16] as usize] ^ k[r][j]);
+                s = if r == 0 { t } else { std::array::from_fn(|j| { let (col, row) = (j / 4 * 4, j % 4); (0..4).fold(0, |a, i| a ^ table[i][t[col + (row + i) % 4] as usize]) }) };
+            }
+            out.extend(s.iter().zip(last).map(|(a, b)| a ^ b));
+            last.copy_from_slice(c);
+        }
+        out
+    }
+}
+fn rc4(key: &[u8], b: &[u8]) -> Vec<u8> {
+    let mut s: [u8; 256] = std::array::from_fn(|i| i as u8);
+    let mut j = 0u8;
+    for i in 0..256 { j = j.wrapping_add(s[i]).wrapping_add(key[i % key.len()]); s.swap(i, j as usize); }
+    let (mut i, mut j) = (0u8, 0u8);
+    b.iter().map(|b| { i = i.wrapping_add(1); j = j.wrapping_add(s[i as usize]); s.swap(i as usize, j as usize); b ^ s[s[i as usize].wrapping_add(s[j as usize]) as usize] }).collect()
+}
+fn md5(b: &[u8]) -> Vec<u8> {
+    const TURN: [[u32; 4]; 4] = [[7, 12, 17, 22], [5, 9, 14, 20], [4, 11, 16, 23], [6, 10, 15, 21]];
+    let mut m = b.to_vec();
+    m.push(0x80);
+    while m.len() % 64 != 56 { m.push(0) }
+    m.extend((b.len() as u64 * 8).to_le_bytes());
+    let mut h = [0x67452301u32, 0xefcdab89, 0x98badcfe, 0x10325476];
+    for c in m.chunks_exact(64) {
+        let w: [u32; 16] = std::array::from_fn(|i| u32::from_le_bytes([c[4 * i], c[4 * i + 1], c[4 * i + 2], c[4 * i + 3]]));
+        let [mut a, mut b, mut c, mut d] = h;
+        for i in 0..64 {
+            let (f, g) = match i / 16 { 0 => (b & c | !b & d, i), 1 => (d & b | !d & c, (5 * i + 1) % 16), 2 => (b ^ c ^ d, (3 * i + 5) % 16), _ => (c ^ (b | !d), 7 * i % 16) };
+            let k = ((i as f64 + 1.0).sin().abs() * 4294967296.0) as u32;
+            let t = a.wrapping_add(f).wrapping_add(k).wrapping_add(w[g]);
+            (a, d, c, b) = (d, c, b, b.wrapping_add(t.rotate_left(TURN[i / 16][i % 4])));
+        }
+        h = [h[0].wrapping_add(a), h[1].wrapping_add(b), h[2].wrapping_add(c), h[3].wrapping_add(d)];
+    }
+    h.iter().flat_map(|v| v.to_le_bytes()).collect()
+}

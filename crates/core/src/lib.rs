@@ -13,6 +13,7 @@ mod archive;
 pub mod art;
 pub mod column;
 pub mod commands;
+pub mod compare;
 pub mod data;
 pub mod date;
 pub mod deflate;

@@ -42,6 +42,10 @@ lilavati texts FILE.lua [NAME]     look over texts chosen by data: gaps, languag
                                    --take FILE to put back what they send
 lilavati diff OLD NEW              what changed, element by element
 lilavati merge BASE OURS THEIRS    combine two people's changes into OURS
+lilavati compare OLD NEW [--json] [--tolerance 2] [--ignore PATTERN]
+                                   two PDFs, or two folders with files of the same name:
+                                   words, places, letters, lines. In a PATTERN * is anything
+                                   and # a digit. Ends with 1 unless all are the same
 lilavati show FILE                 print any document as Lua
 lilavati schema                    JSON Schema of the document, for editors
 ";
@@ -195,6 +199,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
             lilavati_core::merge::diff(&values(a)?, &values(b)?).iter().for_each(|l| println!("{l}"));
             return Ok(());
         }
+        Some("compare") => return compare(&args[1..]),
         Some("show") => {
             print!("{}", lilavati_script::text(&values(args.get(1).ok_or("show needs a FILE")?)?));
             return Ok(());
@@ -520,4 +525,29 @@ fn write(desk: &mut lilavati_script::Desk, outs: Vec<String>, each: &Option<Stri
         std::fs::write(&to, bytes).map_err(|e| format!("{to}: {e}"))?;
     }
     Ok(())
+}
+
+/// PDFs of another maker against ours.
+fn compare(args: &[String]) -> Result<(), String> {
+    use lilavati_core::compare::{compare, told, May};
+    let after = |k: &str| args.windows(2).filter(|w| w[0] == k).map(|w| w[1].clone()).collect::<Vec<_>>();
+    let may = May { tolerance: after("--tolerance").first().and_then(|t| t.parse().ok()).unwrap_or(2.0), ignore: after("--ignore"), areas: vec![] };
+    let files: Vec<&String> = { let mut skip = false; args.iter().filter(|a| { let now = std::mem::replace(&mut skip, matches!(&***a, "--tolerance" | "--ignore")); !now && !a.starts_with("--") }).collect() };
+    let [old, new] = files[..] else { return Err("compare needs OLD NEW".into()) };
+    let (old, new) = (std::path::Path::new(old), std::path::Path::new(new));
+    let open = |p: &std::path::Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+    let mut pairs = vec![];
+    if old.is_dir() { for f in std::fs::read_dir(old).map_err(|e| e.to_string())?.flatten() { if f.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) { pairs.push((f.path(), new.join(f.file_name()))); } } pairs.sort(); } else { pairs.push((old.into(), new.into())); }
+    let (mut same, many) = (0, pairs.len());
+    let mut all = vec![];
+    for (a, b) in pairs {
+        let r = open(&a).and_then(|x| compare(&x, &open(&b)?, &may));
+        let name = a.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let j = r.unwrap_or_else(|e| Json::obj().with("is", "failed").with("error", e));
+        same += (j.get("is").and_then(Json::str) == Some("same")) as usize;
+        if !args.iter().any(|a| a == "--json") { let t = j.get("error").and_then(Json::str).map_or_else(|| told(&j), Into::into); println!("{}{}", if many > 1 { format!("{name}: ") } else { String::new() }, if many > 1 { t.lines().next().unwrap_or("") } else { &t }); }
+        all.push(Json::obj().with("name", name).with("result", j));
+    }
+    if args.iter().any(|a| a == "--json") { println!("{}", Json::from(all)); } else if many > 1 { println!("{same} of {many} are the same"); }
+    if same == many { Ok(()) } else { std::process::exit(1) }
 }

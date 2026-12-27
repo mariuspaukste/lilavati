@@ -5,6 +5,7 @@ mod draw;
 mod file;
 mod font;
 mod objects;
+pub mod read;
 mod tags;
 
 use draw::words;

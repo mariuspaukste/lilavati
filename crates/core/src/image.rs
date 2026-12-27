@@ -171,7 +171,7 @@ fn png(b: &[u8]) -> Option<Picture> {
 }
 
 /// Rows are written as differences from what is before and above them.
-fn unfilter(px: &mut [u8], stride: usize, back: usize) -> Option<()> {
+pub(crate) fn unfilter(px: &mut [u8], stride: usize, back: usize) -> Option<()> {
     let mut prev = vec![0u8; stride];
     for row in px.chunks_exact_mut(stride + 1) {
         let (f, row) = row.split_first_mut()?;
@@ -262,7 +262,7 @@ pub fn inflate(b: &[u8], max: usize) -> Option<Vec<u8>> {
     const LX: [u8; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
     const DB: [u16; 30] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
     let mut b = Bits { b, i: 0, acc: 0, n: 0 };
-    let mut out = Vec::with_capacity(max);
+    let mut out = Vec::with_capacity(max.min(b.b.len().saturating_mul(4)));
     loop {
         let last = b.take(1)? == 1;
         let (lit, dist) = match b.take(2)? {
