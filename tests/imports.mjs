@@ -37,7 +37,9 @@ export function uses(f, all = new Set(sources())) {
     for (const p of paths) {
       const w = p.split('::').map(x => x.trim()); let dir = src;
       if (w[0].startsWith('lilavati_')) dir = `crates/${w[0].slice(9)}/src/`; else if (w[0] === 'super') { const d = f.slice(src.length).split('/'); d.pop(); dir = src + (d.length ? d.join('/') + '/' : ''); } else if (w[0] === 'self') dir = f.replace(/\.rs$/, '/').replace(/lib\/$/, '');
-      const two = w[2] && all.has(`${dir}${w[1]}/${w[2]}.rs`) && `${dir}${w[1]}/${w[2]}.rs`, one = all.has(`${dir}${w[1]}.rs`) && `${dir}${w[1]}.rs`, own = w[0] === 'super' && dir !== src && all.has(dir.slice(0, -1) + '.rs') && dir.slice(0, -1) + '.rs', to = two || one || own || (w[0].startsWith('lilavati_') ? dir + 'lib.rs' : null);
+      // The longest way that is a file: pdf::read::trace is pdf/read/trace.rs.
+      let to = null; for (let n = w.length - 1; n > 0 && !to; n--) if (all.has(`${dir}${w.slice(1, n + 1).join('/')}.rs`)) to = `${dir}${w.slice(1, n + 1).join('/')}.rs`;
+      if (!to && w[0] === 'super' && dir !== src && all.has(dir.slice(0, -1) + '.rs')) to = dir.slice(0, -1) + '.rs'; if (!to && w[0].startsWith('lilavati_')) to = dir + 'lib.rs';
       if (to && to !== f && all.has(to)) out.add(to);
     }
   }

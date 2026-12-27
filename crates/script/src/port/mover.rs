@@ -6,8 +6,8 @@ use super::pdf;
 use super::places::{band, compose, even, key, literal, quoted, Entry, Library, Map};
 use lilavati_core::compare::{compare, May};
 use lilavati_core::json::Json;
-use lilavati_core::pdf::typeface::Typeface;
-use lilavati_core::pdf::{sketch::{self, plain_words, Slot}, trace::{self, Item, Paint, Seg, Shape}};
+use lilavati_core::pdf::read::typeface::Typeface;
+use lilavati_core::pdf::read::{sketch::{self, plain_words, Slot}, trace::{self, Item, Paint, Seg, Shape}};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub struct Case { pub name: String, /// Whether the rules were learned from it.
@@ -16,10 +16,11 @@ pub struct Case { pub name: String, /// Whether the rules were learned from it.
 #[derive(Clone)]
 struct Bar { page: usize, x: f64, y: f64, w: f64, h: f64, fill: [u8; 3], see: f64, item: usize }
 #[derive(Default)]
-pub struct Moving { pub cases: Vec<Case>, pub library: Option<Library>, pub round: u32, pub notes: Vec<String>, pub last: Option<(usize, f64)>, pub fonts: Vec<(String, Vec<u8>)> }
+pub struct Moving { pub cases: Vec<Case>, pub library: Option<Library>, pub round: u32, pub notes: Vec<String>, pub last: Option<(usize, f64)>, pub fonts: Vec<(String, Vec<u8>)>, /// Whom the rules were learned from in calls before this one.
+    pub learned: Vec<String> }
 /// A paragraph at the foot of a page that goes on at the top of the next, for each person by as many lines as there was no room for.
 struct Spill { page: usize, rest: Vec<usize>, id: String, limit: f64, top: f64, lead: f64, gap: f64 }
-struct Live { page: usize, x: f64, y: f64, h: f64, w: String, fill: Color, see: f64, wide: f64, move_: Option<String> }
+struct Live { x: f64, y: f64, h: f64, w: String, fill: Color, see: f64, wide: f64, move_: Option<String> }
 enum Color { Flat([u8; 3]), Steps(String, Vec<(f64, f64, [u8; 3])>) }
 
 fn bars(t: &trace::Traced) -> Vec<Bar> {
@@ -106,7 +107,7 @@ impl Fields {
         let low = |s: &str| s.to_lowercase();
         let own = w.iter().filter(|p| words.contains(&low(p.trim_start_matches(['@', '-', '+'])))).count();
         let up = &w[..w.len().saturating_sub(1)];
-        let beside = if w.iter().any(|p| p.starts_with('#')) { self.all[0].iter().filter(|(k, v)| k.len() == w.len() && k[..k.len() - 1] == *up && *k != w).filter(|(_, v)| v.str().is_some_and(|s| words.contains(&low(s)))).count() } else { 0 };
+        let beside = if w.iter().any(|p| p.starts_with('#')) { self.all[0].iter().filter(|(k, _)| k.len() == w.len() && k[..k.len() - 1] == *up && *k != w).filter(|(_, v)| v.str().is_some_and(|s| words.contains(&low(s)))).count() } else { 0 };
         own * 2 + beside * 2
     }
     /// The likeliest of several, and whether another is as likely.
@@ -209,6 +210,7 @@ impl Moving {
             self.library = Some(match own { Some(l) => l, None => { let r = crate::narrative::read(&texts, rules)?; if rules.is_none() { self.notes.push(format!("the rules for the narratives were guessed: {}. If the texts below aren't found, put them right and give them as rules (help with topic migrate)", r.rules)); } Library::read(&r.csv, "library")? } });
         }
         if self.cases.is_empty() { return Err("an old PDF is needed to begin with".into()); }
+        for c in &mut self.cases { if self.learned.contains(&c.name) { c.used = true; } }
         Ok(())
     }
     /// The whole script from what is known now. Second: what couldn't be found out.
@@ -490,7 +492,7 @@ impl Moving {
                 let pick = way.clone().filter(|w| runs(w).is_some()).map(|w| (w, false)).or_else(|| f.best(nums.iter().filter(|w| runs(w).is_some()).map(|w| (*w).clone()).collect(), &words, None));
                 match pick { Some((p, d)) => { if d { *doubtful += 1; } let r = runs(&p).unwrap(); Color::Steps(lua(&p), r) } None => { lost += 1; continue; } }
             };
-            live.push(Live { page: b.page, x: b.x, y: b.y, h: b.h, w, fill, see: b.see, wide: b.w, move_: None }); gone.push((b.page, b.item));
+            live.push(Live { x: b.x, y: b.y, h: b.h, w, fill, see: b.see, wide: b.w, move_: None }); gone.push((b.page, b.item));
         }
         // Boxes of one size in one column mean the same, so they learn from each other: a score that one of them never had, another did.
         let groups: Vec<(i64, i64, i64)> = live.iter().map(|l| ((l.x * 4.0).round() as i64, (l.h * 4.0).round() as i64, if l.w.contains("{{") { -1 } else { (l.wide * 4.0).round() as i64 })).collect();
@@ -511,7 +513,7 @@ impl Moving {
                     let (w, _) = f.best(c.iter().map(|c| c.0.clone()).collect(), &HashSet::new(), None)?; let (_, a, z) = c.iter().find(|c| c.0 == w)?; Some(format!("{{{{ {} * {} + {} }}}}", pdf_num4(*a), lua(&w), pdf_num(*z))) };
                 let (Some(x), Some(y)) = (axis(0), axis(1)) else { lost += 1; continue };
                 let Some((_, shape)) = base.shapes[p].iter().find(|x| x.0 == *i) else { continue };
-                live.push(Live { page: p, x: b[0], y: b[1], h: b[3] - b[1], w: String::new(), fill: Color::Flat([0; 3]), see: 1.0, wide: b[2] - b[0], move_: Some(format!("<g transform=\"translate({x} {y})\">{}</g>", drawn_as(shape))) }); gone.push((p, *i));
+                live.push(Live { x: b[0], y: b[1], h: b[3] - b[1], w: String::new(), fill: Color::Flat([0; 3]), see: 1.0, wide: b[2] - b[0], move_: Some(format!("<g transform=\"translate({x} {y})\">{}</g>", drawn_as(shape))) }); gone.push((p, *i));
             }
         }
         // An outline whose corners follow fields, such as a net.
@@ -534,7 +536,7 @@ impl Moving {
                     said.push(format!("{} {}", e(x), e(y))); }
                 let mut d = String::new(); if whole { let mut q = said.into_iter(); for g in &s.segs { match g { Seg::M(_) => d += &format!("M{}", q.next().unwrap()), Seg::L(_) => d += &format!("L{}", q.next().unwrap()), Seg::C(..) => d += &format!("C{} {} {}", q.next().unwrap(), q.next().unwrap(), q.next().unwrap()), Seg::Z => d.push('Z') } } }
                 if !whole { lost += 1; continue; } let b = frame(&s.segs); let whole = drawn_as(s); let Some(k) = whole.find("\" fill=") else { continue };
-                live.push(Live { page: p, x: b[0], y: b[1], h: b[3] - b[1], w: String::new(), fill: Color::Flat([0; 3]), see: 1.0, wide: b[2] - b[0], move_: Some(format!("<path d=\"{d}{}", &whole[k..])) }); gone.push((p, *i));
+                live.push(Live { x: b[0], y: b[1], h: b[3] - b[1], w: String::new(), fill: Color::Flat([0; 3]), see: 1.0, wide: b[2] - b[0], move_: Some(format!("<path d=\"{d}{}", &whole[k..])) }); gone.push((p, *i));
             }
         }
         if lost > 0 { open.push(format!("{lost} boxes differ between people, and no single field explains them, or they stand elsewhere. Draw them with values of the payload in svg(…), or bring the rows into a loop")); }

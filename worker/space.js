@@ -10,6 +10,7 @@ import { Health } from './health.js';
 import { Library } from './library.js';
 import { Mcp } from './mcp.js';
 import { Originals } from './originals.js';
+import { Porting } from './porting.js';
 import { Queries } from './queries.js';
 import { Versions } from './versions.js';
 
@@ -39,6 +40,7 @@ export class Space {
     this.E = engine;
     this.store = store;
     this.originals = new Originals(this);
+    this.porting = new Porting(this);
     for (const [Part, names] of PARTS) { const p = new Part(this); for (const n of names.split(' ')) this[n] = p[n].bind(p); }
     this.send = send;
     this.address = address;
@@ -172,6 +174,7 @@ export class Space {
     // A new document with this name must not open for those who had the old one.
     this.links?.cancel(n);
     this.originals.move(n, null);
+    this.porting.move(n, null);
     for (const q of this.queries()) if (q.documents.includes(n)) this.store.put('query:' + q.name, JSON.stringify({ ...this.query(q.name), documents: q.documents.filter(d => d !== n) }));
     return 'removed';
   }
@@ -189,6 +192,7 @@ export class Space {
     this.send(from, { type: 'gone' });
     this.links?.move(from, n);
     this.originals.move(from, n);
+    this.porting.move(from, n);
     this.unsure(from);
     this.pass(from); this.pass(n);
     return { name: n, links: await this.address(n) };

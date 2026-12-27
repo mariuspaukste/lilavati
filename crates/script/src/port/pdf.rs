@@ -3,7 +3,7 @@
 //! original at once, and real narratives take the places later.
 use super::lua;
 use lilavati_core::image::to_base64;
-use lilavati_core::pdf::{sketch::{self, Layer, Shell, Slot}, trace};
+use lilavati_core::pdf::read::{sketch::{self, Layer, Shell, Slot}, trace};
 
 pub struct Ported { pub script: String, pub words: String, pub fonts: Vec<(String, Vec<u8>)>, pub notes: Vec<String>, pub pages: usize, pub texts: usize }
 const PX: f64 = 4.0 / 3.0;

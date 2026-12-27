@@ -104,6 +104,20 @@ Send `people/*.json` to the old system, keep its PDFs in `old/`, and drop both f
 
 `lilavati port FOLDER -o report.lua --unseen OTHERS`, or the MCP tool `port`, does the first draft by itself: the shell from the PDF, the narratives in their places, the field behind each text, number, bar and color, and the labels of each language from an original in it. Then it makes everyone anew and says what differs. `--unseen` counts people that the rules weren't learned from, which is the only number that says something about the next person.
 
-It doesn't find: texts that run over to another page, lists in a grid, and judgements that the old system made and the payload doesn't hold. Those are repaired by hand, with `port` and `do = "check"` after each change.
+It doesn't always find: rows that depend on several fields, lists in a grid, and judgements that the old system made and the payload doesn't hold. Those are repaired by hand, with `port` and `do = "check"` after each change.
 
 Narratives can be taken out for translators and brought back at any time (`texts` with `do = "xliff"` or `"csv"`, then `do = "take"`), for the tables `library` and `words`. Bring the whole font files first: old PDFs hold only the letters that were used.
+
+On a server, open the document in the page and drop the old PDFs with their payloads under **Menu → Compare with originals**. Then tell Claude to port it, with the narratives. The tool takes the originals by itself, remembers what it learned from whom, and `do = "check"` can be called at any time, also in another chat. [The rules](../spec/porting.md).
+
+What four people are enough for today, with the reports in `tests/migrate`:
+
+| Report | Learned from four, the same | New people, the same |
+|---|---|---|
+| Feedback from others | 3 of 4 | 0 of 1 |
+| Yearly statement (LaTeX) | 1 of 4 | 0 of 1 |
+| Job profile | 4 of 4 | 1 of 2 |
+| Interview guide (Word) | 3 of 4 | 0 of 1 |
+| Big Five | 1 of 4 | 0 of 4 |
+
+Give about twenty people. With more, more of the rules can be told apart.

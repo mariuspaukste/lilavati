@@ -354,6 +354,7 @@ impl App {
                 let a = lilavati_core::fonts::add(&lilavati_core::image::base64(j.get("data").and_then(Json::str).ok_or("no data")?), j.get("name").and_then(Json::str))?;
                 text(Json::obj().with("name", a.family.as_str()).with("bold", a.bold).with("italic", a.italic).to_string())
             }
+            "@ported" => text(self.desk.ported().to_string()),
             "@dropfont" => { lilavati_core::fonts::remove(arg); Ok(vec![]) }
             "@data" => {
                 let j = Json::parse(arg)?;

@@ -26,10 +26,10 @@ export class Backup {
     // From here to the end of the loop nothing waits, so nobody can write in between.
     const documents = s.all().map(d => {
       const n = d.name, i = s.info(n), w = s.draft(n), named = s.versions(n).filter(v => v.label && v.there).reverse();
-      const old = s.originals.names(n).map(c => { const a = s.originals.about(n, c), dir = `originals/${path('', n, '').slice(1)}`; return { name: c, ...a.original ? { pdf: keep(path(dir, c, '.pdf'), () => s.originals.get(n, c, 'pdf')) } : {}, ...a.payload ? { payload: keep(path(dir, c, '.json'), now(s.originals.get(n, c, 'payload'))) } : {} }; }), may = get('may:' + n);
+      const old = s.originals.names(n).map(c => { const a = s.originals.about(n, c), dir = `originals/${path('', n, '').slice(1)}`; return { name: c, ...a.original ? { pdf: keep(path(dir, c, '.pdf'), () => s.originals.get(n, c, 'pdf')) } : {}, ...a.payload ? { payload: keep(path(dir, c, '.json'), now(s.originals.get(n, c, 'payload'))) } : {} }; }), may = get('may:' + n), po = get('porting:' + n);
       return { name: n, script: keep(path('documents', n, '.lua'), now(get(`version:${n}:${i.rev}`))), changed: i.time, ...i.ask === false ? { ask: false } : {},
         ...named.length ? { named: named.map(v => ({ label: v.label, time: v.time, by: v.by, script: keep(path('versions', `${n} ${v.rev}`, '.lua'), now(s.version(n, v.rev))) })) } : {},
-        ...w ? { waiting: { note: w.note, script: keep(path('waiting', n, '.lua'), now(w.text)) } } : {}, ...old.length ? { originals: old } : {}, ...may ? { may: JSON.parse(may) } : {} };
+        ...w ? { waiting: { note: w.note, script: keep(path('waiting', n, '.lua'), now(w.text)) } } : {}, ...old.length ? { originals: old } : {}, ...may ? { may: JSON.parse(may) } : {}, ...po ? { porting: keep(path('porting', n, '.json'), now(po)) } : {} };
     });
     const queries = s.queries().map(({ name, sql, documents }) => ({ name, sql, documents }));
     const fonts = s.fonts().map(f => ({ name: f.name, bold: f.bold, italic: f.italic, file: keep(path('fonts', `${f.name}${f.bold ? ' Bold' : ''}${f.italic ? ' Italic' : ''}`, '.ttf'), now(s.fontFile(f.id))) }));
@@ -126,7 +126,7 @@ export class Backup {
     for (const d of docs) await each('document', d.name, async () => {
       const script = await text(d.script), i = s.info(d.name);
       // All parts are read before anything is written, so that a damaged one leaves the document as it is.
-      const named = i ? [] : await Promise.all((d.named ?? []).map(async v => ({ ...v, text: await text(v.script) }))), waits = i || !d.waiting ? null : await text(d.waiting.script);
+      const named = i ? [] : await Promise.all((d.named ?? []).map(async v => ({ ...v, text: await text(v.script) }))), waits = i || !d.waiting ? null : await text(d.waiting.script), po = d.porting && !s.store.get('porting:' + d.name) ? await text(d.porting) : null;
       const olds = []; for (const o of d.originals ?? []) olds.push([o.name, 'pdf', o.pdf && await part(o.pdf)], [o.name, 'payload', o.payload && await text(o.payload)]);
       let new_ = !i;
       if (!i) {
@@ -142,6 +142,7 @@ export class Backup {
         if (had && await sum(bytes(had)) === await sum(bytes(v))) continue;
         s.originals.put(d.name, c, what, v); new_ = true;
       }
+      if (po !== null) { JSON.parse(po); s.store.put('porting:' + d.name, po); }
       if (d.may && !i) s.originals.setMay(d.name, d.may);
       return new_;
     });

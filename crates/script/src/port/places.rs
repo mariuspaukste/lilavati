@@ -2,7 +2,7 @@
 //! puts them into one table, as the reader of PDFs does. `fit` finds out which
 //! narrative of a library stood at which place, and lets the library speak there.
 use super::pdf::{cell, long};
-use lilavati_core::pdf::sketch::plain_words;
+use lilavati_core::pdf::read::sketch::plain_words;
 
 /// What a place is for, from its words alone.
 fn kind(w: &str, heading: bool) -> &'static str {

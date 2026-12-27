@@ -3,7 +3,7 @@
 A script becomes a document: its words, components, data, languages, and arranging on pages. docs/WORDS.md has every word.
 
 Files: crates/script/src/{build,place,hook,desk,trial,literal,format,lib}.rs, crates/script/src/*.lua
-Uses: data, document, letters, lua, merging, output, packing, texts
+Uses: data, document, letters, lua, merging, output, packing, porting, texts
 Longest file: 800
 More: docs/WORDS.md, docs/FORMAT.md
 

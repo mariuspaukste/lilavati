@@ -27,7 +27,7 @@ const FONT = n => readFileSync(new URL(`../crates/core/fonts/${n}.ttf`, import.m
 async function more(o) {
   const s = await full(o), { space } = s;
   space.addFont(FONT('serif-bold'), 'Garden'); space.addFont(FONT('serif-regular'), 'Garden');
-  write(space, 'Kit', 'library()\ncomponent("Card2", { t = "" }, function(p) return text(p.t) end)\n'); write(space, 'A page', 'use("Kit")\nCard2{ t = "a" }\n'); space.asks('Kit', false);
+  write(space, 'Kit', 'library()\ncomponent("Card2", { t = "" }, function(p) return text(p.t) end)\n'); write(space, 'A page', 'use("Kit")\nCard2{ t = "a" }\n'); space.asks('Kit', false); space.porting.keep('Kit', { files: { 'narratives.csv': 'a,b' }, learned: ['asha'] });
   return s;
 }
 const files = async (space, id) => { const m = new Map(await unzip(await space.backup.file(id))); return { m, list: JSON.parse(text(m.get('backup.json'))) }; };
@@ -138,7 +138,7 @@ const checks = {
     assert.deepEqual(list.documents.filter(d => d.ask === false).map(d => d.name), ['Kit']);
     const r = await b.space.backup.back(id); assert.deepEqual(r.failed, []); assert.equal(r.back.filter(x => x.kind === 'font').length, 2);
     for (const bold of [true, false]) { const f = s => Buffer.from(s.space.fontFile(s.space.fonts().find(f => f.bold === bold).id)); assert.ok(f(a).equals(f(b)), `bold: ${bold}`); }
-    assert.deepEqual(['Kit', 'A page'].map(n => b.space.info(n).ask), [false, undefined]);
+    assert.deepEqual(['Kit', 'A page'].map(n => b.space.info(n).ask), [false, undefined]); assert.deepEqual(b.space.porting.kept('Kit'), a.space.porting.kept('Kit'));
     b.space.look(); assert.deepEqual(b.space.all().filter(d => d.stops).map(d => d.name), [], 'a page finds the components it uses, in whatever order they came');
     assert.deepEqual((await b.space.backup.back(id)).back, [], 'nothing twice');
     // Another font of the same name and style is replaced by the one in the copy.

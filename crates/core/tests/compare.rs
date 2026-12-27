@@ -35,7 +35,7 @@ fn two_people_are_not_the_same() {
     }
     assert!(n > 15);
 }
-// spec: compare.any
+// spec: compare.any, reading.any
 #[test]
 fn damaged_files_never_stop_the_program() {
     // xorshift, so that a fault can be found again.
@@ -59,7 +59,7 @@ fn damaged_files_never_stop_the_program() {
     }
     assert!(tried >= 400);
 }
-// spec: compare.any
+// spec: compare.any, reading.any
 #[test]
 fn odd_files_get_an_answer() {
     for b in [&b""[..], b"%PDF", b"%PDF-1.7\n", b"hello", b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 1 0 R/Kids[1 0 R]>>endobj\ntrailer<</Root 1 0 R>>", b"%PDF-1.4\n1 0 obj 1 0 R endobj 2 0 obj<</Length 2 0 R>>stream\nx\nendstream endobj trailer<</Root 1 0 R>>"] { let _ = read(b); }

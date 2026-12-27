@@ -13,7 +13,7 @@ A **copy** is the state of the server at one moment: a list and the parts it nam
 
 - **backup.daily** A copy is made once a day, at three at night in the time zone of the server. The clock is set whenever the server wakes and finds none.
 - **backup.moment** All scripts, texts and settings of a copy are read without a pause, so they fit together also while people write.
-- **backup.holds** A copy has every document with its script, its versions that have a name, and changes that wait; its originals with their payloads and what may differ; all tables, queries and fonts.
+- **backup.holds** A copy has every document with its script, its versions that have a name, and changes that wait; its originals with their payloads and what may differ, and what was learned while it was moved over; all tables, queries and fonts.
 - **backup.leaves** It never has links, passkeys, words that sign in, or the key of the server. Whoever finds a copy gets into nothing with it.
 - **backup.same** If nothing is different from the newest copy, there is no other one. The newest one notes when it was last found to be true.
 - **backup.whole** A copy is on the list only when each of its parts is there. Whatever stops the work before that leaves no copy, and the ones before stay as they are.
@@ -57,7 +57,7 @@ A **copy** is the state of the server at one moment: a list and the parts it nam
     "named": [{ "label": "As sent", "time": 1798246800000, "by": "person", "script": "versions/Offer/3.lua" }],
     "waiting": { "note": "Other words", "script": "waiting/Offer.lua" },
     "originals": [{ "name": "asha", "pdf": "originals/Offer/asha.pdf", "payload": "originals/Offer/asha.json" }],
-    "may": { "tolerance": 2 } }],
+    "may": { "tolerance": 2 }, "porting": "porting/Offer.json" }],
   "tables": [{ "name": "sales", "rows": 12, "csv": "tables/sales.csv" }],
   "queries": [{ "name": "Sales by month", "sql": "SELECT …", "documents": ["Offer"] }],
   "fonts": [{ "name": "Lato", "bold": false, "italic": false, "file": "fonts/Lato.ttf" }],

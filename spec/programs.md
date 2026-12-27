@@ -3,7 +3,7 @@
 The engine for the web, the MCP program and the command line. They only pass on what others do.
 
 Files: crates/{web,mcp,cli}/src/*.rs
-Uses: compare, data, document, help, letters, merging, output, packing, port, script
+Uses: compare, data, document, help, letters, merging, output, packing, port, reading, script
 
 ## Rules
 

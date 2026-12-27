@@ -39,12 +39,25 @@ fn near(text: &str, old: &str) -> String {
 impl Desk {
     /// Files of the old system come in, a script and what is left to do go out.
     fn port(&mut self, a: &Json) -> Result<String, String> {
+        // A server keeps the files and gives all of them each time, with what was learned from whom, since between two calls it may have had another document open.
+        if let Some(b) = a.get("before") {
+            let mut m = crate::port::mover::Moving { round: b.get("round").and_then(Json::num).unwrap_or(0.0) as u32, ..Default::default() };
+            if let Some([g, s]) = b.get("last").and_then(Json::arr) { m.last = g.num().zip(s.num()).map(|(g, s)| (g as usize, s)); }
+            m.learned = b.get("learned").and_then(Json::arr).unwrap_or(&[]).iter().filter_map(|n| n.str().map(String::from)).collect();
+            self.moving = Some(Box::new(m));
+        }
         let mut files = vec![];
         if let Some(Json::Obj(o)) = a.get("files") { for (n, v) in o {
-            let packed = [".pdf", ".xlsx", ".docx"].iter().any(|e| n.to_lowercase().ends_with(e));
+            let packed = [".pdf", ".xlsx", ".docx", ".ttf", ".otf", ".woff"].iter().any(|e| n.to_lowercase().ends_with(e));
             files.push((n.to_string(), match v { Json::Str(s) if packed => lilavati_core::image::base64(s), Json::Str(s) => s.as_bytes().to_vec(), v => v.to_string().into_bytes() }));
         } }
         self.move_over(&files, a.get("rules"), a.get("name").and_then(Json::str).unwrap_or("Report"), a.get("do").and_then(Json::str) == Some("check"))
+    }
+    /// What a server keeps of moving a report over: fonts it brought, whom it learned from, and how it went.
+    pub fn ported(&self) -> Json {
+        let Some(m) = &self.moving else { return Json::Null };
+        let fonts = self.fonts.iter().map(|f| { let j = Json::obj().with("data", lilavati_core::image::to_base64(&f.1)); match f.0.strip_prefix("whole ") { Some(n) => j.with("name", n), None => j } }).collect::<Vec<_>>();
+        Json::obj().with("fonts", fonts).with("learned", m.cases.iter().filter(|c| c.used).map(|c| Json::from(c.name.as_str())).collect::<Vec<_>>()).with("round", m.round).with("last", m.last.map_or(Json::Null, |l| Json::Arr(vec![Json::from(l.0 as f64), Json::from(l.1)])))
     }
     /// The same for a program that has the files themselves.
     pub fn move_over(&mut self, files: &[(String, Vec<u8>)], rules: Option<&Json>, name: &str, check: bool) -> Result<String, String> {
