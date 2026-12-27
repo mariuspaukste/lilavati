@@ -70,7 +70,7 @@ export function waiting({ sheet, done }, w, decide, look) {
  * and mark(rev, label) if some can be kept for good.
  */
 export async function versions({ sheet, done, toast }, name, api) {
-  const BY = { person: 'A person', Claude: 'Claude', 'Claude, agreed': 'Claude, and you agreed', program: 'A program', new: 'Made', '': 'Changed' };
+  const BY = { person: 'A person', Claude: 'Claude', 'Claude, agreed': 'Claude, and you agreed', program: 'A program', backup: 'From a backup', new: 'Made', '': 'Changed' };
   const all = await api.versions(), list = el('div', { className: 'versions' });
   const tell = f => async (...a) => { try { await f(...a); } catch (e) { toast(e.message); } };
   all.forEach((v, i) => {

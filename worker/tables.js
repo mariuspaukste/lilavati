@@ -143,6 +143,8 @@ export class Tables {
     if (rows.length > ANSWER) throw new Error(`the answer has more than ${ANSWER} rows. Add things up, or choose fewer`);
     return { csv: csvOf(c.columnNames, rows), rows: rows.length };
   }
+  /** All of a table as CSV, for a copy. */
+  dump(name) { const c = this.sql.exec(`SELECT * FROM ${quoted(this.known(name).name)}`); return csvOf(c.columnNames, [...c.raw()]); }
   /** One thing to do, as it comes from the documents' side. */
-  serve({ does, name, csv, sql }) { return does === 'list' ? this.list() : does === 'put' ? this.put(name, csv) : does === 'add' ? this.add(name, csv) : does === 'change' ? this.change(sql) : does === 'undo' ? this.undo(name) : does === 'remove' ? this.remove(name) : this.ask(sql); }
+  serve({ does, name, csv, sql }) { return does === 'list' ? this.list() : does === 'dump' ? this.dump(name) : does === 'put' ? this.put(name, csv) : does === 'add' ? this.add(name, csv) : does === 'change' ? this.change(sql) : does === 'undo' ? this.undo(name) : does === 'remove' ? this.remove(name) : this.ask(sql); }
 }

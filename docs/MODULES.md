@@ -157,6 +157,7 @@ The page.
 | File | What it is for |
 |---|---|
 | [`app.js`](../web/app.js) | The page: starts the engine, passes it what hands and keys do, and shows the panels, menus and dialogs around the document. |
+| [`backups.js`](../web/backups.js) | Copies of the server on the page: what there is, making one, keeping it as a file, and bringing it back. The rules are in spec/backup.md. |
 | [`charts.js`](../web/charts.js) | Charts by Apache ECharts, for the page and for the server. The engine lays a chart out and asks for its drawing; this makes it as SVG, which stays sharp in a PDF. While someone looks, the same option runs as a live chart. |
 | [`claude.js`](../web/claude.js) | Claude on the page, editing through the same commands as Lua and MCP. Inside claude.ai it asks as the signed-in viewer. Anywhere else it uses your own Claude API key, sent only to api.anthropic.com. |
 | [`code.js`](../web/code.js) | The script of the document, beside what it makes. |
@@ -181,7 +182,7 @@ The page.
 | [`texts.js`](../web/texts.js) | The narrative library of a document: every text by score, a try-out with any facts, what is missing, and the way to translators and back. |
 | [`theme.js`](../web/theme.js) | How the tool itself looks: pixel art, in four seasons of light. Documents keep their own looks. Its pictures are SVG, painted here dot by dot. |
 | [`together.js`](../web/together.js) | A document that lives on a server, open in several places at once. Changes travel as whole documents and are joined element by element by the engine. |
-| [`zip.js`](../web/zip.js) | Several files in one: a .zip without packing, since PDFs are packed already. |
+| [`zip.js`](../web/zip.js) | Several files in one, and out again: a .zip (APPNOTE 6.3), written without packing, since PDFs are packed already. |
 
 ## worker
 
@@ -190,11 +191,23 @@ The server on Cloudflare.
 | File | What it is for |
 |---|---|
 | [`api.js`](../worker/api.js) | The same documents over plain HTTP, for programs that aren't Claude: send a payload, get a PDF. MCP describes its own tools; this is described by OpenAPI. |
+| [`backup.js`](../worker/backup.js) | What goes into a copy of the server, how it becomes a file, and how it comes back. Where copies stand is the matter of copies.js. The rules are in spec/backup.md. |
+| [`common.js`](../worker/common.js) | Small things that all parts of the server need to agree on. |
+| [`copies.js`](../worker/copies.js) | Copies of the server, in a database of their own: lists of what there was, and the parts that they name, each stored once and known by its SHA-256. The rules are in spec/backup.md. |
+| [`drafts.js`](../worker/drafts.js) | Changes by Claude that wait beside a document until a person says yes. |
+| [`fonts.js`](../worker/fonts.js) | Fonts beside the built-in ones, for all documents of a server. |
+| [`health.js`](../worker/health.js) | Which documents have stopped working, found before somebody needs one. The rules are in spec/health.md. |
 | [`index.js`](../worker/index.js) | Lilavati for Claude, on Cloudflare: an MCP server and documents that open live in the page. Everything is behind a secret in the address. |
+| [`library.js`](../worker/library.js) | What documents use of each other: components of one in another, and answers of queries. Whoever asks gets only what is theirs to have. |
 | [`links.js`](../worker/links.js) | Who may open what. Every document has three links that follow from the secret of the server, and any number of others that are given out one by one, with an end or without. Both kinds can be cancelled. |
+| [`mcp.js`](../worker/mcp.js) | What Claude talks to: the Model Context Protocol, and the tools that are about the server. Those about one document are the engine's own. |
 | [`originals.js`](../worker/originals.js) | PDFs that another system made, kept with the document that has to give the same: for each person the payload and the old PDF. Whoever changes the script sees for all of them at once what still differs. |
 | [`owner.js`](../worker/owner.js) | The owner signs in with a passkey: the fingerprint, face or code of a device. Until there is one, the owner's link alone opens the list, and whoever has it may add the first. After that only someone signed in can add another. |
+| [`queries.js`](../worker/queries.js) | What documents get of the owner's tables: answers of queries that the owner wrote, never the tables themselves. |
 | [`shelf.js`](../worker/shelf.js) | What the owner's page on the list asks for: documents, links, tables and queries, and signing in. The key in the address is the owner's, and once there is a passkey, a word from it has to come along. |
-| [`space.js`](../worker/space.js) | Documents that Claude and people work on together. This part knows nothing of Cloudflare: it gets the engine, a place to keep things and a way to send. |
+| [`space.js`](../worker/space.js) | Documents that Claude and people work on together. This part knows nothing of Cloudflare: it gets the engine, a place to keep things and a way to send. It is the one door to all parts below, so none of them has to know another. |
+| [`store.js`](../worker/store.js) | Where a server keeps things: strings and bytes by name, in a SQLite database. A row holds at most 2 MB, so larger ones take several. |
 | [`tables.js`](../worker/tables.js) | The owner's own data, in a database apart from the documents. Reports never see it. They get the answers to queries that the owner has written, and each query says which documents may ask it. |
+| [`tools.js`](../worker/tools.js) | The tools for Claude that are about the server: what each is for, and what it does. A new one is an entry in both lists; tests/mcp.mjs asks for the rest. |
+| [`versions.js`](../worker/versions.js) | What happened to a document: its versions, who made them and when. |
 | [`view.js`](../worker/view.js) | What Claude shows in a chat: a document and its script. This is a page of its own that runs inside the chat, by the rules of MCP Apps. It gets everything through the chat, and fetches nothing itself but the library D3. |

@@ -19,6 +19,7 @@ export const openapi = {
   security: [{ key: [] }],
   paths: {
     '/api/documents': { get: { operationId: 'listDocuments', summary: 'All documents, newest first', responses: { 200: { description: 'Names and times', content: json({ type: 'array', items: { $ref: '#/components/schemas/Document' } }) }, 401: problem('The key is missing or wrong') } } },
+    '/api/backup': { get: { operationId: 'backup', summary: 'Everything on this server as one .zip, to keep somewhere else', description: 'Scripts as .lua, tables as .csv, and backup.json with the rest. Never has links, passkeys or the key. The page brings such a file back. spec/backup.md describes it.', responses: { 200: { description: 'The file', content: { 'application/zip': { schema: { type: 'string', format: 'binary' } } } } } } },
     '/api/documents/{name}': {
       parameters: [name],
       get: { operationId: 'describeDocument', summary: 'What a document asks for: its settings, and the sample payload it was made with', responses: { 200: { description: 'Settings and sample', content: json({ $ref: '#/components/schemas/Details' }) }, 404: problem('There is no such document') } },
@@ -61,7 +62,7 @@ export const openapi = {
       Originals: { type: 'object', required: ['originals'], properties: { originals: { type: 'array', items: { $ref: '#/components/schemas/Original' } }, may: { $ref: '#/components/schemas/May' }, left: { type: 'integer' } } },
       Compared: { type: 'object', required: ['is', 'score'], properties: { is: { type: 'string', enum: ['same', 'close', 'different', 'failed'] }, score: { type: 'number' }, error: { type: 'string' }, told: { type: 'string', description: 'The differences in words' }, text: { type: 'number', description: '% of words alike' }, placed: { type: 'number' }, styled: { type: 'number' }, drawn: { type: 'number' } }, additionalProperties: true },
       Problem: { type: 'object', required: ['error'], properties: { error: { type: 'string', description: 'What is wrong, in words' }, line: { type: 'integer', description: 'The line of the script, if it is there' } } },
-      Document: { type: 'object', required: ['name', 'changed'], properties: { name: { type: 'string' }, changed: { type: 'string', format: 'date-time' } } },
+      Document: { type: 'object', required: ['name', 'changed'], properties: { name: { type: 'string' }, changed: { type: 'string', format: 'date-time' }, rev: { type: 'integer' }, waiting: { type: 'boolean', description: 'Changes wait for a yes' }, stops: { type: 'object', description: 'Only if it doesn’t work any more', required: ['what'], properties: { line: { type: ['integer', 'null'] }, what: { type: 'string' } } }, unknown: { type: 'boolean', description: 'Nobody looked since something changed. Ask again' } } },
       Saved: { type: 'object', required: ['name', 'pages'], properties: { name: { type: 'string' }, pages: { type: 'integer' } } },
       Setting: { type: 'object', required: ['name', 'type'], properties: { name: { type: 'string' }, label: { type: 'string' }, type: { type: 'string', enum: ['text', 'color', 'number', 'toggle', 'choice', 'image', 'long', 'slot'] }, value: { type: ['string', 'number', 'boolean'] }, options: { type: 'array', items: { type: 'string' } } } },
       Details: { type: 'object', required: ['name', 'settings'], properties: { name: { type: 'string' }, pages: { type: 'integer' }, settings: { type: 'array', items: { $ref: '#/components/schemas/Setting' } }, payload: { description: 'The sample payload, whose shape yours should have' } } },
@@ -97,7 +98,8 @@ export async function api(space, request, path) {
   try {
     const m = request.method;
     if (what === 'documents' && n && form === 'versions' && m === 'GET') { if (!space.info(n)) throw new Wrong(404, `there is no document "${n}"`); return answer(space.versions(n)); }
-    if (what === 'documents' && !n && m === 'GET') return answer(space.all());
+    if (what === 'documents' && !n && m === 'GET') { space.look(); return answer(space.all()); }
+    if (what === 'backup' && !n && m === 'GET') return new Response(await space.backup.file(), { headers: { 'content-type': 'application/zip', 'cache-control': 'no-store', 'content-disposition': `attachment; filename="lilavati-${new Date().toISOString().slice(0, 10)}.zip"` } });
     if (what === 'documents' && n && !form) {
       if (m === 'GET') { load(); const s = E.call('@state'); return answer({ name: n, pages: s.page.count, settings: s.settings.filter(s => s.type !== 'panel'), payload: E.call('payload', {}) ?? undefined }); }
       if (m === 'PUT') return answer({ name: n, pages: space.save(n, await request.text(), mistake) });

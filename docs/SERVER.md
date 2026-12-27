@@ -73,6 +73,16 @@ Claude and programs work on the tables too. The tool `tables` makes them from CS
 
 At most 50,000 rows and 90 columns a table, and 20,000 rows an answer. On the command line, the answer is a file beside the document: `Sales by month.csv`.
 
+### Backups
+
+Every night at three a copy of everything is made: documents with their named versions and waiting changes, originals, tables, queries and fonts. Copies are in a database of their own, so deleting a document doesn't reach them. Seven days, four weeks and six months stay. **Server → Backups** on the list shows them, makes one, brings back one document or everything, and saves a copy as a `.zip` of ordinary files. Bringing back adds versions and deletes nothing.
+
+Copies are in the same Cloudflare account. To be safe also from losing that, let a program fetch `GET /api/backup` now and then, or save a file by hand. [The specification](../spec/backup.md) has every rule and the format of the file.
+
+### Documents that stopped
+
+If a document doesn't run any more, because a component, a query or the server changed, the list says so in red, with the line and the reason. Claude and programs are told in `stops`. [The rules](../spec/health.md).
+
 ## Requests of the list
 
 The address is `/me/shelf`, with `Authorization: Bearer` and the word from signing in. Without it the answer is 401. The address in the owner's link has a key in place of `me`, made from `KEY`, and works without a word as long as there is no passkey.
@@ -88,6 +98,10 @@ The address is `/me/shelf`, with `Authorization: Bearer` and the word from signi
 | `GET /me/tables`, `PUT`, `DELETE /me/tables/{name}` | The tables, keeps one from CSV, deletes it |
 | `GET`, `POST /me/queries` | The queries, tries the `sql` in the body |
 | `PUT`, `DELETE /me/queries/{name}` | Keeps `sql` and `documents`, deletes it |
+| `GET /me/copies`, `/me/copies/{id}` | Backups, and one of them as a `.zip` (`?list`: the names in it) |
+| `POST`, `PUT /me/copies` | Makes one now, takes one from a file |
+| `POST /me/copies/{id}` | Brings back everything, or one `document` |
+| `POST /me/health` | Looks at documents that nobody looked at since something changed: `left`, `stopped` |
 | `GET /me/owner` | The window for the passkey |
 
 ## A document right in the chat

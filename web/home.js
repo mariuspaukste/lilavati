@@ -100,7 +100,7 @@ export function home({ E, give, feed, open, now, title, blank, sheet, done, toas
     go.setAttribute('aria-label', t('Open') + ' ' + i.name);
     more.setAttribute('aria-label', `${i.name}: ${t('more')}`);
     more.onclick = () => { const r = more.getBoundingClientRect(); pop([r.right, r.bottom], menu, true); };
-    return el('div', { className: 'doc' }, go, el('div', { className: 'line' }, el('div', {}, el('b', {}, i.name), i.note ? el('small', { className: 'wait' }, i.note) : el('small', {}, when(i.changed))), more));
+    return el('div', { className: 'doc' }, go, el('div', { className: 'line' }, el('div', {}, el('b', {}, i.name), i.note ? el('small', { className: i.bad ? 'wait bad' : 'wait' }, i.note) : el('small', {}, when(i.changed))), more));
   }
   const card = i => tile({ ...i, key: i.id + ':' + i.changed, open: () => start(i) }, [
       ['Open', () => start(i)],
@@ -113,7 +113,7 @@ export function home({ E, give, feed, open, now, title, blank, sheet, done, toas
   ]);
 
   const drop = k => shelf('readwrite', s => s.delete(k));
-  const far = server({ letters, site, give, find, tile, sheet, done, toast, pop, pick, file: i => file(i), get, put, drop, changed: () => show(), readable, copy: async (name, text) => start(await add(name, text, { named: name })), local: { read, remove: async id => { await drop('item:' + id); if (current === id) { current = null; body = null; await drop('last'); } } } });
+  const far = server({ letters, site, give, find, tile, sheet, done, toast, pop, pick, file: i => file(i), download, get, put, drop, changed: () => show(), readable, copy: async (name, text) => start(await add(name, text, { named: name })), local: { read, remove: async id => { await drop('item:' + id); if (current === id) { current = null; body = null; await drop('last'); } } } });
   /** Something new, where templates are kept now. */
   const signed = async () => far.on || !!await get('word') && far.show();
   /** A document beside the one that is open, and the way to it by its name. `online`: that one is on a server. */

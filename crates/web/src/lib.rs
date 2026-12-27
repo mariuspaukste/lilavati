@@ -81,7 +81,7 @@ impl App {
         let arg = &*String::from_utf8_lossy(if matches!(name, "@unpack" | "@compare") { &[] } else { raw });
         // The phone layout is only for looking at. Everything else works on the
         // document itself, and the layout is made again from the result.
-        let flowed = !matches!(name, "@live" | "@charts" | "@drawn" | "@measured" | "@playing" | "@view" | "@boxes" | "@tip" | "@state" | "@asset" | "@font" | "@tools" | "@guide" | "@sketch" | "@compare" | "@names" | "@value" | "@tidy" | "@beside" | "@shot") && self.desk.ed.unflow();
+        let flowed = !matches!(name, "@live" | "@charts" | "@drawn" | "@measured" | "@playing" | "@view" | "@boxes" | "@tip" | "@state" | "@asset" | "@font" | "@tools" | "@guide" | "@sketch" | "@compare" | "@names" | "@value" | "@tidy" | "@beside" | "@shot" | "@stopped") && self.desk.ed.unflow();
         let r = if name == "@unpack" { self.desk.unpack(raw).map(|_| vec![]) } else if name == "@compare" { compared(raw) } else { self.answer(name, arg) };
         if flowed {
             self.desk.ed.reflow();
@@ -342,6 +342,8 @@ impl App {
             "@lua" => text(lilavati_script::run(&mut self.desk.ed, arg)?),
             "@tools" => text(Json::Arr(lilavati_script::tools()).to_string()),
             "@state" => text(self.state().to_string()),
+            // Only what stopped the script, for those who ask often: { line, what } or null.
+            "@stopped" => text(self.desk.mistake.as_ref().map_or(Json::Null, |m| Json::obj().with("line", m.line).with("what", &*m.what)).to_string()),
             "@asset" => text(arg.parse().ok().and_then(|i: usize| self.desk.ed.doc.assets.get(i)).map(|s| s.to_string()).unwrap_or_default()),
             "@font" => { let i: usize = arg.parse().map_err(|_| "no such font")?; Ok(FILES.get(i).copied().or_else(|| lilavati_core::fonts::get(i).map(|f| f.data)).ok_or("no such font")?.to_vec()) }
             // All fonts that were brought in, and names without a file that documents ask for.

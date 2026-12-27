@@ -1,6 +1,28 @@
-// Several files in one: a .zip without packing, since PDFs are packed already.
+// Several files in one, and out again: a .zip (APPNOTE 6.3), written without packing, since PDFs are packed already.
 const TABLE = Uint32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ n >>> 1 : n >>> 1; return n; });
 const crc = b => { let c = -1; for (const x of b) c = TABLE[(c ^ x) & 255] ^ c >>> 8; return ~c >>> 0; };
+/** What is in an archive: [name, bytes][]. Packed ones are unpacked, and each is held against its checksum. */
+export async function unzip(b) {
+  const v = new DataView(b.buffer, b.byteOffset, b.length), dec = new TextDecoder(), out = [];
+  let end = b.length - 22;
+  while (end >= 0 && end > b.length - 66000 && v.getUint32(end, true) !== 0x06054b50) end--;
+  if (end < 0 || v.getUint32(end, true) !== 0x06054b50) throw new Error('this is no .zip');
+  let at = v.getUint32(end + 16, true), all = 0;
+  for (let n = v.getUint16(end + 10, true); n > 0; n--) {
+    if (at + 46 > b.length || v.getUint32(at, true) !== 0x02014b50) throw new Error('its list is damaged');
+    const how = v.getUint16(at + 10, true), sum = v.getUint32(at + 16, true), size = v.getUint32(at + 20, true), big = v.getUint32(at + 24, true), long = v.getUint16(at + 28, true), from = v.getUint32(at + 42, true), name = dec.decode(b.subarray(at + 46, at + 46 + long));
+    at += 46 + long + v.getUint16(at + 30, true) + v.getUint16(at + 32, true);
+    if (name.endsWith('/')) continue;
+    if ((all += big) > 400e6) throw new Error('it is too large');
+    if (from + 30 > b.length) throw new Error(`${name} is cut off`);
+    const st = from + 30 + v.getUint16(from + 26, true) + v.getUint16(from + 28, true), raw = b.subarray(st, st + size);
+    if (raw.length !== size || how !== 0 && how !== 8) throw new Error(`${name} can’t be read`);
+    const is = how ? new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer().catch(() => new ArrayBuffer(0))) : raw;
+    if (is.length !== big || crc(is) !== sum) throw new Error(`${name} is damaged`);
+    out.push([name, is]);
+  }
+  return out;
+}
 /** files: [name, text or bytes][]. Gives the bytes of the archive. */
 export function zip(files) {
   const parts = [], list = [], enc = new TextEncoder();

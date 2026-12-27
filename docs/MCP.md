@@ -8,7 +8,7 @@ A usual order: `open`, `help`, then `import` or `write_script`, `picture`, `edit
 
 ## documents
 
-The documents in this space, newest first, and which one is open. templates_page is a link for the owner alone: it puts all of them on the list of templates in the page.
+The documents in this space, newest first, and which one is open. stops tells of one that doesn't work any more: the line and the reason. templates_page is a link for the owner alone: it puts all of them on the list of templates in the page.
 
 ## open
 
@@ -158,6 +158,14 @@ The open document against PDFs that another system made, for moving reports over
 | `ignore` | array of strings |  |
 | `areas` | array of arrays |  |
 | `tolerance` | number |  |
+
+## backups
+
+Copies of the whole server: documents, tables, queries, fonts. One is made every night. Without do: all there are, and why the last one failed if it did. do = make makes one now, which is wise before a large change. Only the person can bring one back, in the page: the button Server on the list, then Backups.
+
+| Argument | Type | |
+|---|---|---|
+| `do` | `list`, `make` |  |
 
 ## remove_document
 

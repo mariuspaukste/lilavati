@@ -158,6 +158,9 @@ const checks = {
     assert.equal(sure.csv, 'skill,score,en,lt\nOrder,1-3,"Hello {name}, begin with one drawer.","Sveiki, {name}, pradėkite nuo vieno stalčiaus."\n');
     assert.equal((await ask('POST', '/api/narrative', { files, rules: { take: 'nowhere/*' } })).status, 422);
   },
+  async 'backup.programs: everything as one file'() {
+    const { got, kind } = await ask('GET', '/api/backup'); assert.equal(kind, 'application/zip'); assert.equal(got.subarray(0, 2).toString(), 'PK');
+  },
   async 'every operation was tried'() { assert.deepEqual(Object.values(spec.paths).flatMap(p => Object.values(p)).map(o => o.operationId).filter(o => o && !met.has(o)), []); },
 };
 await suite('HTTP and its description', checks, process.argv.slice(3));

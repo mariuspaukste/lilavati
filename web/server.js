@@ -3,6 +3,7 @@
 // owner's tables.
 import { el } from './dom.js';
 import { t } from './i18n.js';
+import { backups } from './backups.js';
 import { versions, waiting } from './history.js';
 
 const MAY = { view: 'Read', fill: 'Fill in the settings', edit: 'Change everything' };
@@ -13,14 +14,14 @@ const day = s => new Date(s).toLocaleDateString([], { day: 'numeric', month: 'sh
  * site: the server of this page, or null. changed(): the list has to be made anew.
  * local: what this browser keeps, with read() and remove(id). readable(body): its text.
  */
-export function server({ letters, site, give, find, tile, sheet, done, toast, pop, pick, file, get, put, drop, copy, changed, local, readable }) {
+export function server({ letters, site, give, find, tile, sheet, done, toast, pop, pick, file, download, get, put, drop, copy, changed, local, readable }) {
   /** Its address, the word that signs in, what is there, and whether it answers. */
-  let at = null, word = null, all = [], locked = false, up = false, alone = false, later = false, draw = () => {};
+  let at = null, word = null, all = [], locked = false, up = false, alone = false, later = false, nocopy = null, draw = () => {};
   const box = el('section', { hidden: true }), row = (...c) => el('div', { className: 'row' }, ...c), button = (label, onclick, className = '') => el('button', { onclick, className }, label);
   const tell = f => async (...a) => { try { return await f(...a); } catch (e) { if (!e.locked) toast(e.message); } };
 
   async function ask(part, { method = 'GET', body, query = '', first = false } = {}) {
-    const r = await fetch(at.replace(/shelf$/, part) + query, { method, body: typeof body === 'string' || !body ? body : JSON.stringify(body), headers: word ? { authorization: 'Bearer ' + word } : {} }), j = await r.json().catch(() => ({ error: t('it doesn’t answer as a Lilavati server') }));
+    const r = await fetch(at.replace(/shelf$/, part) + query, { method, body: typeof body === 'string' || body instanceof Blob || !body ? body : JSON.stringify(body), headers: word ? { authorization: 'Bearer ' + word } : {} }), j = await r.json().catch(() => ({ error: t('it doesn’t answer as a Lilavati server') }));
     if (r.status === 401) { word = null; await drop('word'); locked = j.locked !== false; up = false; if (!first) await changed(); throw Object.assign(new Error(t('Sign in first.')), { locked: true }); }
     if (!r.ok || j.error && !j.name) throw new Error(j.error ?? r.status);
     return j;
@@ -28,7 +29,7 @@ export function server({ letters, site, give, find, tile, sheet, done, toast, po
   const one = (part, name) => `${part}/${encodeURIComponent(name)}`;
 
   /** The fonts of the server, once somebody is signed in. */
-  const raw = async (path, o = {}) => { const r = await fetch(at.replace(/shelf$/, 'fonts') + path, { ...o, headers: word ? { authorization: 'Bearer ' + word } : {} }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? r.status); return r; };
+  const raw = async (path, o = {}, part = 'fonts') => { const r = await fetch(at.replace(/shelf$/, part) + path, { ...o, headers: word ? { authorization: 'Bearer ' + word } : {} }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? r.status); return r; };
   const fonts = () => on() ? { put: (bytes, name) => raw(name ? '?name=' + encodeURIComponent(name) : '', { method: 'PUT', body: bytes }), drop: name => raw('/' + encodeURIComponent(name), { method: 'DELETE' }) } : null;
   let had = '';
   async function lettered() {
@@ -85,9 +86,11 @@ export function server({ letters, site, give, find, tile, sheet, done, toast, po
   badge.onclick = () => {
     if (!word && !on()) { alone = false; drop('alone').then(changed); return; }
     const r = badge.getBoundingClientRect();
-    pop([r.right, r.bottom], [['Data tables', tell(data)], '-', ...(locked ? [['Add another passkey', () => sign(true)], ['Sign out', out]] : [['Create a passkey', () => sign()], ['Take off this list', async () => { await drop('server'); at = null; changed(); }]])], true);
+    pop([r.right, r.bottom], [['Data tables', tell(data)], ['Backups', copies], '-', ...(locked ? [['Add another passkey', () => sign(true)], ['Sign out', out]] : [['Create a passkey', () => sign()], ['Take off this list', async () => { await drop('server'); at = null; changed(); }]])], true);
   };
   const on = () => up === true;
+
+  const copies = backups({ sheet, done, toast, pick, ask, raw: path => raw('', {}, path), tell, button, row, download, changed });
 
   /** Asks the server for its list. True if the templates are kept there. */
   async function show() {
@@ -95,7 +98,7 @@ export function server({ letters, site, give, find, tile, sheet, done, toast, po
     word ??= await get('word').catch(() => null) ?? null;
     alone = !word && !!await get('alone').catch(() => false);
     if (at && !alone) try {
-      if (word || !/\/me\/shelf$/.test(at)) { ({ documents: all, locked } = await ask('shelf', { first: true })); up = true; await lettered().catch(() => {}); }
+      if (word || !/\/me\/shelf$/.test(at)) { ({ documents: all, locked, backup: nocopy = null } = await ask('shelf', { first: true })); up = true; look(); await lettered().catch(() => {}); }
       else { const r = await fetch(at); locked = (await r.json()).locked !== false; up = false; all = []; }
     } catch (e) { all = []; if (!e.locked) { up = null; locked = !!word && locked; } if (word && !e.locked) toast(`${t('The server doesn’t answer')}: ${e.message}`); }
     else { up = false; all = []; }
@@ -103,10 +106,10 @@ export function server({ letters, site, give, find, tile, sheet, done, toast, po
     badge.textContent = t(on() ? 'Server' : 'Sign in');
     box.hidden = !on();
     const list = el('div', { className: 'list' }), script = async d => { const r = await ask(one('shelf', d.name)); for (const l of r.libraries) give(l); return r.script; };
-    box.replaceChildren(...all.length ? [list] : [el('p', { className: 'none' }, 'Nothing here yet. Make something new, bring in a file, or begin with an example.')]);
+    box.replaceChildren(...nocopy ? [el('p', { className: 'bad' }, `${t('No backup could be made')}: ${nocopy} `, button('Backups', copies))] : [], ...all.length ? [list] : [el('p', { className: 'none' }, 'Nothing here yet. Make something new, bring in a file, or begin with an example.')]);
     draw = () => {
       const q = find.value.toLowerCase().trim();
-      list.replaceChildren(...all.filter(d => d.name.toLowerCase().includes(q)).map(d => tile({ name: d.name, key: 'far:' + d.name + d.changed, changed: Date.parse(d.changed), note: d.waiting ? 'Claude suggests changes' : '', body: () => script(d), open: () => location.assign(d.links.edit) }, [
+      list.replaceChildren(...all.filter(d => d.name.toLowerCase().includes(q)).map(d => tile({ name: d.name, key: 'far:' + d.name + d.changed, changed: Date.parse(d.changed), note: d.stops ? `${t('It doesn’t work')}${d.stops.line ? `, ${t('line')} ${d.stops.line}` : ''}: ${d.stops.what}` : d.waiting ? 'Claude suggests changes' : '', bad: !!d.stops, body: () => script(d), open: () => location.assign(d.links.edit) }, [
         ['Open', () => location.assign(d.links.edit)],
         ['Rename', () => rename(d)],
         ['Make a copy', tell(async () => { await write(free(`${d.name} (${t('copy')})`), await script(d)); changed(); })],
@@ -122,6 +125,15 @@ export function server({ letters, site, give, find, tile, sheet, done, toast, po
     };
     draw();
     return on();
+  }
+
+  /** Documents that nobody looked at since something changed: does each still work? The list says so once it is known. */
+  let looking = false;
+  async function look() {
+    if (looking || !all.some(d => d.unknown)) return;
+    looking = true;
+    try { for (let i = 0, r; i < 50 && (r = await ask('health', { method: 'POST' })).left !== undefined; i++) { for (const d of all) { delete d.stops; const s = r.stopped.find(s => s.name === d.name); if (s) d.stops = s; } if (!r.left) { for (const d of all) delete d.unknown; draw(); break; } } } catch { /* The list is right without it. */ }
+    looking = false;
   }
 
   // ---- changing what is there

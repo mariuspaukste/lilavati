@@ -453,7 +453,8 @@ dialog .check input { width: auto; min-width: 18px; min-height: 18px; }
 .diff .plus { background: light-dark(#e3f5e9, #17382a); } .diff .minus { background: light-dark(#fce8e6, #46211f); }
 .diff mark { background: light-dark(#a9e2bd, #2c6b49); color: inherit; border-radius: 2px; } .diff .minus mark { background: light-dark(#f5b9b3, #84352f); }
 #suggest { position: absolute; z-index: 5; left: 50%; transform: translateX(-50%); bottom: calc(14px + env(safe-area-inset-bottom)); display: flex; gap: 10px; align-items: center; width: max-content; max-width: calc(100% - 20px); padding: 6px 6px 6px 14px; background: var(--panel); border: 1px solid var(--edge); border-radius: 8px; box-shadow: var(--shadow); }
-#home .doc .wait { color: var(--accent); font-weight: 600; }
+#home .doc .wait { color: var(--accent); font-weight: 600; } #home .doc .wait.bad { color: var(--bad); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+#home section > p.bad, dialog p.bad { color: var(--bad); }
 /* A lady and her parrot. */
 #home header .logo { width: 48px; height: 48px; border-radius: 8px; position: relative; flex: none; }
 #login .logo { width: 144px; height: 144px; border-radius: 12px; display: block; margin: 0 0 14px; }

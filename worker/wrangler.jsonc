@@ -4,6 +4,8 @@
   "build": { "command": "node prepare.mjs" },
   "compatibility_date": "2026-04-07",
   "durable_objects": { "bindings": [{ "name": "SPACE", "class_name": "SpaceObject" }] },
+  // Its name changes with each build, so that documents are looked at again.
+  "version_metadata": { "binding": "VERSION" },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SpaceObject"] }],
   // Keep what was set in the dashboard, such as KEY.
   "keep_vars": true,

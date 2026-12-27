@@ -130,7 +130,7 @@ const checks = {
   },
   async 'keys of a document don’t open the owner’s part'() {
     const key = decodeURIComponent((await use('share')).links.edit.split('#live=')[1]).split('/')[3];
-    for (const p of ['shelf', 'owner', 'tables', 'queries', 'links/Report']) assert.equal((await get(`${home}/${key}/${p}`)).status, 404, p);
+    for (const p of ['shelf', 'owner', 'tables', 'queries', 'links/Report', 'copies', 'health']) assert.equal((await get(`${home}/${key}/${p}`)).status, 404, p);
     for (const p of ['data', 'space', 'claude/mcp', 'link/x']) assert.equal((await get(`${home}/${p}`)).status, 404, p);
   },
   async 'a passkey locks the list, and signing in opens it'() {
@@ -143,7 +143,7 @@ const checks = {
     await page.until(() => document.querySelector('#toast')?.textContent.includes('signed in'));
     const part = await owners();
     assert.equal((await fetch(part + 'shelf')).status, 401, 'the link alone isn’t enough any more');
-    for (const p of ['tables', 'queries', 'links/Report']) assert.equal((await fetch(part + p)).status, 401, p);
+    for (const p of ['tables', 'queries', 'links/Report', 'copies', 'health']) assert.equal((await fetch(part + p)).status, 401, p);
     assert.equal((await fetch(part + 'shelf', { headers: { authorization: 'Bearer ' + 'a'.repeat(43) } })).status, 401);
     assert.equal((await fetch(part + 'owner/start', { method: 'POST', body: '{"add":true}', headers: { origin: home } })).status, 403, 'another address');
     await page.until(() => document.querySelector('#home .doc'));

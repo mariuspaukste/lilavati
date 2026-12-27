@@ -40,12 +40,21 @@ export async function shelf(space, owner, request, what, more, home, mine) {
     if (what === 'waiting' && n && m === 'POST') { const a = await body(); return answer('ask' in a ? space.asks(n, a.ask) : space.answerDraft(n, a)); }
     if (what === 'mark' && n && m === 'POST') { const a = await body(); return answer(space.mark(n, a.rev, a.label)); }
     if (what === 'shelf' && n && m === 'GET' && asks.has('rev')) return answer({ name: n, script: space.version(n, asks.get('rev')) });
-    if (what === 'shelf') return answer(!n && m === 'DELETE' ? await owner.out(asks.has('all') ? null : word) : !n ? { documents: await space.shelved(m), locked: owner.locked } : await space.shelved(m, n, m === 'PUT' ? await request.text() : ''));
+    if (what === 'shelf') return answer(!n && m === 'DELETE' ? await owner.out(asks.has('all') ? null : word) : !n ? { documents: await space.shelved(m), locked: owner.locked, ...space.store.get('nobackup') ? { backup: space.store.get('nobackup') } : {} } : await space.shelved(m, n, m === 'PUT' ? await request.text() : ''));
     if (what === 'links') {
       if (!space.info(n)) throw new Error(`there is no document "${n}"`);
       if (m === 'POST') return answer(space.links.give(n, await body()));
       if (m === 'DELETE') { if (!asks.get('id') && !asks.has('all')) throw new Error('say which link, or all'); space.links.cancel(n, asks.get('id')); }
       return answer({ links: await space.address(n), given: space.links.given(n) });
+    }
+    if (what === 'health') return answer(space.look());
+    if (what === 'copies') {
+      if (m === 'GET' && !n) return answer(await space.backup.all());
+      if (m === 'GET' && asks.has('list')) return answer(await space.backup.names(n));
+      if (m === 'GET') return new Response(await space.backup.file(n), { headers: { ...OPEN, 'content-type': 'application/zip' } });
+      if (m === 'PUT') return answer(await space.backup.take(new Uint8Array(await request.arrayBuffer())));
+      if (m === 'POST') return answer(n ? await space.backup.back(n, (await body()).document) : await space.backup.make());
+      return answer({ error: 'copies can’t be deleted' }, 405);
     }
     if (what === 'tables') return answer(m === 'PUT' ? await space.table({ does: 'put', name: n, csv: await request.text() }) : m === 'DELETE' ? await space.table({ does: 'remove', name: n }) : await space.table({ does: 'list' }));
     if (what === 'queries') {

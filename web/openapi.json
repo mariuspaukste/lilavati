@@ -52,6 +52,26 @@
     }
    }
   },
+  "/api/backup": {
+   "get": {
+    "operationId": "backup",
+    "summary": "Everything on this server as one .zip, to keep somewhere else",
+    "description": "Scripts as .lua, tables as .csv, and backup.json with the rest. Never has links, passkeys or the key. The page brings such a file back. spec/backup.md describes it.",
+    "responses": {
+     "200": {
+      "description": "The file",
+      "content": {
+       "application/zip": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/documents/{name}": {
    "parameters": [
     {
@@ -1477,6 +1497,35 @@
      "changed": {
       "type": "string",
       "format": "date-time"
+     },
+     "rev": {
+      "type": "integer"
+     },
+     "waiting": {
+      "type": "boolean",
+      "description": "Changes wait for a yes"
+     },
+     "stops": {
+      "type": "object",
+      "description": "Only if it doesn’t work any more",
+      "required": [
+       "what"
+      ],
+      "properties": {
+       "line": {
+        "type": [
+         "integer",
+         "null"
+        ]
+       },
+       "what": {
+        "type": "string"
+       }
+      }
+     },
+     "unknown": {
+      "type": "boolean",
+      "description": "Nobody looked since something changed. Ask again"
      }
     }
    },

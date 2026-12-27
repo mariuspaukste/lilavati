@@ -11,6 +11,9 @@ import { Tables } from './tables.js';
 import { Owner } from './owner.js';
 import { shelf } from './shelf.js';
 import { serve } from './originals.js';
+import { kept } from './store.js';
+import { Copies } from './copies.js';
+import { night } from './backup.js';
 
 const say = (body, status = 200) => new Response(body, { status, headers: { 'content-type': 'text/plain; charset=utf-8' } });
 
@@ -36,30 +39,6 @@ export default {
   },
 };
 
-const PART = 1_500_000;
-/** Strings and bytes by name. A row holds at most 2 MB, so larger ones take several. */
-function kept(sql) {
-  sql.exec('CREATE TABLE IF NOT EXISTS kept (k TEXT, part INTEGER, text INTEGER, v BLOB, PRIMARY KEY (k, part))');
-  const enc = new TextEncoder(), dec = new TextDecoder();
-  return {
-    get(k) {
-      const rows = sql.exec('SELECT text, v FROM kept WHERE k = ? ORDER BY part', k).toArray();
-      if (!rows.length) return null;
-      const all = new Uint8Array(rows.reduce((n, r) => n + r.v.byteLength, 0));
-      let at = 0;
-      for (const r of rows) { all.set(new Uint8Array(r.v), at); at += r.v.byteLength; }
-      return rows[0].text ? dec.decode(all) : all;
-    },
-    put(k, v) {
-      const b = typeof v === 'string' ? enc.encode(v) : v;
-      sql.exec('DELETE FROM kept WHERE k = ?', k);
-      for (let i = 0; i === 0 || i * PART < b.length; i++) sql.exec('INSERT INTO kept VALUES (?, ?, ?, ?)', k, i, typeof v === 'string' ? 1 : 0, b.slice(i * PART, (i + 1) * PART));
-    },
-    delete(k) { sql.exec('DELETE FROM kept WHERE k = ?', k); },
-    list(prefix) { return sql.exec('SELECT DISTINCT k FROM kept WHERE substr(k, 1, ?) = ?', prefix.length, prefix).toArray().map(r => r.k); },
-  };
-}
-
 export class SpaceObject extends DurableObject {
   async space(origin) {
     if (!this.ready) {
@@ -74,15 +53,28 @@ export class SpaceObject extends DurableObject {
       const links = { give: (n, o) => ring.give(here(), page, n, o), given: n => ring.given(here(), page, n), cancel: (n, id) => { ring.cancel(n, id); this.ctx.waitUntil(this.part(n)); }, move: (a, b) => { ring.move(a, b); this.ctx.waitUntil(this.part(a)); } };
       // The tables are in an object of their own, whose database holds nothing else.
       const tables = async o => { const r = await (await this.env.SPACE.get(this.env.SPACE.idFromName('data')).fetch(new Request('https://space/data', { method: 'POST', body: JSON.stringify(o) }))).json(); if (r.error) throw new Error(r.error); return r.is; };
+      // Copies stand in another one, which documents and tables can't reach. Nothing there can be deleted from here.
+      const wall = (path, o) => this.env.SPACE.get(this.env.SPACE.idFromName('copies')).fetch(new Request('https://space/copies/' + path, { method: 'POST', ...o })), told = async r => { const j = await r.json(); if (j.error) throw new Error(j.error); return j.is; };
+      const copies = { ask: async (does, o = {}) => told(await wall(does, { body: JSON.stringify(o) })), put: async (sum, b) => told(await wall('put/' + sum, { body: b })), part: async sum => { const r = await wall('part/' + sum, {}); if (!r.ok) throw new Error((await r.json()).error); return new Uint8Array(await r.arrayBuffer()); } };
       this.ring = ring;
       this.owner = new Owner(store, ring.mark);
       // Without charts everything else still works.
       await load().catch(e => console.error(e));
-      this.ready = new Space(await fromWasm(module), store, send, n => n === null ? ring.shelf(here(), page) : ring.links(here(), page, n), { settle, lib: new URL('lib/', page ?? 'https://mariuspaukste.github.io/lilavati/').href, links, tables, example: async n => { const r = await fetch(`${page}examples/${n}.lua`); return r.ok ? r.text() : null; } });
+      this.ready = new Space(await fromWasm(module), store, send, n => n === null ? ring.shelf(here(), page) : ring.links(here(), page, n), { settle, lib: new URL('lib/', page ?? 'https://mariuspaukste.github.io/lilavati/').href, links, tables, copies, engine: this.env.VERSION?.id ?? 'here', example: async n => { const r = await fetch(`${page}examples/${n}.lua`); return r.ok ? r.text() : null; } });
     }
+    // The nightly round, set again whenever there is none.
+    if (!this.clock) { this.clock = true; if (await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(night(this.env.TIMEZONE)); }
     const d = new Date().toLocaleDateString('sv', { timeZone: this.env.TIMEZONE || 'UTC' });
     if (d !== this.day) this.ready.E.text('@today', this.day = d);
     return this.ready;
+  }
+  /** At night: a copy of everything, and a look at all documents. */
+  async alarm() {
+    await this.ctx.storage.setAlarm(night(this.env.TIMEZONE));
+    const space = await this.space();
+    // What goes wrong is on the list of copies, and is no reason to be called again at once.
+    await space.backup.make('night').catch(() => {});
+    for (let i = 0; i < 40 && space.look({ ms: 5000 }).left; i++) await new Promise(ok => setTimeout(ok));
   }
   /** Those whose link was cancelled have to go. */
   async part(n) {
@@ -96,6 +88,13 @@ export class SpaceObject extends DurableObject {
     if (url.pathname === '/data') {
       this.tables ??= new Tables(this.ctx.storage.sql, f => this.ctx.storage.transactionSync(f));
       try { return Response.json({ is: this.tables.serve(await request.json()) }); } catch (e) { return Response.json({ error: e.message }); }
+    }
+    if (url.pathname.startsWith('/copies/')) {
+      const c = this.copies ??= new Copies(kept(this.ctx.storage.sql), f => this.ctx.storage.transactionSync(f)), [, , does, sum] = url.pathname.split('/');
+      try {
+        if (does === 'part') return new Response(await c.part(sum));
+        return Response.json({ is: await (does === 'put' ? c.put(sum, new Uint8Array(await request.arrayBuffer())) : c.serve(does, await request.json())) ?? null });
+      } catch (e) { return Response.json({ error: e.message }, { status: does === 'part' ? 422 : 200 }); }
     }
     const space = await this.space(request.headers.get('x-origin'));
     let [, role, ...rest] = url.pathname.split('/'), key = '';

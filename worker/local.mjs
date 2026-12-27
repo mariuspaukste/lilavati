@@ -35,7 +35,8 @@ function place(file) {
   const db = new DatabaseSync(file), sockets = new Set();
   const exec = (q, ...a) => { const s = db.prepare(q), names = s.columns().map(c => c.name), rows = names.length ? s.all(...a) : (s.run(...a), []); return { toArray: () => rows, columnNames: names, raw: () => rows.map(r => names.map(n => r[n]))[Symbol.iterator]() }; };
   const whole = f => { db.exec('BEGIN'); try { const r = f(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
-  const ctx = { waitUntil: p => p, storage: { sql: { exec }, transactionSync: whole }, acceptWebSocket: w => sockets.add(w), getWebSockets: () => [...sockets] };
+  let alarm = null;
+  const ctx = { waitUntil: p => p, storage: { sql: { exec }, transactionSync: whole, getAlarm: async () => alarm, setAlarm: async t => { alarm = t; } }, acceptWebSocket: w => sockets.add(w), getWebSockets: () => [...sockets] };
   const p = { sockets, wake() { p.object = new SpaceObject(ctx, env); } };
   p.wake();
   return p;
@@ -46,6 +47,8 @@ const { sockets } = named('main');
 /** Cloudflare puts objects to sleep; what matters must survive that. */
 export const sleep = () => { for (const p of places.values()) p.wake(); };
 process.on('SIGUSR2', sleep);
+/** The nightly round, whatever time it is. */
+process.on('SIGUSR1', () => named('main').object.alarm());
 
 const ask = (req, body) => worker.fetch(new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers: Object.fromEntries(Object.entries(req.headers).filter(([k]) => !['connection', 'upgrade', 'transfer-encoding', 'keep-alive'].includes(k))), body: body?.length ? body : undefined }), env);
 const server = createServer(async (req, res) => {
