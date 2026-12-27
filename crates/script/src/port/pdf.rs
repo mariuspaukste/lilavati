@@ -27,12 +27,12 @@ pub const GROWS: &str = r#"-- Below each row of a page: how far things move, bec
 local function below(rows)
   local o, sum = { [0] = 0 }, 0
   for i, r in ipairs(rows) do
-    local tall = r.least
+    local tall = r.least or 0
     for _, c in ipairs(r) do tall = math.max(tall, high('<div style="' .. c[2] .. '">' .. marked(c[1]) .. "</div>", c[3])) end
-    if r.is == false then sum = sum - r.room else sum = sum + tall - r.base end
+    if r.shift then sum = sum + r.shift elseif r.is == false then sum = sum - r.room else sum = sum + tall - r.base end
     o[i] = sum
     -- A list that is longer than the original's: more rows like the last.
-    for k, m in ipairs(r.more or {}) do if m then sum = sum + r.room o[i .. "_" .. k] = sum end end
+    for k, m in ipairs(r.more or {}) do if m then sum = sum + r.step o[i .. "_" .. k] = sum end end
     o[i] = sum
   end
   return o
@@ -43,8 +43,12 @@ end
 pub struct Band { pub page: usize, pub below: Option<usize>, pub at: Option<String>, pub range: Option<[f64; 2]>, pub when: Option<String>, pub live: String, pub top: String }
 /// How a page is put together from its parts.
 #[derive(Default)]
-pub struct Flow { pub bands: Vec<Band>, pub slots: std::collections::HashMap<String, usize>, pub wraps: std::collections::HashSet<String>, pub rows: Vec<(usize, Vec<Row>)>, pub step: bool, pub held: std::collections::HashMap<String, char> }
-pub struct Row { pub base: f64, pub least: f64, pub room: f64, pub is: Option<String>, pub cells: Vec<String>, pub more: Vec<String> }
+pub struct Flow { pub bands: Vec<Band>, pub slots: std::collections::HashMap<String, usize>, pub wraps: std::collections::HashSet<String>, pub rows: Vec<(usize, Vec<Row>)>, pub step: bool, pub held: std::collections::HashMap<String, char>, pub places: std::collections::HashMap<String, (String, String)>, pub centered: std::collections::HashSet<String>, pub drawn: std::collections::HashSet<String>, /// Paragraphs that go on on the next page: which, from which page, down to where, and where they go on.
+    pub spills: Vec<(String, usize, f64, f64)> }
+#[derive(Default)]
+pub struct Row { /// Moves everything below it by this much, for reasons of its own.
+    pub shift: Option<String>, pub base: f64, pub least: f64, pub room: f64, /// From one row of the list to the next.
+    pub step: f64, pub is: Option<String>, pub cells: Vec<String>, pub more: Vec<String> }
 
 
 pub fn shell(stem: &str, bytes: &[u8]) -> Result<Ported, String> { make(stem, sketch::shell(trace::trace(bytes)?)) }
@@ -81,8 +85,16 @@ pub fn make_in(stem: &str, s: Shell, flow: Flow) -> Result<Ported, String> {
             o += &format!("\n-- Page {}\n", i + 1);
             if let Some((_, r)) = flow.rows.iter().find(|r| r.0 == i) {
                 o += &format!("local d{} = below{{\n", i + 1);
-                for r in r { let cells: String = r.cells.iter().filter_map(|c| s.slots.iter().find(|x| x.id == *c)).map(|x| { let (_, css, w) = cloth(&s, x, true); format!(", {{ \"{}\", {}, {} }}", x.id, lua(&css), n(w)) }).collect(); o += &format!("  {{ base = {}, least = {}, room = {}{}{cells} }},\n", n(r.base * PX), n(r.least * PX), n(r.room * PX), r.is.as_ref().map_or(String::new(), |w| format!(", is = {w}")) + &if r.more.is_empty() { String::new() } else { format!(", more = {{ {} }}", r.more.join(", ")) }); }
+                for r in r { if let Some(w) = &r.shift { o += &format!("  {{ shift = {w} }},\n"); continue; } let cells: String = r.cells.iter().filter_map(|c| s.slots.iter().find(|x| x.id == *c)).map(|x| { let (_, css, w) = cloth(&s, x, true); format!(", {{ \"{}\", {}, {} }}", x.id, lua(&css), n(w)) }).collect(); o += &format!("  {{ base = {}, least = {}, room = {}{}{cells} }},\n", n(r.base * PX), n(r.least * PX), n(r.room * PX), r.is.as_ref().map_or(String::new(), |w| format!(", is = {w}")) + &if r.more.is_empty() { String::new() } else { format!(", step = {}, more = {{ {} }}", n(r.step * PX), r.more.join(", ")) }); }
                 o += "}\n";
+            }
+            if let Some((x, _, limit, _)) = flow.spills.iter().find(|x| x.1 == i).and_then(|q| s.slots.iter().find(|x| x.id == q.0).map(|x| (x, q.1, q.2, q.3))) {
+                let (_, css, w) = cloth(&s, x, true); let lead = x.lead * PX; let b = flow.slots.get(&x.id).and_then(|v| flow.bands[*v].below);
+                o += &format!("-- The last paragraph goes on on the next page: how many lines of it, and how many are here.\nlocal all{0} = math.floor(high('<div style=\"{css}\">' .. marked(\"{1}\") .. \"</div>\", {2}) / {3} + 0.5)\nlocal over{0} = math.min(all{0}, math.max(0, all{0} - math.floor(({4} - {5}) / {3}) - 1))\n", i + 1, x.id, n(w), n(lead), n((limit - x.lines[0].y) * PX), b.map_or("0".into(), |b| format!("d{}[{b}]", i + 1)));
+            }
+            if let Some((x, q, _, y)) = flow.spills.iter().find(|x| x.1 + 1 == i).and_then(|q| s.slots.iter().find(|x| x.id == q.0).map(|x| (x, q.1, q.2, q.3))) {
+                let (y0, css, w) = cloth(&s, x, true); let lead = x.lead * PX; let at = y0 + (y - x.lines[0].y) * PX;
+                o += &format!("if over{0} > 0 then html({1}, {{ x = {2}, y = P * {i} + {3}, w = {4}, cut = {{ (all{0} - over{0}) * {5}, 0 }} }}) end\n", q + 1, long(&format!("{}<div style=\"{css}\">{{{{ rich(\"{}\") }}}}</div>", strong(&s, x), x.id)), n(x.lines[0].x * PX), n(at), n(w), n(lead));
             }
         }
         let mut top = if i == 0 { String::new() } else { format!("P * {i} + ") };
@@ -99,15 +111,17 @@ pub fn make_in(stem: &str, s: Shell, flow: Flow) -> Result<Ported, String> {
         } }
         if !band.live.is_empty() { out += &draw(&band.live, "", band.range); }
         let (mut singles, mut looks, mut blocks): (String, Vec<String>, String) = (String::new(), vec![], String::new()); let mut span = [f64::MAX, f64::MIN];
-        for x in s.slots.iter().filter(|x| flow.slots.get(&x.id).map_or(x.page == i && (v == 0 || flow.bands[v - 1].page != i), |b| *b == v)) {
+        for x in s.slots.iter().filter(|x| !flow.drawn.contains(&x.id)).filter(|x| flow.slots.get(&x.id).map_or(x.page == i && (v == 0 || flow.bands[v - 1].page != i), |b| *b == v)) {
             let l = &x.lines[0]; let q = &l.pieces[0]; let wraps = flow.wraps.contains(&x.id);
             let whole = !wraps && x.lines.len() == 1 && l.pieces.len() == 1 && sketch::stretches(&t.faces[q.face], q, l.x).len() == 1;
             if whole {
                 span = [span[0].min(l.y - q.size * 1.2), span[1].max(l.y + q.size * 0.4)];
                 let k = sketch::look(t, q); let c = looks.iter().position(|y| *y == k).unwrap_or_else(|| { looks.push(k); looks.len() - 1 });
                 let (px, held) = match flow.held.get(&x.id) { Some('r') => (l.end, " text-anchor=\"end\""), Some(_) => ((l.x + l.end) / 2.0, " text-anchor=\"middle\""), None => (l.x, "") };
+                if let Some((x2, y2)) = flow.places.get(&x.id) { singles += &format!("<text class=\"t{c}\" x=\"{x2}\" y=\"{y2}\"{held}>{{{{ words(\"{}\") }}}}</text>\n", x.id); continue; }
                 singles += &format!("<text class=\"t{c}\" x=\"{}\" y=\"{}\"{held}>{{{{ words(\"{}\") }}}}</text>\n", n(px), n(l.y), x.id);
-            } else { blocks += &block(&s, x, &top, wraps); }
+            } else if let Some(q) = flow.spills.iter().find(|q| q.0 == x.id) { let b = block(&s, x, &top, true, false); let b = b.trim_end().trim_end_matches("})").trim_end().to_string(); blocks += &format!("if over{0} < all{0} then {b}, cut = {{ 0, over{0} > 0 and (all{0} - over{0}) * {1} or 0 }} }}) end\n", q.1 + 1, n(x.lead * PX)); }
+            else { blocks += &block(&s, x, &top, wraps, flow.centered.contains(&x.id)); }
         }
         if !singles.is_empty() { out += &draw(&format!("\n{singles}"), &looks.iter().enumerate().map(|(i, l)| format!(".t{i}{{{l}}}")).collect::<String>(), Some(span)); }
         out += &blocks;
@@ -117,9 +131,9 @@ pub fn make_in(stem: &str, s: Shell, flow: Flow) -> Result<Ported, String> {
     Ok(Ported { script: o, words, fonts, notes: t.notes.clone(), pages: count, texts: s.slots.len() })
 }
 /// A paragraph that fills its lines by itself, with the first one exactly where it was.
-fn block(s: &Shell, x: &Slot, top: &str, wraps: bool) -> String {
+fn block(s: &Shell, x: &Slot, top: &str, wraps: bool, centered: bool) -> String {
     let (y, css, w) = cloth(s, x, wraps); let strong = strong(s, x);
-    format!("html({}, {{ x = {}, y = {}, w = {} }})\n", long(&format!("{strong}<div style=\"{css}\">{{{{ rich(\"{}\") }}}}</div>", x.id)), n(x.lines[0].x * PX), top.to_string() + &n(y), n(w))
+    format!("html({}, {{ x = {}, y = {}, w = {} }})\n", long(&format!("{strong}<div style=\"{css}\">{{{{ rich(\"{}\") }}}}</div>", x.id)), n(x.lines[0].x * PX), if centered { format!("{top}{} - high('<div style=\"{}\">' .. marked(\"{}\") .. \"</div>\", {}) / 2", n(y + x.lines.len() as f64 * x.lead * PX / 2.0), css.replace('\'', "\\'"), x.id, n(w)) } else { top.to_string() + &n(y) }, n(w))
 }
 /// Where a paragraph begins, its style, and its width.
 fn cloth(s: &Shell, x: &Slot, wraps: bool) -> (f64, String, f64) {
@@ -137,6 +151,6 @@ fn cloth(s: &Shell, x: &Slot, wraps: bool) -> (f64, String, f64) {
 fn strong(s: &Shell, x: &Slot) -> String {
     let t = &s.t; let f = &t.faces[sketch::basis(t, &x.lines)];
     let mut strong = String::new();
-    for p in x.lines.iter().flat_map(|l| &l.pieces) { let g = &t.faces[p.face]; if g.family != f.family && (g.weight > f.weight || g.bold) { strong = format!("<style>b {{ font-family: {}; font-weight: {} }}</style>", sketch::quoted(&g.family), if g.bold { "bold" } else { "normal" }); break; } }
+    for p in x.lines.iter().flat_map(|l| &l.pieces) { let g = &t.faces[p.face]; if g.family != f.family && (g.weight > f.weight || g.bold || g.family.starts_with(&*f.family)) { strong = format!("<style>b {{ font-family: {}; font-weight: {} }}</style>", sketch::quoted(&g.family), if g.bold { "bold" } else { "normal" }); break; } }
     strong
 }

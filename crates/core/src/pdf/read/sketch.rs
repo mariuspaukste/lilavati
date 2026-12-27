@@ -264,15 +264,17 @@ fn paragraphs(t: &Traced, page: usize, all: &[&Letters]) -> Vec<Slot> {
             }
             for p in &l.pieces {
                 let f = &t.faces[p.face]; let txt: String = p.chars.iter().map(|c| c.0).collect(); let b = &t.faces[base];
-                let mark = if f.family == b.family || f.weight >= 500 { match (f.bold && !b.bold || f.weight > b.weight + 50 && !b.bold, f.italic && !b.italic) { (true, true) => "***", (true, _) => "**", (_, true) => "*", _ => "" } } else { "" };
+                // The same font drawn thicker comes as a second one of the same name.
+                let sister = f.family != b.family && f.family.strip_prefix(&*b.family).is_some_and(|r| r.chars().all(|c| c.is_ascii_digit() || c == ' '));
+                let mark = if sister { "**" } else if f.family == b.family || f.weight >= 500 { match (f.bold && !b.bold || f.weight > b.weight + 50 && !b.bold, f.italic && !b.italic) { (true, true) => "***", (true, _) => "**", (_, true) => "*", _ => "" } } else { "" };
                 if !w.is_empty() && !w.ends_with([' ', '\n']) && p.chars[0].1 > 0.0 { let gap = l.pieces.iter().take_while(|q| !std::ptr::eq(*q, p)).last().map_or(0.0, |q| p.chars[0].1 - q.end); if gap > 0.13 * p.size { w.push(' '); } }
-                w += mark; w += &txt.trim_end().replace('*', "\\*"); w += mark;
+                let body = txt.trim(); if mark.is_empty() { w += &txt.replace('*', "\\*"); } else { if txt.starts_with(' ') && !w.ends_with(' ') && !w.is_empty() { w.push(' '); } w += mark; w += &body.replace('*', "\\*"); w += mark; if txt.ends_with(' ') { w.push(' '); } }
             }
         }
         // Room up to where the next word would have fitted: half of it is a good guess.
         if hint < f64::MAX && hint > full { s.wide = (full + hint) / 2.0; }
         s.room = [full, if hint > full { hint } else { f64::MAX }];
-        s.words = w;
+        s.words = w.trim_end().to_string();
     }
     o
 }
