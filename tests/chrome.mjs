@@ -113,7 +113,7 @@ export async function chrome() {
         const codes = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35, F1: 112, F2: 113, F8: 119, F12: 123, PageDown: 34, PageUp: 33 };
         const code = codes[key] ?? key.toUpperCase().charCodeAt(0);
         const text = key === 'Enter' ? '\r' : key.length === 1 && !(modifiers & 7) ? key : undefined;
-        const what = { key, code: key.length === 1 ? 'Key' + key.toUpperCase() : key, windowsVirtualKeyCode: code, modifiers };
+        const what = { key, code: { '[': 'BracketLeft', ']': 'BracketRight' }[key] ?? (key.length === 1 ? 'Key' + key.toUpperCase() : key), windowsVirtualKeyCode: code, modifiers };
         await to('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...what, text });
         await to('Input.dispatchKeyEvent', { type: 'keyUp', ...what });
       },

@@ -81,7 +81,7 @@ impl App {
         let arg = &*String::from_utf8_lossy(if matches!(name, "@unpack" | "@compare") { &[] } else { raw });
         // The phone layout is only for looking at. Everything else works on the
         // document itself, and the layout is made again from the result.
-        let flowed = !matches!(name, "@live" | "@charts" | "@drawn" | "@measured" | "@playing" | "@view" | "@boxes" | "@tip" | "@state" | "@asset" | "@font" | "@tools" | "@guide" | "@sketch" | "@compare" | "@names" | "@value" | "@tidy") && self.desk.ed.unflow();
+        let flowed = !matches!(name, "@live" | "@charts" | "@drawn" | "@measured" | "@playing" | "@view" | "@boxes" | "@tip" | "@state" | "@asset" | "@font" | "@tools" | "@guide" | "@sketch" | "@compare" | "@names" | "@value" | "@tidy" | "@beside" | "@shot") && self.desk.ed.unflow();
         let r = if name == "@unpack" { self.desk.unpack(raw).map(|_| vec![]) } else if name == "@compare" { compared(raw) } else { self.answer(name, arg) };
         if flowed {
             self.desk.ed.reflow();
@@ -94,6 +94,17 @@ impl App {
         });
     }
 
+    /// Another version of the open document, with the same data, that doesn't touch it.
+    fn aside(&self, script: &str) -> Result<lilavati_script::Desk, String> {
+        let mut d = lilavati_script::Desk::default();
+        let own = &self.desk.ed.doc.data;
+        d.ed.set_today(own.today);
+        d.ed.doc.data.library = own.library.clone();
+        d.ed.doc.data.charts = own.charts.clone();
+        d.ed.doc.data.reader = own.reader.clone();
+        d.open(script)?;
+        Ok(d)
+    }
     fn answer(&mut self, name: &str, arg: &str) -> Result<Vec<u8>, String> {
         let text = |s: String| Ok(s.into_bytes());
         match name {
@@ -118,6 +129,48 @@ impl App {
                 d.ed.doc.data.charts = self.desk.ed.doc.data.charts.clone();
                 d.open(arg)?;
                 Ok(d.ed.shot(lilavati_core::picture::View::Page, 0, 360.0, 0.0, 460.0).png)
+            }
+            // Which pages look otherwise in two versions of the open document: { old, now }.
+            "@beside" => {
+                let j = Json::parse(arg)?;
+                let mut both = vec![];
+                for k in ["old", "now"] { both.push(self.aside(j.get(k).and_then(Json::str).ok_or("old and now are missing")?)?); }
+                let count: Vec<u32> = both.iter().map(|d| d.ed.doc.page.count).collect();
+                // Small pictures, row by row: how much of the page each row is, and what is in it.
+                let mut small = |n: usize, p: u32| -> Option<(f32, u32, Vec<u8>)> {
+                    if p >= count[n] { return None; }
+                    let s = both[n].ed.shot(lilavati_core::picture::View::Page, p, 220.0, 0.0, 3000.0);
+                    match lilavati_core::image::decode(&s.png) { Some(lilavati_core::image::Picture::Raw { w, h, rgb, .. }) => Some((s.to / h as f32, w, rgb)), _ => None }
+                };
+                let mut pages = vec![];
+                for p in 0..count[0].max(count[1]).min(60) {
+                    // From a little above the first difference on, as much as there is room for.
+                    let (top, high) = match (small(0, p), small(1, p)) {
+                        (Some((k, w, a)), Some((_, _, b))) => {
+                            let row = w as usize * 3;
+                            let n = a.len().max(b.len()) / row;
+                            let off = |i: &usize| a.get(i * row..(i + 1) * row) != b.get(i * row..(i + 1) * row);
+                            let Some(first) = (0..n).find(off) else { continue };
+                            let last = (0..n).rev().find(off).unwrap_or(first);
+                            let top = (first as f32 * k - 50.0).max(0.0);
+                            (top, (last as f32 * k + 50.0 - top).clamp(220.0, 620.0))
+                        }
+                        _ => (0.0, 620.0),
+                    };
+                    pages.push(Json::obj().with("page", p).with("top", top).with("high", high));
+                }
+                lilavati_core::fonts::of_page(&self.desk.ed.doc.page);
+                text(Json::obj().with("old", count[0]).with("now", count[1]).with("pages", pages).to_string())
+            }
+            // A page of another version, or a part of it: { script, page, w, top, high }.
+            "@shot" => {
+                let j = Json::parse(arg)?;
+                let n = |k: &str, d: f64| j.get(k).and_then(Json::num).unwrap_or(d) as f32;
+                let (mut d, w) = (self.aside(j.get("script").and_then(Json::str).ok_or("script is missing")?)?, n("w", 800.0).clamp(50.0, 2000.0));
+                let k = w / d.ed.doc.page.w;
+                let s = d.ed.shot(lilavati_core::picture::View::Page, n("page", 0.0) as u32, w, n("top", 0.0), n("high", 2600.0 / k as f64) * k);
+                lilavati_core::fonts::of_page(&self.desk.ed.doc.page);
+                Ok(s.png)
             }
             // A PDF for one person, made aside: { payload, language, settings }. What is open stays as it is.
             "@filled" => {

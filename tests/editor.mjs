@@ -236,6 +236,38 @@ const checks = {
     await page.move(5, 5); await sleep(200);
     assert.match(await over('sise'), /no option sise/);
   },
+  async 'any block folds away, and nothing gets lost in it'() {
+    const whole = 'local total = 0\nfor i = 1, 3 do\n  if i > 1 then\n    total += i\n    text(`{total}`)\n  end\n  text("x")\nend\ncard{\n  text("one"),\n  text("two", { sise = 9 }),\n}\ntext(`All {total}`)\n';
+    const copied = () => page.run(() => { let s; const d = new DataTransfer(), a = document.querySelector('#code textarea'), at = [a.selectionStart, a.selectionEnd]; a.select(); a.dispatchEvent(new ClipboardEvent('copy', { clipboardData: d, bubbles: true, cancelable: true })); s = d.getData('text/plain') || a.value; a.setSelectionRange(...at); return s; });
+    const nums = () => page.run(() => document.querySelector('#code .nums').innerText.replace(/[^\d\n]/g, ''));
+    await fresh(whole); assert.equal(await said(), 'Works · 1 hint');
+    // The arrow beside the line, and the keys.
+    await page.click('#code .nums [data-n="2"]'); await settled();
+    assert.match(await text(), /^local total = 0\nfor i = 1, 3 do\n  ▸ 5 lines ·\w+\nend\ncard/); assert.equal(await copied(), whole); assert.equal(await said(), 'Works · 1 hint');
+    assert.match(await nums(), /^1\n2\n3\n8\n9\n/); await shot('fold');
+    await cursor('text("one'); await page.key('Control+Shift+['); await settled(); assert.match(await text(), /card\{\n  ▸ 2 lines ·\w+\n\}/); assert.equal(await copied(), whole);
+    // What is written elsewhere leaves the folds alone, and lines are counted in the whole script.
+    await cursor('All {total}`)\n'); await page.type('nothing("x")'); await settled(); assert.match(await said(), /^Line 14: /); assert.match(await text(), /▸ 5 lines[^]*▸ 2 lines/);
+    await page.key('Control+z'); await settled(); assert.equal(await copied(), whole);
+    // A hint opens the fold that it is in.
+    await page.key('F8'); await settled(); assert.match(await text(), /sise/); assert.match(await text(), /▸ 5 lines/);
+    await page.key('Control+.'); await settled(); assert.match(await text(), /size = 9/);
+    // A name changes in folds as well.
+    await cursor('local tot'); await page.key('F2'); await sleep(200); await page.type('sum'); await page.key('Enter'); await settled();
+    const now = whole.replaceAll('total', 'sum').replace('sise', 'size'); assert.equal(await copied(), now); assert.equal(await said(), 'Works');
+    // Lines with a fold among them move in and become comments as a whole.
+    await page.click('#code .nums [data-n="2"]'); await settled(); await cursor(await text(), true);
+    await page.key('Control+/'); await settled(); assert.equal(await copied(), now.trimEnd().split('\n').map(l => '-- ' + l).join('\n') + '\n');
+    await page.key('Control+/'); await settled(); assert.equal(await copied(), now);
+    await cursor(await text(), true); await page.key('Tab'); await page.key('Shift+Tab'); await settled(); assert.equal(await copied(), now);
+    await page.key('Shift+Alt+F'); await settled(); assert.equal(await copied(), now);
+    // All at once, and the search looks into them.
+    await page.key('Control+f'); await settled(); if ((await page.run(() => document.querySelector('#code .jump').innerText)).includes('Open all')) { await tap('Open all'); await settled(); }
+    assert.equal(await text(), now); await tap('Fold all'); await settled(); assert.equal((await text()).match(/▸/g).length, 2); assert.equal(await copied(), now);
+    await page.run(() => { const i = document.querySelector('#code .find input'); i.value = 'two'; i.dispatchEvent(new Event('input')); }); await sleep(100); await tap('card{'); await settled();
+    assert.match(await text(), /text\("two"/); assert.equal(await page.run(() => document.querySelectorAll('#code .hits .on').length), 1);
+    await tap('Find'); await cursor('▸ 5'); await page.key('Enter'); await settled(); assert.equal(await text(), now);
+  },
   async 'long scripts stay quick'() {
     await fresh(SCRIPT + Array.from({ length: 4000 }, (_, i) => `-- line ${i}`).join('\n') + '\n');
     const t = await page.run(() => { const a = document.querySelector('#code textarea'), t = performance.now(); for (let i = 0; i < 10; i++) { a.setRangeText('x'); a.dispatchEvent(new Event('input')); } return (performance.now() - t) / 10; });

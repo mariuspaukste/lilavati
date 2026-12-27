@@ -61,6 +61,53 @@ export function diff(old, now, around = 2) {
   all.forEach((l, i) => { if (near[i]) { if (!near[i - 1]) places.push([]); places.at(-1).push(l); } });
   return { places, added: all.filter(l => l.k === '+').length, removed: all.filter(l => l.k === '-').length };
 }
+/** Two readings of a line as one: [text, ' ', '-' or '+'], what is gone before what is new. */
+function woven(old, now) {
+  const a = old.map(p => [...p]), b = now.map(p => [...p]), out = [], say = (s, k) => { if (!s) return; if (out.at(-1)?.[1] === k) out.at(-1)[0] += s; else out.push([s, k]); };
+  while (a.length || b.length) {
+    if (a[0]?.[1]) say(a.shift()[0], '-');
+    else if (b[0]?.[1]) say(b.shift()[0], '+');
+    else if (!a.length || !b.length) { for (const [s] of a.splice(0)) say(s, '-'); for (const [s] of b.splice(0)) say(s, '+'); }
+    else { const n = Math.min(a[0][0].length, b[0][0].length); say(a[0][0].slice(0, n), ' '); for (const l of [a, b]) { l[0][0] = l[0][0].slice(n); if (!l[0][0]) l.shift(); } }
+  }
+  return out;
+}
+/** A place as rows to show: { n, k: ' ', '-', '+' or '~' for a line with both, bits }. A line that changed in part is one row, which leaves more room on a phone. */
+export function rows(place) {
+  const out = [];
+  for (let i = 0; i < place.length;) {
+    if (place[i].k === ' ') { out.push({ n: place[i].n, k: ' ', bits: [[place[i].pieces[0][0], ' ']] }); i++; continue; }
+    const gone = [], news = [];
+    while (place[i]?.k === '-') gone.push(place[i++]);
+    while (place[i]?.k === '+') news.push(place[i++]);
+    const whole = (l, k) => ({ n: l.n, k, bits: [[l.pieces.map(p => p[0]).join(''), k]] });
+    for (let j = 0; j < Math.max(gone.length, news.length); j++) {
+      const a = gone[j], b = news[j];
+      if (a && b && (a.pieces.some(p => !p[1]) || b.pieces.some(p => !p[1]))) out.push({ n: b.n, k: '~', bits: woven(a.pieces, b.pieces) });
+      else { if (a) out.push(whole(a, '-')); if (b) out.push(whole(b, '+')); }
+    }
+  }
+  return out;
+}
+/** The new text with only some of the places changed, by their numbers. All others are as they were. */
+export function only(now, places, picks) {
+  const end = now.endsWith('\n') ? '\n' : '', lines = now.replace(/\n$/, '').split('\n');
+  for (let i = places.length - 1; i >= 0; i--) {
+    if (picks.includes(i)) continue;
+    const here = places[i].filter(l => l.k !== '-'), from = here.length ? here[0].n - 1 : 0;
+    lines.splice(from, here.length, ...places[i].filter(l => l.k !== '+').map(l => l.pieces.map(p => p[0]).join('')));
+  }
+  return lines.join('\n') + end;
+}
+/** What a place belongs to, in the words of the script: the nearest heading, table, function or note above it. */
+export function called(now, place) {
+  const lines = now.split('\n'), first = place.find(l => l.k === '+') ?? place.find(l => l.k !== '-'), n = Math.min(first?.n ?? 1, lines.length);
+  for (let i = n - 1; i >= 0 && i > n - 400; i--) {
+    const m = /\bheading\s*[({]\s*["`]([^"`]+)/.exec(lines[i]) ?? /^\s*(?:local\s+\w+\s*=\s*)?(?:texts|data|component)\s*\(\s*"([^"]+)"/.exec(lines[i]) ?? /^\s*(?:local\s+)?function\s+([\w.:]+)/.exec(lines[i]) ?? /^\s*--+\s*(\S.{2,40}?)\.?\s*$/.exec(lines[i]) ?? /label\s*=\s*"([^"]+)"/.exec(lines[i]);
+    if (m) return m[1].slice(0, 48);
+  }
+  return '';
+}
 /** The same as text, for those who read no colors. Long lines are cut around what changed. */
 export function told({ places }, most = 120) {
   const line = l => { const s = l.pieces.map(p => p[0]).join(''); if (s.length <= 240) return s; let at = 0; for (const p of l.pieces) { if (p[1]) break; at += p[0].length; } const from = Math.max(0, Math.min(at, s.length) - 60); return `${from ? '…' : ''}${s.slice(from, from + 220)}…`; };

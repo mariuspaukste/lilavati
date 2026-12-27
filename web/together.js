@@ -61,7 +61,7 @@ export function together({ E, address, start, update, busy, say, status, library
       else if (m.type === 'same') { queue.push(m); next(); }
       else if (m.type === 'fonts') fonts(m.fonts);
       else if (m.type === 'waiting') { if (may === 'edit') waiting(m.waiting); }
-      else if (m.type === 'decided') { if (m.error) say(m.error); else if (m.clashes) say(`Changed by both at once, and the other stayed: ${m.clashes[0]}`); }
+      else if (m.type === 'decided') { if (m.error) say(m.error); else if (m.kept && m.some) say('What you chose is in the document.'); else if (m.clashes) say(`Changed by both at once, and the other stayed: ${m.clashes[0]}`); }
       else if (m.type === 'history') { const w = asked.get(m.id); asked.delete(m.id); if (w) m.error ? w[1](new Error(m.error)) : w[0](m.is); }
       else if (m.type === 'gone') { say('This document was deleted. What you see is still here; use Save to keep it.'); api.leave(); }
       else if (m.type === 'over') { say('This link was cancelled. What you see is still here, but changes stay with you.'); api.leave(); }
@@ -81,7 +81,7 @@ export function together({ E, address, start, update, busy, say, status, library
   const api = {
     address,
     /** Claude's changes that wait: keep them, or not. */
-    decide(keep, time) { ws.send(JSON.stringify({ type: 'decide', keep, time })); },
+    decide(keep, time, only) { ws.send(JSON.stringify({ type: 'decide', keep, time, only })); },
     /** Something about earlier versions. */
     history(q) { return new Promise((ok, no) => { if (!met || ws?.readyState !== 1) return no(new Error('Not connected.')); const id = Math.random().toString(36).slice(2); asked.set(id, [ok, no]); ws.send(JSON.stringify({ type: 'history', id, ...q })); }); },
     get may() { return may; },

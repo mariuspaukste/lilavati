@@ -3,7 +3,7 @@
 import { t as say } from './i18n.js';
 import { OURS, WORDS, parts } from './paint.js';
 import { OPTIONS, SHAPES, entry } from './guide.js';
-import { behind, inward, outward } from './fold.js';
+import { behind, inward, outward, unfold } from './fold.js';
 
 const NAME = /^[A-Za-z_]\w*$/;
 /** Functions of Lua itself, by the table they are in. */
@@ -37,22 +37,29 @@ export function around(t, at) {
   return parts(t.slice(k, at), k);
 }
 
-export function names({ area, el, ask, value, spot, span, high, wide, put, go, strip, field, own, tables }) {
+export function names({ area, el, ask, value, reveal, spot, span, high, wide, put, go, strip, field, own, tables }) {
   let known = { names: [], tips: [], pairs: [] }, starts = [], text = '';
   const layer = el('div', { className: 'hits tips' }), card = el('div', { className: 'card-tip', hidden: true });
   // ---- places: the engine counts in the whole script, the editor in what is shown
   const place = ([l, c]) => { const n = inward(text, l + 1) - 1; return n < starts.length && !behind(text.slice(starts[n], starts[n + 1] - 1)) ? starts[n] + c : -1; };
   const outside = p => { const n = text.slice(0, p).split('\n').length; return { line: outward(text, n) - 1, col: p - starts[n - 1] }; };
-  const row = p => text.slice(0, p).split('\n').length;
+  const row = p => { let a = 0, z = starts.length; while (a < z) { const m = a + z >> 1; if (starts[m] <= p) a = m + 1; else z = m; } return a; };
   function learn() {
     text = area.value;
     starts = [0];
     for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) starts.push(i + 1);
     const j = text.length < 300000 ? ask() : {};
     known = {
-      names: (j.names ?? []).map(n => ({ ...n, at: place(n.at), from: place(n.from), to: place(n.to), uses: n.uses.map(place), writes: n.writes.map(place) })).filter(n => n.at >= 0),
+      // `far`: every place in the whole script, also where lines are folded away.
+      names: (j.names ?? []).map(n => ({ ...n, home: n.at, span: [n.from, n.to], at: place(n.at), from: place(n.from), to: place(n.to), uses: n.uses.map(place), writes: n.writes.map(place), far: [...new Map([n.at, ...n.writes, ...n.uses].map(p => [p.join(), p])).values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]) })),
       pairs: (j.pairs ?? []).map(([a, n, z, m]) => [place(a), n, place(z), m]),
-      tips: (j.tips ?? []).map(t => ({ ...t, at: place(t.at), to: place(t.to), fix: t.fix && { ...t.fix, at: place(t.fix.at), to: place(t.fix.to) } })).filter(t => t.at >= 0),
+      tips: (j.tips ?? []).map(t => {
+        const at = place(t.at), to = place(t.to), fix = t.fix && { ...t.fix, at: place(t.fix.at), to: place(t.fix.to) };
+        if (at >= 0) return { ...t, at, to, fix: fix && fix.at >= 0 && fix.to >= 0 ? fix : null };
+        // In a fold: its line is marked, and opens.
+        const n = inward(text, t.at[0] + 1) - 1, from = starts[n] ?? 0, line = text.slice(from).split('\n')[0], s = line.length - line.trimStart().length;
+        return { ...t, at: from + s, to: from + Math.max(s + 1, line.lastIndexOf(' ·')), fix: null, inside: t.at[0] + 1 };
+      }),
     };
     kept.clear();
     draw();
@@ -66,6 +73,7 @@ export function names({ area, el, ask, value, spot, span, high, wide, put, go, s
     const a = p - /\w*$/.exec(text.slice(0, p))[0].length, w = /^\w*/.exec(text.slice(a))[0];
     return w ? known.names.find(n => n.name === w && all(n).includes(a)) ?? null : null;
   }
+  const later = (a, b) => a[0] > b[0] || a[0] === b[0] && a[1] > b[1];
   // ---- marks in the text
   const box = (p, n, kind) => {
     const h = high(), one = css => { const b = el('b', { className: kind }); b.style.cssText = `${css};height:${h}px`; return b; };
@@ -111,10 +119,14 @@ export function names({ area, el, ask, value, spot, span, high, wide, put, go, s
   const mend = t => { const f = t.fix; put(f.at, f.to, f.put, f.put.length); };
   const titled = t => t.fix ? t.fix.title.startsWith('Put ') ? say('Put {0}').replace('{0}', t.fix.title.slice(4)) : say(t.fix.title) : say('Look');
   /** Mistakes and slips of these lines, each with its mending. */
-  const tips = (a, z) => fresh() ? known.tips.filter(t => row(t.at) >= a && row(t.at) <= z).slice(0, 4).map(t => t.fix ? chip(titled(t), t.what, () => mend(t), 'first tip') : chip('', t.what, () => go(row(t.at)), 'tip')) : [];
+  const tips = (a, z) => fresh() ? known.tips.filter(t => row(t.at) >= a && row(t.at) <= z).slice(0, 4).map(t => t.fix ? chip(titled(t), t.what, () => mend(t), 'first tip') : chip('', t.what, () => visit(t), 'tip')) : [];
+  /** To a hint, which may stand in a fold. */
+  function visit(t) { if (t.inside) { reveal(t.inside); t = known.tips.find(x => x.what === t.what && !x.inside) ?? t; } go(row(t.at), true, t.at, 0); }
   function rename(n) {
+    // Places that are folded away have to be changed too.
+    if (n.far.some(p => place(p) < 0)) { for (const p of n.far) if (place(p) < 0) reveal(p[0] + 1); n = known.names.find(x => x.home.join() === n.home.join()) ?? n; }
     const f = el('input', { value: n.name, ariaLabel: say('New name'), autocapitalize: 'off', autocomplete: 'off', spellcheck: false, size: Math.max(8, n.name.length + 4) }), note = el('small', {}, `${all(n).length} ×`);
-    const wrong = s => !NAME.test(s) || WORDS.has(s) ? say('Letters, digits and _ only') : s !== n.name && known.names.some(o => o.name === s && o.from <= n.to && o.to >= n.from) ? say('This name is taken') : '';
+    const wrong = s => !NAME.test(s) || WORDS.has(s) ? say('Letters, digits and _ only') : s !== n.name && known.names.some(o => o.name === s && !later(o.span[0], n.span[1]) && !later(n.span[0], o.span[1])) ? say('This name is taken') : '';
     const done = () => {
       const s = f.value.trim();
       if (s === n.name) return leave();
@@ -136,7 +148,9 @@ export function names({ area, el, ask, value, spot, span, high, wide, put, go, s
   function follow(p = area.selectionStart, on = false) {
     const n = at(p);
     if (!n) return false;
-    const list = all(n), k = list.findLastIndex(q => q <= p), to = on ? list[(k + 1) % list.length] : n.at;
+    const o = outside(p), k = n.far.findLastIndex(q => q[0] < o.line || q[0] === o.line && q[1] <= o.col), next = on ? n.far[(k + 1) % n.far.length] : n.far.find(q => q.join() === n.home.join());
+    if (place(next) < 0) reveal(next[0] + 1);
+    const to = place(next);
     go(row(to), true, to, n.name.length);
     return true;
   }
@@ -144,7 +158,7 @@ export function names({ area, el, ask, value, spot, span, high, wide, put, go, s
   function about(p = area.selectionStart) {
     const n = at(p), v = said(p), out = [];
     if (v) out.push(chip(v.name, `= ${v.text.length > 90 ? v.text.slice(0, 90) + '…' : v.text}`, () => { if (n) follow(p); }, 'holds'));
-    if (n && all(n).length > 1) out.push(chip(`${all(n).length} ×`, say('Next'), () => { follow(area.selectionStart, true); }));
+    if (n && n.far.length > 1) out.push(chip(`${n.far.length} ×`, say('Next'), () => { follow(area.selectionStart, true); }));
     if (n) out.push(chip(say('Rename'), '', () => rename(n)));
     return out;
   }
@@ -162,7 +176,7 @@ export function names({ area, el, ask, value, spot, span, high, wide, put, go, s
     for (const s of [t.slice(0, first) + 'nil' + t.slice(at), t.slice(0, start) + t.slice(end)]) {
       const n = t.slice(0, first).split('\n').length, k = JSON.stringify([root, path, n, first - start]);
       if (kept.has(k)) { v = kept.get(k); break; }
-      try { v = value({ name: root, path, line: outward(t, n) - 1, col: first - start, script: s }); } catch { v = null; }
+      try { v = value({ name: root, path, line: outward(t, n) - 1, col: first - start, script: unfold(s) }); } catch { v = null; }
       if (v?.values?.some(x => x.fields?.length)) { kept.set(k, v); break; }
     }
     const list = v?.values?.find(x => x.fields?.length)?.fields ?? (table ? table.cols.map(c => [c, '']) : []);
@@ -191,7 +205,7 @@ export function names({ area, el, ask, value, spot, span, high, wide, put, go, s
       if (w.length > 1) {
         for (const k of Object.keys(SHAPES)) if (!k.includes('_')) { const s = k !== w && fits(w, k); if (s) take(k, last.at, SHAPES[k], (entry(k)?.words[0] ?? '').replace(/`/g, '').split(/(?<=[.:]) /)[0] || (own().some(p => p.name === k) ? 'Component' : ''), s); }
         for (const x of all) { const s = x.name !== w && NAME.test(x.name) && fits(w, x.name); if (s) take(x.name, last.at, x.name, 'data', s + 2); }
-        const line = row(at), near = known.names.filter(n => row(n.from) <= line && row(n.to) >= line).map(n => [n.name, { local: 'yours', value: 'a value of this function', loop: 'of this loop', function: 'function', everywhere: 'yours' }[n.kind] ?? 'yours']);
+        const line = row(at), near = known.names.filter(n => n.from >= 0 && row(n.from) <= line && row(n.to) >= line).map(n => [n.name, { local: 'yours', value: 'a value of this function', loop: 'of this loop', function: 'function', everywhere: 'yours' }[n.kind] ?? 'yours']);
         for (const [, x] of t.matchAll(/\blocal\s+(?:function\s+)?([A-Za-z_]\w*)/g)) near.push([x, 'yours']);
         for (const [x, what] of near) { const s = x !== w && fits(w, x); if (s) take(x, last.at, x, what, s + 3); }
         for (const x of ['return', 'local', 'function', 'elseif', 'else', 'continue', 'break', 'payload', 'false', 'true', 'while', 'repeat', 'until']) { const s = x !== w && w.length > 2 && x.startsWith(w); if (s) take(x, last.at, x, '', 60); }
@@ -219,9 +233,11 @@ export function names({ area, el, ask, value, spot, span, high, wide, put, go, s
   return {
     layer, card, learn, draw, tips, about, offers, follow, hover, at, chain,
     rename: () => { const n = at(); if (n) rename(n); return !!n; },
+    /** Lines on which something begins that ends further down: [first, last]. */
+    get blocks() { return known.pairs.filter(([a, , z]) => a >= 0 && z >= 0).map(([a, , z]) => [row(a), row(z)]); },
     get count() { return known.tips.filter(t => t.level).length; },
     /** The next thing to look at after the cursor. */
-    next() { const l = known.tips.filter(t => t.level).sort((a, b) => a.at - b.at), t = l.find(t => t.at > area.selectionStart) ?? l[0]; if (t) go(row(t.at), true, t.at, 0); },
+    next() { const l = known.tips.filter(t => t.level).sort((a, b) => a.at - b.at), t = l.find(t => t.at > area.selectionStart) ?? l[0]; if (t) visit(t); },
     /** What is wrong on this line, if there is a better word for it than what stopped the script. */
     wrong: n => known.tips.find(t => t.level > 1 && row(t.at) === n)?.what,
   };

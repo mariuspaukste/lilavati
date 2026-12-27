@@ -157,7 +157,7 @@ export function server({ letters, site, give, find, tile, sheet, done, toast, po
   async function suggested(d) {
     const { waiting: w } = await ask(one('shelf', d.name), { query: '?waiting' });
     if (!w) return changed();
-    waiting({ sheet, done }, w, tell(async keep => { const r = await post('waiting', d.name, { keep, time: w.time }); toast(keep ? r.clashes ? `${t('Changed by both at once, and the other stayed')}: ${r.clashes[0]}` : 'The changes are in the document.' : 'The document stays as it was.'); changed(); }));
+    waiting({ sheet, done }, w, tell(async (keep, only) => { const r = await post('waiting', d.name, { keep, time: w.time, only }); toast(keep ? r.clashes ? `${t('Changed by both at once, and the other stayed')}: ${r.clashes[0]}` : 'The changes are in the document.' : 'The document stays as it was.'); changed(); }));
   }
   async function asks(d) {
     const { ask: now } = await ask(one('shelf', d.name), { query: '?waiting' });

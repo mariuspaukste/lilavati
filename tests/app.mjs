@@ -1,5 +1,6 @@
 // The view that Claude shows in a chat, with a small stand-in for the chat.
 //   node tests/app.mjs dist/lilavati.wasm
+import { gunzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -24,7 +25,7 @@ const chat = `<!DOCTYPE html><meta charset="utf-8"><style>body{margin:0}iframe{b
 const f = document.querySelector('iframe'), log = window.log = [], post = m => f.contentWindow.postMessage({ jsonrpc: '2.0', ...m }, '*');
 addEventListener('message', async e => { const m = e.data; if (e.source !== f.contentWindow || m?.jsonrpc !== '2.0') return; log.push(m);
   if (m.method === 'ui/initialize') post({ id: m.id, result: { protocolVersion: '2026-01-26', hostInfo: { name: 'test', version: '1' }, hostCapabilities: {}, hostContext: { theme: 'light', displayMode: 'inline', availableDisplayModes: ['inline', 'fullscreen'], safeAreaInsets: { top: 0, right: 0, bottom: 20, left: 0 } } } });
-  else if (m.method === 'ui/notifications/initialized') { const r = await (await fetch('/rpc', { method: 'POST', body: JSON.stringify({ method: 'tools/call', params: { name: 'show', arguments: { name: 'Cities' } } }) })).json(); post({ method: 'ui/notifications/tool-result', params: r.result }); }
+  else if (m.method === 'ui/notifications/initialized') { const r = await (await fetch('/rpc', { method: 'POST', body: JSON.stringify({ method: 'tools/call', params: { name: 'show', arguments: { name: decodeURIComponent(location.hash.slice(1)) || 'Cities' } } }) })).json(); post({ method: 'ui/notifications/tool-result', params: r.result }); }
   else if (m.method === 'ui/notifications/size-changed') f.style.height = m.params.height + 'px';
   else if (m.method === 'tools/call') { const r = await (await fetch('/rpc', { method: 'POST', body: JSON.stringify(m) })).json(); post({ id: m.id, ...(r.error ? { error: r.error } : { result: r.result }) }); }
   else if (m.method === 'ui/request-display-mode') { f.style.height = m.params.mode === 'fullscreen' ? '100vh' : '520px'; post({ id: m.id, result: { mode: m.params.mode } }); }
@@ -83,6 +84,27 @@ const checks = {
     assert.ok((await p.run(() => log.filter(m => m.method === 'tools/call').map(m => m.params))).some(c => c.name === 'panel_answer' && c.arguments.keep), 'Keep was pressed');
     assert.match((await use('read_script')).content[0].text, /Kaunas/);
     await other('edit_script', { edits: [{ old: 'Kaunas', new: 'Vilnius' }] }); await other('keep_changes', { said: 'yes' });
+  },
+  async 'some changes are kept and others not, unless they need each other'() {
+    const other = async (name, args = {}) => (await (await fetch(`http://127.0.0.1:${port}/${KEY}/mcp`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }), headers: { 'content-type': 'application/json', 'mcp-session-id': 'two' } })).json()).result;
+    const line = n => `text("Line ${n}")\n`, base = 'heading("A")\n' + [1, 2, 3, 4, 5, 6, 7, 8].map(line).join('');
+    await use('open', { name: 'Parts' }); await use('write_script', { script: base });
+    await other('open', { name: 'Parts' }); await other('write_script', { script: 'local word = "New"\n' + base.replace('"Line 7"', 'word') });
+    const wait = async () => { const r = JSON.parse((await use('panel_read', { name: 'Parts', part: 'changes' })).content[0].text); return { time: r.waiting.time, ...JSON.parse(gunzipSync(Buffer.from(r.gz, 'base64')).toString()) }; };
+    const w = await wait(); assert.equal(w.places.length, 2); assert.equal(w.places[1].name, 'A'); assert.deepEqual(w.places[1].rows.find(r => r.k !== ' ').bits.map(b => b[1]).includes(' '), true);
+    // The second uses what the first makes.
+    const no = await other('panel_answer', { name: 'Parts', keep: true, time: w.time, only: [1] }); assert.match(no.content[0].text, /don't work without the others/);
+    assert.ok((await wait()).places.length === 2, 'all of it still waits');
+// In the view of a phone: the second one is ticked off.
+    const p = await browser.open(url + '#Parts', { width: 390, height: 640 }); await sleep(1500);
+    if (process.env.LOOK) writeFileSync(process.env.LOOK + '/app-some.png', await p.picture());
+    await p.click([26, 228]); await sleep(300);
+    if (process.env.LOOK) writeFileSync(process.env.LOOK + '/app-some2.png', await p.picture());
+    assert.deepEqual(p.errors.filter(e => !/favicon|net::/.test(e)), []);
+    const yes = JSON.parse((await use('panel_answer', { name: 'Parts', keep: true, time: w.time, only: [0] })).content[0].text); assert.ok(yes.kept && yes.some);
+    await use('open', { name: 'Parts', existing: true }); const s = (await use('read_script')).content[0].text; assert.match(s, /local word/); assert.match(s, /Line 7/);
+    assert.equal((await other('changes')).content[0].text, 'Nothing is waiting.');
+    await use('open', { name: 'Cities', existing: true });
   },
   async 'someone changes the script there'() {
     const rev = JSON.parse((await use('panel_read', { name: 'Cities', part: 'script' })).content[0].text).rev;

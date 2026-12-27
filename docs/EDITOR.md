@@ -14,6 +14,7 @@ The script stands beside what it makes, and each change shows at once. The edito
 | **Another name** | `F2` renames it everywhere, also in `{ }` and `{{ }}`, and not where another thing has the same name | Rename |
 | **Ends** | `Enter` after `do`, `then` or `function()` adds the `end` | The same |
 | **Order** | `Shift+Alt+F`, or Find > Tidy up, puts lines as far in as they belong. Texts and tables stay as they are | Find > Tidy up |
+| **Blocks folded away** | The arrow beside a line, `Ctrl+Shift+[` and `]`, or Find > Fold all. A fold keeps every line: copying, renaming, searching and commenting out reach into it, and a hint or a mistake opens it | Tap the line, then Fold away. A tap on the fold opens it |
 | **Values** | Colors, numbers, choices and words of a line stand in the row below, to change without typing | Tap the line |
 | **The guide** | `F1` opens it at the word | Guide |
 
@@ -44,14 +45,14 @@ Compared in December 2026 with what the language servers for [Typst](https://git
 
 | | Here |
 |---|---|
-| Highlighting, folding of long tables, brackets and blocks that belong together | yes |
+| Highlighting, folding of tables and of any block, brackets and blocks that belong together | yes |
 | Completion by context, mistakes while typing, quick fixes | yes |
 | Hover, go to where a name is from, all uses, rename, outline, formatting | yes |
 | Values while it runs | yes, for every name |
 | From the result to its line and back | yes |
 | Phones | made for them: a tap chooses a line, and the keyboard comes only for typing |
 | Several cursors | no, see [LIMITS.md](LIMITS.md) |
-| Folding any block, types written by the author | no |
+| Types written by the author | no |
 
 ## For developers
 

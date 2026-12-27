@@ -23,7 +23,7 @@ const files = (where, ...names) => page.run((where, all) => { const d = new Data
 
 const checks = {
   async 'the link asks before a server is on the list'() {
-    await page.until(() => document.documentElement.dataset.ready);
+    await page.until(() => document.documentElement?.dataset.ready);
     assert.match(await page.until(() => document.querySelector('#sheet').innerText), /127\.0\.0\.1/);
     assert.equal(await page.run(() => location.hash), '', 'the key doesn’t stay in the address');
     await press('Show them', '#sheet'); await press('Later', '#login');
@@ -36,7 +36,7 @@ const checks = {
   },
   async 'a file goes into the database'() {
     await page.click('#back'); await far();
-    await files('#home', 'badge.svg'); await page.until(() => location.hash.includes('badge') && document.documentElement.dataset.ready); await sleep(600);
+    await files('#home', 'badge.svg'); await page.until(() => location.hash.includes('badge') && document.documentElement?.dataset.ready); await sleep(600);
     assert.ok((await listed()).names.includes('badge'));
     await page.click('#back'); await sleep(500); await press('Later', '#login'); await far();
     await press('badge: more', '#home main > section'); await press('Delete', '#pop'); await press('Delete', '#sheet'); await sleep(300);
@@ -49,7 +49,7 @@ const checks = {
     assert.equal(JSON.parse(await use('fonts')).fonts.length, 1);
     await use('open', { name: 'Fonts' }); await use('write_script', { script: 'page{ size = "A4", font = "Garden" }\ntext("**Hello**")\n' });
     const other = await browser.open(JSON.parse(await use('links')).look, { width: 900, height: 700 });
-    await other.until(() => document.documentElement.dataset.ready);
+    await other.until(() => document.documentElement?.dataset.ready);
     assert.ok(await other.until(() => [...document.fonts].some(f => f.family === 'lila7')), 'the letters came along');
     const pdf = Buffer.from(await (await fetch(JSON.parse(await use('links')).pdf)).arrayBuffer()).toString('latin1');
     assert.match(pdf, /LILAVA\+Garden-Bold/);
@@ -60,7 +60,7 @@ const checks = {
   async 'a Word file dropped on a shared document is there for Claude'() {
     await page.run(() => sessionStorage.clear());
     await press('From Claude: more', '#home main > section'); await press('Open', '#pop');
-    await page.until(() => document.querySelector('#live-badge')?.dataset.on === 'edit' && document.documentElement.dataset.ready);
+    await page.until(() => document.querySelector('#live-badge')?.dataset.on === 'edit' && document.documentElement?.dataset.ready);
     // What Claude changes from another chat waits here for a yes.
     const other = async (name, args = {}) => { const r = await (await fetch(`http://127.0.0.1:${port}/${KEY}/mcp`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }), headers: { 'content-type': 'application/json', 'mcp-session-id': 'two' } })).json(); return r.result.content.map(c => c.text).join('\n'); };
     await other('open', { name: 'From Claude' });
@@ -73,16 +73,38 @@ const checks = {
     await page.until(() => /Lakes/.test(document.querySelector('#code textarea').value) && !document.querySelector('#suggest'));
     await page.click('#menu'); await press('History', '#pop');
     assert.match(await page.until(() => document.querySelector('#sheet .version')?.innerText), /you agreed[^]*Lakes are meant/);
-    await page.run(() => document.querySelector('#sheet .version').click()); await page.until(() => document.querySelector('#sheet .diff mark')); await press('Close', '#sheet');
+    await page.run(() => document.querySelector('#sheet .version').click()); await page.until(() => document.querySelector('#sheet .diff ins')); await press('Close', '#sheet');
     await files('body', 'feedback.docx', 'feedback.texts.xlsx'); await press('Replace it', '#sheet'); await sleep(1500);
     await use('open', { name: 'From Claude', existing: true });
     assert.match(await use('read_script'), /texts\("library"/);
+  },
+  async 'only some of the changes are kept, and the page shows before and after'() {
+    const base = 'page{ size = "A4" }\nheading("Rivers")\ntext("Long and short ones.")\n\nspace(20)\nspace(20)\nspace(20)\nspace(20)\nheading("Lakes")\ntext("Deep ones, and a very long line that goes on and on, so that there is something to leave out where nothing changed at all, in the end quiet.")\n';
+    await use('open', { name: 'Waters' }); await use('write_script', { script: base });
+    const own = await browser.open(JSON.parse(await use('links')).edit, { width: 390, height: 760, phone: true });
+    await own.until(() => document.querySelector('#live-badge')?.dataset.on === 'edit' && document.documentElement?.dataset.ready);
+    const other = async (name, args = {}) => (await (await fetch(`http://127.0.0.1:${port}/${KEY}/mcp`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }), headers: { 'content-type': 'application/json', 'mcp-session-id': 'three' } })).json()).result.content[0].text;
+    await other('open', { name: 'Waters' }); await other('edit_script', { edits: [{ old: 'Long and short', new: 'Long and wide' }, { old: 'the end quiet', new: 'the end loud' }], note: 'Other words' });
+    const push = async (words, q) => { await own.touch(await own.until((w, q) => { const b = [...document.querySelectorAll(q + ' button')].find(b => b.offsetParent && b.innerText.trim().startsWith(w)); if (!b) return; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, words, q)); await sleep(300); };
+    await push('See', '#suggest');
+    await own.until(() => document.querySelectorAll('#sheet .sight img').length === 2 && [...document.querySelectorAll('#sheet .sight img')].every(i => i.complete && i.naturalWidth));
+    if (process.env.LOOK) writeFileSync(process.env.LOOK + '/changes.png', await own.picture());
+    assert.deepEqual(await own.run(() => [...document.querySelectorAll('#sheet .change .head b:first-child')].map(b => b.textContent).filter(s => /^[A-Z]/.test(s))), ['Rivers', 'Lakes']);
+    assert.deepEqual(await own.run(() => [...document.querySelectorAll('#sheet .change .mixed')].map(d => [d.querySelector('del').textContent, d.querySelector('ins').textContent])), [['short', 'wide'], ['quiet', 'loud']]);
+    assert.ok(await own.run(() => document.querySelector('#sheet').scrollWidth <= document.querySelector('#sheet').clientWidth + 1), 'nothing sticks out');
+    const seen = () => own.run(() => { const r = document.querySelector('#sheet .stay .main').getBoundingClientRect(); return r.top > 0 && r.bottom <= innerHeight; }); assert.ok(await seen(), 'Keep is in reach');
+    await own.run(() => document.querySelectorAll('#sheet .change input')[1].click()); await sleep(400);
+    if (process.env.LOOK) { await own.run(() => document.querySelector('#sheet .change').scrollIntoView()); await sleep(200); writeFileSync(process.env.LOOK + '/changes2.png', await own.picture()); }
+    await push('Keep 1 of 2', '#sheet');
+    await use('open', { name: 'Waters', existing: true }); assert.equal((await use('read_script')).includes('Long and wide'), true); assert.equal((await use('read_script')).includes('the end quiet'), true);
+    await sleep(300); assert.match(await own.run(() => document.querySelector('#code textarea').value), /wide[^]*quiet/); assert.deepEqual(own.errors, []);
+    await use('remove_document', { name: 'Waters' });
   },
   async 'originals of a shared document are there for all, and for Claude'() {
     const at = f => readFileSync(new URL(`migrate/feedback/${f}`, import.meta.url));
     await use('open', { name: 'Moved' }); await use('write_script', { script: at('report.lua').toString() });
     const own = await browser.open(JSON.parse(await use('links')).edit, { width: 1100, height: 800 });
-    await own.until(() => document.querySelector('#live-badge')?.dataset.on === 'edit' && document.documentElement.dataset.ready);
+    await own.until(() => document.querySelector('#live-badge')?.dataset.on === 'edit' && document.documentElement?.dataset.ready);
     const push = async (words, within) => { await own.click(await own.until((w, q) => { const b = [...document.querySelectorAll(q + ' button')].find(b => b.offsetParent && (b.getAttribute('aria-label') === w || b.innerText.trim().startsWith(w))); if (!b) return; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, words, within)); await sleep(300); };
     await own.click('#menu'); await push('Compare with originals', '#pop'); await sleep(300);
     await own.run(all => { const d = new DataTransfer(); for (const [n, b] of all) d.items.add(new File([Uint8Array.from(atob(b), c => c.charCodeAt(0))], n)); document.querySelector('#sheet').dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })); }, ['rita', 'tom'].flatMap(w => [[w + '.pdf', at(`old/${w}.pdf`).toString('base64')], [w + '.json', at(`people/${w}.json`).toString('base64')]]));

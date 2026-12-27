@@ -3,7 +3,7 @@ import { t as say } from './i18n.js';
 import { OURS, WORDS, depth, paint, parts, safe } from './paint.js';
 import { names } from './names.js';
 import { OPTIONS, SHAPES, entry, pane } from './guide.js';
-import { behind, fold, inward, outward, token, unfold } from './fold.js';
+import { HEAD, again, behind, each, fold, inward, outward, token, tuck, tucked, unfold } from './fold.js';
 /** Components of the document: their options help like those of any element. */
 let own = [];
 function learn(json) {
@@ -51,7 +51,7 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
   area.setAttribute('aria-label', 'Script');
   under.setAttribute('aria-hidden', 'true');
   nums.setAttribute('aria-hidden', 'true');
-  const said = el('button', { className: 'said', onclick: () => { if (wrong) go(wrong); else if (wise.count) wise.next(); } }), book = el('button', { onclick: () => read(guide.box.hidden), title: 'Every word of the script, with examples to put in (F1)' }, 'Guide'), seek = el('button', { onclick: () => search(box.querySelector('.find').hidden), title: 'Find, replace, and jump (Ctrl+F)' }, 'Find');
+  const said = el('button', { className: 'said', onclick: () => { if (wrong) go(folded(wrong) ? reveal(wrong_at) : wrong); else if (wise.count) wise.next(); } }), book = el('button', { onclick: () => read(guide.box.hidden), title: 'Every word of the script, with examples to put in (F1)' }, 'Guide'), seek = el('button', { onclick: () => search(box.querySelector('.find').hidden), title: 'Find, replace, and jump (Ctrl+F)' }, 'Find');
   const band = el('div', { className: 'band', hidden: true }), page = el('div', { className: 'sheet' }, band, nums, under, area), view = el('div', { className: 'scroll' }, page), grip = el('div', { className: 'grip' });
   const shape = el('button', { onclick: () => look() }), speech = el('button', { hidden: true, title: 'Language in which the document is shown', onclick: () => tongue(speech) });
   const strip = el('div', { className: 'strip', hidden: true });
@@ -64,7 +64,7 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
   page.prepend(marks);
   // Above the keyboard of a phone: signs that are far away there, and moving by one letter.
   const KEYS = [['⇥', 'Take the suggestion, or two spaces', () => offer ? offer() : type('  ')], ['↶', 'Undo', () => back(past, ahead)], ['"', '', () => pair('"')], ['( )', 'Round brackets', () => pair('(')], ['{ }', 'Curly brackets', () => pair('{')], ['=', '', () => type(area.value[area.selectionStart - 1] === ' ' ? '= ' : ' = ')], [',', '', () => type(', ')], ['←', 'Back by one letter', () => by_one(-1)], ['→', 'On by one letter', () => by_one(1)]];
-  let timer = 0, wrong = 0, marked = 0, last = null;
+  let timer = 0, wrong_at = 0, wrong = 0, marked = 0, last = null;
   const hold = e => e.preventDefault(), light = el('b', { className: 'light' }), keys = el('div', { className: 'keys' }, ...KEYS.map(([k, name, f]) => { const b = el('button', { onclick: f }, k); b.onpointerdown = b.onmousedown = hold; if (name) b.setAttribute('aria-label', say(name)); return b; }));
   // On a phone the keyboard takes half of the screen, so it comes only to who wants to type. A tap on a line chooses
   // it and shows what can be changed there. A tap on the chosen line, or the button at the end of the row, is for typing.
@@ -92,6 +92,8 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     if (area.value.split('\n')[n - 1].trim()) mark(n);
     pose();
   }
+  // A tap on a fold opens it.
+  area.addEventListener('click', e => { if (area.selectionStart === area.selectionEnd && !e.ctrlKey && !e.metaKey && folded(line_at(area.selectionStart))) { e.stopImmediatePropagation(); open_up(line_at(area.selectionStart)); if (touch) mark(line_at(area.selectionStart)); } });
   let before = null;
   area.addEventListener('pointerdown', () => { before = marked ? statement(area.value.split('\n'), marked) : null; });
   area.addEventListener('click', e => {
@@ -147,13 +149,13 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     if (t !== last) {
       last = t;
       // Very long files stay quick without colors.
-      const html = t.length < 300000 ? paint(t).replace(/▸ ([^\n<]*) ·\w+/g, (m, s) => `<i class="fold">${m.slice(0, 2 + s.length)}</i><i class="fold no">${m.slice(2 + s.length)}</i>`) : safe(t) + '\n';
+      const html = t.length < 300000 ? paint(t).replace(/▸ ([^\n]*) ·[^\n]*/g, m => m.replace(/<[^>]*>/g, '')).replace(/▸ ([^\n<]*) ·\w+/g, (m, s) => `<i class="fold">${m.slice(0, 2 + s.length)}</i><i class="fold no">${m.slice(2 + s.length)}</i>`) : safe(t) + '\n';
       if (wide) patch(lined(html)); else { under.innerHTML = html; drawn = []; }
     }
     const at = tops(), n = at.length - 1;
     let whole = 0;
     const count = t.split('\n').map(l => { const n = whole + 1; whole += behind(l)?.n ?? 1; return n; });
-    const beside = Array.from({ length: n }, (_, i) => (i + 1 === wrong ? `<b>${count[i]}</b>` : i + 1 === marked ? `<u>${count[i]}</u>` : count[i]) + '\n'.repeat(at[i + 1] - at[i])).join('');
+    const beside = Array.from({ length: n }, (_, i) => (i + 1 === wrong ? `<b>${count[i]}</b>` : i + 1 === marked ? `<u>${count[i]}</u>` : count[i]) + (touch ? '' : blocks.has(i + 1) ? `<s data-n="${i + 1}">⌄</s>` : '<s></s>') + '\n'.repeat(at[i + 1] - at[i])).join('');
     if (beside !== nums.said) nums.innerHTML = nums.said = beside;
   }
   /** Where fingers are used, and on narrow screens, long lines go on below. Alt+Z says otherwise. Then the rows
@@ -208,9 +210,47 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
   const seen = () => { if (document.activeElement !== area) return; const h = high(), y = 10 + spot(area.selectionEnd).y; if (y < view.scrollTop + 4) view.scrollTop = Math.max(0, y - h); else if (y + 2 * h > view.scrollTop + view.clientHeight) view.scrollTop = y + 2 * h - view.clientHeight; };
   // Undo that also knows changes made without typing, and by others.
   let past = [], ahead = [], now = { text: '', at: 0 }, since = 0;
-  const wise = names({ area, el, ask, value, spot, span, high, wide: () => wide, put: (...a) => { put(...a); refresh(); }, go: (n, only, p, len) => { if (p === undefined) return go(n); go(n, true); if (!touch) area.focus({ preventScroll: true }); area.setSelectionRange(p, p + (touch ? 0 : len)); if (touch) mark(n); wise.draw(); at(n, area.value.split('\n')); }, strip: chips => { if (!chips) return refresh(); offer = null; strip.classList.remove('offers'); strip.replaceChildren(...chips); strip.hidden = false; }, field: () => pose(), own: () => own, tables });
+  const wise = names({ area, el, ask, value, reveal: n => reveal(n), spot, span, high, wide: () => wide, put: (...a) => { put(...a); refresh(); }, go: (n, only, p, len) => { if (p === undefined) return go(n); go(n, true); if (!touch) area.focus({ preventScroll: true }); area.setSelectionRange(p, p + (touch ? 0 : len)); if (touch) mark(n); wise.draw(); at(n, area.value.split('\n')); }, strip: chips => { if (!chips) return refresh(); offer = null; strip.classList.remove('offers'); strip.replaceChildren(...chips); strip.hidden = false; }, field: () => pose(), own: () => own, tables });
   page.append(wise.layer, wise.card);
   const refresh = () => { const n = marked || line_at(area.selectionStart); if (area.value.split('\n')[n - 1]?.trim()) values(n); else strip.hidden = true; };
+  // ---- blocks folded away. The script itself stays as it is, so nothing is written and nothing can be undone.
+  let blocks = new Map();
+  /** What can be folded, by the line it begins on: from pairs that the engine found. */
+  function foldable() {
+    blocks = new Map();
+    const lines = area.value.split('\n');
+    for (const [a, z] of wise.blocks) if (z - a > 2 && !HEAD.test(lines[a - 1]) && !(blocks.get(a) >= z)) blocks.set(a, z);
+  }
+  function shown(text, p) {
+    const top = view.scrollTop;
+    area.value = text;
+    p = Math.min(p, text.length);
+    area.setSelectionRange(p, p);
+    now = { text, at: p };
+    band.hidden = true; marked = 0;
+    wise.learn(); foldable(); show(); wise.draw(); pose();
+    if (!find.hidden) look_up();
+    view.scrollTop = top;
+  }
+  const start_of = (t, n) => t.split('\n').slice(0, n - 1).join('\n').length + (n > 1 ? 1 : 0);
+  /** Fold the block that begins on line `n`, or every outer one. */
+  function tuck_in(n) {
+    const t = area.value, whole = unfold(t), out = k => outward(t, k), spans = tucked(t).filter(s => n && !(s[0] > out(n) && s[1] < out(blocks.get(n))));
+    let end = 0;
+    for (const [a, z] of n ? [[n, blocks.get(n)]] : [...blocks].sort((x, y) => x[0] - y[0])) if (a >= end) { spans.push([out(a) + 1, out(z) - 1]); end = z; }
+    const next = tuck(whole, spans, t);
+    shown(next, start_of(next, inward(next, out(n || line_at(area.selectionStart)))) + (n ? t.split('\n')[n - 1].length : 0));
+  }
+  /** Open the fold on line `n` of what is shown, or all. */
+  function open_up(n) {
+    const t = area.value, first = n ? outward(t, n) : outward(t, line_at(area.selectionStart)), whole = unfold(t), next = tuck(whole, n ? tucked(t).filter(s => s[0] !== first) : [], t);
+    shown(next, start_of(next, inward(next, first)) + (/^\s*/.exec(next.split('\n')[inward(next, first) - 1] ?? '')[0].length));
+  }
+  const folded = n => behind(area.value.split('\n')[n - 1])?.block;
+  /** Line `n` of the whole script, opened if it stands in a fold. Gives where it is shown now. */
+  function reveal(n) { for (let k = inward(area.value, n); folded(k); k = inward(area.value, n)) open_up(k); return inward(area.value, n); }
+  nums.addEventListener('mousedown', e => e.preventDefault());
+  nums.addEventListener('click', e => { const n = +e.target.closest?.('[data-n]')?.dataset.n; if (n) tuck_in(n); });
   // With a mouse the words that fit stand at the cursor. The row below keeps its place for values.
   const list = el('div', { className: 'asks', hidden: true });
   page.append(list);
@@ -258,8 +298,9 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     tell(write(api.whole = unfold(area.value)));
   }
   function tell(m) {
-    wrong = m?.line ? inward(area.value, m.line) : 0;
-    wise.learn();
+    wrong_at = m?.line ?? 0;
+    wrong = wrong_at ? inward(area.value, wrong_at) : 0;
+    wise.learn(); foldable();
     said.textContent = m ? (m.line ? `Line ${m.line}: ` : '') + (wise.wrong(wrong) ?? m.what) : wise.count ? `${say('Works')} · ${say(wise.count > 1 ? '{0} hints' : '1 hint').replace('{0}', wise.count)}` : say('Works');
     said.classList.toggle('bad', !!m);
     light.classList.toggle('bad', !!m);
@@ -327,6 +368,15 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); return pick(e.key === 'ArrowDown' ? 1 : picked < 0 ? 0 : -1); }
       if ((e.key === 'Enter' || e.key === 'Tab') && picked >= 0) { e.preventDefault(); return list.children[picked].click(); }
     }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && /^Bracket(Left|Right)$/.test(e.code)) {
+      e.preventDefault();
+      const n = line_at(a);
+      if (e.code === 'BracketRight') { const k = folded(n) ? n : folded(n + 1) ? n + 1 : 0; return k ? open_up(k) : undefined; }
+      // The nearest block around the cursor.
+      const k = blocks.has(n) ? n : [...blocks].filter(([x, z]) => x < n && z >= n).sort((x, y) => y[0] - x[0])[0]?.[0];
+      return k ? tuck_in(k) : undefined;
+    }
+    if (folded(line_at(a)) && a === b && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return open_up(line_at(a)); }
     if (e.key === 'F2') { e.preventDefault(); return wise.rename(); }
     if (e.key === 'F12') { e.preventDefault(); return wise.follow(a, e.shiftKey); }
     if (e.key === 'F8') { e.preventDefault(); return wise.next(); }
@@ -340,7 +390,7 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
       if (offer && !e.shiftKey && a === b) return offer();
       if (a === b && !e.shiftKey) return type('  ');
       const end = t.indexOf('\n', b - (b > a ? 1 : 0)) < 0 ? t.length : t.indexOf('\n', b - (b > a ? 1 : 0)), part = t.slice(start, end);
-      const next = part.split('\n').map(l => e.shiftKey ? l.replace(/^ {1,2}/, '') : '  ' + l).join('\n');
+      const next = each(part, l => e.shiftKey ? l.replace(/^ {1,2}/, '') : l && '  ' + l);
       put(start, end, next); area.setSelectionRange(start, start + next.length);
     } else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
@@ -352,8 +402,8 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
       type('\n' + pad + (opens ? '  ' : ''));
     } else if (e.key === '/' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
-      const end = t.indexOf('\n', b) < 0 ? t.length : t.indexOf('\n', b), part = t.slice(start, end), off = part.split('\n').every(l => /^\s*(--|$)/.test(l));
-      put(start, end, part.split('\n').map(l => off ? l.replace(/^(\s*)-- ?/, '$1') : l.trim() ? '-- ' + l : l).join('\n'));
+      const end = t.indexOf('\n', b) < 0 ? t.length : t.indexOf('\n', b), part = t.slice(start, end), off = unfold(part).split('\n').every(l => /^\s*(--|$)/.test(l));
+      put(start, end, each(part, l => off ? l.replace(/^(\s*)-- ?/, '$1') : l.trim() ? '-- ' + l : l, true));
       // Several lines stay chosen, to take it back at once.
       if (a !== b) area.setSelectionRange(start, start + area.value.length - t.length + end - start);
     } else if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
@@ -397,7 +447,7 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     const chip = (words, onclick, small) => el('button', { className: 'first', onpointerdown: e => e.preventDefault(), onclick }, words, small ? el('small', {}, small) : null), v = area.value, a = m.index + m[0].length + 1, z = v.indexOf(`\n]${m[3]}]`, a - 1), body = v.slice(a, z), there = behind(body);
     const swap = s => { put(a, z, s, 0); mark(0); help(); };
     return [m[2] ? null : chip('Open as a table', () => library(m[1] ?? 'words'), m[1] ?? 'words'),
-      z < a ? null : there ? chip('Show it here', () => swap(there.body)) : body.split('\n').length > 8 ? chip('Fold away', () => swap(token(body))) : null].filter(Boolean);
+      z < a || there?.block ? null : there ? chip('Show it here', () => swap(there.body)) : body.split('\n').length > 8 ? chip('Fold away', () => swap(token(body))) : null].filter(Boolean);
   }
   /** What fits where the cursor is. Tab takes the first. */
   let offer = null;
@@ -481,6 +531,7 @@ const plain = v => JSON.stringify(v).replace(/\\u[\da-f]{4}/g, '');
     chips.unshift(...wise.tips(a, z));
     const table = table_of(document.activeElement === area ? area.selectionStart : from + (lines[a - 1].match(/^.*?\[=*\[/)?.[0].length ?? 0));
     if (table) chips.unshift(...table);
+    if (blocks.has(n)) chips.push(el('button', { onclick: () => { tuck_in(n); if (touch) mark(n); } }, 'Fold away'));
     if (touch && !typing() && alone(lines.slice(a - 1, z))) {
       const beside = i => { if (i < 1 || i > lines.length) return false; const [x, y] = statement(lines, i); return (i < a ? y === i : x === i) && alone(lines.slice(x - 1, y)); }, row = (sign, name, how) => chips.push(el('button', { ariaLabel: say(name), title: say(name), onclick: () => arrange(n, how) }, sign));
       if (beside(a - 1)) row('↑', 'Move up', 'up');
@@ -552,9 +603,9 @@ const plain = v => JSON.stringify(v).replace(/\\u[\da-f]{4}/g, '');
     count.textContent = q ? hits.length ? say(`${hit + 1} of ${hits.length}`) : say('none') : '';
     draw_hits();
     // What is folded away is looked through as well.
-    const lines = t.split('\n'), tucked = !q ? [] : lines.flatMap((l, i) => { const n = behind(l) ? times(behind(l).body, q) : 0; return n ? [[i + 1, n, /^[^"[]*"([^"]+)"/.exec(lines[i - 1])?.[1] ?? 'words', /^\s*(?:local\s+\w+\s*=\s*)?data\b/.test(lines[i - 1])]] : []; });
+    const lines = t.split('\n'), tucked = !q ? [] : lines.flatMap((l, i) => { const n = behind(l) ? times(behind(l).body, q) : 0; return n ? [[i + 1, n, behind(l).block ? lines[i - 1].trim().slice(0, 30) : /^[^"[]*"([^"]+)"/.exec(lines[i - 1])?.[1] ?? 'words', behind(l).block || /^\s*(?:local\s+\w+\s*=\s*)?data\b/.test(lines[i - 1])]] : []; });
     parts_.hidden = !!q && !tucked.length;
-    if (!q) outline(); else parts_.replaceChildren(...tucked.map(([n, many, name, rows]) => el('button', { onclick: () => { if (!rows) return library(name, q); const a = lines.slice(0, n - 1).join('\n').length + 1, b = behind(lines[n - 1]).body; put(a, a + lines[n - 1].length, b, 0); hit = 0; look_up(); step(0); } }, name, el('small', {}, `${many} ×`))));
+    if (!q) outline(); else parts_.replaceChildren(...tucked.map(([n, many, name, rows]) => el('button', { onclick: () => { if (folded(n)) { const near = area.value.split('\n').slice(0, n - 1).join('\n').length; open_up(n); hit = Math.max(0, hits.findIndex(p => p > near)); return step(0); } if (!rows) return library(name, q); const a = lines.slice(0, n - 1).join('\n').length + 1, b = behind(lines[n - 1]).body; put(a, a + lines[n - 1].length, b, 0); hit = 0; look_up(); step(0); } }, name, el('small', {}, `${many} ×`))));
   }
   function draw_hits() {
     const h = high();
@@ -583,7 +634,7 @@ const plain = v => JSON.stringify(v).replace(/\\u[\da-f]{4}/g, '');
       let out = '', from = 0;
       for (const p of hits) { out += t.slice(from, p) + by.value; from = p + q; }
       const inner = new RegExp(what.value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), what.value === what.value.toLowerCase() ? 'gi' : 'g');
-      out = (out + t.slice(from)).split('\n').map(l => { const b = behind(l)?.body, k = b ? times(b, what.value) : 0; n += k; return k ? token(b.replace(inner, () => by.value)) : l; }).join('\n');
+      out = (out + t.slice(from)).split('\n').map(l => { const b = behind(l)?.body, k = b ? times(b, what.value) : 0; n += k; return k ? token(b.replace(inner, () => by.value), behind(l).block) : l; }).join('\n');
       if (!n) return;
       put(0, t.length, out, 0);
       look_up();
@@ -600,7 +651,7 @@ const plain = v => JSON.stringify(v).replace(/\\u[\da-f]{4}/g, '');
   }
   function outline() {
     const seen = [];
-    area.value.split('\n').forEach((l, i) => {
+    unfold(area.value).split('\n').forEach((l, i) => {
       const m = /^\s*(?:local\s+\w+\s*=\s*)?(heading|data|sample|setting|newpage|page)\s*[({]?\s*"?([^"]*)/.exec(l), f = /^\s*(?:local\s+)?function\s+([\w.:]+)/.exec(l), c = /^-- +(.{2,40}?)\.?$/.exec(l);
       const h = !m && /\bheading\s*\(\s*"([^"]+)"/.exec(l);
       const w = /^\s*(?:texts\s*\(\s*"([^"]+)"|words\s*[({[])/.exec(l);
@@ -613,7 +664,7 @@ const plain = v => JSON.stringify(v).replace(/\\u[\da-f]{4}/g, '');
       else if (m && (m[1] !== 'heading' || /heading\s*[({]?\s*"/.test(l))) seen.push([m[1] === 'setting' ? /label\s*=\s*"([^"]*)"/.exec(l)?.[1] ?? m[2] : m[2], m[1], i + 1]);
       else if (c && i > 1) seen.push([c[1], '', i + 1]);
     });
-    parts_.replaceChildren(el('button', { className: 'main', title: 'Shift+Alt+F', onclick: () => order() }, 'Tidy up'), ...seen.slice(0, 200).map(([name, kind, n]) => el('button', { onclick: () => { if (box.clientWidth < 460) search(false); go(n, true); at(n, area.value.split('\n')); } }, name.slice(0, 40) || '…', el('small', {}, `${kind} ${n}`.trim()))));
+    parts_.replaceChildren(el('button', { className: 'main', title: 'Shift+Alt+F', onclick: () => order() }, 'Tidy up'), ...tucked(area.value).length ? [el('button', { className: 'main', onclick: () => open_up(0) }, 'Open all')] : blocks.size ? [el('button', { className: 'main', onclick: () => tuck_in(0) }, 'Fold all')] : [], ...seen.slice(0, 200).map(([name, kind, n]) => el('button', { onclick: () => { if (box.clientWidth < 460) search(false); const k = reveal(n); go(k, true); at(k, area.value.split('\n')); } }, name.slice(0, 40) || '…', el('small', {}, `${kind} ${n}`.trim()))));
   }
   function search(open) {
     if (!open && find.contains(document.activeElement)) document.activeElement.blur();
@@ -634,7 +685,7 @@ const plain = v => JSON.stringify(v).replace(/\\u[\da-f]{4}/g, '');
     let s;
     try { s = tidy(whole); } catch { return go(wrong || 1); }
     if (s === whole) return;
-    const n = line_at(area.selectionStart), short = fold(s, t), top = view.scrollTop;
+    const n = line_at(area.selectionStart), short = tuck(s, tucked(t), t), top = view.scrollTop;
     put(0, t.length, short, 0);
     const p = short.split('\n').slice(0, n).join('\n').length;
     area.setSelectionRange(p, p); view.scrollTop = top;
@@ -718,7 +769,7 @@ const plain = v => JSON.stringify(v).replace(/\\u[\da-f]{4}/g, '');
     speech(code) { speech.hidden = !code; speech.textContent = `${code.toUpperCase()} ▾`; },
     shape(phone) { shape.textContent = say(phone ? 'Phone' : 'Page'); shape.title = say(phone ? 'Shown as on a phone. Press for the page' : 'Shown as pages. Press for the phone layout'); },
     flush, seen, told: tell,
-    go: (n, only) => go(n && inward(area.value, n), only), undo: () => back(past, ahead), redo: () => back(ahead, past),
+    go: (n, only) => go(n && reveal(n), only), undo: () => back(past, ahead), redo: () => back(ahead, past),
     /** What the keyboard is up for: the script, words of a line, or a search. */
     get focused() { return document.activeElement === area ? 'script' : field() ? 'words' : box.contains(document.activeElement) ? 'search' : ''; },
     /** The keyboard was put away without leaving the field, as on Android. */
@@ -726,7 +777,7 @@ const plain = v => JSON.stringify(v).replace(/\\u[\da-f]{4}/g, '');
     /** Show the text as it is now, with the cursor at the same words. */
     set(text, mistake) {
       const was = area.value;
-      if (text !== api.whole || !was) { api.whole = text; text = text === unfold(was) ? was : fold(text, was); } else text = was;
+      if (text !== api.whole || !was) { api.whole = text; text = text === unfold(was) ? was : again(text, was); } else text = was;
       if (text !== was) {
         let a = 0, z = 0;
         const n = Math.min(text.length, was.length);

@@ -57,6 +57,7 @@ For the view in the chat: the person keeps or drops the waiting changes.
 | `name` (needed) | string | name of the document |
 | `keep` (needed) | boolean |  |
 | `time` (needed) | integer |  |
+| `only` | array of integers | numbers of the places to keep, if not all |
 
 ## links
 

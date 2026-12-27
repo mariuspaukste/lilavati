@@ -166,7 +166,7 @@ The page.
 | [`draw.js`](../web/draw.js) | Draws the engine's display lists on a canvas. The codes match render.rs. |
 | [`engine-native.js`](../web/engine-native.js) | Talks to the native engine in `devserver`, for work without a WASM build. |
 | [`engine.js`](../web/engine.js) | The compiled editor. Numbers go in, bytes come out of one shared buffer. |
-| [`fold.js`](../web/fold.js) | Long tables inside a script, folded away to one line while it is edited. The document keeps them as they are; only the field on the page is shorter, which also keeps typing quick. A fold is known by what is in it, so undo and changes by others find it again. |
+| [`fold.js`](../web/fold.js) | Long tables and blocks of a script, folded away to one line while it is edited. The document keeps them as they are; only the field on the page is shorter, which also keeps typing quick. A fold is known by what is in it, so undo and changes by others find it again. |
 | [`fonts.js`](../web/fonts.js) | Fonts that people bring in: kept in this browser and, for those who are signed in, in the database of the server. The engine measures with the same files that are drawn here and put into PDFs. |
 | [`form.js`](../web/form.js) | The form for people who change a document without its script: settings, with controls that the author may draw in HTML, and elements that they look up, put in, fill in, move and save for later. |
 | [`guide.js`](../web/guide.js) | The documentation beside the script. All of it comes from guide.md, which Claude's help and the suggestions while writing read as well. |

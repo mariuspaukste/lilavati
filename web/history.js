@@ -2,6 +2,7 @@
 // another, and changes by Claude that wait for a yes.
 import { el } from './dom.js';
 import { t } from './i18n.js';
+import { called, only, rows } from './diff.js';
 
 const when = d => new Date(d).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 const row = (...c) => el('div', { className: 'row' }, ...c);
@@ -9,24 +10,59 @@ const button = (label, onclick, className = '') => el('button', { onclick, class
 /** "+3 −1", for eyes and ears. */
 const count = c => { const s = el('span', { className: 'count' }, el('b', { className: 'plus' }, `+${c.added}`), ' ', el('b', { className: 'minus' }, `−${c.removed}`)); s.setAttribute('aria-label', `${c.added} ${t('lines added')}, ${c.removed} ${t('removed')}`); return s; };
 
-/** The lines that changed. Old ones are red with a minus, new ones green with a plus. */
+/** What didn't change in a long line is cut to its ends. A tap shows it. */
+const bit = ([s, k]) => {
+  if (k !== ' ') return el(k === '+' ? 'ins' : 'del', {}, s);
+  if (s.length < 90) return s;
+  const more = el('button', { className: 'more', ariaLabel: t('Show all'), onclick: () => more.replaceWith(s.slice(36, -36)) }, '…');
+  return [s.slice(0, 36), more, s.slice(-36)];
+};
+const place = p => el('div', { className: 'lines' }, ...rows(p).map(r => { const d = el('div', { className: { '+': 'plus', '-': 'minus', '~': 'mixed', ' ': '' }[r.k] }, el('code', {}, ...r.bits.flatMap(bit))); d.dataset.n = r.n; d.dataset.k = r.k === '~' ? ' ' : r.k; return d; }));
+/** The lines that changed: what is gone is red and struck out, what is new is green. */
 export function lines({ places }) {
   if (!places?.length) return el('p', {}, 'Nothing is different.');
-  return el('div', { className: 'diff', tabIndex: 0 }, ...places.map(p => el('div', {}, ...p.map(l => {
-    const d = document.createElement('div'), s = document.createElement('code');
-    d.className = { '+': 'plus', '-': 'minus', ' ': '' }[l.k];
-    d.dataset.n = l.n; d.dataset.k = l.k;
-    for (const [text, own] of l.pieces) if (own && l.k !== ' ' && l.pieces.length > 1) { const m = document.createElement('mark'); m.textContent = text; s.append(m); } else s.append(text);
-    d.append(s);
-    return d;
-  }))));
+  return el('div', { className: 'diff', tabIndex: 0 }, ...places.map(place));
 }
 
-/** Changes that wait. `decide(keep)` does what was chosen. */
-export function waiting({ sheet, done }, w, decide) {
-  const act = keep => async () => { done(); await decide(keep); };
+/**
+ * Changes that wait, one card for each place, to keep all or only some. `decide(keep, only)` does what was chosen.
+ * `look(old, now)` gives pictures of the pages that look otherwise: [{ page, old, now }], if there is an engine for it.
+ */
+export function waiting({ sheet, done }, w, decide, look) {
+  const picks = new Set(w.places.keys()), some = w.places.length > 1 && w.text != null, act = keep => async () => { done(); await decide(keep, keep && picks.size < w.places.length ? [...picks] : undefined); };
+  const keep = button('Keep', act(true), 'main'), tell = () => { keep.textContent = picks.size < w.places.length ? t('Keep {0} of {1}').replace('{0}', picks.size).replace('{1}', w.places.length) : t('Keep'); keep.disabled = !picks.size; };
+  const sight = el('div', { className: 'sight', hidden: true });
+  let late = 0;
+  const draw = () => {
+    if (!look || w.text == null) return;
+    clearTimeout(late);
+    late = setTimeout(() => {
+      let all = [];
+      try { all = look(only(w.text, w.places, []), only(w.text, w.places, [...picks])); } catch { /* one of them doesn't work by itself */ }
+      sight.hidden = !all.length;
+      if (!all.length) return;
+      let n = 0;
+      const show = () => {
+        const p = all[n], one = (src, label) => el('figure', {}, src ? el('img', { src, alt: `${t(label)}, ${t('Page')} ${p.page + 1}` }) : el('p', {}, 'This page isn’t there.'), el('figcaption', {}, label));
+        const a = one(p.old, 'Before'), b = one(p.now, 'After'), both = el('div', { className: 'pair' }, a, b);
+        const turn = v => { both.dataset.on = v; for (const x of tabs.children) x.setAttribute('aria-pressed', x.dataset.v === v); }, tabs = el('div', { className: 'turn' }, ...['Before', 'After'].map(v => { const x = button(v, () => turn(v)); x.dataset.v = v; return x; }));
+        // Where there is room for one only, a tap on it changes over.
+        both.onclick = () => turn(both.dataset.on === 'Before' ? 'After' : 'Before');
+        sight.replaceChildren(tabs, both, ...all.length > 1 ? [el('div', { className: 'pages' }, ...all.map((q, i) => { const x = button(`${t('Page')} ${q.page + 1}`, () => { n = i; show(); }); x.setAttribute('aria-pressed', i === n); return x; }))] : []);
+        turn('After');
+      };
+      show();
+    }, 60);
+  };
+  const cards = w.places.map((p, i) => {
+    const first = (p.find(l => l.k === '+') ?? p.find(l => l.k !== ' ') ?? p[0]).n, name = w.text != null ? called(w.text, p) : '', c = { added: p.filter(l => l.k === '+').length, removed: p.filter(l => l.k === '-').length };
+    const tick = el('input', { type: 'checkbox', checked: true, onchange: () => { picks[tick.checked ? 'add' : 'delete'](i); card.classList.toggle('off', !tick.checked); tell(); draw(); } });
+    const card = el('section', { className: 'change' }, el(some ? 'label' : 'div', { className: 'head' }, some ? tick : '', el('span', {}, el('b', {}, name || `${t('Line')} ${first}`), name ? el('small', {}, `${t('Line')} ${first}`) : ''), count(c)), el('div', { className: 'diff' }, place(p)));
+    return card;
+  });
   sheet.kind = 'wide';
-  sheet('Claude suggests these changes', w.note ?? '', count(w), lines(w), row(button('Later', done), button('Discard', act(false)), button('Keep', act(true), 'main')));
+  sheet('Claude suggests these changes', w.note ?? '', sight, ...(cards.length ? cards : [el('p', {}, 'Nothing is different.')]), el('div', { className: 'row stay' }, button('Later', done), button('Discard', act(false)), keep));
+  tell(); draw();
 }
 
 /**

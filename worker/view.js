@@ -27,7 +27,7 @@ textarea { display: block; width: 100%; height: 100%; min-height: 100%; border: 
 .diff { height: 100%; overflow: auto; background: var(--back); } .diff p { margin: 10px 12px; } .diff > div + div { border-top: 1px dashed var(--edge); }
 .diff > div > div { display: flex; font: 12.5px/1.5 var(--font-mono, ui-monospace, monospace); } .diff > div > div::before { content: attr(data-n); flex: none; width: 52px; padding-right: 8px; text-align: right; white-space: pre; color: var(--soft); }
 .diff code { flex: 1; min-width: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 8px; }
-.diff .plus { background: light-dark(#e3f5e9, #17382a); } .diff .minus { background: light-dark(#fce8e6, #46211f); } .diff mark { color: inherit; border-radius: 2px; background: light-dark(#a9e2bd, #2c6b49); } .diff .minus mark { background: light-dark(#f5b9b3, #84352f); }
+.diff > div > div::before { width: 44px; } .diff .plus { background: light-dark(#e3f5e9, #17382a); } .diff .minus { background: light-dark(#fce8e6, #46211f); } .diff .both { background: light-dark(#fbf8ea, #2f2d22); } .diff :is(ins, del) { color: inherit; border-radius: 2px; text-decoration: none; } .diff .both ins { background: light-dark(#a9e2bd, #2c6b49); } .diff .both del { background: light-dark(#f5b9b3, #84352f); text-decoration: line-through; } .diff label { display: flex; gap: 10px; align-items: center; min-height: 44px; padding: 0 12px; font-weight: 600; } .diff label input { width: 20px; height: 20px; } .diff .off > div { opacity: .4; }
 .wait { height: 100%; margin: 14px; border-radius: 8px; background: var(--back); opacity: .6; }
 </style></head>
 <body>
@@ -62,6 +62,8 @@ textarea { display: block; width: 100%; height: 100%; min-height: 100%; border: 
     b.hidden = n[0] === 'changes';
     $('tabs').append(b);
   });
+  var left = {}, places = 0;
+  function picked() { var o = []; for (var i = 0; i < places; i++) if (!left[i]) o.push(i); return o; }
   function full() { return document.body.classList.contains('full'); }
   function draw(p, s) {
     box.replaceChildren();
@@ -70,12 +72,17 @@ textarea { display: block; width: 100%; height: 100%; min-height: 100%; border: 
       var w = JSON.parse(s), l = document.createElement('div');
       l.className = 'diff';
       if (w && w.note) { var h = document.createElement('p'); h.textContent = w.note; l.append(h); }
+      var at = 0; places = w ? w.places.length : 0;
       (w ? w.places : []).forEach(function (g) {
-        var b = document.createElement('div');
-        g.forEach(function (x) {
+        var b = document.createElement('div'), t = document.createElement('label'), many = w.places.length > 1, s = document.createElement('span');
+        s.textContent = g.name ? g.name + ' · line ' + g.line : 'Line ' + g.line;
+        // Each place can be left out.
+        if (many) { var i = document.createElement('input'); i.type = 'checkbox'; i.checked = !left[at]; i.onchange = (function (k, b) { return function () { left[k] = !this.checked; b.classList.toggle('off', left[k]); offer(); }; })(at, b); t.append(i); b.classList.toggle('off', !!left[at]); }
+        t.append(s); b.append(t); at++;
+        g.rows.forEach(function (x) {
           var d = document.createElement('div'), c = document.createElement('code');
-          d.dataset.n = x.k + ' ' + x.n; d.className = x.k === '+' ? 'plus' : x.k === '-' ? 'minus' : '';
-          x.pieces.forEach(function (q) { if (q[1] && x.k !== ' ' && x.pieces.length > 1) { var m = document.createElement('mark'); m.textContent = q[0]; c.append(m); } else c.append(q[0]); });
+          d.dataset.n = (x.k === '~' ? ' ' : x.k) + ' ' + x.n; d.className = { '+': 'plus', '-': 'minus', '~': 'both', ' ': '' }[x.k];
+          x.bits.forEach(function (q) { if (q[1] === ' ') c.append(q[0].length > 90 ? q[0].slice(0, 36) + ' … ' + q[0].slice(-36) : q[0]); else { var m = document.createElement(q[1] === '+' ? 'ins' : 'del'); m.textContent = q[0]; c.append(m); } });
           d.append(c); b.append(d);
         });
         l.append(b);
@@ -125,16 +132,18 @@ textarea { display: block; width: 100%; height: 100%; min-height: 100%; border: 
     var w = about.waiting;
     $('tabs').firstChild.hidden = !w;
     $('keep').hidden = $('drop').hidden = !w;
+    $('keep').textContent = places && picked().length < places ? 'Keep ' + picked().length + ' of ' + places : 'Keep'; $('keep').disabled = !!places && !picked().length;
     if (w && !told.className) say(part === 'changes' ? w.added + ' lines added, ' + w.removed + ' removed' : 'With the changes');
   }
   function answer(keep) {
     var w = about.waiting;
     if (!w) return;
     $('keep').disabled = $('drop').disabled = true;
-    tool('panel_answer', { name: name, keep: keep, time: w.time }).then(function () {
-      about.waiting = null; kept = {}; offer();
+    tool('panel_answer', keep && places && picked().length < places ? { name: name, keep: keep, time: w.time, only: picked() } : { name: name, keep: keep, time: w.time }).then(function () {
+      var some = keep && places && picked().length < places ? picked().length + ' of ' + places + ' of ' : '';
+      left = {}; places = 0; about.waiting = null; kept = {}; offer();
       say(keep ? 'The changes are in the document.' : 'The document stays as it was.');
-      ask('ui/update-model-context', { content: [{ type: 'text', text: 'The person ' + (keep ? 'kept' : 'dropped') + ' the waiting changes of "' + name + '" in the view.' }] }).catch(function () {});
+      ask('ui/update-model-context', { content: [{ type: 'text', text: 'The person ' + (keep ? 'kept ' + some : 'dropped ') + 'the waiting changes of "' + name + '" in the view.' }] }).catch(function () {});
       look(innerWidth < 600 ? 'phone' : 'page');
     }).catch(function (e) { say(e.message, true); }).then(function () { $('keep').disabled = $('drop').disabled = false; });
   }

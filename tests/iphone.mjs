@@ -108,6 +108,13 @@ const checks = {
     await press('Rename'); await page.type('all'); await page.key('Enter'); await sleep(400);
     assert.match(await text(), /^local all = 0[^]*all \+= n[^]*`\{all\}`/);
   },
+  async 'a block folds with one tap, and opens with one'() {
+    await phone(); const whole = 'heading("A")\ncard{ gap = 8,\n  text("one"),\n  text("two"),\n  text("three"),\n}\ntext("The end.")\n';
+    await page.run(s => { const a = document.querySelector('#code textarea'); a.value = s; a.dispatchEvent(new Event('input')); }, whole); await sleep(500);
+    await line('gap'); await press('Fold away'); await sleep(200);
+    assert.match(await text(), /gap[^\n]*\n\s*▸ \d+ lines/); assert.equal(await up(), false); await sound('fold');
+    await line('▸'); await sleep(200); assert.equal(await text(), whole); assert.equal(await up(), false);
+  },
   async 'words are typed below the result, which follows'() {
     for (const s of ['se', 'usual', 'large']) {
       await phone(s); await line('Written');

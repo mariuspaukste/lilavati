@@ -1,7 +1,7 @@
 // Documents that Claude and people work on together. This part knows nothing
 // of Cloudflare: it gets the engine, a place to keep things and a way to send.
 import { VIEW } from './view.js';
-import { diff, told } from '../web/diff.js';
+import { called, diff, only, rows, told } from '../web/diff.js';
 import { Originals } from './originals.js';
 /** So many versions are kept of each document, and those that somebody wants to keep. The list of what happened goes back further. */
 const KEEP = 100, LOG = 500;
@@ -16,7 +16,7 @@ const OWN = [
   // Only what is shown there may use these.
   { ...tool('panel_read', 'For the view in the chat: a part of a document.', { name, part: { type: 'string', enum: ['changes', 'page', 'phone', 'paper', 'script'] } }, ['name', 'part'], { readOnlyHint: true }), _meta: { ui: { visibility: ['app'] } } },
   { ...tool('panel_save', 'For the view in the chat: the script that the person changed.', { name, script: { type: 'string' }, rev: { type: 'integer' } }, ['name', 'script', 'rev']), _meta: { ui: { visibility: ['app'] } } },
-  { ...tool('panel_answer', 'For the view in the chat: the person keeps or drops the waiting changes.', { name, keep: { type: 'boolean' }, time: { type: 'integer' } }, ['name', 'keep', 'time']), _meta: { ui: { visibility: ['app'] } } },
+  { ...tool('panel_answer', 'For the view in the chat: the person keeps or drops the waiting changes.', { name, keep: { type: 'boolean' }, time: { type: 'integer' }, only: { type: 'array', items: { type: 'integer' }, description: 'numbers of the places to keep, if not all' } }, ['name', 'keep', 'time']), _meta: { ui: { visibility: ['app'] } } },
   tool('links', 'Addresses of the open document: edit (script and result side by side), customize (only the settings), look, PDF, web page, and the script as a file.', {}, [], { readOnlyHint: true }),
   tool('history', 'What happened to the open document: each version with its time, who made it, how much changed and the note that was left. With rev, or from and to: what changed there, line by line. do = keep marks a version, so that it is never thrown away. Give it a label then.', { rev: { type: 'integer' }, from: { type: 'integer' }, to: { type: 'integer' }, do: { type: 'string', enum: ['keep'] }, label: { type: 'string' } }, []),
   tool('earlier', `Bring back the open document as it was some changes ago, or in version rev. The last ${KEEP} are kept. This is a change like any other.`, { back: { type: 'integer', minimum: 1 }, rev: { type: 'integer', minimum: 1 } }, [], { destructiveHint: true }),
@@ -152,23 +152,39 @@ export class Space {
     const d = this.draft(n);
     if (!d) return null;
     const c = diff(this.store.get(`version:${n}:${d.base}`) ?? '', d.text);
-    return { time: d.time, note: d.note, base: d.base, added: c.added, removed: c.removed, places: c.places };
+    return { time: d.time, note: d.note, base: d.base, added: c.added, removed: c.removed, places: c.places, text: d.text };
+  }
+  /** What a part of some changes would lack without the others: a mistake, or a name that nobody makes any more. */
+  tried(n, text, whole) {
+    const look = t => { this.load(n); this.feed(t, n); this.E.text('@write', t); return { m: this.E.call('@state').mistake, tips: (this.E.call('@names').tips ?? []).filter(x => x.level).map(x => x.what) }; };
+    const all = look(whole), some = look(text), new_ = some.tips.find(x => !all.tips.includes(x));
+    this.open = null;
+    return some.m && !all.m ? `${some.m.line ? `line ${some.m.line}: ` : ''}${some.m.what}` : new_?.replace(/ Did you mean.*$/, '') ?? '';
   }
   drop(n) { this.store.delete('draft:' + n); if (this.open?.name === n) this.open = null; this.send(n, { type: 'waiting', waiting: null }); }
-  /** Somebody agreed, or didn't. `time` is that of the changes they saw. Gives what clashed with changes made since. */
-  answerDraft(n, { keep, time, by = 'Claude, agreed' }) {
+  /** Somebody agreed, or didn't. `time` is that of the changes they saw, `only` the numbers of the places they want, if not all. Gives what clashed with changes made since. */
+  answerDraft(n, { keep, time, only: picks, by = 'Claude, agreed' }) {
     const d = this.draft(n);
     if (!d) throw new Error('nothing is waiting');
     if (time !== undefined && time !== d.time) throw new Error('the changes are others by now. Look at them again');
     if (!keep) { this.drop(n); return { dropped: true }; }
-    const r = this.edit(n, { rev: d.base, text: d.text }, by, d.note);
+    let text = d.text;
+    if (Array.isArray(picks)) {
+      const { places } = diff(this.store.get(`version:${n}:${d.base}`) ?? '', d.text), some = picks.filter(i => Number.isInteger(i) && i >= 0 && i < places.length);
+      if (!some.length) { this.drop(n); return { dropped: true }; }
+      text = only(d.text, places, some);
+      // Part of a change may not work without the rest. Then nothing is kept, and all of it goes on waiting.
+      const m = this.tried(n, text, d.text);
+      if (m) throw new Error(`these don't work without the others: ${m}`);
+    }
+    const r = this.edit(n, { rev: d.base, text }, by, d.note);
     if (r?.type === 'error') throw new Error(r.message);
     if (r?.late) throw new Error('the document has changed too much since then. Drop the changes and make them again');
     this.drop(n);
-    return { kept: true, rev: this.info(n).rev, ...r?.clashes ? { clashes: r.clashes } : {} };
+    return { kept: true, rev: this.info(n).rev, ...Array.isArray(picks) ? { some: true } : {}, ...r?.clashes ? { clashes: r.clashes } : {} };
   }
   /** The same for someone in the page, and what happened to the document. */
-  decide(n, { keep, time }) { try { return { type: 'decided', ...this.answerDraft(n, { keep: !!keep, time }) }; } catch (e) { return { type: 'decided', error: e.message }; } }
+  decide(n, { keep, time, only }) { try { return { type: 'decided', ...this.answerDraft(n, { keep: !!keep, time, only }) }; } catch (e) { return { type: 'decided', error: e.message }; } }
   history(n, { id, from, to, rev, label, versions }) {
     try {
       const is = versions ? this.versions(n) : label !== undefined ? this.mark(n, rev, label) : to ? this.compare(n, from, to) : { script: this.version(n, rev) };
@@ -506,7 +522,7 @@ export class Space {
       }
       case 'panel_read': {
         const waiting = this.waiting(clean(a.name)), o = this.loadDraft(clean(a.name)), { edit, pdf } = await this.address(o.name), about = { name: o.name, rev: o.rev, edit, pdf, waiting: waiting && { time: waiting.time, note: waiting.note, added: waiting.added, removed: waiting.removed } };
-        if (a.part === 'changes') return { ...about, part: 'changes', gz: await packed(JSON.stringify(waiting)) };
+        if (a.part === 'changes') return { ...about, part: 'changes', gz: await packed(JSON.stringify(waiting && { note: waiting.note, places: waiting.places.map(p => ({ name: called(waiting.text, p), line: (p.find(l => l.k === '+') ?? p.find(l => l.k !== ' ') ?? p[0]).n, rows: rows(p) })) })) };
         if (a.part === 'script') return { ...about, gz: await packed(waiting ? this.draft(o.name).text : o.text) };
         const make = p => { this.settle(this.E); let s = this.E.text('@layer', p); if (this.settle(this.E)) s = this.E.text('@layer', p); return s; };
         const own = make(a.part), s = own || make('page');
@@ -520,7 +536,7 @@ export class Space {
         try { this.save(n, String(a.script ?? ''), () => { const m = this.E.call('@state').mistake; if (m) throw Object.assign(new Error(m.what), { line: m.line }); }, 'person'); } catch (e) { this.open = null; return { mistake: e.message, line: e.line || null }; }
         return { rev: this.info(n).rev };
       }
-      case 'panel_answer': return this.answerDraft(clean(a.name), { keep: !!a.keep, time: a.time });
+      case 'panel_answer': return this.answerDraft(clean(a.name), { keep: !!a.keep, time: a.time, only: a.only });
       case 'history': {
         if (!this.info(at)) throw new Error('nothing is open yet');
         if (a.do === 'keep') { if (!a.label) throw new Error('give the version a label'); return this.mark(at, a.rev ?? this.info(at).rev, a.label); }

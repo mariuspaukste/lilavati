@@ -1473,11 +1473,15 @@ if (meet && !shown) {
     if (u.protocol !== 'https:' && !(near && u.protocol === 'http:')) throw new Error('the address must start with https://');
     u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
     const badge = $('live-badge'), WORDS = { connecting: 'Connecting…', offline: 'Offline. Your changes wait', edit: 'Together', fill: 'Together', view: 'Live' };
-    // Changes by Claude that wait for a yes.
+    // Changes by Claude that wait for a yes. The pages that look otherwise are shown before and after.
+    const beside = (old, now) => {
+      const j = E.call('@beside', JSON.stringify({ old, now })), png = (script, { page, top, high }) => URL.createObjectURL(new Blob([E.bytes('@shot', JSON.stringify({ script, page, top, high, w: 900 })).slice()], { type: 'image/png' }));
+      return j.pages.slice(0, 6).map(p => ({ page: p.page, old: p.page < j.old && png(old, p), now: p.page < j.now && png(now, p) }));
+    };
     const suggests = w => {
       $('suggest')?.remove();
       if (!w) return;
-      const see = () => waiting({ sheet, done }, w, keep => { shared.decide(keep, w.time); toast(keep ? 'The changes are in the document.' : 'The document stays as it was.'); });
+      const see = () => waiting({ sheet, done }, w, (keep, only) => { shared.decide(keep, w.time, only); if (!only) toast(keep ? 'The changes are in the document.' : 'The document stays as it was.'); }, beside);
       $('stage').append(el('div', { id: 'suggest', role: 'status' }, el('span', {}, 'Claude suggests changes'), el('button', { className: 'main', onclick: see }, 'See')));
     };
     let mark = 0;
