@@ -5,7 +5,7 @@ use crate::data::{Cell, Charts, Data};
 use crate::font::{fit, wrap, Face};
 use crate::grid::table;
 use crate::model::*;
-pub use crate::markup::qr;
+pub use crate::markup::{high, qr};
 use crate::markup::{film, note, still};
 pub(crate) use crate::rich::expand;
 use crate::rich::rich;

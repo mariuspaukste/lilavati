@@ -355,6 +355,7 @@ fn setup(l: &mut Lua<Host>) {
             Value::from(lilavati_core::html::esc(&s))
         }
     }.into()));
+    l.set_native("high", |l, a| { let h = a.first().and_then(Value::text).unwrap_or("".into()); let w = a.get(1).and_then(Value::num).unwrap_or(600.0); let lang = l.host.lang.clone(); Ok(Value::from(lilavati_core::art::high(&h, w as f32, Some(lang)) as f64).into()) });
     l.set_native("today", |l, _| Ok(if l.host.today == 0 { Value::Nil } else { Value::from(date::iso(l.host.today)) }.into()));
     l.set_native("days", |_, a| {
         // days(a, b) is how many days b is after a.

@@ -4,6 +4,9 @@
 mod markdown;
 mod notebook;
 mod page;
+pub mod pdf;
+pub mod places;
+pub mod mover;
 mod photoshop;
 mod tex;
 pub mod word;
@@ -11,7 +14,7 @@ pub mod word;
 /// Gives a file that stands beside the document, such as a picture.
 pub type Beside<'a> = &'a dyn Fn(&str) -> Option<Vec<u8>>;
 
-pub const KINDS: [&str; 16] = ["svg", "docx", "docm", "psd", "psb", "xlsx", "md", "markdown", "qmd", "ipynb", "tex", "html", "htm", "csv", "tsv", "txt"];
+pub const KINDS: [&str; 17] = ["pdf", "svg", "docx", "docm", "psd", "psb", "xlsx", "md", "markdown", "qmd", "ipynb", "tex", "html", "htm", "csv", "tsv", "txt"];
 
 /// The same for files that aren't text. Those that are go to `port`.
 pub fn port_bytes(name: &str, bytes: &[u8], beside: Beside) -> Result<String, String> {
@@ -19,6 +22,12 @@ pub fn port_bytes(name: &str, bytes: &[u8], beside: Beside) -> Result<String, St
     let stem = file.rsplit_once('.').map_or(file, |f| f.0).replace(['_', '-'], " ");
     if bytes.starts_with(b"8BPS") {
         return photoshop::photoshop(&stem, bytes);
+    }
+    if bytes[..bytes.len().min(1024)].windows(4).any(|w| w == b"%PDF") {
+        let s = pdf::shell(&stem, bytes)?;
+        // At once in the engine, so that it looks right from the beginning.
+        for f in &s.fonts { let _ = lilavati_core::fonts::add(&f.1, None); }
+        return Ok(s.script);
     }
     if bytes.starts_with(b"PK") {
         let zip = lilavati_core::zip::Zip::open(bytes)?;

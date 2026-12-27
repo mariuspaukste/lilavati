@@ -518,18 +518,38 @@ impl<'a> Page<'a> {
         if !line {
             // One line through all outlines: the way back cancels out, and holes,
             // which run the other way round, stay open.
+            // Those that lie apart are filled one by one: a bridge would show as a hair between them.
+            let mut parts: Vec<(Vec<usize>, [f32; 4])> = vec![];
+            for (i, (p, _)) in shapes.iter().enumerate() {
+                let (mut own, mut b) = (vec![i], bounds(p));
+                let mut k = 0;
+                while k < parts.len() {
+                    let o = parts[k].1;
+                    if o[0] <= b[2] && b[0] <= o[2] && o[1] <= b[3] && b[1] <= o[3] {
+                        let (l, _) = parts.swap_remove(k);
+                        own.extend(l);
+                        b = [b[0].min(o[0]), b[1].min(o[1]), b[2].max(o[2]), b[3].max(o[3])];
+                        k = 0;
+                    } else { k += 1; }
+                }
+                own.sort_unstable();
+                parts.push((own, b));
+            }
+            parts.sort_by_key(|p| p.0[0]);
+            let full = pen.fade[0] * match &pen.fill { Paint::Plain(c) => (c.0 & 255) as f32 / 255.0, _ => 1.0 };
+            if let (Some((by, soft, c)), Some((p, _))) = (pen.shadow, shapes.first()) {
+                self.shadow(p, [m[0] * by[0] + m[2] * by[1], m[1] * by[0] + m[3] * by[1]], soft * (m[0] * m[3] - m[1] * m[2]).abs().sqrt(), faded(c, full));
+            }
+            for (part, _) in parts {
             let mut all: Vec<[f32; 2]> = vec![];
-            for (p, _) in &shapes {
+            for i in part {
+                let p = &shapes[i].0;
                 all.extend(p);
                 all.push(p[0]);
                 all.extend(all.first().copied());
             }
             if let Some(c) = clip {
                 all = if all.len() > 3 { inside(&all, c) } else { vec![] };
-            }
-            let full = pen.fade[0] * match &pen.fill { Paint::Plain(c) => (c.0 & 255) as f32 / 255.0, _ => 1.0 };
-            if let (Some((by, soft, c)), Some((p, _))) = (pen.shadow, shapes.first()) {
-                self.shadow(p, [m[0] * by[0] + m[2] * by[1], m[1] * by[0] + m[3] * by[1]], soft * (m[0] * m[3] - m[1] * m[2]).abs().sqrt(), faded(c, full));
             }
             if all.len() > 3 {
                 match &pen.fill {
@@ -540,11 +560,37 @@ impl<'a> Page<'a> {
                     }
                 }
             }
+            }
         }
         let k = (m[0] * m[3] - m[1] * m[2]).abs().sqrt();
         let alpha = pen.alpha * pen.fade[1];
         if pen.width * k <= 0.0 {
             return;
+        }
+        // A thick line that is cut keeps its cut: its whole width ends at the edge.
+        let mut shapes = shapes;
+        if let (Some(c), Paint::Plain(ink), true) = (clip, &pen.stroke, pen.width * k > 1.5 && pen.dash == 0.0) {
+            let (r, edge) = (pen.width * k / 2.0, bounds(c));
+            let mut rest: Lines = vec![];
+            for (p, closed) in std::mem::take(&mut shapes) {
+                let b = bounds(&p);
+                let mut l: Vec<[f32; 2]> = vec![];
+                for v in p.iter().chain(closed.then(|| &p[0])) { if l.last().is_none_or(|o: &[f32; 2]| (o[0] - v[0]).hypot(o[1] - v[1]) > 0.01) { l.push(*v); } }
+                if l.len() < 2 || b[0] - r >= edge[0] && b[1] - r >= edge[1] && b[2] + r <= edge[2] && b[3] + r <= edge[3] { rest.push((p, closed)); continue; }
+                let wide = [[edge[0] - r, edge[1] - r], [edge[2] + r, edge[1] - r], [edge[2] + r, edge[3] + r], [edge[0] - r, edge[3] + r]];
+                let whole = within(&l, &wide);
+                let ring = closed && whole.len() == 1 && whole[0].len() == l.len();
+                for l in whole {
+                let l: Vec<[f32; 2]> = l.iter().enumerate().filter(|(i, v)| *i == 0 || (l[i - 1][0] - v[0]).hypot(l[i - 1][1] - v[1]) > 1e-4).map(|x| *x.1).collect();
+                if l.len() < 2 { continue; }
+                let n = l.len();
+                let out = |i: usize| { let (a, b) = (l[i], l[i + 1]); let d = (b[0] - a[0]).hypot(b[1] - a[1]); [(b[1] - a[1]) / d, (a[0] - b[0]) / d] };
+                let beside = |i: usize, by: f32| { let ring = ring && n > 3; let (a, b) = (out(if i > 0 { i - 1 } else if ring { n - 2 } else { 0 }), out(if i + 1 < n { i } else if ring { 0 } else { n - 2 })); let t = by * r / (1.0 + a[0] * b[0] + a[1] * b[1]).max(0.5); [l[i][0] + (a[0] + b[0]) * t, l[i][1] + (a[1] + b[1]) * t] };
+                let area: Vec<[f32; 2]> = (0..n).map(|i| beside(i, 1.0)).chain((0..n).rev().map(|i| beside(i, -1.0))).collect();
+                self.area(inside(&area, c), faded(*ink, alpha));
+                }
+            }
+            shapes = rest;
         }
         // Only what is inside of a shape that cuts things off.
         let shapes: Lines = match clip { Some(c) => shapes.into_iter().flat_map(|(mut p, closed)| { if closed { p.push(p[0]); } within(&p, c) }).map(|p| (p, false)).collect(), None => shapes };

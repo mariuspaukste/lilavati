@@ -95,6 +95,8 @@ struct Spot {
 
 /// Lays out a page, or remembers it: a long one is asked for again by each
 /// sheet of paper that a part of it stands on.
+/// How tall HTML is at a width, as a page draws it.
+pub fn high(html: &str, w: f32, paper: Option<Rc<Lang>>) -> f32 { still(html, w, Color(0xff), paper, &mut vec![]).height }
 pub(crate) fn still(html: &str, w: f32, ink: Color, paper: Option<Rc<Lang>>, assets: &mut Vec<Rc<str>>) -> Rc<Still> {
     type Known = (String, f32, Color, Option<Rc<Lang>>, Rc<Still>, u32);
     thread_local!(static LAST: std::cell::RefCell<Vec<Known>> = const { std::cell::RefCell::new(vec![]) });

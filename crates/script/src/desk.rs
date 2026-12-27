@@ -34,11 +34,15 @@ pub struct Desk {
     begun: Vec<(Rc<str>, Cell)>,
     seen: (Vec<(String, Cell)>, Vec<(Rc<str>, Cell)>),
     pub mistake: Option<Mistake>,
+    /// A report on its way here from another system.
+    pub moving: Option<Box<crate::port::mover::Moving>>,
+    /// The fonts that came with it.
+    pub fonts: Vec<(String, Vec<u8>)>,
 }
 
 impl Default for Desk {
     fn default() -> Desk {
-        Desk { ed: crate::editor(), script: None, payload: Rc::new(Json::Null), tables: vec![], known: vec![], lines: vec![], parts: Json::Arr(vec![]), placed: Json::Null, texts: Json::Null, told: Json::Null, trial: None, asked: false, begun: vec![], seen: (vec![], vec![]), mistake: None }
+        Desk { ed: crate::editor(), script: None, payload: Rc::new(Json::Null), tables: vec![], known: vec![], lines: vec![], parts: Json::Arr(vec![]), placed: Json::Null, texts: Json::Null, told: Json::Null, trial: None, asked: false, begun: vec![], seen: (vec![], vec![]), mistake: None, moving: None, fonts: vec![] }
     }
 }
 

@@ -6,6 +6,7 @@ mod file;
 mod font;
 mod objects;
 pub mod read;
+pub use read::{sketch, trace, typeface};
 mod tags;
 
 use draw::words;

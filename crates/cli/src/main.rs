@@ -29,6 +29,15 @@ OUT ends in .pdf, .html, .png, .lua, .lila or .json. Give -o more than once for 
 lilavati import FILE [-o OUT.lua]  make a script of a document of another tool:
                                    .docx, .psd, .xlsx, .md, .ipynb, .tex,
                                    .html, .csv
+lilavati port FOLDER [-o OUT.lua] [--rules FILE] [--unseen FOLDER]
+                                   learn a report from old PDFs, payloads (.json of
+                                   the same name) and narratives, compare everyone,
+                                   and say what is left to do. --unseen are people
+                                   to test it on
+lilavati svg FILE.pdf -o FOLDER    the pages of a PDF as SVG
+lilavati fit SHELL.lua LIBRARY.csv [-o OUT.lua]
+                                   put narratives where they stood in a shell from a
+                                   PDF, or from Word with import --places
 lilavati narrative FILES [--rules FILE] [-o OUT.csv | --into TEMPLATE.lua --name NAME]
                                    texts of another system (JSON, XML, CSV, Excel, one
                                    file or one a language) as a library. Without rules
@@ -204,13 +213,75 @@ fn run(args: Vec<String>) -> Result<(), String> {
             print!("{}", lilavati_script::text(&values(args.get(1).ok_or("show needs a FILE")?)?));
             return Ok(());
         }
+        // The pages of a PDF as drawings that need nothing beside them.
+        Some("svg") => {
+            let from = args.get(1).ok_or("svg needs a FILE")?;
+            let to = args.iter().position(|a| a == "-o").and_then(|i| args.get(i + 1)).ok_or("svg needs -o FOLDER")?;
+            let s = lilavati_core::pdf::sketch::shell(lilavati_core::pdf::trace::trace(&read(from)?)?);
+            std::fs::create_dir_all(to).map_err(|e| format!("{to}: {e}"))?;
+            for i in 0..s.t.pages.len() { std::fs::write(format!("{to}/{}.svg", i + 1), s.svg(i)).map_err(|e| e.to_string())?; }
+            s.t.notes.iter().for_each(|n| eprintln!("- {n}"));
+            return Ok(());
+        }
         Some("import") => {
             let from = args.get(1).ok_or("import needs a FILE")?;
-            let s = ported(from, &read(from)?)?;
+            let b = read(from)?;
+            let to = args.iter().position(|a| a == "-o").and_then(|i| args.get(i + 1));
+            if let (Some(to), true) = (to, b[..b.len().min(1024)].windows(4).any(|w| w == b"%PDF")) {
+                let stem = std::path::Path::new(from).file_stem().map_or("Report".into(), |s| s.to_string_lossy().replace(['_', '-'], " "));
+                let s = lilavati_script::port::pdf::shell(&stem, &b)?;
+                let base = to.strip_suffix(".lua").unwrap_or(to);
+                let put = |n: &str, b: &[u8]| std::fs::write(n, b).map_err(|e| format!("{n}: {e}"));
+                put(to, s.script.as_bytes())?;
+                put(&format!("{base}.words.csv"), s.words.as_bytes())?;
+                if !s.fonts.is_empty() { std::fs::create_dir_all(format!("{base}.fonts")).map_err(|e| e.to_string())?; for (n, f) in &s.fonts { put(&format!("{base}.fonts/{n}"), f)?; } }
+                eprintln!("{} pages, {} texts, {} fonts", s.pages, s.texts, s.fonts.len());
+                s.notes.iter().for_each(|n| eprintln!("- {n}"));
+                return Ok(());
+            }
+            let mut s = ported(from, &b)?;
+            // Each text a place in one table, for Word files too.
+            if args.iter().any(|a| a == "--places") {
+                let l = lilavati_script::port::places::lift(&s);
+                if let Some(to) = to { let n = format!("{}.words.csv", to.strip_suffix(".lua").unwrap_or(to)); std::fs::write(&n, l.words).map_err(|e| format!("{n}: {e}"))?; }
+                eprintln!("{} texts", l.texts);
+                s = l.script;
+            }
             match args.iter().position(|a| a == "-o").and_then(|i| args.get(i + 1)) {
                 Some(to) => std::fs::write(to, s).map_err(|e| format!("{to}: {e}"))?,
                 None => print!("{s}"),
             }
+            return Ok(());
+        }
+        // A folder of old PDFs, payloads and narratives in, a template and what is left to do out.
+        Some("port") => {
+            let ask = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1));
+            let opts = ["-o", "--rules", "--name", "--unseen"];
+            let all = |l: Vec<&String>| -> Result<Vec<(String, Vec<u8>)>, String> {
+                let mut files = vec![];
+                for f in l { let p = std::path::Path::new(f); if p.is_dir() { let mut v: Vec<_> = std::fs::read_dir(p).map_err(|e| format!("{f}: {e}"))?.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect(); v.sort(); for p in v { let n = p.to_string_lossy().to_string(); files.push((n.clone(), read(&n)?)); } } else { files.push((f.clone(), read(f)?)); } }
+                Ok(files)
+            };
+            let files = all(args.iter().enumerate().skip(1).filter(|(i, a)| !a.starts_with('-') && !opts.contains(&&*args[i - 1])).map(|x| x.1).collect())?;
+            let rules = ask("--rules").map(|f| Json::parse(&text(f)?).map_err(|e| format!("{f}: {e}"))).transpose()?;
+            let mut desk = lilavati_script::Desk::default();
+            println!("{}", desk.move_over(&files, rules.as_ref(), ask("--name").map_or("Report", |n| n), false)?);
+            // People that the rules weren't learned from show whether they are right.
+            if let Some(f) = ask("--unseen") { println!("{}", desk.move_over(&all(vec![f])?, None, "", true)?); }
+            if let (Some(to), false) = (ask("-o"), desk.fonts.is_empty()) { let d = format!("{}.fonts", to.strip_suffix(".lua").unwrap_or(to)); std::fs::create_dir_all(&d).map_err(|e| format!("{d}: {e}"))?; for (n, b) in &desk.fonts { let f = format!("{d}/{}", n.strip_prefix("whole ").map_or(n.clone(), |n| format!("{n}.ttf"))); std::fs::write(&f, b).map_err(|e| format!("{f}: {e}"))?; } println!("Its fonts are in {d}. Give them with --font {d}"); }
+            if let Some(to) = ask("-o") { std::fs::write(to, desk.text()).map_err(|e| format!("{to}: {e}"))?; }
+            return Ok(());
+        }
+        // Narratives take the places of a shell.
+        Some("fit") => {
+            let ask = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1));
+            let (shell, lib) = (args.get(1).ok_or("fit needs a SHELL.lua")?, args.get(2).ok_or("fit needs a LIBRARY.csv")?);
+            let f = lilavati_script::port::places::fit(&text(shell)?, &text(lib)?, ask("--name").map_or("library", |n| n))?;
+            let to = ask("-o").map_or(shell.as_str(), |s| s.as_str());
+            std::fs::write(to, &f.script).map_err(|e| format!("{to}: {e}"))?;
+            let n = format!("{}.fit.csv", to.strip_suffix(".lua").unwrap_or(to));
+            std::fs::write(&n, &f.report).map_err(|e| format!("{n}: {e}"))?;
+            eprintln!("{} places speak from the library, {} are near a narrative, {} have none; {} narratives stand nowhere", f.exact, f.near, f.open, f.unused);
             return Ok(());
         }
         // Texts of other systems, as rows.

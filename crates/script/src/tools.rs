@@ -13,7 +13,8 @@ pub fn desk_tools() -> Vec<Json> {
         tool("edit_script", "Change parts of the script. Each old text must be there exactly once, or give all = true to change it everywhere. Everyone who has the document open sees the result at once. Answers with the mistake and its line, or with what the layout check found.", r#""edits":{"type":"array","items":{"type":"object","properties":{"old":{"type":"string"},"new":{"type":"string"},"all":{"type":"boolean"}},"required":["old","new"]}}"#, r#""edits""#),
         tool("write_script", "Replace the whole script. For a new document, or when most of it changes.", r#""script":{"type":"string"}"#, r#""script""#),
         tool("import", "Turn a document of another tool into the script of the open document, all of it at once: Word, Photoshop, SVG from Figma or Illustrator, Excel, Markdown, a Jupyter notebook, LaTeX, a web page or CSV. A .lua is a script of Lilavati and is taken as it is. In designs {name} is a field of the payload, {#list} … {/list} repeats, and {say library part={name} score={score}} takes a text from the narrative library. Much quicker than writing it anew. Then change the script as you like.", r#""name":{"type":"string","description":"file name with its ending, such as paper.tex, notes.md, model.ipynb, page.html or sales.csv"},"text":{"type":"string","description":"the whole file; a .docx, .psd or .xlsx as base64"},"texts":{"type":"string","description":"with Word: the narrative library as CSV, such as part,score,en,lt"}"#, r#""name""#),
-        tool("texts", "The narrative library of a document: texts(…) chosen by score and other data. Without do: every text with its conditions, where nothing is said for a score, what isn't translated. do = find tries facts such as { driver: \"Goals\", score: 8 }. do = todo with to = lt gives only what still needs translating, as CSV with id, note, original and an empty column to fill in; do = take puts that back, or an XLIFF or CSV of a translator. do = check asks what a second reader would: lost names, other numbers, a length that is odd. do = xliff or csv gives a file for translators. do = set changes one cell.", r#""do":{"type":"string","enum":["report","find","todo","check","csv","xliff","take","set"]},"name":{"type":"string","description":"which texts, if there are several"},"facts":{"type":"object"},"language":{"type":"string"},"from":{"type":"string","description":"xliff: language of the originals"},"to":{"type":"string","description":"xliff, todo: language to translate into"},"file":{"type":"string","description":"take: the XLIFF or CSV"},"row":{"type":"integer","description":"set: from 0; one more than there are makes a new one"},"col":{"type":"integer","description":"set: from 0"},"value":{"type":"string"},"remove":{"type":"boolean","description":"set: take the row out"}"#, ""),
+        tool("port", "Move a report over from another system and keep at it until it is the same. Give the old PDFs (three or more people, eight are better), for each the payload as .json with the same name, and the narratives in any form. It reads the PDFs, draws their graphics as SVG, brings their fonts, puts the narratives where they stood, finds the field behind each text, number, bar and color, makes everyone anew, holds them against the originals, and says what still differs, where, and what to do. One PDF alone gives an exact shell with a named place for every text. Then work through its list: change the script with edit_script, call port with do = check, and go on until all are the same. Don't stop at close, and don't tell the person that it is done before check says so. What data can't show, such as a rule nobody told you, ask the person. More: help with topic port.", r#""files":{"type":"object","description":"content by file name: PDFs and Excel as base64, JSON, CSV and XML as text. Files given before are kept, so more people can follow later"},"rules":{"type":"object","description":"how the narratives are read, as for the tool narrative"},"do":{"enum":["build","check"],"description":"build, the default, makes the script from all that is known, and writes over changes by hand. check only compares the script as it is now"},"name":{"type":"string","description":"title of the report"},"folder":{"type":"string","description":"only on a computer: a folder inside the working folder with all of these files, in place of files"}"#, ""),
+        tool("texts", "The narrative library of a document: texts(…) chosen by score and other data. Without do: every text with its conditions, where nothing is said for a score, what isn't translated. do = find tries facts such as { driver: \"Goals\", score: 8 }. do = todo with to = lt gives only what still needs translating, as CSV with id, note, original and an empty column to fill in; do = take puts that back, or an XLIFF or CSV of a translator. do = check asks what a second reader would: lost names, other numbers, a length that is odd. do = language with to = de adds a language. do = xliff or csv gives a file for translators. do = set changes one cell.", r#""do":{"type":"string","enum":["report","find","todo","check","csv","xliff","take","set","language"]},"name":{"type":"string","description":"which texts, if there are several"},"facts":{"type":"object"},"language":{"type":"string"},"from":{"type":"string","description":"xliff: language of the originals"},"to":{"type":"string","description":"xliff, todo: language to translate into"},"file":{"type":"string","description":"take: the XLIFF or CSV"},"row":{"type":"integer","description":"set: from 0; one more than there are makes a new one"},"col":{"type":"integer","description":"set: from 0"},"value":{"type":"string"},"remove":{"type":"boolean","description":"set: take the row out"}"#, ""),
         tool("narrative", "Bring over texts that another system keeps, in whatever form: JSON, XML, CSV or Excel, one file or one for each language. Call it with files alone first: it guesses rules, shows every way to a text with an example, and says what is odd. Put the rules right as the person's instructions say, and call again with rules: then the texts stand in the document as texts(…), word for word. A way is keys with / between: {lang}/{driver}/{score}; {driver=title,score=from..to} takes fields of the thing at that place; * is any key, ** any number. More about it: help with topic migrate.", r#""files":{"type":"object","description":"content by file name, such as { \"en.json\": \"…\", \"lt.json\": \"…\" }. Excel as base64"},"rules":{"type":"object","description":"take: ways, as text or { from, part: \"tip\" }; skip: ways; values: { score: { low: \"1-3\" } }; names: { \"%FIRST%\": \"name\" }; html, join: true or false; main, lang: a language"},"library":{"type":"string","description":"name of the texts in the document, library as usual"},"do":{"type":"string","enum":["look","put"],"description":"put without rules takes the guessed ones"}"#, r#""files""#),
         tool("tryout", "Lay the report out for a few made-up people who together get every text: each score goes through all its bands, in every language. Tells which texts are never said, what breaks on which page, and how many pages it gets. A report with 18 scores has billions of forms, and 5 people show all of its texts. With pairs, each two scores meet in all their bands. Give run to see one of them in the document.", r#""pairs":{"type":"boolean"},"vary":{"type":"array","items":{"type":"string"},"description":"names of fields in the payload to change; those that look like scores if left out"},"most":{"type":"integer","description":"people at most, 200 as usual"},"more":{"type":"boolean","description":"go on where the last call ended"},"run":{"type":"integer","description":"fill the document with the payload of this run"}"#, ""),
         tool("look", "What the script made: pages, tables with their columns, settings, and each element with the line it comes from, its text, place and size.", "", ""),
@@ -36,6 +37,40 @@ fn near(text: &str, old: &str) -> String {
 }
 
 impl Desk {
+    /// Files of the old system come in, a script and what is left to do go out.
+    fn port(&mut self, a: &Json) -> Result<String, String> {
+        let mut files = vec![];
+        if let Some(Json::Obj(o)) = a.get("files") { for (n, v) in o {
+            let packed = [".pdf", ".xlsx", ".docx"].iter().any(|e| n.to_lowercase().ends_with(e));
+            files.push((n.to_string(), match v { Json::Str(s) if packed => lilavati_core::image::base64(s), Json::Str(s) => s.as_bytes().to_vec(), v => v.to_string().into_bytes() }));
+        } }
+        self.move_over(&files, a.get("rules"), a.get("name").and_then(Json::str).unwrap_or("Report"), a.get("do").and_then(Json::str) == Some("check"))
+    }
+    /// The same for a program that has the files themselves.
+    pub fn move_over(&mut self, files: &[(String, Vec<u8>)], rules: Option<&Json>, name: &str, check: bool) -> Result<String, String> {
+        let mut m = self.moving.take().unwrap_or_default();
+        let r = self.moved(&mut m, files, rules, name, check);
+        self.moving = Some(m);
+        r
+    }
+    fn moved(&mut self, m: &mut crate::port::mover::Moving, files: &[(String, Vec<u8>)], rules: Option<&Json>, name: &str, check: bool) -> Result<String, String> {
+        if !files.is_empty() || !check { m.take(files, rules)?; }
+        if m.cases.is_empty() { return Err("there is nothing to compare with yet. Give the old PDFs first".into()); }
+        let mut open = vec![];
+        if !check {
+            let (s, fonts, o) = m.build(name)?;
+            for f in &fonts { let _ = lilavati_core::fonts::add(&f.1, f.0.strip_prefix("whole ")); }
+            self.fonts = fonts;
+            open = o;
+            if !self.write(&s) { return Ok(format!("The script that came out has a mistake. {}", self.result())); }
+        }
+        if let Some(e) = &self.mistake { return Ok(format!("The script stops, so nothing can be compared. {}", said(e))); }
+        m.round += 1;
+        let r = m.judge(&mut |p| { if let Some(p) = p { self.send(p.clone())?; } if let Some(e) = &self.mistake { return Err(said(e)); } Ok(self.ed.pdf().bytes) });
+        // The first person stays in the document, to be looked at.
+        if let Some(p) = m.cases[0].payload.clone() { let _ = self.send(p); }
+        Ok(m.told(&r, &open, &self.text()))
+    }
     fn result(&mut self) -> String {
         if let Some(m) = &self.mistake {
             let (line, text) = (m.line as usize, self.text());
@@ -100,6 +135,7 @@ impl Desk {
                 self.write(&s);
                 Ok(format!("{}\nThe script has {} lines and begins:\n{first}", self.result(), s.lines().count()))
             }
+            "port" => self.port(a),
             "narrative" => {
                 let (r, put) = crate::narrative::ask(a)?;
                 if put {
