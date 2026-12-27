@@ -44,7 +44,9 @@ pub struct Band { pub page: usize, pub below: Option<usize>, pub at: Option<Stri
 /// How a page is put together from its parts.
 #[derive(Default)]
 pub struct Flow { pub bands: Vec<Band>, pub slots: std::collections::HashMap<String, usize>, pub wraps: std::collections::HashSet<String>, pub rows: Vec<(usize, Vec<Row>)>, pub step: bool, pub held: std::collections::HashMap<String, char>, pub places: std::collections::HashMap<String, (String, String)>, pub centered: std::collections::HashSet<String>, pub drawn: std::collections::HashSet<String>, /// Paragraphs that go on on the next page: which, from which page, down to where, and where they go on.
-    pub spills: Vec<(String, usize, f64, f64)> }
+    pub spills: Vec<(String, usize, f64, f64)>,
+    /// A label that stands right before a text that is held at its end: the label, the text, the gap.
+    pub leads: Vec<(String, String, f64)> }
 #[derive(Default)]
 pub struct Row { /// Moves everything below it by this much, for reasons of its own.
     pub shift: Option<String>, pub base: f64, pub least: f64, pub room: f64, /// From one row of the list to the next.
@@ -118,6 +120,8 @@ pub fn make_in(stem: &str, s: Shell, flow: Flow) -> Result<Ported, String> {
                 span = [span[0].min(l.y - q.size * 1.2), span[1].max(l.y + q.size * 0.4)];
                 let k = sketch::look(t, q); let c = looks.iter().position(|y| *y == k).unwrap_or_else(|| { looks.push(k); looks.len() - 1 });
                 let (px, held) = match flow.held.get(&x.id) { Some('r') => (l.end, " text-anchor=\"end\""), Some(_) => ((l.x + l.end) / 2.0, " text-anchor=\"middle\""), None => (l.x, "") };
+                if flow.leads.iter().any(|q| q.0 == x.id) { continue; }
+                if let Some(q) = flow.leads.iter().find(|q| q.1 == x.id) { if let Some(o) = s.slots.iter().find(|o| o.id == q.0) { singles += &format!("<text class=\"t{c}\" x=\"{}\" y=\"{}\" text-anchor=\"end\"><tspan style=\"{}\">{{{{ words(\"{}\") }}}}</tspan><tspan dx=\"{}\">{{{{ words(\"{}\") }}}}</tspan></text>\n", n(l.end), n(l.y), sketch::look(t, &o.lines[0].pieces[0]).replace('"', "'"), o.id, n(q.2), x.id); continue; } }
                 if let Some((x2, y2)) = flow.places.get(&x.id) { singles += &format!("<text class=\"t{c}\" x=\"{x2}\" y=\"{y2}\"{held}>{{{{ words(\"{}\") }}}}</text>\n", x.id); continue; }
                 singles += &format!("<text class=\"t{c}\" x=\"{}\" y=\"{}\"{held}>{{{{ words(\"{}\") }}}}</text>\n", n(px), n(l.y), x.id);
             } else if let Some(q) = flow.spills.iter().find(|q| q.0 == x.id) { let b = block(&s, x, &top, true, false); let b = b.trim_end().trim_end_matches("})").trim_end().to_string(); blocks += &format!("if over{0} < all{0} then {b}, cut = {{ 0, over{0} > 0 and (all{0} - over{0}) * {1} or 0 }} }}) end\n", q.1 + 1, n(x.lead * PX)); }
