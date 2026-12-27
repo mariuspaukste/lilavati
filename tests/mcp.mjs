@@ -12,7 +12,7 @@ import { sleep, suite } from './chrome.mjs';
 import { wrong } from './schema.mjs';
 
 const [what = 'dist/lilavati.wasm', ...only] = process.argv.slice(2);
-const http = what.endsWith('.wasm'), KEY = 'a-test-key-of-many-letters', port = 18000 + process.pid % 2000;
+const http = what === 'native' || what.endsWith('.wasm'), KEY = 'a-test-key-of-many-letters', port = 18000 + process.pid % 2000;
 const VERSIONS = ['2025-03-26', '2025-06-18', '2025-11-25'], NEWEST = VERSIONS.at(-1);
 const schemas = Object.fromEntries(VERSIONS.map(v => [v, JSON.parse(readFileSync(new URL(`specs/mcp/${v}.json`, import.meta.url)))]));
 const fits = (v, name, version = NEWEST) => { const s = schemas[version], all = s.$defs ?? s.definitions; const w = wrong(v, { $ref: `#/${s.$defs ? '$defs' : 'definitions'}/${name}` }, s); assert.deepEqual(w, [], `${name} of ${version}`); assert.ok(all[name]); };
