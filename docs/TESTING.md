@@ -31,6 +31,6 @@ Every push runs all of them on GitHub. Only what passed gets to the page and to 
 - **Never change what is expected** to make a test pass, unless the expectation was wrong. Then say in the commit why.
 - **A report that someone moved over** goes into `tests/migrate/NAME` with its payloads and old PDFs: `plan.json` is all that the test needs.
 
-`tests/all.mjs` leaves out the parts that need the engine as WebAssembly unless `dist/lilavati.wasm` is there, and says so. `tests/api.mjs`, `tests/server.mjs` and `worker/local.mjs` also take `native` instead of a file: then the engine of `cargo build --examples` answers.
+`tests/all.mjs` leaves out the parts that need the engine as WebAssembly unless `dist/lilavati.wasm` is there, and says so. `tests/api.mjs`, `tests/mcp.mjs`, `tests/server.mjs` and `worker/local.mjs` also take `native` instead of a file: then the engine of `cargo build --examples` answers.
 
 `ROUNDS=1500 cargo test --release --test compare` reads some twelve thousand damaged PDFs.

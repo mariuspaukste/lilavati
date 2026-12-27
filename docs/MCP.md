@@ -153,7 +153,7 @@ The open document against PDFs that another system made, for moving reports over
 | `do` | `compare`, `payload`, `may` |  |
 | `name` | string | of the person |
 | `page` | integer |  |
-| `payload` |  | with do = payload: the data to set |
+| `payload` | object or array or string | with do = payload: the data to set, as JSON or as its text |
 | `ignore` | array of strings |  |
 | `areas` | array of arrays |  |
 | `tolerance` | number |  |

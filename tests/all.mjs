@@ -18,8 +18,8 @@ const PARTS = {
   pdf: { run: ['python3', 'tests/pdf.py', cli], slow: true },
   compare: { run: ['python3', 'tests/compare.py'] },
   moved: { run: ['python3', 'tests/migrate/all.py'] },
-  mcp: { run: ['node', 'tests/mcp.mjs', wasm], needs: 'wasm' }, api: { run: ['node', 'tests/api.mjs', wasm] }, app: { run: ['node', 'tests/app.mjs', wasm], needs: 'wasm' },
-  together: { run: ['node', 'worker/test.mjs', wasm], needs: 'wasm' }, server: { run: ['node', 'tests/server.mjs', 'dist', wasm], needs: 'wasm' }, private: { run: ['node', 'tests/private.mjs', 'dist', wasm], needs: 'wasm' }, login: { run: ['node', 'tests/login.mjs', 'dist', wasm], needs: 'wasm' },
+  mcp: { run: ['node', 'tests/mcp.mjs', wasm] }, api: { run: ['node', 'tests/api.mjs', wasm] }, app: { run: ['node', 'tests/app.mjs', wasm], needs: 'wasm' },
+  together: { run: ['node', 'worker/test.mjs', wasm], needs: 'wasm' }, server: { run: ['node', 'tests/server.mjs', wasm === 'native' ? URL_ : 'dist', wasm], needs: 'server' }, private: { run: ['node', 'tests/private.mjs', 'dist', wasm], needs: 'wasm' }, login: { run: ['node', 'tests/login.mjs', 'dist', wasm], needs: 'wasm' },
 };
 for (const o of only) if (!PARTS[o]) { console.error(`there is no part ${o}. There are ${Object.keys(PARTS).join(', ')}`); process.exit(2); }
 const todo = Object.entries(PARTS).filter(([n, p]) => only.length ? only.includes(n) : !(fast && p.slow));
