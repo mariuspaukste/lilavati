@@ -11,12 +11,14 @@ use lilavati_core::pdf::{sketch::{self, plain_words, Slot}, trace::{self, Item, 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub struct Case { pub name: String, /// Whether the rules were learned from it.
-    pub used: bool, pub lang: String, pub payload: Option<Json>, pub pdf: Vec<u8>, shapes: Vec<Vec<(usize, Shape)>>, faces: Vec<Typeface>, slots: Vec<Slot>, boxes: Vec<Bar>, marks: HashSet<(usize, [i64; 4])> }
+    pub used: bool, pub lang: String, pub payload: Option<Json>, pub pdf: Vec<u8>, shapes: Vec<Vec<(usize, Shape)>>, hidden: usize, faces: Vec<Typeface>, slots: Vec<Slot>, whole: Vec<Slot>, boxes: Vec<Bar>, marks: HashSet<(usize, [i64; 4])> }
 /// A plain box: where it begins, how large it is, its color, and which thing on the page it is.
 #[derive(Clone)]
 struct Bar { page: usize, x: f64, y: f64, w: f64, h: f64, fill: [u8; 3], see: f64, item: usize }
 #[derive(Default)]
 pub struct Moving { pub cases: Vec<Case>, pub library: Option<Library>, pub round: u32, pub notes: Vec<String>, pub last: Option<(usize, f64)>, pub fonts: Vec<(String, Vec<u8>)> }
+/// A paragraph at the foot of a page that goes on at the top of the next, for each person by as many lines as there was no room for.
+struct Spill { page: usize, rest: Vec<usize>, id: String, limit: f64, top: f64, lead: f64, gap: f64 }
 struct Live { page: usize, x: f64, y: f64, h: f64, w: String, fill: Color, see: f64, wide: f64, move_: Option<String> }
 enum Color { Flat([u8; 3]), Steps(String, Vec<(f64, f64, [u8; 3])>) }
 
@@ -26,7 +28,7 @@ fn bars(t: &trace::Traced) -> Vec<Bar> {
     o
 }
 impl Case {
-    pub fn new(name: &str, pdf: Vec<u8>, payload: Option<Json>) -> Result<Case, String> { let t = trace::trace(&pdf).map_err(|e| format!("{name}: {e}"))?; let boxes = bars(&t); let marks = t.pages.iter().enumerate().flat_map(|(p, s)| s.items.iter().filter_map(move |i| if let Item::Shape(s) = i { Some(mark(p, &frame(&s.segs))) } else { None })).collect(); let faces = t.faces.clone(); let shapes = t.pages.iter().map(|s| s.items.iter().enumerate().filter_map(|(i, x)| if let Item::Shape(x) = x { Some((i, x.clone())) } else { None }).collect()).collect(); Ok(Case { shapes, used: false, lang: String::new(), marks, faces, name: name.into(), payload, slots: sketch::shell(t).slots, boxes, pdf }) }
+    pub fn new(name: &str, pdf: Vec<u8>, payload: Option<Json>) -> Result<Case, String> { let t = trace::trace(&pdf).map_err(|e| format!("{name}: {e}"))?; let boxes = bars(&t); let marks = t.pages.iter().enumerate().flat_map(|(p, s)| s.items.iter().filter_map(move |i| if let Item::Shape(s) = i { Some(mark(p, &frame(&s.segs))) } else { None })).collect(); let faces = t.faces.clone(); let all: usize = t.pages.iter().flat_map(|p| &p.items).map(|i| if let Item::Text(l) = i { l.chars.iter().filter(|c| c.0 != ' ').count() } else { 0 }).sum(); let shapes = t.pages.iter().map(|s| s.items.iter().enumerate().filter_map(|(i, x)| if let Item::Shape(x) = x { Some((i, x.clone())) } else { None }).collect()).collect(); let slots = sketch::shell(t).slots; let hidden = all.saturating_sub(slots.iter().flat_map(|s| &s.lines).flat_map(|l| &l.pieces).flat_map(|p| &p.chars).filter(|c| c.0 != ' ').count()); Ok(Case { hidden, whole: slots.clone(), shapes, used: false, lang: String::new(), marks, faces, name: name.into(), payload, slots, boxes, pdf }) }
 }
 /// Every field with the way to it, as parts of its name.
 type Way = Vec<String>;
@@ -117,14 +119,14 @@ impl Fields {
 }
 /// The same place in another PDF. Words that everybody has, in the same order, divide a page; between them
 /// texts belong together that are equally far from the left (or from the right), in the same size, one after another.
-fn beside(base: &[Slot], other: &[Slot], common: &HashSet<(usize, String)>) -> Vec<Option<usize>> {
+fn beside(base: &[Slot], other: &[Slot], common: &HashSet<(usize, String)>, wander: &HashSet<(usize, String)>) -> Vec<Option<usize>> {
     let mut out = vec![None; base.len()];
     let left = |s: &Slot| (s.lines[0].x.round() as i64, (s.lines[0].pieces[0].size * 5.0).round() as i64);
     let near = |a: (i64, i64), b: (i64, i64)| (a.0 - b.0).abs() <= 1 && a.1 == b.1;
     let right = |s: &Slot| (s.lines[0].end.round() as i64, left(s).1);
     let mid = |s: &Slot| (((s.lines[0].x + s.lines[0].end) / 2.0).round() as i64, left(s).1);
     let order = |v: &[Slot], p: usize| {
-        let mut l: Vec<usize> = (0..v.len()).filter(|i| v[*i].page == p).collect(); l.sort_by(|a, b| v[*a].lines[0].y.total_cmp(&v[*b].lines[0].y));
+        let mut l: Vec<usize> = (0..v.len()).filter(|i| v[*i].page == p && !wander.contains(&(p, even(&v[*i].words)))).collect(); l.sort_by(|a, b| v[*a].lines[0].y.total_cmp(&v[*b].lines[0].y));
         // Cells of one row may begin at other heights.
         let (mut row, mut low, mut o) = (0usize, f64::MIN, vec![]);
         for i in l { let s = &v[i]; let z = s.lines[0].pieces[0].size; if s.lines[0].y - z * 0.6 >= low { row += 1; } low = low.max(s.lines.last().unwrap().y + z * 0.22); o.push((row, i)); }
@@ -150,6 +152,7 @@ fn beside(base: &[Slot], other: &[Slot], common: &HashSet<(usize, String)>) -> V
             (i0, j0) = (i + 1, j + 1);
         }
     }
+    for (i, s) in base.iter().enumerate() { let w = (s.page, even(&s.words)); if wander.contains(&w) { out[i] = other.iter().position(|o| o.page == w.0 && even(&o.words) == w.1); } }
     out
 }
 
@@ -173,7 +176,7 @@ impl Moving {
         if langs.is_empty() { return s; }
         let bound = |id: &str| map.values.iter().any(|v| v.0 == id) || map.entries.iter().any(|e| e.at == id);
         let mut cells: HashMap<&str, Vec<String>> = HashMap::new(); let mut missing = 0;
-        for l in &langs { let c = self.cases.iter().filter(|c| c.lang == *l).max_by_key(|c| (c.payload.is_some(), c.slots.len())).unwrap(); let at = beside(&base.slots, &c.slots, &HashSet::new());
+        for l in &langs { let c = self.cases.iter().filter(|c| c.lang == *l).max_by_key(|c| (c.payload.is_some(), c.slots.len())).unwrap(); let at = beside(&base.slots, &c.slots, &HashSet::new(), &HashSet::new());
             let mut all = BTreeMap::new(); if let Some(j) = &c.payload { leaves(j, &mut vec![], &mut all); }
             for (id, w) in words { let mut t = String::new(); if !bound(id) { if let Some(o) = base.slots.iter().position(|s| s.id == *id).and_then(|i| at[i]).map(|j| &c.slots[j]) { t = o.words.clone();
                     // The same names in braces, each in place of what this person has there.
@@ -216,17 +219,28 @@ impl Moving {
         let speech: Vec<String> = self.cases.iter().map(|c| self.speech(c).0).collect();
         let mut many: BTreeMap<String, usize> = BTreeMap::new(); for (c, l) in self.cases.iter().zip(&speech) { if c.payload.is_some() { *many.entry(l.clone()).or_default() += 1; } }
         for (c, l) in self.cases.iter_mut().zip(speech) { c.lang = l; }
-        self.cases.sort_by_key(|c| (c.payload.is_none(), std::cmp::Reverse(many.get(&c.lang).copied().unwrap_or(0)), c.lang.clone(), std::cmp::Reverse(c.slots.len())));
+        self.cases.sort_by_key(|c| (c.payload.is_none(), std::cmp::Reverse(many.get(&c.lang).copied().unwrap_or(0)), c.lang.clone(), std::cmp::Reverse(c.slots.len()), std::cmp::Reverse(c.payload.as_ref().map_or(0, |j| { let mut o = BTreeMap::new(); leaves(j, &mut vec![], &mut o); o.keys().flat_map(|w| w.iter().filter(|p| p.starts_with("=only("))).collect::<HashSet<_>>().len() })), c.hidden));
         for c in &mut self.cases { c.used = true; }
         let with: Vec<usize> = (0..self.cases.len()).filter(|i| self.cases[*i].payload.is_some() && self.cases[*i].lang == self.cases[0].lang).collect();
+        for c in &mut self.cases { c.slots = c.whole.clone(); }
+        let spills = self.spilled();
         let base = &self.cases[0];
         let mut f = Fields::new(&with.iter().map(|i| self.cases[*i].payload.as_ref().unwrap()).collect::<Vec<_>>());
         let once = |c: &Case| -> HashMap<(usize, String), usize> { let mut m: HashMap<(usize, String), usize> = HashMap::new(); for s in &c.slots { *m.entry((s.page, even(&s.words))).or_default() += 1; } m.into_iter().collect() };
         let mut common = once(base); for i in &with { let o = once(&self.cases[*i]); common.retain(|w, n| o.get(w) == Some(n)); }
         let mut common: HashSet<(usize, String)> = common.into_keys().collect();
         // Words that are data can stand in another row.
-        for a in &f.all { for v in a.values() { if let Some(v) = shown(v, 's') { let v = even(&v); common.retain(|w| w.1 != v); } } }
-        let to: Vec<Vec<Option<usize>>> = with.iter().map(|i| beside(&base.slots, &self.cases[*i].slots, &common)).collect();
+        { let data: HashSet<String> = f.all.iter().flat_map(|a| a.values()).filter_map(|v| shown(v, 's')).map(|v| even(&v)).collect();
+          let spot = |c: &Case, w: &(usize, String)| c.slots.iter().filter(|s| s.page == w.0 && even(&s.words) == w.1).map(|s| (s.lines[0].x, s.lines[0].y)).collect::<Vec<_>>();
+          common.retain(|w| !data.contains(&w.1) || { let a = spot(base, w); a.len() == 1 && with.iter().all(|k| { let b = spot(&self.cases[*k], w); b.len() == 1 && (a[0].0 - b[0].0).abs() < 0.5 && (a[0].1 - b[0].1).abs() < 0.5 }) }); }
+        // Words that everybody has once, each time somewhere else, as the names of points in a chart.
+        let mut wander: HashSet<(usize, String)> = HashSet::new();
+        { let sites: Vec<HashMap<(usize, String), Vec<(f64, f64)>>> = with.iter().map(|k| { let mut m: HashMap<_, Vec<_>> = HashMap::new(); for s in self.cases[*k].slots.iter().filter(|s| s.lines.len() == 1) { m.entry((s.page, even(&s.words))).or_default().push(((s.lines[0].x + s.lines[0].end) / 2.0, s.lines[0].y)); } m }).collect();
+          if with.len() > 3 { for (w, _) in once(base).into_iter().filter(|x| x.1 == 1) { let v: Vec<(f64, f64)> = sites.iter().filter_map(|m| m.get(&w).filter(|l| l.len() == 1).map(|l| l[0])).collect(); if v.len() * 4 < with.len() * 3 { continue; } let far = |f: &dyn Fn(&(f64, f64)) -> f64| v.iter().map(f).fold(f64::MIN, f64::max) - v.iter().map(f).fold(f64::MAX, f64::min); if far(&|p| p.0) > 4.0 && far(&|p| p.1) > 4.0 { wander.insert(w); } } }
+          for p in 0..base.shapes.len() { if wander.iter().filter(|w| w.0 == p).count() < 3 { wander.retain(|w| w.0 != p); } } }
+        let to: Vec<Vec<Option<usize>>> = with.iter().map(|i| beside(&base.slots, &self.cases[*i].slots, &common, &wander)).collect();
+        // How long each list is for each person.
+        let lens: Vec<HashMap<String, usize>> = f.all.iter().map(|a| { let mut m: HashMap<String, usize> = HashMap::new(); for w in a.keys() { for (n, q) in w.iter().enumerate() { if let Some(i) = q.strip_prefix('#').and_then(|i| i.parse::<usize>().ok()) { let e = m.entry(lua(&w[..n].to_vec())).or_default(); *e = (*e).max(i + 1); } } } m }).collect();
         let tongues: Vec<usize> = with.iter().map(|i| self.library.as_ref().map_or(0, |l| l.tongue(&self.cases[*i].slots.iter().map(|s| even(&s.words)).collect::<Vec<_>>()))).collect();
         let first = self.library.as_ref().map_or(0, |l| l.tongue(&base.slots.iter().map(|s| even(&s.words)).collect::<Vec<_>>()));
         let mut map = Map { lang: self.library.as_ref().map_or(String::new(), |l| l.lang(first).into()), ..Map::default() };
@@ -281,7 +295,7 @@ impl Moving {
         } }
         // Everything else that is another word for another person.
         for (i, s) in slots.iter_mut().enumerate() {
-            if map.entries.iter().any(|e| e.at == s.id) || with.is_empty() { continue; }
+            if map.entries.iter().any(|e| e.at == s.id) || with.is_empty() || wander.contains(&(s.page, even(&s.words))) { continue; }
             let said: Vec<Option<String>> = to.iter().enumerate().map(|(k, t)| t[i].map(|j| even(&self.cases[with[k]].slots[j].words))).collect();
             let own = even(&s.words);
             let moves = said.iter().any(|w| w.as_ref() != Some(&own));
@@ -311,7 +325,12 @@ impl Moving {
             if many.len() == 1 { let n = *many.iter().next().unwrap(); let mut near = words.clone(); near.extend(own.to_lowercase().split(' ').map(|w| w.trim_matches([':', ',', '.']).to_string())); near.insert(own.to_lowercase().split(':').next().unwrap_or("").into());
                 let mut parts: Vec<String> = mine.replace('\n', "\n ").split(' ').map(String::from).collect(); let mut all2 = cut.clone();
                 if parts.len() == n { for t in 0..n {
-                    let bare = |s: &str| s.trim_matches(['*', '\n', ',', '.', ';', '(', ')']).to_string();
+                    let plain = |s: &str| s.trim_matches(['*', '\n', ',', '.', ';', '(', ')']).to_string();
+                    // 4.00/5 is a number and what always follows it.
+                    let inner = |s: &str| -> Option<(String, String, String)> { let i = s.find(|c: char| c.is_ascii_digit())?; let e = s[i..].find(|c: char| !c.is_ascii_digit() && c != '.').map_or(s.len(), |e| e + i); Some((s[..i].into(), s[i..e].trim_end_matches('.').into(), s[e..].into())) };
+                    let shapes: HashSet<Option<(String, String)>> = cut.iter().flatten().map(|c| inner(&plain(&c[t])).map(|x| (x.0, x.2))).collect();
+                    let split = shapes.len() == 1 && shapes.iter().next().is_some_and(|x| x.as_ref().is_some_and(|x| !x.0.is_empty() || !x.1.is_empty()));
+                    let bare = |s: &str| if split { inner(&plain(s)).map_or(String::new(), |x| x.1) } else { plain(s) };
                     let v: Vec<Option<String>> = cut.iter().map(|c| c.as_ref().map(|c| bare(&c[t]))).collect();
                     let kinds: HashSet<&String> = v.iter().flatten().collect(); if kinds.len() < 2 { continue; }
                     let mut found = None;
@@ -335,13 +354,13 @@ impl Moving {
         // The same kind of number is written the same way everywhere: 5 stands for 5.0 if others there have a decimal.
         let ending = |e: &str| e.rsplit(['.', ' ']).next().unwrap_or("").to_string();
         let ways: HashMap<String, char> = map.values.iter().filter(|v| "012,".contains(v.2)).map(|v| (ending(&v.1), v.2)).collect();
-        for v in &mut map.values { if v.2 == 's' { if let Some(c) = ways.get(&ending(&v.1)) { let i = base.slots.iter().position(|s| s.id == v.0); let w = i.map(|i| even(&base.slots[i].words)).unwrap_or_default(); if w.parse::<f64>().is_ok() && (*c != '1' || w.contains('.')) && (*c != '2' || w.contains('.')) { v.2 = *c; } } } }
+        for v in &mut map.values { if v.2 == 's' { if let Some(c) = ways.get(&ending(&v.1)) { let i = base.slots.iter().position(|s| s.id == v.0); let w = i.map(|i| even(&base.slots[i].words)).unwrap_or_default(); let after = w.split_once('.').map_or(0, |x| x.1.len()); if w.parse::<f64>().is_ok() && match c { '1' => after == 1, '2' => after == 2, _ => after == 0 } { v.2 = *c; } } } }
         // Lines end where all originals allow it. Texts in one column share their width.
         let col = |s: &Slot| (s.page, s.lines[0].x.round() as i64, (s.lines[0].pieces[0].size * 5.0).round() as i64);
         let mut rooms: HashMap<(usize, i64, i64), ([f64; 2], f64)> = HashMap::new();
         for c in self.cases.iter() { for s in &c.slots { let e = rooms.entry(col(s)).or_insert(([0.0, f64::MAX], 0.0)); e.0[0] = e.0[0].max(s.room[0]); if s.lines.len() > 1 { e.0[1] = e.0[1].min(s.room[1]); e.1 = s.lead; } } }
-        for (i, s) in slots.iter_mut().enumerate() { let (r, lead) = rooms[&col(s)];
-            if s.lines.len() > 1 { let (mut lo, mut hi) = (s.room[0], s.room[1]); for (k, t) in to.iter().enumerate() { if let Some(j) = t[i] { let o = &self.cases[with[k]].slots[j]; if (o.lines[0].x - s.lines[0].x).abs() < 0.6 { lo = lo.max(o.room[0]); hi = hi.min(o.room[1]); } } } if lo < hi && hi < f64::MAX && !(r[0] < r[1] && r[0] >= lo && r[1] <= hi) { s.wide = (lo + hi) / 2.0; continue; } if lo >= hi { continue; } }
+        for (i, s) in slots.iter_mut().enumerate() { let (mut r, lead) = rooms[&col(s)];
+            if s.lines.len() > 1 { let (mut lo, mut hi) = (s.room[0], s.room[1]); for (k, t) in to.iter().enumerate() { if let Some(j) = t[i] { let o = &self.cases[with[k]].slots[j]; if (o.lines[0].x - s.lines[0].x).abs() < 0.6 { lo = lo.max(o.room[0]); hi = hi.min(o.room[1]); } } } if lo < hi && hi < f64::MAX && !(r[0] < r[1] && r[0] >= lo && r[1] <= hi) { s.wide = (lo + hi) / 2.0; continue; } if lo > hi + s.lines[0].pieces[0].size * 2.0 && s.words.contains('\n') { r = [lo, f64::MAX]; } else if lo >= hi { continue; } }
             if r[0] < r[1] && r[1] < f64::MAX { s.wide = (r[0] + r[1]) / 2.0; if s.lines.len() == 1 && lead > 0.0 { s.lead = lead; } } else {
             // It was always one line: there is room up to what stands beside it, or to where the texts of the page end.
             let x = s.lines[0].x; let all = || self.cases.iter().flat_map(|c| c.slots.iter()).filter(|o| o.page == s.page);
@@ -368,12 +387,18 @@ impl Moving {
             if round == 0 { if o.iter().all(|o| ((o.end - o.x) - (l.end - l.x)).abs() < 0.3) { continue; } let v = |c: char| o.iter().map(|o| (at(c, o) - at(c, l)).abs()).fold(0.0, f64::max); if let Some(c) = ['l', 'r', 'm'].into_iter().find(|c| v(*c) < 0.25) { held.insert(s.id.clone(), c); } }
             else if let Some(c) = slots.iter().filter(|m| m.page == s.page && m.id != s.id && m.lines.len() == 1).filter_map(|m| held.get(&m.id).filter(|c| (at(**c, &m.lines[0]) - at(**c, l)).abs() < 0.1)).next().copied() { if (l.end - l.x) < 60.0 { held.insert(s.id.clone(), c); } }
         } }
+        let mut places: HashMap<String, (String, String)> = HashMap::new();
+        for (i, s) in slots.iter().enumerate() { if !wander.contains(&(s.page, even(&base.slots[i].words))) { continue; }
+            let site: Vec<(usize, (f64, f64))> = to.iter().enumerate().filter_map(|(k, t)| t[i].map(|j| (k, &self.cases[with[k]].slots[j].lines[0]))).map(|(k, l)| (k, ((l.x + l.end) / 2.0, l.y))).collect(); if site.len() < 4 { continue; }
+            let own = even(&base.slots[i].words).to_lowercase(); let fit = |a: usize| -> Option<String> { let c: Vec<(Way, f64, f64)> = f.ways.iter().filter_map(|w| { let v: Vec<(f64, f64)> = site.iter().map(|(k, d)| f.all[*k].get(w).and_then(Json::num).map(|x| (x, if a == 0 { d.0 } else { d.1 }))).collect::<Option<_>>()?; let (a, z) = line(&v, 0.9)?; Some((w.clone(), a, z)) }).collect(); let (w, _) = f.best(c.iter().map(|c| c.0.clone()).collect(), &HashSet::from([own.clone()]), None)?; let (_, a, z) = c.iter().find(|c| c.0 == w)?; Some(format!("{{{{ {} * {} + {} }}}}", pdf_num4(*a), lua(&w), pdf_num(*z))) };
+            match (fit(0), fit(1)) { (Some(x), Some(y)) => { held.insert(s.id.clone(), 'm'); places.insert(s.id.clone(), (x, y)); } _ => open.push(format!("{} on page {} (\"{}\") stands elsewhere for each person, and no field says where", s.id, s.page + 1, clip(&s.words))) }
+        }
         held.retain(|_, c| *c != 'l');
-        let mut flow = self.flowing(&slots, &t, &with, &to, &map, &rooms, &mut open);
-        self.longer(&mut flow, &mut slots, &mut map, &mut held);
+        let mut flow = self.flowing(&slots, &t, &with, &to, &map, &rooms, &lens, &wander, &spills, &mut open);
+        self.longer(&mut flow, &mut slots, &mut map, &mut held, &lens);
         // Bars and colors.
         for (w, a, b) in rounded { let k = vec![format!("=math.floor({} * ({} or 0) + {})", pdf_num4(a), lua(&w), pdf_num4(b + 0.5))]; for m in &mut f.all { if let Some(v) = m.get(&w).and_then(Json::num) { m.insert(k.clone(), Json::Num((a * v + b + 0.5).floor())); } } f.ways.push(k); }
-        let (live, gone) = self.lively(&f, &with, &named, &flow, &mut open, &mut doubtful);
+        let (live, gone) = self.lively(&f, &with, &named, &flow, &map, &mut open, &mut doubtful);
         let mut t = t;
         // What moves together is drawn together, as long as nothing in between is covered or uncovered by that.
         #[derive(Clone)]
@@ -383,6 +408,7 @@ impl Moving {
         let range = |r: &Run| Some(r.boxes.iter().fold([f64::MAX, f64::MIN], |a, b| [a[0].min(b[1] - 2.0), a[1].max(b[3] + 2.0)]));
         let mut last: Vec<usize> = vec![0; logic.len()]; let mut put: Vec<(String, usize)> = vec![];
         let meets = |a: &[f64; 4], b: &[f64; 4]| a[0] < b[2] + 0.5 && b[0] < a[2] + 0.5 && a[1] < b[3] + 0.5 && b[1] < a[3] + 0.5;
+        let looks: HashMap<String, String> = slots.iter().filter(|s| places.contains_key(&s.id)).map(|s| (s.id.clone(), sketch::look(&t, &s.lines[0].pieces[0]))).collect();
         for (p, sheet) in std::mem::take(&mut t.pages).into_iter().enumerate() {
             let mut runs: Vec<Run> = vec![]; let (w, h) = (sheet.w, sheet.h);
             let mut add = |part: usize, b: [f64; 4], item: Option<Item>, text: String| {
@@ -392,6 +418,9 @@ impl Moving {
                 runs[n].boxes.push(b); match item { Some(i) => runs[n].items.push(i), None => { runs[n].live += &text; runs[n].over.push(b); } }
             };
             for (i, x) in sheet.items.into_iter().enumerate() {
+                if let Item::Text(l) = &x { if let Some(((x2, y2), s)) = slots.iter().find(|s| s.page == p && places.contains_key(&s.id) && !flow.f.drawn.contains(&s.id) && (s.lines[0].x - l.m[4]).abs() < 0.1 && (s.lines[0].y - l.m[5]).abs() < 0.1).map(|s| (&places[&s.id], s)) {
+                    flow.f.drawn.insert(s.id.clone()); let look = looks[&s.id].replace('"', "'"); add(flow.first(p), [l.m[4], l.m[5] - l.size, l.m[4] + l.end, l.m[5]], None, format!("<text style=\"{look}\" x=\"{x2}\" y=\"{y2}\" text-anchor=\"middle\">{{{{ words(\"{}\") }}}}</text>", s.id)); continue;
+                } }
                 if let Some(l) = gone.iter().position(|g| *g == (p, i)).map(|n| &live[n]) { flow.f.step |= matches!(l.fill, Color::Steps(..)); add(flow.band(p, l.y), [l.x, l.y, w, l.y + l.h], None, l.svg()); continue; }
                 let still = flow.fixed.contains(&(p, i));
                 for (y, end, x) in pieces(x, flow.cuts.contains_key(&p)) {
@@ -435,7 +464,7 @@ impl Moving {
         Ok((s, fonts, open))
     }
     /// Boxes that are wider or in another color for other people, and the field that they follow.
-    fn lively(&self, f: &Fields, with: &[usize], named: &HashMap<usize, HashSet<String>>, flow: &Flowing, open: &mut Vec<String>, doubtful: &mut usize) -> (Vec<Live>, Vec<(usize, usize)>) {
+    fn lively(&self, f: &Fields, with: &[usize], named: &HashMap<usize, HashSet<String>>, flow: &Flowing, map: &Map, open: &mut Vec<String>, doubtful: &mut usize) -> (Vec<Live>, Vec<(usize, usize)>) {
         let base = &self.cases[0]; let (mut live, mut gone, mut lost) = (vec![], vec![], 0);
         if with.len() < 3 { if self.cases.len() < 3 { open.push("bars and colors stay as they were for the first person. Three or more people, each with PDF and payload, show what they follow".into()); } return (live, gone); }
         let mut met: HashSet<usize> = HashSet::new();
@@ -464,7 +493,7 @@ impl Moving {
             live.push(Live { page: b.page, x: b.x, y: b.y, h: b.h, w, fill, see: b.see, wide: b.w, move_: None }); gone.push((b.page, b.item));
         }
         // Boxes of one size in one column mean the same, so they learn from each other: a score that one of them never had, another did.
-        let groups: Vec<(i64, i64, i64)> = live.iter().map(|l| ((l.x * 4.0).round() as i64, (l.h * 4.0).round() as i64, (l.wide * 4.0).round() as i64)).collect();
+        let groups: Vec<(i64, i64, i64)> = live.iter().map(|l| ((l.x * 4.0).round() as i64, (l.h * 4.0).round() as i64, if l.w.contains("{{") { -1 } else { (l.wide * 4.0).round() as i64 })).collect();
         for i in 0..live.len() { let Color::Steps(w, mine) = &live[i].fill else { continue }; let mut r = mine.clone();
             for j in 0..live.len() { if groups[i] != groups[j] || i == j { continue; } let Color::Steps(_, o) = &live[j].fill else { continue };
                 let both: Vec<(f64, f64, [u8; 3])> = { let mut v: Vec<(f64, [u8; 3])> = r.iter().chain(o).flat_map(|x| [(x.0, x.2), (x.1, x.2)]).collect(); v.sort_by(|a, b| a.0.total_cmp(&b.0)); let mut q: Vec<(f64, f64, [u8; 3])> = vec![]; for (x, c) in v { match q.last_mut() { Some(l) if l.2 == c => l.1 = x, _ => q.push((x, x, c)) } } q };
@@ -473,9 +502,8 @@ impl Moving {
         // A mark that stands elsewhere for each person, such as a point in a matrix.
         let sign = |s: &Shape| { let b = frame(&s.segs); (format!("{:?}{:?}", s.fill, s.line), ((b[2] - b[0]) * 5.0).round() as i64, ((b[3] - b[1]) * 5.0).round() as i64, s.segs.len()) };
         let of = |c: &Case, p: usize| -> Vec<(usize, (String, i64, i64, usize), [f64; 4])> { c.shapes[p].iter().map(|(i, s)| (*i, sign(s), frame(&s.segs))).collect() };
-        for p in 0..base.shapes.len() { if flow.cuts.contains_key(&p) { continue; }
-            let all: Vec<_> = with.iter().map(|k| self.cases[*k].shapes.get(p).map_or(vec![], |_| of(&self.cases[*k], p))).collect();
-            for (n, (i, s, b)) in of(base, p).iter().enumerate() { if gone.contains(&(p, *i)) || all.iter().all(|a| a.iter().any(|x| x.1 == *s && (x.2[0] - b[0]).abs() < 0.5 && (x.2[1] - b[1]).abs() < 0.5)) { continue; }
+        for p in 0..base.shapes.len() { let all: Vec<_> = with.iter().map(|k| self.cases[*k].shapes.get(p).map_or(vec![], |_| of(&self.cases[*k], p))).collect();
+            for (n, (i, s, b)) in of(base, p).iter().enumerate() { if gone.contains(&(p, *i)) || flow.cuts.contains_key(&p) && (flow.fixed.contains(&(p, *i)) || (0..with.len()).any(|k| flow.moved(p, flow.band(p, b[3]), k).is_none_or(|d| d.abs() > 0.3))) || all.iter().all(|a| a.iter().any(|x| x.1 == *s && (x.2[0] - b[0]).abs() < 0.5 && (x.2[1] - b[1]).abs() < 0.5)) { continue; }
                 let nth = of(base, p)[..n].iter().filter(|x| x.1 == *s).count(); let many = of(base, p).iter().filter(|x| x.1 == *s).count();
                 let there: Option<Vec<[f64; 4]>> = all.iter().map(|a| { let l: Vec<_> = a.iter().filter(|x| x.1 == *s).collect(); (l.len() == many).then(|| l[nth].2) }).collect(); let Some(there) = there else { continue };
                 let axis = |a: usize| -> Option<String> { let d: Vec<f64> = there.iter().map(|x| x[a] - b[a]).collect(); if d.iter().all(|d| d.abs() < 0.3) { return Some("0".into()); }
@@ -484,6 +512,29 @@ impl Moving {
                 let (Some(x), Some(y)) = (axis(0), axis(1)) else { lost += 1; continue };
                 let Some((_, shape)) = base.shapes[p].iter().find(|x| x.0 == *i) else { continue };
                 live.push(Live { page: p, x: b[0], y: b[1], h: b[3] - b[1], w: String::new(), fill: Color::Flat([0; 3]), see: 1.0, wide: b[2] - b[0], move_: Some(format!("<g transform=\"translate({x} {y})\">{}</g>", drawn_as(shape))) }); gone.push((p, *i));
+            }
+        }
+        // An outline whose corners follow fields, such as a net.
+        for p in 0..base.shapes.len() { let sort = |s: &Shape| (format!("{:?}{:?}", s.fill, s.line), s.segs.iter().map(|g| match g { Seg::M(_) => 'M', Seg::L(_) => 'L', Seg::C(..) => 'C', Seg::Z => 'Z' }).collect::<String>());
+            for (n, (i, s)) in base.shapes[p].iter().enumerate() { let kind = sort(s); let b3 = frame(&s.segs)[3]; if gone.contains(&(p, *i)) || flow.cuts.contains_key(&p) && (flow.fixed.contains(&(p, *i)) || (0..with.len()).any(|k| flow.moved(p, flow.band(p, b3), k).is_none_or(|d| d.abs() > 0.3))) || !(2..80).contains(&kind.1.len()) || trace::boxed(&s.segs).is_some() { continue; }
+                let nth = base.shapes[p][..n].iter().filter(|x| sort(&x.1) == kind).count(); let mates: Option<Vec<&Shape>> = with.iter().map(|k| self.cases[*k].shapes.get(p)?.iter().filter(|x| sort(&x.1) == kind).nth(nth).map(|x| &x.1)).collect(); let Some(mates) = mates else { continue };
+                let points = |s: &Shape| -> Vec<(f64, f64)> { s.segs.iter().flat_map(|g| match g { Seg::M(a) | Seg::L(a) => vec![*a], Seg::C(a, b, c) => vec![*a, *b, *c], Seg::Z => vec![] }).collect() };
+                let own = points(s); let all: Vec<Vec<(f64, f64)>> = mates.iter().map(|m| points(m)).collect();
+                let flat = |g: usize, a: usize| { let of = |p: (f64, f64)| if a == 0 { p.0 } else { p.1 }; all.iter().all(|m| (of(m[g]) - of(own[g])).abs() < 0.5) };
+                if (0..own.len()).all(|g| flat(g, 0) && flat(g, 1)) { continue; }
+                let near: HashSet<String> = { let b = frame(&s.segs); base.slots.iter().filter(|q| q.page == p && q.lines[0].y > b[1] - 40.0 && q.lines[0].y < b[3] + 9.0 && q.lines[0].x < b[2] + 60.0 && q.lines[0].end > b[0] - 5.0).map(|q| plain_words(&q.words).to_lowercase()).collect() };
+                // The number beside it says which field it is, if there is one.
+                let read: Vec<String> = base.slots.iter().filter(|q| { let b = frame(&s.segs); q.page == p && (q.lines[0].y - (b[1] + b[3]) / 2.0).abs() < 9.0 && q.lines[0].x > b[0] && q.lines[0].x < b[0] + 200.0 }).flat_map(|q| map.values.iter().filter(move |v| v.0 == q.id).map(|v| v.1.clone())).collect();
+                let mut whole = true; let mut said: Vec<String> = vec![];
+                for g in 0..own.len() { let (fx, fy) = (flat(g, 0), flat(g, 1)); if fx && fy { said.push(format!("{} {}", pdf_num(own[g].0), pdf_num(own[g].1))); continue; }
+                    let c: Vec<(Way, (f64, f64), (f64, f64))> = f.ways.iter().filter_map(|w| { let x: Vec<f64> = f.all.iter().map(|m| m.get(w).and_then(Json::num)).collect::<Option<_>>()?; let of = |a: usize| { let v = all.iter().map(|m| if a == 0 { m[g].0 } else { m[g].1 }); if flat(g, a) { Some((0.0, if a == 0 { own[g].0 } else { own[g].1 })) } else { line(&x.iter().copied().zip(v).collect::<Vec<_>>(), 0.9) } }; Some((w.clone(), of(0)?, of(1)?)) }).collect();
+                    let pick = c.iter().find(|c| read.contains(&lua(&c.0))).map(|c| c.0.clone()).or_else(|| f.best(c.iter().map(|c| c.0.clone()).collect(), &near, None).map(|x| x.0));
+                    let Some((w, x, y)) = pick.and_then(|w| c.into_iter().find(|c| c.0 == w)) else { whole = false; break };
+                    let e = |q: (f64, f64)| if q.0 == 0.0 { pdf_num(q.1) } else { format!("{{{{ {} * {} + {} }}}}", pdf_num4(q.0), lua(&w), pdf_num(q.1)) };
+                    said.push(format!("{} {}", e(x), e(y))); }
+                let mut d = String::new(); if whole { let mut q = said.into_iter(); for g in &s.segs { match g { Seg::M(_) => d += &format!("M{}", q.next().unwrap()), Seg::L(_) => d += &format!("L{}", q.next().unwrap()), Seg::C(..) => d += &format!("C{} {} {}", q.next().unwrap(), q.next().unwrap(), q.next().unwrap()), Seg::Z => d.push('Z') } } }
+                if !whole { lost += 1; continue; } let b = frame(&s.segs); let whole = drawn_as(s); let Some(k) = whole.find("\" fill=") else { continue };
+                live.push(Live { page: p, x: b[0], y: b[1], h: b[3] - b[1], w: String::new(), fill: Color::Flat([0; 3]), see: 1.0, wide: b[2] - b[0], move_: Some(format!("<path d=\"{d}{}", &whole[k..])) }); gone.push((p, *i));
             }
         }
         if lost > 0 { open.push(format!("{lost} boxes differ between people, and no single field explains them, or they stand elsewhere. Draw them with values of the payload in svg(…), or bring the rows into a loop")); }
@@ -550,7 +601,7 @@ fn drawn_as(s: &Shape) -> String {
     let mut d = String::new(); let p = |a: &(f64, f64)| format!("{} {}", pdf_num(a.0), pdf_num(a.1));
     for g in &s.segs { match g { Seg::M(a) => d += &format!("M{}", p(a)), Seg::L(a) => d += &format!("L{}", p(a)), Seg::C(a, b, c) => d += &format!("C{} {} {}", p(a), p(b), p(c)), Seg::Z => d.push('Z') } }
     let of = |x: &Paint| if let Paint::Flat(c) = x { hex(*c) } else { "none".into() };
-    format!("<path d=\"{d}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\"/>", of(&s.fill), of(&s.line), pdf_num(s.thick))
+    format!("<path d=\"{d}\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{}\"{}/>", of(&s.fill), of(&s.line), pdf_num(s.thick), { let mut x = String::new(); if s.see[0] < 1.0 { x += &format!(" fill-opacity=\"{}\"", pdf_num(s.see[0])); } if s.see[1] < 1.0 { x += &format!(" stroke-opacity=\"{}\"", pdf_num(s.see[1])); } if !s.dash.is_empty() { x += &format!(" stroke-dasharray=\"{}\"", s.dash.iter().map(|d| pdf_num(*d)).collect::<Vec<_>>().join(" ")); } if s.cap > 0 { x += if s.cap == 1 { " stroke-linecap=\"round\"" } else { " stroke-linecap=\"square\"" }; } if s.join == 1 { x += " stroke-linejoin=\"round\""; } x })
 }
 impl Live {
     fn svg(&self) -> String {
@@ -583,6 +634,16 @@ impl Flowing {
     fn moved(&self, p: usize, band: usize, k: usize) -> Option<f64> { match self.moves.get(&p) { Some(m) if band > self.start[p] => m[k][band - self.start[p] - 1], _ => Some(0.0) } }
     /// A box or an upright line that begins in one part and ends in another.
     fn stretched(&self, p: usize, a: usize, b: usize, x: &Item) -> Option<String> {
+        self.pulled(p, a, b, x).or_else(|| {
+            // Each point goes with the part of the page that it stands in.
+            let Item::Shape(s) = x else { return None }; if s.segs.len() > 80 || matches!(s.fill, Paint::Blend(_)) || matches!(s.line, Paint::Blend(_)) { return None; }
+            let d = |k: usize| { let i = k - self.start[p] - 1; if i == 0 { "0".to_string() } else { format!("d{}[{i}]", p + 1) } };
+            let q = |v: &(f64, f64)| { let k = self.band(p, v.1).max(a); if k == a { format!("{} {}", pdf_num(v.0), pdf_num(v.1)) } else { format!("{} {{{{ {} + ({} - {}) * 0.75 }}}}", pdf_num(v.0), pdf_num(v.1), d(k), d(a)) } };
+            let mut o = String::new(); for g in &s.segs { match g { Seg::M(v) => o += &format!("M{}", q(v)), Seg::L(v) => o += &format!("L{}", q(v)), Seg::C(a, b, c) => o += &format!("C{} {} {}", q(a), q(b), q(c)), Seg::Z => o.push('Z') } }
+            let whole = drawn_as(s); let k = whole.find("\" fill=")?; Some(format!("<path d=\"{o}{}", &whole[k..]))
+        })
+    }
+    fn pulled(&self, p: usize, a: usize, b: usize, x: &Item) -> Option<String> {
         let Item::Shape(s) = x else { return None }; let f = frame(&s.segs);
         let d = |k: usize| { let i = k - self.start[p] - 1; if i == 0 { "0".to_string() } else { format!("d{}[{i}]", p + 1) } };
         let more = format!("({} - {}) * 0.75", d(b), d(a));
@@ -595,13 +656,42 @@ impl Flowing {
     }
 }
 /// The list and the place in it that an expression reads.
-fn numbered(e: &str) -> Option<(String, usize)> { let i = e.find("payload")?; if e[..i].contains("sorted(") { return None; } let r = &e[i..]; let a = r.find('[')?; let z = r[a..].find(']')? + a; Some((r[..a].into(), r[a + 1..z].parse().ok()?)) }
-fn count(j: Option<&Json>, a: &str) -> usize { let mut j = match j { Some(j) => j, None => return 0 }; for k in a.split('.').skip(1) { match j.get(k) { Some(x) => j = x, None => return 0 } } j.arr().map_or(0, <[Json]>::len) }
+fn numbered(e: &str) -> Option<(String, usize)> { let i = e.find("only(").into_iter().chain(e.find("payload")).min()?; if e[..i].contains("sorted(") { return None; } let r = &e[i..]; let mut at = 0; loop { let a = r[at..].find('[')? + at; let z = r[a..].find(']')? + a; if let Ok(n) = r[a + 1..z].parse() { return Some((r[..a].into(), n)); } at = z; } }
 impl Moving {
+    /// Puts paragraphs together that a page end took apart, and says for each person how much went over.
+    fn spilled(&mut self) -> Vec<Spill> {
+        let lang = self.cases[0].lang.clone(); let with: Vec<usize> = (0..self.cases.len()).filter(|i| self.cases[*i].payload.is_some() && self.cases[*i].lang == lang).collect(); let mut o = vec![];
+        if with.len() < 2 { return o; }
+        for p in 0..self.cases[0].shapes.len().saturating_sub(1) {
+            let ends = |c: &Case| -> Option<(usize, Option<usize>)> {
+                let twice = |s: &Slot, q: usize| c.slots.iter().any(|o| o.page == q && (o.lines[0].y - s.lines[0].y).abs() < 0.5 && (o.lines[0].x - s.lines[0].x).abs() < 0.5 && o.lines.len() == 1);
+                let a = (0..c.slots.len()).filter(|i| c.slots[*i].page == p && !twice(&c.slots[*i], p + 1)).max_by(|a, b| c.slots[*a].lines.last().unwrap().y.total_cmp(&c.slots[*b].lines.last().unwrap().y))?;
+                let b = (0..c.slots.len()).filter(|i| c.slots[*i].page == p + 1 && !twice(&c.slots[*i], p)).min_by(|a, b| c.slots[*a].lines[0].y.total_cmp(&c.slots[*b].lines[0].y)).filter(|b| { let (a, b) = (&c.slots[a], &c.slots[*b]); (a.lines[0].x - b.lines[0].x).abs() < 0.6 && (a.lines[0].pieces[0].size - b.lines[0].pieces[0].size).abs() < 0.1 });
+                Some((a, b)) };
+            let all: Option<Vec<(usize, Option<usize>)>> = with.iter().map(|k| ends(&self.cases[*k])).collect(); let Some(all) = all else { continue };
+            let said = |n: usize| { let c = &self.cases[with[n]].slots; let a = even(&c[all[n].0].words); let b = all[n].1.map(|b| even(&c[b].words)); (a.clone(), b.map(|b| format!("{a} {b}"))) };
+            let said: Vec<(String, Option<String>)> = (0..with.len()).map(said).collect();
+            let Some(text) = said.iter().flat_map(|s| [Some(s.0.clone()), s.1.clone()]).flatten().find(|t| said.iter().all(|s| s.0 == *t || s.1.as_ref() == Some(t)) && said.iter().any(|s| s.1.as_ref() == Some(t))) else { continue };
+            let mut rest = vec![]; let (mut lo, mut hi, mut lead, mut top) = (0.0f64, f64::MAX, 0.0f64, 0.0);
+            for (n, k) in with.iter().enumerate() { let c = &self.cases[*k].slots; let a = &c[all[n].0]; if a.lines.len() > 1 { lead = a.lead; } lo = lo.max(a.lines.last().unwrap().y); }
+            if lead == 0.0 { continue; }
+            for (n, k) in with.iter().enumerate() { let split = said[n].0 != text; let c = &mut self.cases[*k].slots; let (a, b) = all[n];
+                if !split { rest.push(0); continue; }
+                let b = b.unwrap(); let more = c[b].lines.clone(); top = more[0].y; hi = hi.min(c[a].lines.last().unwrap().y + lead); rest.push(more.len());
+                let mut y = c[a].lines.last().unwrap().y; for mut l in more { y += lead; l.y = y; c[a].lines.push(l); } let w = c[b].words.clone(); c[a].words += " "; c[a].words += &w; c[a].lead = lead; c.remove(b); }
+            // How much further down things begin when a paragraph goes on above them.
+            let first = |k: usize| self.cases[k].slots.iter().filter(|s| s.page == p + 1).map(|s| s.lines[0].y).fold(f64::MAX, f64::min);
+            let (mut with_none, mut with_some) = (vec![], vec![]); for (n, k) in with.iter().enumerate() { if rest[n] == 0 { with_none.push(first(*k)); } else { with_some.push(first(*k) - rest[n] as f64 * lead); } }
+            let gap = if with_none.is_empty() { 0.0 } else { with_some[0] - with_none[0] };
+            let id = self.cases[with[0]].slots[all[0].0].id.clone();
+            o.push(Spill { page: p, rest, id, limit: if hi < f64::MAX && hi > lo { (lo + hi) / 2.0 } else { lo + lead * 0.4 }, top, lead, gap });
+        }
+        o
+    }
     /// Rows for lists that are longer than that of the first person.
-    fn longer(&self, flow: &mut Flowing, slots: &mut Vec<Slot>, map: &mut Map, held: &mut HashMap<String, char>) {
+    fn longer(&self, flow: &mut Flowing, slots: &mut Vec<Slot>, map: &mut Map, held: &mut HashMap<String, char>, lens: &[HashMap<String, usize>]) {
         for (p, n, a, ids) in flow.longer.clone() {
-            let have = count(self.cases[0].payload.as_ref(), &a); let most = self.cases.iter().map(|c| count(c.payload.as_ref(), &a)).max().unwrap_or(0) + 2;
+            let len = |k: usize| lens[k].get(&a).copied().unwrap_or(0); let have = len(0); let most = (0..lens.len()).map(len).max().unwrap_or(0) + 2;
             for k in 1..=most.saturating_sub(have) {
                 let (from, to) = (format!("{a}[{have}]"), format!("{a}[{}]", have + k)); let is = format!("{to} ~= nil");
                 let mut mine = vec![];
@@ -615,62 +705,108 @@ impl Moving {
         }
     }
     /// Finds out whether a page moves down where its texts grow, and proves it with every person.
-    fn flowing(&self, slots: &[Slot], t: &trace::Traced, with: &[usize], to: &[Vec<Option<usize>>], map: &Map, rooms: &HashMap<(usize, i64, i64), ([f64; 2], f64)>, open: &mut Vec<String>) -> Flowing {
+    fn flowing(&self, slots: &[Slot], t: &trace::Traced, with: &[usize], to: &[Vec<Option<usize>>], map: &Map, rooms: &HashMap<(usize, i64, i64), ([f64; 2], f64)>, lens: &[HashMap<String, usize>], wander: &HashSet<(usize, String)>, spills: &[Spill], open: &mut Vec<String>) -> Flowing {
         let mut o = Flowing { f: pdf::Flow::default(), cuts: BTreeMap::new(), moves: HashMap::new(), fixed: HashSet::new(), start: vec![], longer: vec![], copies: vec![] };
         let end = |s: &Slot| s.lines.last().unwrap().y + s.lines[0].pieces[0].size * 0.22;
-        for p in 0..t.pages.len() {
+        'page: for p in 0..t.pages.len() {
             o.start.push(o.f.bands.len()); o.f.bands.push(pdf::Band { page: p, ..Default::default() });
-            let here: Vec<usize> = { let mut v: Vec<usize> = (0..slots.len()).filter(|i| slots[*i].page == p).collect(); v.sort_by(|a, b| slots[*a].lines[0].y.total_cmp(&slots[*b].lines[0].y)); v };
+            let here: Vec<usize> = { let mut v: Vec<usize> = (0..slots.len()).filter(|i| slots[*i].page == p && !wander.contains(&(p, even(&self.cases[0].slots[*i].words)))).collect(); v.sort_by(|a, b| slots[*a].lines[0].y.total_cmp(&slots[*b].lines[0].y)); v };
             let dy = |k: usize, i: usize| to[k][i].map(|j| self.cases[with[k]].slots[j].lines[0].y - slots[i].lines[0].y);
             let moving = |i: usize| (0..with.len()).any(|k| dy(k, i).is_some_and(|d| d.abs() > 0.6));
             let missing = |i: usize| (0..with.len()).any(|k| to[k][i].is_none());
-            if !here.iter().any(|i| moving(*i) || missing(*i)) || with.len() < 2 { continue; }
+            let from = spills.iter().find(|s| s.page + 1 == p); let to_next = spills.iter().find(|s| s.page == p);
+            if to_next.is_none() && from.is_none() && !here.iter().any(|i| moving(*i) || missing(*i)) || with.len() < 2 { continue; }
+            // Cells whose text stands in the middle of a row of fixed height.
+            let mid = |s: &Slot| (s.lines[0].y + s.lines.last().unwrap().y) / 2.0;
+            let column = |i: usize| (slots[i].lines[0].x.round() as i64, (slots[i].lines[0].pieces[0].size * 5.0).round() as i64);
+            let same = |i: usize| (0..with.len()).all(|k| to[k][i].is_some_and(|j| (mid(&self.cases[with[k]].slots[j]) - mid(&slots[i])).abs() < 0.8));
+            let sure: HashSet<(i64, i64)> = here.iter().filter(|i| moving(**i) && same(**i)).map(|i| column(*i)).collect();
+            let middle: HashSet<usize> = here.iter().copied().filter(|i| sure.contains(&column(*i)) && same(*i)).collect();
+            for i in &middle { o.f.centered.insert(slots[*i].id.clone()); o.f.wraps.insert(slots[*i].id.clone()); }
+            let moving = |i: usize| !middle.contains(&i) && moving(i);
+            if to_next.is_none() && from.is_none() && !here.iter().any(|i| moving(*i) || missing(*i)) { continue; }
             // Those that stand still although others move, such as the page number.
-            let low = here.iter().filter(|i| moving(**i)).map(|i| slots[*i].lines[0].y).fold(f64::MAX, f64::min);
-            let still: HashSet<usize> = here.iter().copied().filter(|i| slots[*i].lines[0].y > low && !moving(*i) && !missing(*i)).collect();
+            let low = here.iter().filter(|i| moving(**i) || missing(**i)).map(|i| slots[*i].lines[0].y).fold(f64::MAX, f64::min);
+            let mut firm: HashSet<usize> = HashSet::new();
+            'again: loop {
+            let still: HashSet<usize> = here.iter().copied().filter(|i| middle.contains(i) || firm.contains(i) || slots[*i].lines[0].y > low && !moving(*i) && (!missing(*i) || (0..with.len()).any(|k| dy(k, *i).is_some() && here.iter().any(|j| slots[*j].lines[0].y < slots[*i].lines[0].y - 1.0 && dy(k, *j).is_some_and(|d| d.abs() > 0.6))))).collect();
             let mut rows: Vec<(f64, f64, Vec<usize>)> = vec![];
             for i in here.iter().copied().filter(|i| !still.contains(i)) { let (a, b) = (slots[i].lines[0].y - slots[i].lines[0].pieces[0].size * 0.6, end(&slots[i])); match rows.last_mut() { Some(r) if a < r.1 => { r.1 = r.1.max(b); r.2.push(i); } _ => rows.push((a, b, vec![i])) } }
+            if from.is_some() { rows.insert(0, (0.0, 0.5, vec![])); }
+            let pre = |k: usize| from.map_or(0.0, |s| { let of = |n: usize| n as f64 * s.lead + if n > 0 { s.gap } else { 0.0 }; of(s.rest[k]) - of(s.rest[0]) });
             let known = |s: &Slot| s.lines.len() > 1 || rooms[&(s.page, s.lines[0].x.round() as i64, (s.lines[0].pieces[0].size * 5.0).round() as i64)].1 > 0.0;
             let lead: HashMap<usize, f64> = rows.iter().flat_map(|r| r.2.iter().map(|i| { let s = &slots[*i]; (*i, if s.lines.len() > 1 { s.lead } else { let l = r.2.iter().map(|j| &slots[*j]).filter(|o| known(o) && (o.lines[0].pieces[0].size - s.lines[0].pieces[0].size).abs() < 0.1).map(|o| o.lead).fold(f64::MAX, f64::min); if l < f64::MAX { l } else { s.lead } }) }).collect::<Vec<_>>()).collect();
             let tall = |i: usize| slots[i].lines.len() as f64 * lead[&i];
             let grows = |i: usize| map.entries.iter().any(|e| e.at == slots[i].id) || slots[i].kind == "narrative" || to.iter().enumerate().any(|(k, t)| t[i].is_some_and(|j| self.cases[with[k]].slots[j].lines.len() != slots[i].lines.len()));
-            let mut need: Vec<bool> = rows.iter().map(|r| r.2.iter().any(|i| grows(*i)) || r.2.iter().all(|i| missing(*i))).collect();
-            for r in 1..rows.len() { if rows[r].2.iter().all(|i| missing(*i)) { need[r - 1] = true; } }
+            let mut need: Vec<bool> = rows.iter().map(|r| r.2.is_empty() || r.2.iter().any(|i| grows(*i)) || r.2.iter().all(|i| missing(*i))).collect();
+            for r in 1..rows.len() { if rows[r].2.iter().all(|i| missing(*i)) { need[r - 1] = true; } if to_next.is_some_and(|s| rows[r].2.iter().any(|i| slots[*i].id == s.id)) { need[r - 1] = true; need[r] = true; } }
             // The last rows of lists that are longer for others.
             let mut lists: Vec<(usize, String)> = vec![];
+            let len = |k: usize, a: &str| lens[k].get(a).copied().unwrap_or(0);
+            let of = |r: usize| -> Vec<(String, usize)> { rows[r].2.iter().flat_map(|i| { let id = &slots[*i].id; map.values.iter().filter(move |v| v.0 == *id).map(|v| v.1.clone()).chain(map.entries.iter().filter(move |e| e.at == *id).flat_map(|e| e.facts.iter().map(|f| f.1.clone()))) }).filter_map(|e| numbered(&e)).collect() };
             for r in 1..rows.len() {
-                let of = |r: usize| -> Vec<(String, usize)> { rows[r].2.iter().flat_map(|i| { let id = &slots[*i].id; map.values.iter().filter(move |v| v.0 == *id).map(|v| v.1.clone()).chain(map.entries.iter().filter(move |e| e.at == *id).flat_map(|e| e.facts.iter().map(|f| f.1.clone()))) }).filter_map(|e| numbered(&e)).collect() };
-                let before = of(r - 1); let Some((a, n)) = of(r).into_iter().find(|(a, n)| *n > 1 && before.contains(&(a.clone(), n - 1))) else { continue };
-                if count(self.cases[0].payload.as_ref(), &a) == n && with.iter().any(|k| count(self.cases[*k].payload.as_ref(), &a) != n) { need[r] = true; need[r - 1] = true; lists.push((r, a)); }
+                let before = of(r - 1); let Some((a, _)) = of(r).into_iter().find(|(a, n)| len(0, a) == *n && (*n == 1 || before.contains(&(a.clone(), n - 1)))) else { continue };
+                if (0..with.len()).any(|k| len(k, &a) != len(0, &a)) { need[r] = true; need[r - 1] = true; lists.push((r, a)); }
             }
+            // From one row of a list to the next, as anybody shows it.
+            // Browsers put rows on whole pixels, so the longest list says best how far apart they are.
+            let mut steps: HashMap<usize, f64> = HashMap::new(); let mut paces: HashMap<String, f64> = HashMap::new();
+            for r in 1..rows.len() { for (a, _) in of(r) { if paces.contains_key(&a) { continue; } let first: Vec<usize> = (0..rows.len()).filter(|q| of(*q).contains(&(a.clone(), 1))).filter_map(|q| rows[q].2.iter().copied().find(|i| map.values.iter().any(|v| v.0 == slots[*i].id && numbered(&v.1).is_some_and(|x| x.0 == a)))).collect(); let Some(i) = first.first().copied() else { continue };
+                let mut best: Option<(usize, f64)> = None;
+                for k in 0..with.len() { let n = len(k, &a); if n < 2 { continue; } let Some(j) = to[k][i] else { continue }; let c = &self.cases[with[k]].slots; let s0 = &c[j]; let mut l: Vec<f64> = c.iter().filter(|o| o.page == p && (o.lines[0].x - s0.lines[0].x).abs() < 1.0 && (o.lines[0].pieces[0].size - s0.lines[0].pieces[0].size).abs() < 0.1 && o.lines[0].y >= s0.lines[0].y).map(|o| o.lines[0].y - s0.lines[0].y).collect(); l.sort_by(f64::total_cmp); let Some(d) = l.get(n - 1) else { continue }; let even = d / (n - 1) as f64; if l.iter().take(n).enumerate().any(|(q, y)| (y - even * q as f64).abs() > 1.2) { paces.insert(a.clone(), 0.0); break; } let b = best.unwrap_or((0, 0.0)); best = Some((b.0 + n - 1, (b.1 * b.0 as f64 + d) / (b.0 + n - 1) as f64)); }
+                if paces.contains_key(&a) { continue; } if let Some((_, d)) = best.filter(|b| b.1 > 1.0 && b.1 < 300.0) { paces.insert(a.clone(), d); } } }
+            paces.retain(|_, d| *d > 0.0);
+            for (r, a) in &lists { if let Some(d) = paces.get(a) { steps.insert(*r, *d); } }
             let cut: Vec<usize> = (0..rows.len()).filter(|r| need[*r]).collect();
+            // What goes when a row goes: seldom just its height, since a list without rows has no edges either.
+            let mut loss: HashMap<usize, f64> = HashMap::new();
+            for (n, r) in cut.iter().enumerate() { let top = if n > 0 { rows[cut[n - 1]].1 } else { 0.0 }; loss.insert(*r, of(*r).iter().find(|(a, n)| *n > 1 && paces.contains_key(a)).filter(|_| rows[*r].2.iter().all(|i| tall(*i) <= lead[i] * 1.01)).map_or(rows[*r].1 - top, |(a, _)| paces[a])); }
+            for round in 0..2 { let _ = round; for (n, r) in cut.iter().enumerate() {
+                let gone = |k: usize, r: usize| !rows[r].2.is_empty() && rows[r].2.iter().all(|i| to[k][*i].is_none());
+                // The nearest row below that is there, measured from the nearest above.
+                let mut seen: Vec<f64> = vec![];
+                for k in 0..with.len() { if !gone(k, *r) || *r == 0 || gone(k, r - 1) { continue; } let growth = rows[r - 1].2.iter().map(|i| to[k][*i].map_or(0.0, |j| self.cases[with[k]].slots[j].lines.len() as f64 * lead[i])).fold(0.0, f64::max) - rows[r - 1].2.iter().map(|i| tall(*i)).fold(0.0, f64::max);
+                    let Some(next) = (r + 1..rows.len()).find(|x| !gone(k, *x)) else {
+                        // Nothing stands below, but the box around it got lower.
+                        let Some(up) = rows[r - 1].2.iter().find_map(|i| dy(k, *i)) else { continue }; let others: f64 = (r + 1..rows.len()).filter(|x| cut.contains(x)).map(|x| loss[&x]).sum();
+                        if let Some(d) = self.cases[0].boxes.iter().filter(|b| b.page == p && b.y < rows[*r].0 && b.y + b.h > rows[*r].1).min_by(|a, b| a.h.total_cmp(&b.h)).and_then(|b| self.cases[with[k]].boxes.iter().find(|o| o.page == p && o.fill == b.fill && (o.x - b.x).abs() < 0.5 && (o.w - b.w).abs() < 0.5 && (o.y - b.y - up).abs() < 1.0).map(|o| b.h - o.h)) { seen.push(d + growth - others); }
+                        continue };
+                    let d = |r: usize| rows[r].2.iter().find_map(|i| dy(k, *i)); let (Some(a), Some(b)) = (d(r - 1), d(next)) else { continue };
+                    let others: f64 = (r + 1..next).filter(|x| cut.contains(x)).map(|x| loss[&x]).sum(); if (n..cut.len()).any(|m| cut[m] > *r && cut[m] < next && cut[m] == cut[n]) { continue; } seen.push(a - b + growth - others); }
+                if !seen.is_empty() && !of(*r).iter().any(|(a, n)| *n > 1 && paces.contains_key(a)) { seen.sort_by(f64::total_cmp); loss.insert(*r, seen[seen.len() / 2]); }
+            } }
             // For each person: where every part went.
             let mut m: Vec<Vec<Option<f64>>> = vec![];
             for (k, t) in to.iter().enumerate() {
                 let (mut l, mut sum) = (vec![], 0.0);
                 for (n, r) in cut.iter().enumerate() {
-                    let row = &rows[*r]; let gone = row.2.iter().all(|i| t[*i].is_none());
+                    let row = &rows[*r]; if row.2.is_empty() { l.push(Some(sum)); sum += pre(k); continue; } let gone = row.2.iter().all(|i| t[*i].is_none());
                     l.push(if gone { None } else { Some(sum) });
                     let top = if n > 0 { rows[cut[n - 1]].1 } else { 0.0 };
-                    if let Some((a, _, b)) = lists.iter().find(|l| l.0 == *r).map(|l| (l.0, 0, &l.1)) { let _ = a; let n = count(self.cases[with[k]].payload.as_ref(), b); sum += n.saturating_sub(count(self.cases[0].payload.as_ref(), b)) as f64 * (row.1 - top); }
-                    sum += if gone { top - row.1 } else { row.2.iter().map(|i| t[*i].map_or(0.0, |j| { let s = &self.cases[with[k]].slots[j]; s.lines.len() as f64 * lead[i] })).fold(0.0, f64::max) - row.2.iter().map(|i| tall(*i)).fold(0.0, f64::max) };
+                    if let Some((_, a)) = lists.iter().find(|l| l.0 == *r) { sum += len(k, a).saturating_sub(len(0, a)) as f64 * steps.get(r).copied().unwrap_or(row.1 - top); }
+                    sum += if gone { -loss[r] } else { row.2.iter().map(|i| t[*i].map_or(0.0, |j| { let s = &self.cases[with[k]].slots[j]; s.lines.len() as f64 * lead[i] })).fold(0.0, f64::max) - row.2.iter().map(|i| tall(*i)).fold(0.0, f64::max) };
                 }
                 l.push(Some(sum)); m.push(l);
             }
+            let listed: HashSet<usize> = (0..rows.len()).filter(|r| of(*r).iter().any(|(a, _)| paces.contains_key(a) || lists.iter().any(|l| l.1 == *a))).collect();
             let of = |y: f64| cut.iter().filter(|r| rows[**r].1 <= y).count();
+            // What never moved although all above it should have pushed it stands on the page, not in the text.
+            let more: Vec<usize> = here.iter().copied().filter(|i| !still.contains(i)).filter(|i| { let y = slots[*i].lines[0].y - slots[*i].lines[0].pieces[0].size * 0.6; let v: Vec<(f64, f64)> = m.iter().enumerate().filter_map(|(k, m)| Some((dy(k, *i)?, m[of(y)]?))).collect(); v.iter().all(|x| x.0.abs() < 0.3) && v.iter().any(|x| x.1.abs() > 3.0) }).collect();
+            if !more.is_empty() { firm.extend(more); continue 'again; }
             let (mut right, mut all, mut off) = (0, 0, String::new());
             for i in here.iter().filter(|i| !still.contains(i)) { for (k, m) in m.iter().enumerate() { if let (Some(d), Some(w)) = (dy(k, *i), m[of(slots[*i].lines[0].y - slots[*i].lines[0].pieces[0].size * 0.6)]) { all += 1; if (d - w).abs() < 0.8 { right += 1; } else if off.is_empty() { off = format!("{} went {:.1} pt for {}, {:.1} expected", slots[*i].id, d, self.cases[with[k]].name, w); } } } }
-            if right * 100 < all * 80 { open.push(format!("page {}: things stand at other heights for other people, and longer texts explain it only for {} % ({off}). Perhaps rows depend on the data, or a page ends elsewhere", p + 1, right * 100 / all.max(1))); continue; }
+            if right * 100 < all * 80 { open.push(format!("page {}: things stand at other heights for other people, and longer texts explain it only for {} % ({off}). Perhaps rows depend on the data, or a page ends elsewhere", p + 1, right * 100 / all.max(1))); continue 'page; }
             if right < all { open.push(format!("page {}: that things move down with longer texts holds for {} % ({off})", p + 1, right * 100 / all)); }
             let mut list = vec![];
             for (n, r) in cut.iter().enumerate() {
+                if rows[*r].2.is_empty() { let s = from.unwrap(); let all = s.rest[0] as f64 * s.lead + if s.rest[0] > 0 { s.gap } else { 0.0 }; list.push(pdf::Row { shift: Some(format!("over{0} * {1} + (over{0} > 0 and {2} or 0) - {3}", s.page + 1, pdf_num(s.lead * 4.0 / 3.0), pdf_num(s.gap * 4.0 / 3.0), pdf_num(all * 4.0 / 3.0))), ..Default::default() }); continue; }
                 let row = &rows[*r]; let size = row.2.iter().map(|i| tall(*i)).fold(0.0, f64::max);
                 let cells: Vec<String> = row.2.iter().filter(|i| grows(**i)).map(|i| slots[*i].id.clone()).collect();
                 let least = row.2.iter().filter(|i| !grows(**i)).map(|i| tall(*i)).fold(0.0, f64::max);
                 o.f.wraps.extend(cells.iter().cloned());
-                let is = if row.2.iter().all(|i| missing(*i)) { row.2.iter().find_map(|i| { let id = &slots[*i].id; map.values.iter().find(|v| v.0 == *id).map(|v| v.1.clone()).or_else(|| map.entries.iter().find(|e| e.at == *id).and_then(|e| e.facts.iter().map(|f| f.1.clone()).find(|f| f.starts_with("payload")))) }).map(|w| { let w = w.rsplit_once(" or {})").map_or(w.clone(), |x| x.0.trim_start_matches('(').to_string()); format!("{w} ~= nil") }) } else { None };
+                let is = if row.2.iter().all(|i| missing(*i)) || listed.contains(r) { row.2.iter().find_map(|i| { let id = &slots[*i].id; map.values.iter().find(|v| v.0 == *id && numbered(&v.1).is_some()).map(|v| v.1.clone()).or_else(|| map.entries.iter().find(|e| e.at == *id).and_then(|e| e.facts.iter().map(|f| f.1.clone()).find(|f| numbered(f).is_some()))) }).map(|w| match numbered(&w) { Some((a, n)) => format!("{a}[{n}] ~= nil"), None => format!("{w} ~= nil") }) } else { None };
                 if is.is_none() && row.2.iter().all(|i| missing(*i)) { open.push(format!("{} on page {} isn't there for everyone, and no field says when", slots[row.2[0]].id, p + 1)); }
-                list.push(pdf::Row { base: size, least, room: row.1 - if n > 0 { rows[cut[n - 1]].1 } else { 0.0 }, is, cells, more: vec![] });
+                list.push(pdf::Row { base: size, least, room: loss[r], step: steps.get(r).copied().unwrap_or(row.1 - if n > 0 { rows[cut[n - 1]].1 } else { 0.0 }), is, cells, more: vec![], shift: None });
                 if let Some((_, a)) = lists.iter().find(|l| l.0 == *r) { o.longer.push((p, n, a.clone(), row.2.iter().map(|i| slots[*i].id.clone()).collect())); }
             }
             for n in 0..=cut.len() { o.f.bands.push(pdf::Band { page: p, below: (n > 0).then_some(n), when: list.get(n).and_then(|r| r.is.clone()), ..Default::default() }); }
@@ -678,7 +814,10 @@ impl Moving {
             o.cuts.insert(p, cut.iter().map(|r| rows[*r].1).collect()); o.moves.insert(p, m); o.f.rows.push((p, list));
             // Drawings that are the same for everybody although the page moves.
             for (i, x) in t.pages[p].items.iter().enumerate() { if let Item::Shape(s) = x { let b = frame(&s.segs); let (a, z) = (o.band(p, b[1]), o.band(p, b[3])); let goes = |b: usize| (0..with.len()).any(|k| o.moved(p, b, k).is_none_or(|d| d.abs() > 0.8)); if (goes(a) || goes(z)) && with.iter().all(|k| self.cases[*k].marks.contains(&mark(p, &b))) { o.fixed.insert((p, i)); } } }
+            break; }
         }
+        // Without a page that moves there is no place to go on.
+        for s in spills { if o.cuts.contains_key(&s.page) && o.cuts.contains_key(&(s.page + 1)) { o.f.wraps.insert(s.id.clone()); o.f.spills.push((s.id.clone(), s.page, s.limit, s.top)); } }
         for s in slots { o.f.slots.entry(s.id.clone()).or_insert(o.start[s.page]); }
         o
     }
