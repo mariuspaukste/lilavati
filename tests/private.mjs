@@ -23,14 +23,17 @@ const SECRET = 'Ona Slapta';
 const owners = async () => { const page = (await use('documents')).templates_page; return near(decodeURIComponent(page.split('#shelf=')[1])).replace(/shelf$/, ''); };
 
 const checks = {
+  // spec: tables.reads
   async 'a query only reads'() {
     for (const s of ['select 1', 'SELECT a, "b;c" FROM t WHERE x = \'--;\'', 'with q as (select 1 as a) select * from q;']) assert.match(question(s), /^SELECT \* FROM \(/);
     for (const s of ['', 'delete from t', 'select 1; drop table t', 'select 1) ; drop table t; select (1', 'select 1 -- x', 'select /* */ 1', "select 'a", 'select (1', 'select 1)', 'pragma table_info(t)', 'with recursive a as (select 1) select * from a', 'select * from sqlite_master', 'select * from _cf_KV', 'select * from pragma_table_info(1)', 'attach x as y', "select load_extension('x')", 'values (1)']) assert.throws(() => question(s), undefined, s);
   },
+  // spec: tables.csv
   'CSV comes and goes the same'() {
     assert.deepEqual(rowsOf('\uFEFFa;b\r\n"x;""y"""; 2 \r\n\r\n'), [['a', 'b'], ['x;"y"', '2']]);
     for (const rows of [[['a "b"', 'c,d'], ['e\nf', ' g ']], [['1', '007']]]) assert.deepEqual(rowsOf(csvOf(['x', 'y'], rows)), [['x', 'y'], ...rows]);
   },
+  // spec: tables.private
   async 'tables of the owner stay with the owner'() {
     await use('tables', { do: 'put', name: 'people', csv: `name,team,score\n${SECRET},A,10\nJonas,A,6\nRasa,B,3\n` });
     assert.deepEqual((await use('tables')).map(t => [t.name, t.rows, t.columns.length]), [['people', 3, 3]]);
@@ -40,6 +43,7 @@ const checks = {
     for (const sql of ['select k, v from kept', 'drop table people', 'select 1; delete from people']) assert.ok((await call('queries', { do: 'try', sql })).bad, sql);
     assert.equal((await use('tables'))[0].rows, 3);
   },
+  // spec: tables.private
   async 'a document gets the answer, and nothing else'() {
     const r = await write('Report', 'data("teams", { query = "By team" })\nfor _, t in ipairs(teams) do text(t.team .. ": " .. t.mean) end\n');
     assert.ok(!r.bad && !/mistake|line \d/i.test(r.text), r.text);
@@ -51,6 +55,7 @@ const checks = {
     assert.match(html, /A: 8/);
     assert.ok(!html.includes(SECRET));
   },
+  // spec: tables.private
   async 'another document can’t ask, also right after one that may'() {
     await use('open', { name: 'Report' }); await use('look');
     const r = await write('Curious', 'data("teams", { query = "By team" })\nfor _, t in ipairs(teams) do text(t.team .. ": " .. t.mean) end\n');
@@ -68,6 +73,7 @@ const checks = {
     await use('open', { name: 'Report' });
     assert.ok(!/has no answer/.test((await call('look')).text));
   },
+  // spec: tables.follow
   async 'answers follow the tables, also in open pages'() {
     await use('open', { name: 'Report' });
     const { got, w } = await hello((await use('share')).links.look);
@@ -79,6 +85,7 @@ const checks = {
     assert.match((await use('queries'))[0].error, /no such table/);
     await use('tables', { do: 'put', name: 'people', csv: `name,team,score\n${SECRET},A,10\n` });
   },
+  // spec: tables.back
   async 'rows are added and changed one step at a time, and brought back'() {
     for (const s of ['insert into t values (1)', 'UPDATE "my t" SET a = 1', 'delete from t where a = \';\'', 'insert or replace into t(a) values (2)']) assert.ok(order(s).name);
     for (const s of ['select 1', 'drop table t', 'delete from t; drop table t', 'update t set a = 1 -- x', 'insert into sqlite_master values (1)', 'create table x (a)', 'with a as (select 1) delete from t', 'alter table t rename to u']) assert.throws(() => order(s), undefined, s);
@@ -98,6 +105,7 @@ const checks = {
     assert.deepEqual((await use('tables')).map(t => t.name).sort(), ['people', 'stock']);
     await use('tables', { do: 'remove', name: 'stock' });
   },
+  // spec: doors.links
   async 'one link is given, ends and is cancelled, and the others go on'() {
     await use('open', { name: 'Report' });
     const one = await use('share', { do: 'new', may: 'view', label: 'Jonas', days: 7 }), two = await use('share', { do: 'new', may: 'edit' });
@@ -116,6 +124,7 @@ const checks = {
     other.w.close();
     assert.ok((await call('share', { do: 'cancel' })).bad, 'nothing is cancelled by mistake');
   },
+  // spec: doors.links
   async 'all links are cancelled at once, and a deleted document leaves none'() {
     await use('open', { name: 'Report' });
     const old = (await use('share')).links, given = await use('share', { do: 'new' });
@@ -128,11 +137,13 @@ const checks = {
     await write('Old', 'text("two")\n');
     assert.equal((await get(was.html)).status, 404);
   },
+  // spec: doors.apart
   async 'keys of a document don’t open the owner’s part'() {
     const key = decodeURIComponent((await use('share')).links.edit.split('#live=')[1]).split('/')[3];
     for (const p of ['shelf', 'owner', 'tables', 'queries', 'links/Report', 'copies', 'health']) assert.equal((await get(`${home}/${key}/${p}`)).status, 404, p);
     for (const p of ['data', 'space', 'claude/mcp', 'link/x']) assert.equal((await get(`${home}/${p}`)).status, 404, p);
   },
+  // spec: doors.passkey
   async 'a passkey locks the list, and signing in opens it'() {
     const page = await browser.open((await use('documents')).templates_page.replace('127.0.0.1%3A' + port, 'localhost%3A' + port), { width: 420, height: 900, phone: true });
     const press = async (words, within) => { await page.click(await page.until((w, q) => { const b = [...document.querySelectorAll(q + ' button')].find(b => b.offsetParent && (b.getAttribute('aria-label') === w || b.innerText.trim().startsWith(w))); if (!b) return; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, words, within)); await sleep(300); };
@@ -169,6 +180,7 @@ const checks = {
     await page.until(() => document.querySelector('#login')?.hidden === false && !document.querySelector('#home .doc'));
     assert.deepEqual(page.errors, []);
   },
+  // spec: doors.forged
   async 'a passkey of nobody, an old question and a changed answer don’t get in'() {
     const kept = new Map(), store = { get: k => kept.get(k) ?? null, put: (k, v) => kept.set(k, v) };
     let now = 1e12;

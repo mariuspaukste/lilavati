@@ -1,6 +1,7 @@
 // Copies of a server, rule by rule: spec/backup.md.
 //   node tests/backup.mjs dist/lilavati.wasm, or native
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { Copies, staying, sum } from '../worker/copies.js';
 import { night } from '../worker/backup.js';
 import { unzip, zip } from '../web/zip.js';
@@ -21,6 +22,14 @@ async function full(o) {
   await space.ask_as('Sums', { sql: 'SELECT sum(n) AS n FROM sales', documents: ['Offer'] });
   return s;
 }
+const FONT = n => readFileSync(new URL(`../crates/core/fonts/${n}.ttf`, import.meta.url)).toString('base64');
+/** And what makes documents depend on others: a font in two styles, components, and a setting. */
+async function more(o) {
+  const s = await full(o), { space } = s;
+  space.addFont(FONT('serif-bold'), 'Garden'); space.addFont(FONT('serif-regular'), 'Garden');
+  write(space, 'Kit', 'library()\ncomponent("Card2", { t = "" }, function(p) return text(p.t) end)\n'); write(space, 'A page', 'use("Kit")\nCard2{ t = "a" }\n'); space.asks('Kit', false);
+  return s;
+}
 const files = async (space, id) => { const m = new Map(await unzip(await space.backup.file(id))); return { m, list: JSON.parse(text(m.get('backup.json'))) }; };
 
 const checks = {
@@ -33,6 +42,7 @@ const checks = {
     // In spring three o'clock is skipped in Vilnius. Then it is the next night, and nothing hangs.
     assert.ok(night('Europe/Vilnius', Date.UTC(2026, 2, 28, 23)) < Date.UTC(2026, 2, 31));
   },
+  // spec: base.zip
   async 'backup.holds, backup.file: one of everything, in a file that others can read'() {
     const { space } = await full(), c = await space.backup.make(), { m, list } = await files(space, c.id);
     assert.deepEqual([c.documents, c.tables], [3, 1]);
@@ -75,11 +85,11 @@ const checks = {
       const again = server({ store, copies, fault: does => { if (does !== 'fail' && ++n === at) throw new Error(`stopped at ${does}`); } });
       const r = await again.space.backup.make().catch(e => e);
       if (!(r instanceof Error)) { steps = at - 1; break; }
-      const now = await copies.all();
+      const now = await copies.all(); assert.match(store.get('nobackup'), /stopped at/, 'the list of documents says so too');
       assert.deepEqual(now.copies, before.copies, `step ${at}`); assert.match(now.failed.why, /stopped at/);
       for (const c of copies.list()) for (const f of Object.values(c.list.files)) await copies.part(f.sum);
     }
-    assert.ok(steps > 4, `${steps} steps were stopped`); assert.equal((await copies.all()).failed, null, 'once it works, nothing is said');
+    assert.ok(steps > 4, `${steps} steps were stopped`); assert.equal((await copies.all()).failed, null, 'once it works, nothing is said'); assert.equal(store.get('nobackup'), null);
     // A list that names what isn't there isn't taken either.
     assert.deepEqual(await copies.serve('add', { list: { files: { x: { sum: 'no', size: 1 } }, documents: [], tables: [] }, mark: 'm', by: 'hand' }), { lacks: ['no'] });
   },
@@ -88,7 +98,7 @@ const checks = {
     for (const d of space.all()) space.remove(d.name);
     await space.table({ does: 'remove', name: 'sales' }); space.forget('Sums');
     assert.ok(was.equals(Buffer.from(await space.backup.file(id))));
-    await assert.rejects(space.backup.copies.ask('delete', { id }), /can't delete/);
+    await assert.rejects(space.backup.copies.ask('delete', { id }), /can't delete/); await assert.rejects(space.backup.file('nothing'), /no such copy/);
   },
   async 'backup.keeps, backup.sweep: a year of nights'() {
     const copies = new Copies(memory()), now = Date.UTC(2026, 11, 27, 1);
@@ -122,6 +132,18 @@ const checks = {
     await b.space.table({ does: 'add', name: 'sales', csv: 'city\nRiga\n' }); assert.deepEqual((await b.space.backup.back(id)).back.filter(x => x.kind === 'table'), [{ kind: 'table', name: 'sales' }]);
     assert.equal(b.tables.known('sales').rows, 2); await b.space.table({ does: 'undo', name: 'sales' }); assert.equal(b.tables.known('sales').rows, 3);
   },
+  async 'backup.holds, backup.back.lost, backup.back.same: fonts, components and who is asked'() {
+    const a = await more(), { id } = await a.space.backup.make(), b = server({ copies: a.copies }), { list, m } = await files(a.space, id);
+    assert.deepEqual(list.fonts.map(f => [f.name, f.bold, f.italic]).sort(), [['Garden', false, false], ['Garden', true, false]]); assert.ok(m.has('fonts/Garden.ttf') && m.has('fonts/Garden Bold.ttf'));
+    assert.deepEqual(list.documents.filter(d => d.ask === false).map(d => d.name), ['Kit']);
+    const r = await b.space.backup.back(id); assert.deepEqual(r.failed, []); assert.equal(r.back.filter(x => x.kind === 'font').length, 2);
+    for (const bold of [true, false]) { const f = s => Buffer.from(s.space.fontFile(s.space.fonts().find(f => f.bold === bold).id)); assert.ok(f(a).equals(f(b)), `bold: ${bold}`); }
+    assert.deepEqual(['Kit', 'A page'].map(n => b.space.info(n).ask), [false, undefined]);
+    b.space.look(); assert.deepEqual(b.space.all().filter(d => d.stops).map(d => d.name), [], 'a page finds the components it uses, in whatever order they came');
+    assert.deepEqual((await b.space.backup.back(id)).back, [], 'nothing twice');
+    // Another font of the same name and style is replaced by the one in the copy.
+    b.space.addFont(FONT('mono-regular'), 'Garden'); assert.deepEqual((await b.space.backup.back(id)).back.map(x => x.kind), ['font']); assert.equal(b.space.fonts().length, 2);
+  },
   async 'backup.back.some: one document alone'() {
     const { space } = await full(), { id } = await space.backup.make();
     space.remove('Offer'); space.remove('Plan: a*b?'); await space.table({ does: 'remove', name: 'sales' });
@@ -135,16 +157,18 @@ const checks = {
     a.copies.store.put('part:' + bad, new TextEncoder().encode('something else'));
     const b = server({ copies: a.copies }), r = await b.space.backup.back(id);
     assert.deepEqual(r.failed, [{ kind: 'document', name: 'Offer', why: 'this part is damaged' }]); assert.equal(b.space.info('Offer'), null, 'nothing half made'); assert.equal(r.back.filter(x => x.kind === 'document').length, 2);
+    a.copies.store.delete('part:' + bad); assert.match((await server({ copies: a.copies }).space.backup.back(id, 'Offer')).failed[0].why, /is missing/);
     // One that is there stays as it is.
     await a.space.backup.back(id); assert.equal(script(a.space, 'Offer'), 'heading("Offer, new")\n');
   },
+  // spec: base.zip
   async 'backup.file.in: the file on a new server, and files that aren’t right'() {
     const a = await full(), file = await a.space.backup.file((await a.space.backup.make()).id), b = server(), c = await b.space.backup.take(file);
     assert.equal(c.by, 'file'); assert.deepEqual((await b.space.backup.back(c.id)).failed, []); assert.equal(script(b.space, 'Offer'), script(a.space, 'Offer'));
     assert.equal((await b.space.backup.take(file)).same, true);
     const parts = await unzip(file), with_ = f => zip(parts.map(f).filter(Boolean)), no = (z, why) => assert.rejects(server().space.backup.take(z), why);
     await no(with_(p => p[0] === 'documents/Offer.lua' ? null : p), /Offer\.lua is missing/); await no(with_(p => p[0] === 'documents/Offer.lua' ? [p[0], 'x'] : p), /changed or damaged/);
-    await no(with_(p => p[0] === 'backup.json' ? [p[0], text(p[1]).replace('"version": 1', '"version": 2')] : p), /newer Lilavati/); await no(new Uint8Array(100), /isn’t a backup/); await no(zip([['a.txt', 'a']]), /isn’t a backup/);
+    await no(with_(p => p[0] === 'backup.json' ? [p[0], text(p[1]).replace('"version": 1', '"version": 2')] : p), /newer Lilavati/); await no(new Uint8Array(100), /isn’t a backup: /); await no(with_(p => p[0] === 'backup.json' ? [p[0], '{"lilavati":"backup","version":1,"files":{}}'] : p), /isn’t a backup of/); await no(zip([['a.txt', 'a']]), /isn’t a backup/);
     // Cut or changed anywhere it is refused, or it is whole. It never comes in half.
     for (let i = 0; i < 120; i++) { const z = file.slice(); if (i % 2) z[(i * 7919) % z.length] ^= 0x55; const s = server(), r = await s.space.backup.take(i % 2 ? z : z.subarray(0, (i * 104729) % z.length)).catch(() => null); if (r) assert.deepEqual((await s.space.backup.back(r.id)).failed, []); else assert.equal(s.copies.list().length, 0); }
   },
@@ -153,6 +177,7 @@ const checks = {
     for (let i = 0; i < 6; i++) { const b = new Uint8Array(11e6); b.set(PDF); b[50] = i; space.originals.put('Big', 'p' + i, 'pdf', b); }
     const { m, list } = await files(space); assert.match(list.left_out, /^6 PDFs/); assert.equal(m.size, 2); assert.ok(list.documents[0].originals.every(o => !o.pdf));
     assert.equal((await server().space.backup.take(await space.backup.file())).documents, 1);
+    space.originals.put('Big', 'p0', 'payload', '{}'); assert.equal((await files(space)).list.documents[0].originals.find(o => o.name === 'p0').payload, 'originals/Big/p0.json', 'the data stays');
   },
   async 'backup.claude: Claude lists and makes, and has no way to bring back'() {
     const { space } = await full(), use = async a => (await space.mcp({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'backups', arguments: a } }, 's')).result.content[0].text;

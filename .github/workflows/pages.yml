@@ -15,6 +15,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
+      - name: Every rule has a test, every file a module, and no border is crossed
+        run: node tests/spec.mjs
       - run: cargo test --workspace --locked
       - run: cargo build --locked --release -p lilavati-web --target wasm32-unknown-unknown
       - name: Assemble the site

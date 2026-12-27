@@ -166,6 +166,7 @@ mod tests {
     use super::*;
     fn seen(s: &str, right: bool) -> String { let c: Vec<char> = s.chars().collect(); let l = levels(&c, right); order(&l).into_iter().map(|i| if l[i] & 1 == 1 { mirror(c[i]) } else { c[i] }).collect() }
     /// Hebrew letters stand for any that run to the left. Checked against the rules of UAX #9.
+    // spec: letters.order
     #[test]
     fn the_order_of_a_line() {
         for (logical, right, visual) in [
@@ -175,6 +176,7 @@ mod tests {
         ] { assert_eq!(seen(logical, right), visual, "{logical}"); }
         assert!(right("«אב»".chars()) && !right("12 a אב".chars()) && !any("šventė Ελλάδα 日本") && any("a ב"));
     }
+    // spec: letters.join
     #[test]
     fn letters_that_join() {
         assert_eq!(meant('\u{fefc}').unwrap(), "\u{644}\u{627}");

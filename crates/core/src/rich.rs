@@ -969,6 +969,7 @@ fn spans(s: &str, base: &Look) -> Vec<Bit> {
 #[cfg(test)]
 mod speed {
     /// cargo test --release -p lilavati-core speed -- --ignored --nocapture
+    // spec: document.rich
     #[test]
     #[ignore = "it only measures"]
     fn five_hundred_texts() {

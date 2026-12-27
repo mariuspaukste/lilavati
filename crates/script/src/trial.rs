@@ -247,6 +247,7 @@ impl Trial {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // spec: script.pairs
     #[test]
     fn few_rows_have_every_pair() {
         for sizes in [vec![3, 3, 3, 3], vec![5; 18], vec![2, 5, 3, 1, 4], vec![5; 35]] {

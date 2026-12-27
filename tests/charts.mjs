@@ -41,6 +41,7 @@ function read(b) {
 }
 
 const checks = {
+  // spec: charts.live
   async 'charts come alive, and pressing one changes the document'() {
     await open('teashop', { width: 1180, height: 1000 });
     await page.until(() => document.querySelectorAll('#live .chart svg').length === 7);
@@ -52,6 +53,7 @@ const checks = {
     await page.until(() => { const l = [...document.querySelectorAll('#live .chart')][1]; return new Set([...l.querySelectorAll('path')].map(p => p.getAttribute('fill')).filter(f => f && f !== 'none')).size > 1; });
     assert.deepEqual(page.errors, []);
   },
+  // spec: charts.paper
   async 'in the PDF they are lines and words, not pictures'() {
     await open('teashop', { width: 1180, height: 1000 });
     await page.until(() => document.querySelectorAll('#live .chart svg').length === 7);
@@ -60,6 +62,7 @@ const checks = {
     assert.match(p.raw, /\/ShadingType 2/);
     assert.ok(p.size < 200_000, `${p.size} bytes`);
   },
+  // spec: charts.paper
   async 'a drawing with D3 goes into the PDF as it is'() {
     await open('atlas', { width: 1180, height: 1000 });
     await page.until(() => document.querySelectorAll('#live iframe').length === 3);
@@ -79,6 +82,7 @@ const checks = {
     assert.ok(wide < 400, `${wide} px`);
     assert.deepEqual(page.errors, []);
   },
+  // spec: charts.shut
   async 'an option can’t reach the page'() {
     const o = clean({ title: { link: 'javascript:alert(1)', sublink: 'https://a.lt' }, tooltip: { formatter: '<img src=x onerror=alert(1)>', renderMode: 'html', extraCssText: 'x' }, series: [{ data: [{ link: 'data:text/html,x' }], tooltip: { renderMode: 'html' } }] });
     assert.deepEqual(o, { title: { sublink: 'https://a.lt' }, tooltip: { formatter: '<img src=x onerror=alert(1)>', renderMode: 'richText', confine: true }, series: [{ data: [{}], tooltip: { renderMode: 'richText', confine: true } }] });
@@ -91,6 +95,7 @@ const checks = {
     assert.match(why({ series: [{ type: 'bar', data: [1] }] }), /./, 'a bar without axes');
     assert.equal(why({ xAxis: {}, yAxis: {}, series: [{ type: 'bar', data: [1] }] }), null);
   },
+  // spec: charts.paper
   async 'the server draws them too'() {
     const KEY = 'a-test-key-of-many-letters', port = 24000 + process.pid % 2000;
     const child = spawn(process.execPath, ['worker/local.mjs', wasm], { env: { ...process.env, KEY, PORT: port }, stdio: 'inherit' });

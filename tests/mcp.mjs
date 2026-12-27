@@ -46,12 +46,18 @@ const use = async (name, args = {}) => { const r = await ask('tools/call', { nam
 const words = r => r.content.filter(c => c.type === 'text').map(c => c.text).join('\n');
 
 const checks = {
+  // spec: claude.protocol
   async 'initialize: the version that was asked for'() { for (const v of VERSIONS) { const r = await start(v); fits(r, 'InitializeResult', v); assert.equal(r.protocolVersion, v); assert.ok(r.capabilities.tools); assert.ok(r.serverInfo.name); } },
+  // spec: claude.protocol
   async 'initialize: a version nobody knows gets one that is known'() { const r = await start('1999-01-01'); assert.ok(VERSIONS.includes(r.protocolVersion) || r.protocolVersion === '2024-11-05', r.protocolVersion); },
   async 'ping'() { assert.deepEqual(await ask('ping'), {}); },
+  // spec: claude.protocol
   async 'a method that is not there: -32601'() { assert.equal((await ask('no/such')).code, -32601); },
+  // spec: claude.protocol
   async 'broken JSON: -32700'() { const r = http ? await post('{"jsonrpc":').then(async r => { assert.equal(r.status, 400); return r.json(); }) : await raw('{"jsonrpc":'); assert.equal(r.error.code, -32700); assert.equal(r.id, null); delete r.id; fits(r, 'JSONRPCMessage'); },
+  // spec: claude.protocol
   async 'no request at all: -32600'() { for (const m of [{ jsonrpc: '2.0', id: 7 }, { id: 7, method: 5 }, '[]', '3']) assert.equal((await raw(m)).error.code, -32600, JSON.stringify(m)); },
+  // spec: claude.protocol
   async 'notifications get no answer'() {
     const m = { jsonrpc: '2.0', method: 'notifications/initialized' };
     if (http) { const r = await post(m); assert.equal(r.status, 202); assert.equal(await r.text(), ''); return; }
@@ -59,7 +65,9 @@ const checks = {
     assert.deepEqual(await ask('ping'), {});
     assert.equal(said.length, 0);
   },
+  // spec: claude.protocol
   async 'ids of words, as sent'() { const r = await raw({ jsonrpc: '2.0', id: 'ęž-1', method: 'ping' }); assert.equal(r.id, 'ęž-1'); },
+  // spec: programs.tools
   async 'tools/list: every tool is described as it should be'() {
     for (const v of VERSIONS) fits(await ask('tools/list', undefined, v), 'ListToolsResult', v);
     const { tools } = await ask('tools/list');
@@ -75,12 +83,14 @@ const checks = {
       for (const [k, p] of Object.entries(t.inputSchema.properties ?? {})) assert.ok(p.type || p.anyOf || p.oneOf || p.enum, `${t.name}.${k} has no type`);
     }
   },
+  // spec: claude.protocol
   async 'tools/call: a tool that is not there: -32602'() { assert.equal((await use('no_such')).code, -32602); assert.equal((await ask('tools/call', {})).code, -32602); },
   async 'tools/call: mistakes in what is asked are told to the model'() {
     const r = await use('open', http ? { name: '' } : { file: '../../etc/passwd' });
     assert.equal(r.isError, true);
     assert.ok(words(r).length > 10);
   },
+  // spec: programs.tools
   async 'every tool survives nonsense'() {
     const { tools } = await ask('tools/list');
     for (const t of tools) for (const a of [undefined, {}, { document: 5, file: [], script: {}, edits: 'x', name: null, page: -1, width: 1e99, topic: 3 }, { document: '\u0000', file: '..', page: 1e9 }]) {
@@ -126,12 +136,16 @@ if (http) Object.assign(checks, {
   async 'http: DELETE ends a session'() { assert.ok([200, 202, 204, 405].includes((await fetch(url, { method: 'DELETE' })).status)); },
   async 'http: the type of an answer'() { const r = await post({ jsonrpc: '2.0', id: 1, method: 'ping' }); assert.match(r.headers.get('content-type'), /^application\/json/); },
   async 'http: a protocol version nobody knows: 400'() { assert.equal((await post({ jsonrpc: '2.0', id: 1, method: 'ping' }, { 'mcp-protocol-version': '1999-01-01' })).status, 400); for (const v of VERSIONS) assert.equal((await post({ jsonrpc: '2.0', id: 1, method: 'ping' }, { 'mcp-protocol-version': v })).status, 200); },
+  // spec: claude.key
   async 'http: another web page may not talk to it'() { assert.equal((await post({ jsonrpc: '2.0', id: 1, method: 'ping' }, { origin: 'https://evil.example' })).status, 403); assert.equal((await post({ jsonrpc: '2.0', id: 1, method: 'ping' }, { origin: 'https://claude.ai' })).status, 200); },
   async 'http: a session has a name that fits a header'() { const r = await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: NEWEST, capabilities: {}, clientInfo: { name: 't', version: '1' } } }); assert.match(r.headers.get('mcp-session-id'), /^[\x21-\x7e]+$/); },
+  // spec: claude.key
   async 'http: without the key there is nothing'() { for (const p of ['wrong/mcp', `${KEY.slice(1)}/mcp`, `${KEY}/other`]) assert.equal((await fetch(`http://127.0.0.1:${port}/${p}`, { method: 'POST', body: '{}' })).status, 404, p); },
 });
 else Object.assign(checks, {
+  // spec: programs.stdio
   async 'stdio: one message a line, whatever is in it'() { const r = await raw({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'write_script', arguments: { script: 'text("a\\nb")\ntext("\\u{2028}")\n' } } }); assert.equal(r.id, 1); assert.equal(said.length, 0); },
+  // spec: programs.folder
   async 'stdio: files stay inside the folder'() { for (const file of ['/etc/passwd', '../x.lua', 'a/../../x.lua', 'x.txt']) assert.equal((await use('save', { file })).isError, true, file); assert.ok(!(await use('save', { file: 'two.lua' })).isError); assert.ok(!(await use('export_pdf', { file: 'two.pdf' })).isError); assert.equal(readFileSync(join(dir, 'two.pdf')).subarray(0, 5).toString(), '%PDF-'); },
 });
 await suite(`MCP over ${http ? 'HTTP' : 'stdin and stdout'}`, checks, only);

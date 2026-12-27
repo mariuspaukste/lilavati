@@ -1,3 +1,4 @@
+// spec: data.languages
 // cargo run -p lilavati-core --example langs -- WORDS | node langs.mjs
 import { readFileSync } from 'node:fs';
 import { local } from '../languages.mjs';

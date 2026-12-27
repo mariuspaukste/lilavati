@@ -33,6 +33,7 @@ impl Dice {
     fn to(&mut self, n: u64) -> u64 { self.0 ^= self.0 << 13; self.0 ^= self.0 >> 7; self.0 ^= self.0 << 17; self.0 % n }
 }
 
+// spec: document.pages
 #[test]
 fn every_permutation_keeps_the_rules() {
     let src = std::fs::read_to_string(format!("{}/../../web/examples/narrative.lua", env!("CARGO_MANIFEST_DIR"))).unwrap();
@@ -135,6 +136,7 @@ fn words(d: &lilavati_script::Desk) -> Vec<String> {
 }
 
 /// The last line isn't one short word, and no line is added for that.
+// spec: document.pages
 #[test]
 fn last_lines() {
     let body = "The quick brown fox jumps over the lazy dog and then it goes on to sleep in the warm afternoon sun";
@@ -193,6 +195,7 @@ fn inside_a_text() {
 /// Tables by chance: cells over columns and rows, tables in cells, rows taller
 /// than a page, narrow columns. Nothing gets lost, nothing leaves the page, and
 /// no words lie on each other.
+// spec: document.complete
 #[test]
 fn tables_by_chance() {
     let mut dice = Dice(77);
@@ -258,6 +261,7 @@ fn tables_by_chance() {
 }
 
 /// A row taller than a page goes on, on the next one, with all of its words.
+// spec: document.complete
 #[test]
 fn a_tall_row_goes_on() {
     for (many, h) in [(120, 400), (30, 300), (700, 500), (13, 260)] {
@@ -272,6 +276,7 @@ fn a_tall_row_goes_on() {
 }
 
 /// A password, files inside, and what the file says about itself.
+// spec: pdf.shut
 #[test]
 fn shut_files() {
     let of = |more: &str| {

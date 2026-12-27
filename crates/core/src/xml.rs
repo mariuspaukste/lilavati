@@ -144,6 +144,7 @@ pub fn parse(src: &str) -> Result<Tag, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // spec: web.xml
     #[test]
     fn trees() {
         let t = parse("<?xml version='1.0'?><!DOCTYPE x><a k=\"1 > 0 &amp; more\"><b>x&#233;<![CDATA[<raw>]]></b><!-- no --><c/></a>").unwrap();

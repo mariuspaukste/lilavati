@@ -1,3 +1,4 @@
+// spec: web.tree, document.html
 // HTML that is drawn (on the page and in PDFs) against the same HTML in
 // Chrome: every word has to stand in the same place.
 //   node tests/html.mjs dist            a folder with the built page

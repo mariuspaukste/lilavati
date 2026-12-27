@@ -520,6 +520,7 @@ mod tests {
     fn say(t: &Texts, f: &[(&str, &str)]) -> Vec<usize> {
         t.find(&|k| f.iter().find(|x| x.0 == k).map(|x| x.1.to_string())).into_iter().map(|r| r.0).collect()
     }
+    // spec: texts.exact
     #[test]
     fn the_most_exact_comes_first() {
         let t = Texts::read(T).unwrap();
@@ -541,6 +542,7 @@ mod tests {
         assert_eq!(t.languages(), ["en", "he", "id-ID"]);
         assert_eq!(Texts::read("he,score,en\nx,1,One\n").unwrap().languages(), ["en"]);
     }
+    // spec: texts.exact
     #[test]
     fn conditions() {
         for (w, yes, no) in [("7-10", "7", "6"), ("-3--1", "-2", "0"), ("7..10", "10.4", "10.6"), ("1.5-2", "1.5", "2.1"), ("<4", "3.9", "4"), ("≤4", "4", "4.1"), ("a|B", "b", "c"), ("!x", "y", "x"), ("5", "5", "6"), ("1-2|9", "9", "5")] {
@@ -549,6 +551,7 @@ mod tests {
         }
         assert!(When::read("").fits(None) && !When::read("3").fits(None));
     }
+    // spec: texts.translator
     #[test]
     fn there_and_back_through_a_translator() {
         let mut t = Texts::read(T).unwrap();
@@ -565,6 +568,7 @@ mod tests {
         let again = Texts::read(&t.csv()).unwrap();
         assert_eq!((again.rows.clone(), again.csv()), (t.rows.clone(), t.csv()));
     }
+    // spec: texts.left
     #[test]
     fn a_second_look() {
         let t = Texts::read("id,en,lt\na,\"{name} has 1,000 points.\",\"{name} turi 1.000 taškų.\"\nb,Ask 3 people.,Paklauskite 4 žmonių.\nc,Is it so?,Taip.\nd,**Now** or later.,Dabar arba vėliau.\ne,This is still in English.,This is still in English.\nf,Ask 3 people.,Paklausk 3 žmonių.\ng,{name} sees it.,Mato.\nh,Of course it is a sentence of a usual length.,Žinoma.\ni,Of course it is a sentence of a usual length too.,\"Žinoma, tai sakinys, kurio ilgis įprastas.\"\nj,In 2026 it is a sentence of a usual length too.,\"Tai 2026 sakinys, kurio ilgis yra įprastas.\"\n").unwrap();
@@ -572,6 +576,7 @@ mod tests {
         let want = [(1, "numbers", "3, 4"), (2, "ending", "?"), (3, "markup", ""), (4, "same", ""), (5, "twice", "Paklauskite 4 žmonių."), (6, "names", "{name}"), (7, "length", "16 %")];
         assert_eq!(got.iter().map(|g| (g.0, g.1, &*g.2)).collect::<Vec<_>>(), want);
     }
+    // spec: texts.left
     #[test]
     fn only_what_is_left_to_do() {
         let mut t = Texts::read(T).unwrap();
@@ -582,6 +587,7 @@ mod tests {
         assert_eq!((t.languages(), t.text(3, "lt")), (vec!["en", "lt"], ("Pažiūrėkite kartu.", true)));
         assert_eq!(t.todo("de").unwrap().lines().count(), 7);
     }
+    // spec: texts.left
     #[test]
     fn what_is_missing() {
         let j = Texts::read(T).unwrap().report();

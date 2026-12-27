@@ -3,6 +3,7 @@ use lilavati_script::{said, uses, Desk};
 
 const DOC: &str = "data(\"teams\", { query = \"By team\" })\nfor _, t in ipairs(teams) do text(t.team .. \": \" .. t.mean) end\n";
 
+// spec: script.answers
 #[test]
 fn an_answer_is_a_table() {
     assert_eq!(uses(DOC), ["query:By team"]);
@@ -17,6 +18,7 @@ fn an_answer_is_a_table() {
     d.share("query:By team", Err("this document has no answer".into()));
     assert!(said(d.mistake.as_ref().unwrap()).contains("has no answer"));
 }
+// spec: script.answers
 #[test]
 fn other_ways_to_make_one() {
     let mut d = Desk::default();

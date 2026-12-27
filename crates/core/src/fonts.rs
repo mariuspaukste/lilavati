@@ -317,6 +317,7 @@ mod tests {
     use super::*;
     use crate::font::{Face, FILES};
 
+    // spec: letters.brought
     #[test]
     fn brought_in_and_known() {
         let about = add(FILES[2], Some("Garden Serif")).unwrap();
@@ -335,6 +336,7 @@ mod tests {
     }
     /// Whatever is broken in a file, it is refused or can be used without harm.
     /// A letter that a font lacks comes from one that has it.
+    // spec: letters.missing
     #[test]
     fn letters_from_another_font() {
         use crate::font::Face;
@@ -350,6 +352,7 @@ mod tests {
         assert!(split("\u{1f600}", sans).is_none(), "nobody has it");
         remove("Signs");
     }
+    // spec: letters.brought
     #[test]
     fn damaged_files() {
         let mut seed = 9u64;

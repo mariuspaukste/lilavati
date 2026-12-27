@@ -89,12 +89,14 @@ A Lua interpreter with limits on time and memory. It can be used by itself.
 | File | What it is for |
 |---|---|
 | [`ast.rs`](../crates/lua/src/ast.rs) | The tree that the parser makes and the interpreter walks. |
+| [`lex.rs`](../crates/lua/src/lex.rs) | From text to words: names, numbers, texts and signs, each with its line and its place. |
 | [`lib.rs`](../crates/lua/src/lib.rs) | A small interpreter for a large part of Lua 5.4. |
 | [`lib_string.rs`](../crates/lua/src/lib_string.rs) | The library `string`, with its patterns and `format`. |
 | [`lib_utf8.rs`](../crates/lua/src/lib_utf8.rs) | The library `utf8`. |
 | [`names.rs`](../crates/lua/src/names.rs) | What an editor asks about a script: which names there are, where each is used and until where it is known, what a mistake needs, and how lines should stand. |
-| [`parse.rs`](../crates/lua/src/parse.rs) | From text to a tree: words, precedence, scopes and `goto`. |
+| [`parse.rs`](../crates/lua/src/parse.rs) | From words to a tree: precedence, scopes and `goto`, and what to say about a mistake. |
 | [`stdlib.rs`](../crates/lua/src/stdlib.rs) | The basic functions, `table`, `math` and `os`, without files, network or processes. |
+| [`tidy.rs`](../crates/lua/src/tidy.rs) | Puts the lines of a script in order. Only spaces at their beginnings and ends change, and a script that would come out as another one is left alone. |
 | [`value.rs`](../crates/lua/src/value.rs) | Values, tables and functions, and how numbers and strings turn into each other. |
 
 ## crates/script
@@ -113,6 +115,7 @@ Scripts that make documents, on top of the two above.
 | [`literal.rs`](../crates/script/src/literal.rs) | Reads a document that is plain data: `return { ... }` with nothing but tables, text, numbers, true and false. That is what we save. Such a file is read straight into values, without running anything, which is quicker and leaves nothing to abuse. Everything else is left to the interpreter. |
 | [`narrative.rs`](../crates/script/src/narrative.rs) | Reads libraries of texts that other systems keep: JSON of any shape, XML, CSV and Excel, in one file or one for each language. Rules say where the texts are and what the way to them means; without rules they are guessed and given back, so that a person or Claude can put them right. docs/MIGRATE.md tells of them. |
 | [`paper.lua`](../crates/script/src/paper.lua) | Words for papers, books and reports: formulas, numbered figures, references to them, sources, notes at the foot of a page, code and quotes. |
+| [`place.rs`](../crates/script/src/place.rs) | Puts what a script made in its place: below each other, beside each other, and on pages. Which rows and lines stay together is told in docs/BREAKS.md. |
 | [`port.rs`](../crates/script/src/port.rs) | Turns documents of other tools into scripts: Word, Photoshop, SVG, Excel, Markdown, Jupyter notebooks, LaTeX and web pages. What comes out is ordinary script, meant to be read and changed. |
 | [`port/markdown.rs`](../crates/script/src/port/markdown.rs) | Markdown: CommonMark, tables, footnotes, formulas, and the front matter of Quarto and others. |
 | [`port/notebook.rs`](../crates/script/src/port/notebook.rs) | Jupyter notebooks (nbformat 3 and 4): cells of Markdown, code, and what came out of it, the richest form that can be drawn. |

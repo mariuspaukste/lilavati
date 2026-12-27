@@ -2,7 +2,8 @@
 //   node tests/health.mjs dist/lilavati.wasm, or native
 import assert from 'node:assert/strict';
 import { suite } from './chrome.mjs';
-import { server, start, write } from './kit.mjs';
+import { database, server, start, write } from './kit.mjs';
+import { kept } from '../worker/store.js';
 
 const [where = 'dist/lilavati.wasm', ...only] = process.argv.slice(2);
 await start(where);
@@ -10,6 +11,13 @@ const of = (space, n) => { const d = space.all().find(d => d.name === n); return
 const KIT = 'library()\ncomponent("Card2", { t = "" }, function(p) return text(p.t) end)\n', USES = 'use("Kit")\nCard2{ t = "a" }\n';
 
 const checks = {
+  // Kept here since it needs a database, as these do.
+  'store.any: texts and bytes of any size, whatever is in them'() {
+    const s = kept(database()[0]), big = new Uint8Array(3_200_001).map((_, i) => i * 7);
+    for (const [k, v] of [['empty', ''], ['none', new Uint8Array(0)], ['words', 'ą😀\0\n'], ['bytes', big], ['long', 'ž'.repeat(1_600_001)], ["it's", 'x']]) { s.put(k, v); assert.deepEqual(s.get(k), v, k); }
+    s.put('bytes', 'short'); assert.equal(s.get('bytes'), 'short', 'nothing of the longer one is left'); assert.equal(s.get('nothing'), null);
+    s.put('a%', '1'); s.put('ab', '2'); assert.deepEqual(s.list('a%'), ['a%']); s.delete('a%'); assert.equal(s.get('a%'), null); assert.equal(s.get('ab'), '2');
+  },
   async 'health.save, health.says, health.clears: the line and the reason, until it works'() {
     const { space } = server(); write(space, 'A', 'heading("x")\n'); assert.equal(of(space, 'A'), 'fine');
     write(space, 'A', 'heading("x")\nnothing("y")\n'); assert.equal(of(space, 'A').line, 2); assert.match(of(space, 'A').what, /nothing/);

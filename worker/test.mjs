@@ -1,3 +1,4 @@
+// spec: sharing.same
 // Several people and Claude change one document at the same time, over slow and
 // breaking connections. In the end all must see the same, with nothing lost.
 //   node worker/test.mjs dist/lilavati.wasm [rounds]

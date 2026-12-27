@@ -11,6 +11,7 @@ const URL_ = 'http://127.0.0.1:8080/?native', wasm = existsSync(root + 'dist/lil
 const has = c => spawnSync(c, ['--version']).error === undefined;
 const page = n => ({ run: ['node', `tests/${n}.mjs`, URL_], needs: 'server' });
 const PARTS = {
+  spec: { run: ['node', 'tests/spec.mjs'] },
   engine: { run: ['cargo', 'test', '--release', '--workspace'], slow: true },
   html: page('html'), editor: page('editor'), iphone: page('iphone'), form: page('form'), home: page('home'), originals: page('originals'), texts: page('texts'), fonts: page('fonts'), charts: { run: ['node', 'tests/charts.mjs', 'dist', wasm], needs: 'wasm' },
   langs: { run: ['sh', '-c', 'cargo run --release -q -p lilavati-core --example langs -- zebra ördög þing apple | node crates/core/examples/langs.mjs'] },

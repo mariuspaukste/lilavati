@@ -809,6 +809,7 @@ mod tests {
         let whole = draw(e.els().next().unwrap(), 0.0, 0.0, 100.0, 100.0, Color(0xff), &mut out);
         (out, whole)
     }
+    // spec: document.svg
     #[test]
     fn styles_copies_and_words() {
         let (m, whole) = made(r##"<svg viewBox="0 0 10 10"><style>.a{fill:#ff0000} rect{fill:#00ff00}</style><defs><rect id="r" class="a" width="2" height="2"/></defs><use href="#r" x="3"/><rect width="1" height="1"/><text x="5" y="5" text-anchor="middle" font-size="2">Hi <tspan font-weight="bold">you</tspan></text></svg>"##);
@@ -821,6 +822,7 @@ mod tests {
         assert_eq!((t[0].1, t[1].1, t[1].2), ("Hi", "you", true));
         assert!(t[0].0 > 18.0 && t[0].0 < 25.0 && t[1].0 > 45.0, "{t:?}");
     }
+    // spec: document.svg
     #[test]
     fn gradients_stay_gradients() {
         let (m, whole) = made(r##"<svg viewBox="0 0 10 10"><linearGradient id="g"><stop offset="0" stop-color="#000"/><stop offset="100%" stop-color="#fff"/></linearGradient><rect width="10" height="10" fill="url(#g)"/></svg>"##);
@@ -834,6 +836,7 @@ mod tests {
         let (m, _) = made(r##"<svg viewBox="0 0 10 10"><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" x2="10"><stop stop-color="#000"/><stop offset="1" stop-color="#fff"/></linearGradient><path d="M0 5H10" fill="none" stroke="url(#g)"/></svg>"##);
         assert!(m.len() > 20);
     }
+    // spec: document.svg
     #[test]
     fn turned_words_and_shadows() {
         let (m, whole) = made(r##"<svg viewBox="0 0 100 100"><text transform="translate(50 50) rotate(90)" style="font: bold 10px serif" dominant-baseline="central" fill="lightsteelblue">Up</text></svg>"##);
@@ -844,6 +847,7 @@ mod tests {
         let (m, whole) = made(r##"<svg viewBox="0 0 100 100"><filter id="f"><feDropShadow dx="0" dy="4" stdDeviation="3" flood-color="#000" flood-opacity=".4"/></filter><circle cx="50" cy="50" r="20" fill="red" filter="url(#f)"/></svg>"##);
         assert!(whole && m.len() == 7);
     }
+    // spec: document.svg
     #[test]
     fn clipped() {
         let (m, whole) = made(r##"<svg viewBox="0 0 10 10"><clipPath id="c"><rect width="10" height="4"/></clipPath><g clip-path="url(#c)"><circle cx="5" cy="5" r="5"/></g></svg>"##);

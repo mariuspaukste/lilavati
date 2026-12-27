@@ -10,11 +10,13 @@
 //! `if a then b else c` as a value, and `Hello {name}` between backticks. Also
 //! `!=` for `~=`.
 mod ast;
+mod lex;
 mod lib_string;
 mod lib_utf8;
 pub mod names;
 mod parse;
 mod stdlib;
+mod tidy;
 mod value;
 
 use ast::*;

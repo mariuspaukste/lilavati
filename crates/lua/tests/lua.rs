@@ -76,6 +76,7 @@ fn errors() {
     is("return pcall(error,{1}) , (select(2,pcall(error,'boom')))", "false boom");
     is("local ok,e=pcall(function() local a=nil+1 end) return ok,e", "false line 1: attempt to do arithmetic on a nil value");
 }
+// spec: lua.limits
 #[test]
 fn limits() {
     // Unoptimized builds use large stack frames.
@@ -91,6 +92,7 @@ fn limit_cases() {
     fails(&format!("return {}1{}", "(".repeat(5000), ")".repeat(5000)), "nested");
     fails(&format!("return {}1", "not ".repeat(5000)), "nested");
 }
+// spec: lua.freed
 #[test]
 fn cycles_are_freed() {
     for _ in 0..50 {

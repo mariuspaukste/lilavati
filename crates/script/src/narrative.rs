@@ -505,6 +505,7 @@ mod tests {
         let r = (!rules.is_empty()).then(|| Json::parse(rules).unwrap());
         read(&[(name.into(), s.as_bytes().to_vec())], r.as_ref()).unwrap_or_else(|e| panic!("{e}"))
     }
+    // spec: port.library
     #[test]
     fn by_rules() {
         let src = r#"{"en":{"drivers":{"Goals":{"1-3":"Few <b>goals</b> for %NAME%.","4_10":"Many&nbsp;goals."}}},"lt":{"drivers":{"Goals":{"1-3":"Maža tikslų.","4_10":"Daug tikslų."}}}}"#;
@@ -514,6 +515,7 @@ mod tests {
         let f = of("a.json", r#"[{"scale":"A","min":1,"max":4,"text":{"en":"Low."}},{"scale":"A","min":5,"max":10,"text":{"en":"High."}}]"#, r#"{"take":"{scale=scale,score=min..max}/text/{lang}"}"#);
         assert_eq!(f.csv, "scale,score,en\nA,1-4,Low.\nA,5-10,High.\n");
     }
+    // spec: port.library
     #[test]
     fn wide_tables_and_xml() {
         let f = of("a.csv", "Competency,EN 1-3,EN 4-10,LT 1-3\nPlanning,Plans late.,Plans early.,Planuoja vėlai.\n", r#"{"take":"{driver=Competency}/{lang} {score}","values":{"driver":{"Planning":"plan"}}}"#);
@@ -522,6 +524,7 @@ mod tests {
         assert_eq!(f.csv, "scale,score,en\nA,1-5,One **two** three\nA,6-10,Four\n");
     }
     /// A real library, 90 texts in five languages (tests/migrate/bigfive): each word comes over, and nothing has to be said about where it is.
+    // spec: port.library
     #[test]
     fn a_real_library() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/migrate/bigfive/narratives");

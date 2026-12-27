@@ -2,9 +2,8 @@
 
 Copies of everything that a server keeps, made by themselves, so that a mistake, a fault or a lost server costs a day at most.
 
-Files: worker/backup.js, worker/copies.js
-Uses: archive, store
-Used by: server, page
+Files: worker/{backup,copies}.js
+Uses: base
 
 ## Words
 

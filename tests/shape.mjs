@@ -1,3 +1,4 @@
+// spec: letters.join
 // The scripts of India and Thai: how the engine sets words of tests/scripts,
 // laid over how Chrome sets them in the same font.
 //   node tests/shape.mjs                    all fonts below that this computer has

@@ -12,6 +12,7 @@ fn one(src: &str, level: u8, line: u32, what: &str, mended: &str) {
     assert_eq!(tips(src), [(level, line, what.to_string(), mended.to_string())], "{src}");
     if !mended.is_empty() { assert_eq!(tips(mended), [], "{mended}"); }
 }
+// spec: help.slips
 #[test]
 fn slips_are_told_with_what_was_meant() {
     one("headng(\"Hi\")", 2, 1, "there is no word headng. Did you mean heading?", "heading(\"Hi\")");
@@ -23,6 +24,7 @@ fn slips_are_told_with_what_was_meant() {
     one("local n = null\ntext(`{n}`)", 1, 1, "there is no value null. Did you mean nil?", "local n = nil\ntext(`{n}`)");
     one("local a = 1\ntext(\"x\")", 0, 1, "a isn't used", "");
 }
+// spec: help.quiet
 #[test]
 fn examples_have_no_slips() {
     // All that we wrote ourselves is right, so whatever is told about it is wrong.
@@ -50,6 +52,7 @@ fn examples_have_no_slips() {
 fn value(src: &str, name: &str, line: u32, col: u32, path: &[&str]) -> String {
     desk(src).value(&Json::obj().with("name", name).with("line", line).with("col", col).with("path", path.iter().map(|p| Json::from(*p)).collect::<Vec<_>>())).to_string()
 }
+// spec: help.holds
 #[test]
 fn a_name_tells_what_it_holds() {
     let src = "sample{ name = \"Asha\", at = { city = \"Pune\" } }\nlocal sales = data(\"sales\", [[\nmonth,units\nJan,3\nFeb,5\n]])\nlocal total = 0\nfor i, r in ipairs(rows(sales)) do\n  total += r.units\nend\nlocal function twice(n) return n * 2 end\ntext(`{total} {twice(total)}`)\n";
@@ -65,11 +68,13 @@ fn a_name_tells_what_it_holds() {
     assert!(p.contains(r#"["city","\"Pune\""]"#), "{p}");
     println!("{}", value(src, "sales", 7, 24, &[]));
 }
+// spec: help.places
 #[test]
 fn places_are_counted_as_an_editor_does() {
     let j = desk("local a = \"ąčę😀\" local b = a\ntext(b)").names().to_string();
     assert!(j.contains(r#"{"name":"b","kind":"local","at":[0,24]"#), "{j}");
 }
+// spec: help.half
 #[test]
 fn half_written_scripts_never_stop_the_editor() {
     // A crash here would take the whole page along while somebody types.

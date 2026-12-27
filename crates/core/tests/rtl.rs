@@ -2,6 +2,7 @@
 use lilavati_core::bidi::{visual, END, RTL};
 use lilavati_core::font::Face;
 
+// spec: letters.order
 #[test]
 fn as_it_stands_on_paper() {
     let f = Face::default().font();
@@ -12,6 +13,7 @@ fn as_it_stands_on_paper() {
     assert_eq!(face.width("אבג", 10.0), face.width(&format!("{RTL}אבג{END}"), 10.0));
 }
 /// In a Hebrew document a line that begins with a Latin name is Hebrew too.
+// spec: letters.order
 #[test]
 fn the_language_decides() {
     use lilavati_core::bidi::from_right;

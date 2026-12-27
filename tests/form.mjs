@@ -47,6 +47,7 @@ const add = async (slot, find, name) => {
 const fits = () => page.run(() => { const p = document.querySelector('#props'); return p.scrollWidth <= p.clientWidth + 1; });
 
 const checks = {
+  // spec: app.form
   async 'an element is looked up, added, filled in, moved and removed'() {
     await fresh();
     assert.deepEqual([await items(0), await items(1)], [3, 3]);
@@ -64,6 +65,7 @@ const checks = {
     assert.equal(await items(1), 4);
     assert.ok(await fits());
   },
+  // spec: app.form
   async 'no more than the author allows'() {
     await fresh();
     assert.equal(await page.run(() => document.querySelector('.slot .add').disabled), true);
@@ -84,6 +86,7 @@ const checks = {
     assert.equal(await items(1), 4);
     assert.match((await heads(1))[3], /stayed all afternoon/);
   },
+  // spec: app.controls
   async 'controls in the HTML of the author'() {
     await fresh();
     const at = await page.run(() => { const f = document.querySelector('#props iframe'); f.scrollIntoView({ block: 'center' }); const r = f.getBoundingClientRect(); return [r.x + r.width * .75, r.y + r.height * .7, r.height]; });
@@ -95,6 +98,7 @@ const checks = {
     assert.notEqual(await title(), was, 'the page has another look');
     await press('Look').catch(() => {});
   },
+  // spec: app.controls
   async 'swatches, sliders and switches'() {
     await fresh();
     await press('#a03d4e');

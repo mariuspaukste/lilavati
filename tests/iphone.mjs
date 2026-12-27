@@ -73,6 +73,7 @@ async function sound(name) {
   assert.deepEqual(wrong, [], name);
 }
 const checks = {
+  // spec: editor.both
   async 'a tap chooses a line without the keyboard, and shows it in the result'() {
     for (const s of Object.keys(SIZES)) {
       await phone(s); await sound(s + '-begin');
@@ -83,6 +84,7 @@ const checks = {
       assert.equal(frame, 1, 'the element has a frame'); assert.ok(stage.high > 100 && code.high > 80, JSON.stringify([s, stage, code]));
     }
   },
+  // spec: editor.without
   async 'numbers, lines and copies change without the keyboard'() {
     await phone(); await line('Written');
     await press('More size'); assert.match(await text(), /for you\.", \{ size = 15 \}/);
@@ -98,6 +100,7 @@ const checks = {
     assert.equal(await page.run(() => document.querySelector('#code .said').textContent), 'Works');
     await press('Close'); assert.equal(await picked(), false);
   },
+  // spec: editor.without
   async 'a hint is mended with one tap, and a name tells what it holds'() {
     await phone();
     await page.run(() => { const a = document.querySelector('#code textarea'); a.value = 'local total = 0\nfor i, n in ipairs{ 3, 5 } do\n  total += n\nend\nheading("Sum", { sise = 30 })\ntext(`{total}`)\n'; a.dispatchEvent(new Event('input')); }); await sleep(500);
@@ -108,6 +111,7 @@ const checks = {
     await press('Rename'); await page.type('all'); await page.key('Enter'); await sleep(400);
     assert.match(await text(), /^local all = 0[^]*all \+= n[^]*`\{all\}`/);
   },
+  // spec: editor.folds
   async 'a block folds with one tap, and opens with one'() {
     await phone(); const whole = 'heading("A")\ncard{ gap = 8,\n  text("one"),\n  text("two"),\n  text("three"),\n}\ntext("The end.")\n';
     await page.run(s => { const a = document.querySelector('#code textarea'); a.value = s; a.dispatchEvent(new Event('input')); }, whole); await sleep(500);
@@ -115,6 +119,7 @@ const checks = {
     assert.match(await text(), /gap[^\n]*\n\s*▸ \d+ lines/); assert.equal(await up(), false); await sound('fold');
     await line('▸'); await sleep(200); assert.equal(await text(), whole); assert.equal(await up(), false);
   },
+  // spec: editor.keyboard
   async 'words are typed below the result, which follows'() {
     for (const s of ['se', 'usual', 'large']) {
       await phone(s); await line('Written');
@@ -129,6 +134,7 @@ const checks = {
       assert.equal((await text()).match(/more/g).length, 1); await sound(s + '-after');
     }
   },
+  // spec: editor.keyboard
   async 'a second tap is for typing: the script has the room, with one row of help'() {
     for (const s of Object.keys(SIZES)) {
       await phone(s); await line('Written'); await line('Written');
@@ -149,12 +155,14 @@ const checks = {
     await press('Type'); assert.equal(await up(), true); await page.type('X'); await sleep(300);
     assert.match(await text(), /heading\("Your report", \{ color = brand \}\)X/);
   },
+  // spec: editor.keyboard
   async 'a page that Safari pushed up is put right, and stays so afterwards'() {
     await phone('usual', SCRIPT, 80); await line('The end'); await line('The end');
     await sound('pushed'); const top = await box('body');
     assert.ok(Math.abs(top.top - 80) < 1, 'it goes with what is seen');
     await press('Done'); assert.equal((await box('body')).top, 0); await sound('pushed-after');
   },
+  // spec: editor.keyboard
   async 'a mistake is told above the keyboard, and in full'() {
     await phone(); await line('The end'); await line('The end'); await page.run(() => { const a = document.querySelector('#code textarea'), i = a.value.indexOf('text("The end'); a.setSelectionRange(i, i); }); await page.type('nothing("x") '); await sleep(2100);
     await sound('mistake'); const said = await box('#code .said.bad'); assert.ok(said && said.end <= size[1] - size[2]);

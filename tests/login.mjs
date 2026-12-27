@@ -38,6 +38,7 @@ const page = await browser.open(here, size), { press, cards, opened } = hand(pag
 const drop = (...all) => page.run(all => { const d = new DataTransfer(); for (const [n, b] of all) d.items.add(new File([Uint8Array.from(atob(b), c => c.charCodeAt(0))], n)); document.querySelector('#home').dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })); }, all.map(([n, s]) => [n, Buffer.from(s).toString('base64')]));
 
 const checks = {
+  // spec: list.asks
   async 'the first thing is a question, and one can go on without an answer'() {
     await page.until(() => document.documentElement.dataset.ready);
     assert.match(await page.until(() => document.querySelector('#login')?.hidden === false && document.querySelector('#login').innerText), /no passkey yet/);
@@ -51,6 +52,7 @@ const checks = {
     await page.to('Page.reload'); await sleep(1500);
     assert.ok(await page.run(() => document.querySelector('#login').hidden), 'it isn’t asked again');
   },
+  // spec: list.moves
   async 'the owner’s link makes the passkey, and everything moves into the database'() {
     await use('open', { name: 'Two' }); await use('write_script', { script: 'heading("From Claude")\n' });
     const link = JSON.parse(await use('documents')).templates_page.split('#shelf=')[1].replace('127.0.0.1', 'localhost');
@@ -68,6 +70,7 @@ const checks = {
     await use('open', { name: 'Two', existing: true }); assert.match(await use('read_script'), /From Claude/, 'what was there isn’t touched');
     await shot(page, 3);
   },
+  // spec: list.moves, documents.versions
   async 'earlier versions came along, and can be brought back'() {
     await press('One: more', '#home'); await press('History', '#pop');
     assert.ok(await page.until(() => document.querySelectorAll('#sheet .version').length > 1)); await shot(page, 4);
