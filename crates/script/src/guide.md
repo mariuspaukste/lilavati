@@ -948,6 +948,10 @@ text(fmt(1234.567, 1) .. " · " .. money(1234.5) .. " · " .. money(99, "USD", 0
 > money(|)
 An amount: `money(12.5)`, `money(12.5, "EUR", 0)`. The last one is the number of decimals.
 
+## percent
+> percent(|)
+A share as percent, written as the language does: `percent(0.38)` is 38%. The second value is the number of decimals.
+
 ## datefmt
 > datefmt(|)
 A date in words: `datefmt("2026-12-24", "long")`. Also `"short"`, `"month"`, or a pattern such as `"D MMM YYYY"`.

@@ -34,3 +34,27 @@ fn a_plain_report_reads_well_in_all_of_them_and_keeps_its_color() {
     let mut d = Desk::default();
     assert!(!d.write("style(\"blue\")") && d.mistake.unwrap().what.contains("editorial"));
 }
+// spec: script.languages
+#[test]
+fn a_share_is_written_as_the_language_does() {
+    for (lang, is) in [("en", "38% 12.5% –"), ("de", "38\u{a0}% 12,5\u{a0}% –"), ("nl", "38% 12,5% –")] {
+        let mut d = Desk::default();
+        assert!(d.write(&format!("page{{ lang = \"{lang}\" }}\ntext(\"{{{{ percent(0.38) }}}} \" .. percent(0.125, 1) .. \" \" .. percent(nil))")), "{:?}", d.mistake.as_ref().map(|m| &m.what));
+        let seen = d.ed.html();
+        assert!(seen.contains(is), "{lang}: {}", &seen[seen.len().saturating_sub(900)..]);
+    }
+    let mut own = Desk::default();
+    assert!(own.write("local function percent(v) return v .. \" pct\" end\ntext(percent(3))"));
+}
+// spec: script.styles
+#[test]
+fn a_brand_color_brings_its_own_shades_and_no_twin() {
+    let of = |style: &str, accent: &str| {
+        let mut d = Desk::default();
+        assert!(d.write(&format!("style(\"{style}\", {{ accent = \"{accent}\" }})\ndata(\"s\", [[m,r,n\n1,A,5\n1,B,7\n1,C,6]])\nheading(\"T\")\nchart{{ \"s\", x = \"m\", y = \"n\", by = \"r\" }}")), "{:?}", d.mistake.as_ref().map(|m| &m.what));
+        d.ed.doc.nodes().iter().map(|n| n.to_json(&[]).to_string()).collect::<String>()
+    };
+    let e = of("editorial", "#1f6f8b");
+    assert!(e.contains("#1f6f8b") && e.contains("#b4472f") && !e.contains("#1f7fa8"), "the blue that looks the same is left out");
+    assert!(!of("classic", "#1f8a5b").contains("#17375e"), "no navy heading beside a green brand");
+}
