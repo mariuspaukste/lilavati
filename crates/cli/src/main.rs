@@ -460,6 +460,7 @@ fn drawn(ed: &mut lilavati_core::editor::Editor, command: &str) -> Result<bool, 
 }
 
 fn write(desk: &mut lilavati_script::Desk, outs: Vec<String>, each: &Option<String>, list: bool, check: bool, split: bool, charts: &Option<String>) -> Result<(), String> {
+    let slips = if check { desk.tips() } else { vec![] };
     let ed = &mut desk.ed;
     for t in ed.doc.data.tables.iter().filter(|t| !t.error.is_empty()) {
         return Err(format!("table {}: {}", t.name, t.error));
@@ -476,11 +477,13 @@ fn write(desk: &mut lilavati_script::Desk, outs: Vec<String>, each: &Option<Stri
                 found = ed.check();
             }
         }
+        for t in slips.iter().filter(|t| t.level > 0) { println!("line {}: {}", t.line, t.what); }
         for p in &found {
             println!("{} {}, {}: {}", p.layout, p.page, p.what, p.text.replace('\n', " "));
         }
-        if !found.is_empty() {
-            return Err(format!("{} to look at", found.len()));
+        let n = found.len() + slips.iter().filter(|t| t.level > 0).count();
+        if n > 0 {
+            return Err(format!("{n} to look at"));
         }
     }
     if outs.is_empty() && !list && !check {

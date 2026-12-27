@@ -13,6 +13,19 @@ row{ kpi("Cities", #unique(sales.city)), kpi("Best", top(rows(sales), 1, "amount
 chart{ "sales", x = "city", y = "amount" }
 ```
 
+## Short ways to write {short}
+The language is Lua 5.4. These come on top of it, as in Luau, because people expect them:
+
+`n += 1`, and in the same way `-=`, `*=`, `/=`, `//=`, `%=`, `^=` and `..=`. `continue` goes on with the next turn of a loop. `if a then b else c` can stand where a value is wanted, and then has no `end`. Between backticks, `{ }` puts in a value: the text is made once, when the script runs, while `{{ }}` in a text is worked out again when a reader filters. `!=` is the same as `~=`.
+```lua
+local total = 0
+for i, r in ipairs(rows(sales)) do
+  if r.orders < 70 then continue end
+  total += r.amount
+end
+heading(`{money(total, "EUR", 0)} from large months`, { size = if total > 100000 then 24 else 18 })
+```
+
 ## Tables of the examples {samples}
 The examples in this guide use these tables. When you put an example into your document, the tables it needs come along.
 ```lua

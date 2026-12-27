@@ -92,6 +92,7 @@ export async function chrome() {
         await to('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
         for (let c = 1; c <= count; c++) for (const type of ['mousePressed', 'mouseReleased']) await to('Input.dispatchMouseEvent', { type, x, y, button, buttons: 1, clickCount: c });
       },
+      move: (x, y) => to('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }),
       /** A finger touches here for a moment. */
       async touch(at) {
         const [x, y] = Array.isArray(at) ? at : await page.until(s => { const e = document.querySelector(s); if (!e) return; e.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = e.getBoundingClientRect(); return r.width && [r.x + r.width / 2, r.y + r.height / 2]; }, at);
@@ -109,7 +110,7 @@ export async function chrome() {
       async key(name) {
         const all = name.split('+'), key = all.pop() || '+';
         const modifiers = all.reduce((m, k) => m | { Alt: 1, Control: 2, Meta: 4, Shift: 8 }[k], 0);
-        const codes = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35, F1: 112, PageDown: 34, PageUp: 33 };
+        const codes = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35, F1: 112, F2: 113, F8: 119, F12: 123, PageDown: 34, PageUp: 33 };
         const code = codes[key] ?? key.toUpperCase().charCodeAt(0);
         const text = key === 'Enter' ? '\r' : key.length === 1 && !(modifiers & 7) ? key : undefined;
         const what = { key, code: key.length === 1 ? 'Key' + key.toUpperCase() : key, windowsVirtualKeyCode: code, modifiers };

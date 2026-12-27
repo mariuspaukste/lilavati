@@ -72,7 +72,7 @@ fn errors() {
     fails("return foo.bar", "'foo', which is nil");
     fails("foo()", "attempt to call 'foo'");
     fails("return 1 +", "end of script");
-    fails("if x then", "to close line 1");
+    fails("if x then", "line 1: this if has no");
     is("return pcall(error,{1}) , (select(2,pcall(error,'boom')))", "false boom");
     is("local ok,e=pcall(function() local a=nil+1 end) return ok,e", "false line 1: attempt to do arithmetic on a nil value");
 }

@@ -91,6 +91,7 @@ A Lua interpreter with limits on time and memory. It can be used by itself.
 | [`lib.rs`](../crates/lua/src/lib.rs) | A small interpreter for a large part of Lua 5.4. |
 | [`lib_string.rs`](../crates/lua/src/lib_string.rs) | The library `string`, with its patterns and `format`. |
 | [`lib_utf8.rs`](../crates/lua/src/lib_utf8.rs) | The library `utf8`. |
+| [`names.rs`](../crates/lua/src/names.rs) | What an editor asks about a script: which names there are, where each is used and until where it is known, what a mistake needs, and how lines should stand. |
 | [`parse.rs`](../crates/lua/src/parse.rs) | From text to a tree: words, precedence, scopes and `goto`. |
 | [`stdlib.rs`](../crates/lua/src/stdlib.rs) | The basic functions, `table`, `math` and `os`, without files, network or processes. |
 | [`value.rs`](../crates/lua/src/value.rs) | Values, tables and functions, and how numbers and strings turn into each other. |
@@ -120,6 +121,7 @@ Scripts that make documents, on top of the two above.
 | [`port/word.rs`](../crates/script/src/port/word.rs) | Word and Excel files. A Word file becomes a template: fields to fill in, written {name}, {{ name }} or as Word's own merge fields and content controls, are taken from the payload, and {#list} … {/list} repeats what stands between, also rows of a table. |
 | [`prelude.lua`](../crates/script/src/prelude.lua) | What a document script can say. Everything lands on the page from top to bottom, unless it is given an x and a y. |
 | [`texts.rs`](../crates/script/src/texts.rs) | Texts chosen by data: a table with one whole sentence a row, columns that say when it is used, and a column for each language. `texts` and `say` in a script read it, people look through it by score, and translators get it as CSV or XLIFF and give it back. |
+| [`tips.rs`](../crates/script/src/tips.rs) | What helps while a script is written: its names and where each is used, words that nobody knows, options and fields that are spelled wrong, each with a change that mends it, and what a name holds while the script runs. |
 | [`tools.rs`](../crates/script/src/tools.rs) | What Claude can do with a document. It works on the script, like a person. |
 | [`trial.rs`](../crates/script/src/trial.rs) | Lays a report out for made-up people, few of them, who together get every text to see. Reports multiply with each score and nobody can look at all, but a mistake sits in one text or between two, so it is enough that every band of every score comes up once, or every pair of bands. |
 
@@ -172,6 +174,7 @@ The page.
 | [`home.js`](../web/home.js) | The listing page. Someone who is signed in has the templates in the database of a server, see server.js. Without that they are kept in this browser: made, opened, copied, renamed, brought in and taken out here. Changes save themselves, and a few earlier states of each are kept. |
 | [`i18n.js`](../web/i18n.js) | The language of the app itself. Each is one JSON file in i18n/, with the English phrase and what it is in that language; {0} stands for what is filled in. A phrase that is missing stays English. To add a language, add a file and a line in i18n/index.json. |
 | [`live.js`](../web/live.js) | Live versions of elements, above the canvas. The engine always has a still version to draw; this only takes over while something is really running, so a page that can't run frames still shows every document whole. |
+| [`names.js`](../web/names.js) | What the editor knows about the names in a script: where each is used, what it holds, what is most likely misspelled, and which words fit where the cursor is. |
 | [`originals.js`](../web/originals.js) | The document beside PDFs that another system made. Each person has a payload and an old PDF. For all of them at once it is told what still differs, and one can be looked at with both PDFs beside or on top of each other. Without old PDFs it makes the PDFs for a list of people. |
 | [`paint.js`](../web/paint.js) | The words of a script: their places, and their colors. |
 | [`server.js`](../web/server.js) | Signing in, and the documents that are kept in the database of a server, such as the one that Claude writes to: the list, who may open them, and the owner's tables. |

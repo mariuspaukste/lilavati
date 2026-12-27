@@ -1,6 +1,7 @@
 // The script of the document, beside what it makes.
 import { t as say } from './i18n.js';
-import { OURS, WORDS, paint, parts, safe } from './paint.js';
+import { OURS, WORDS, depth, paint, parts, safe } from './paint.js';
+import { names } from './names.js';
 import { OPTIONS, SHAPES, entry, pane } from './guide.js';
 import { behind, fold, inward, outward, token, unfold } from './fold.js';
 /** Components of the document: their options help like those of any element. */
@@ -20,7 +21,7 @@ const lit = v => typeof v === 'string' ? JSON.stringify(v) : Array.isArray(v) ||
 const outline_of = p => p.props.filter(o => o.required || ['text', 'number', 'choice'].includes(o.type)).slice(0, 4).map((o, i) => `${o.name} = ${typeof o.value === 'string' && !i ? `"|${o.value}"` : lit(o.value ?? '')}`).join(', ');
 /** The lines of the statement that a line belongs to: brackets and blocks that are open go on. */
 export function statement(lines, n) {
-  const bare = l => l.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|--.*$/g, '');
+  const bare = l => l.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|--.*$/g, '');
   const open = l => (bare(l).match(/[({[]/g)?.length ?? 0) - (bare(l).match(/[)}\]]/g)?.length ?? 0);
   let end = n, depth = open(lines[n - 1] ?? '');
   while (depth > 0 && end < lines.length) depth += open(lines[end++]);
@@ -31,9 +32,7 @@ export function statement(lines, n) {
 function inside(src) {
   const { out, open } = parts(src), last = out.at(-1);
   if (open.length || last?.kind === 'text' && last.s.startsWith('[') && !/\]=*\]$/.test(last.s)) return true;
-  let depth = 0;
-  for (const { kind, s } of out) if (kind === 'word') depth += /^(function|do|if|repeat)$/.test(s) - /^(end|until)$/.test(s);
-  return depth > 0;
+  return depth(out).n > 0;
 }
 
 /** Each line of the painted script by itself, with its colors begun and ended in it. */
@@ -47,12 +46,12 @@ function lined(html) {
   return out.map(l => l.replace(/<[^>]*>/g, '') ? l : l + '<br>');
 }
 
-export function editor(box, { el, write, moved, tables, look, tongue, library, at: shown_at, picture }) {
+export function editor(box, { el, write, moved, tables, look, tongue, library, at: shown_at, picture, ask, value, tidy }) {
   const area = el('textarea', { spellcheck: false, autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off' }), under = el('pre', {}), nums = el('pre', { className: 'nums' });
   area.setAttribute('aria-label', 'Script');
   under.setAttribute('aria-hidden', 'true');
   nums.setAttribute('aria-hidden', 'true');
-  const said = el('button', { className: 'said', onclick: () => { if (wrong) go(wrong); } }), book = el('button', { onclick: () => read(guide.box.hidden), title: 'Every word of the script, with examples to put in (F1)' }, 'Guide'), seek = el('button', { onclick: () => search(box.querySelector('.find').hidden), title: 'Find, replace, and jump (Ctrl+F)' }, 'Find');
+  const said = el('button', { className: 'said', onclick: () => { if (wrong) go(wrong); else if (wise.count) wise.next(); } }), book = el('button', { onclick: () => read(guide.box.hidden), title: 'Every word of the script, with examples to put in (F1)' }, 'Guide'), seek = el('button', { onclick: () => search(box.querySelector('.find').hidden), title: 'Find, replace, and jump (Ctrl+F)' }, 'Find');
   const band = el('div', { className: 'band', hidden: true }), page = el('div', { className: 'sheet' }, band, nums, under, area), view = el('div', { className: 'scroll' }, page), grip = el('div', { className: 'grip' });
   const shape = el('button', { onclick: () => look() }), speech = el('button', { hidden: true, title: 'Language in which the document is shown', onclick: () => tongue(speech) });
   const strip = el('div', { className: 'strip', hidden: true });
@@ -106,11 +105,7 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
   strip.addEventListener('focusout', () => setTimeout(pose));
   const feel = () => { touch = coarse.matches; box.classList.toggle('touch', touch); area.inputMode = touch ? 'none' : 'text'; };
   /** Whether what begins in these lines ends in them, so that they can stand elsewhere. */
-  const alone = lines => {
-    let n = 0, low = 0;
-    for (const { s, kind } of parts(lines.join('\n')).out) if (kind !== 'text') { n += /^([({[]|do|then|function|repeat)$/.test(s) ? 1 : /^([)}\]]|end|until|elseif)$/.test(s) ? -1 : 0; low = Math.min(low, n); }
-    return !n && !low;
-  };
+  const alone = lines => { const { n, low } = depth(parts(lines.join('\n')).out); return !n && !low; };
   /** Put the statement elsewhere, twice, or away. */
   function arrange(n, how) {
     const lines = area.value.split('\n'), [a, z] = statement(lines, n), part = lines.slice(a - 1, z);
@@ -183,7 +178,7 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     counted = [area.value, wide, out];
     return out;
   }
-  const refit = () => { if (!view.offsetParent) return; const w = measure(); if (w !== wide) { wide = w; if (last !== null) { last = null; show(); if (marked) mark(marked); if (!find.hidden) draw_hits(); } } };
+  const refit = () => { if (!view.offsetParent) return; const w = measure(); if (w !== wide) { wide = w; if (last !== null) { last = null; show(); if (marked) mark(marked); if (!find.hidden) draw_hits(); wise.draw(); } } };
   new ResizeObserver(refit).observe(area);
   /** Where a letter stands, from the first one of the script. */
   const spot = p => {
@@ -196,10 +191,37 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     const from = under.getBoundingClientRect(), h = high();
     return at ? { x: `${at.left - from.left - 8}px`, y: Math.floor((at.top + at.height / 2 - from.top - 10) / h) * h } : { x: '0px', y: tops()[n - 1] * h };
   };
+  /** The rows that some letters take, in long lines that go on below. */
+  const span = (p, n) => {
+    const t = area.value, start = t.lastIndexOf('\n', p - 1) + 1, line = under.children[t.slice(0, p).split('\n').length - 1], r = document.createRange(), h = high(), from = under.getBoundingClientRect();
+    if (!line) return [];
+    const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT), out = [];
+    let at = start;
+    while (walk.nextNode() && at < p + n) {
+      const d = walk.currentNode, a = Math.max(0, p - at), z = Math.min(d.data.length, p + n - at);
+      if (z > a) { r.setStart(d, a); r.setEnd(d, z); for (const b of r.getClientRects()) if (b.width) { const y = Math.floor((b.top + b.height / 2 - from.top - 10) / h) * h, l = out.at(-1), x = b.left - from.left - 8; if (l?.y === y && Math.abs(l.x + l.w - x) < 2) l.w = x + b.width - l.x; else out.push({ x, y, w: b.width }); } }
+      at += d.data.length;
+    }
+    return out;
+  };
   /** The cursor stays where it can be seen, also when a keyboard comes up. */
   const seen = () => { if (document.activeElement !== area) return; const h = high(), y = 10 + spot(area.selectionEnd).y; if (y < view.scrollTop + 4) view.scrollTop = Math.max(0, y - h); else if (y + 2 * h > view.scrollTop + view.clientHeight) view.scrollTop = y + 2 * h - view.clientHeight; };
   // Undo that also knows changes made without typing, and by others.
   let past = [], ahead = [], now = { text: '', at: 0 }, since = 0;
+  const wise = names({ area, el, ask, value, spot, span, high, wide: () => wide, put: (...a) => { put(...a); refresh(); }, go: (n, only, p, len) => { if (p === undefined) return go(n); go(n, true); if (!touch) area.focus({ preventScroll: true }); area.setSelectionRange(p, p + (touch ? 0 : len)); if (touch) mark(n); wise.draw(); at(n, area.value.split('\n')); }, strip: chips => { if (!chips) return refresh(); offer = null; strip.classList.remove('offers'); strip.replaceChildren(...chips); strip.hidden = false; }, field: () => pose(), own: () => own, tables });
+  page.append(wise.layer, wise.card);
+  const refresh = () => { const n = marked || line_at(area.selectionStart); if (area.value.split('\n')[n - 1]?.trim()) values(n); else strip.hidden = true; };
+  // With a mouse the words that fit stand at the cursor. The row below keeps its place for values.
+  const list = el('div', { className: 'asks', hidden: true });
+  page.append(list);
+  let picked = -1;
+  function pick(d) {
+    const b = [...list.children];
+    picked = (picked + d + b.length) % b.length;
+    b.forEach((x, i) => x.classList.toggle('on', i === picked));
+    b[picked]?.scrollIntoView({ block: 'nearest' });
+  }
+  const unlist = () => { list.hidden = true; picked = -1; };
   const note = () => {
     const t = area.value;
     if (t === now.text) { now.at = area.selectionStart; return; }
@@ -237,7 +259,8 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
   }
   function tell(m) {
     wrong = m?.line ? inward(area.value, m.line) : 0;
-    said.textContent = m ? (m.line ? `Line ${m.line}: ` : '') + m.what : say('Works');
+    wise.learn();
+    said.textContent = m ? (m.line ? `Line ${m.line}: ` : '') + (wise.wrong(wrong) ?? m.what) : wise.count ? `${say('Works')} · ${say(wise.count > 1 ? '{0} hints' : '1 hint').replace('{0}', wise.count)}` : say('Works');
     said.classList.toggle('bad', !!m);
     light.classList.toggle('bad', !!m);
     light.title = said.textContent;
@@ -245,6 +268,8 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     clearTimeout(tell.late);
     if (!m) box.classList.remove('stuck'); else tell.late = setTimeout(() => { box.classList.add('stuck'); seen(); }, 1500);
     show();
+    // Somebody is at this line: what is wrong on it can be mended right there.
+    if (!offer && document.activeElement === area && area.selectionStart === area.selectionEnd && !strip.querySelector(':focus')) { const n = line_at(area.selectionStart), t = wise.tips(n, n); if (t.length) { strip.classList.remove('offers'); strip.replaceChildren(...t); strip.hidden = false; } }
   }
   const changed = () => { if (!find.hidden) queueMicrotask(look_up); note(); mark(0); show(); help(); seen(); clearTimeout(timer); timer = setTimeout(flush, 180); };
   area.oninput = e => {
@@ -297,6 +322,17 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
   area.addEventListener('blur', () => { closing = []; });
   area.onkeydown = e => {
     const { selectionStart: a, selectionEnd: b, value: t } = area, start = t.lastIndexOf('\n', a - 1) + 1;
+    wise.card.hidden = true;
+    if (!list.hidden && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); return pick(e.key === 'ArrowDown' ? 1 : picked < 0 ? 0 : -1); }
+      if ((e.key === 'Enter' || e.key === 'Tab') && picked >= 0) { e.preventDefault(); return list.children[picked].click(); }
+    }
+    if (e.key === 'F2') { e.preventDefault(); return wise.rename(); }
+    if (e.key === 'F12') { e.preventDefault(); return wise.follow(a, e.shiftKey); }
+    if (e.key === 'F8') { e.preventDefault(); return wise.next(); }
+    if ((e.ctrlKey || e.metaKey) && e.key === ' ') { e.preventDefault(); return help(); }
+    if ((e.ctrlKey || e.metaKey) && e.key === '.') { e.preventDefault(); return strip.querySelector('.tip.first')?.click(); }
+    if (e.altKey && e.shiftKey && e.code === 'KeyF') { e.preventDefault(); return order(); }
     if (e.key === 'F1') { e.preventDefault(); return read(true); }
     if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) { e.preventDefault(); return e.shiftKey || e.key.toLowerCase() === 'y' ? api.redo() : api.undo(); }
     if (e.key === 'Tab' && !e.ctrlKey && !e.altKey) {
@@ -308,7 +344,11 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
       put(start, end, next); area.setSelectionRange(start, start + next.length);
     } else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
-      const before = t.slice(start, a), pad = before.match(/^\s*/)[0], opens = /(\bdo|\bthen|\belse|\{|\(|\bfunction\b.*\))\s*$/.test(before);
+      const before = t.slice(start, a), pad = before.match(/^\s*/)[0], opens = /(\bdo|\bthen|\belse|\brepeat|\{|\(|\[|\bfunction\b.*\))\s*$/.test(before), rest = t.slice(b, (t.indexOf('\n', b) + 1 || t.length + 1) - 1);
+      // What was opened here gets its end, unless it has one below.
+      const below = t.slice(b + rest.length).split('\n').find(l => l.trim()) ?? '', far = /^\s*/.exec(below)[0].length, block = /(\bdo|\bthen|\bfunction\b[^()]*\([^()]*\))\s*$/.test(before) && /^\s*[)}\],;]*\s*$/.test(rest) && !/^\s*elseif\b/.test(before);
+      const needs = block && depth(parts(before).out).n > 0 && !(far > pad.length || far === pad.length && /^\s*(end|else|elseif|until)\b/.test(below)), shuts = /[{([]\s*$/.test(before) && /^\s*[})\]]/.test(rest);
+      if (needs || shuts) { const inner = '\n' + pad + '  '; put(a, b, inner + '\n' + pad + (needs ? 'end' : ''), inner.length); closing = []; help(); seen(); return; }
       type('\n' + pad + (opens ? '  ' : ''));
     } else if (e.key === '/' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
@@ -329,7 +369,7 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
       wraps = !wide;
       try { localStorage.setItem('lilavati.wrap', wraps); } catch { /* storage is off */ }
       refit(); seen();
-    } else if (e.key === 'Escape') { if (offer) { offer = null; strip.hidden = true; } else area.blur(); }
+    } else if (e.key === 'Escape') { if (offer) { offer = null; strip.hidden = true; unlist(); } else area.blur(); }
   };
   /** Show a line, such as the one that made what was tapped. */
   function go(n, only) {
@@ -363,45 +403,40 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
   let offer = null;
   function help() {
     offer = null;
-    const at = area.selectionStart, t = area.value;
-    if (at !== area.selectionEnd) return;
-    const table = table_of(at);
+    unlist();
+    if (area.selectionStart !== area.selectionEnd) return;
+    const table = table_of(area.selectionStart);
     strip.classList.remove('offers');
     if (table) { strip.replaceChildren(...table); strip.hidden = false; return; }
-    if (t.length > 300000) return;
-    const { out, open } = parts(t.slice(0, at)), last = out.at(-1), fn = open.at(-1)?.fn, before = out.at(-2);
-    if (!last || last.to !== at) { if (!last || last.s !== '=') return values(0); }
-    const chips = [], take = (label, from, s, small) => chips.push({ label, small, do: () => { const c = s.indexOf('|'), z = area.selectionStart; put(from, s.endsWith('"') && area.value[z] === '"' ? z + 1 : z, s.replace('|', ''), c < 0 ? undefined : c); area.focus({ preventScroll: true }); help(); } });
-    const kind = k => OPTIONS[fn]?.[k], all = tables();
-    const choose = (k, from, typed, quote) => {
-      const list = Array.isArray(kind(k)) ? kind(k) : kind(k) === 'column' ? [...new Set(all.flatMap(t => t.cols))] : kind(k) === 'table' ? all.map(t => t.name) : [];
-      for (const c of list) if (c.toLowerCase().startsWith(typed.toLowerCase()) && c !== typed) take(c, from, quote + c + '"');
-    };
-    if (last.kind === 'word') {
-      const w = last.s, inside = open.length && fn && OPTIONS[fn] && ['{', ','].includes(before?.s);
-      if (inside) for (const k of Object.keys(OPTIONS[fn])) if (k.startsWith(w) && k !== w) take(k, last.at, k + ' = ' + ({ text: '"|"', color: '"#|"', list: '{ | }', column: '"|"', table: '"|"' }[kind(k)] ?? (Array.isArray(kind(k)) ? '"|"' : kind(k) === 'flag' ? 'true' : '|')), 'option');
-      if (before?.s === '.') { const t = all.find(t => t.name === out.at(-3)?.s); for (const c of t?.cols ?? []) if (c.startsWith(w) && c !== w) take(c, last.at, c, 'column'); }
-      else if (w.length > 1) {
-        for (const k of Object.keys(SHAPES)) if (k.startsWith(w) && !k.includes('_')) take(k, last.at, SHAPES[k]);
-        for (const x of all) if (x.name.startsWith(w) && x.name !== w) take(x.name, last.at, x.name, 'data');
-        for (const [, x] of t.matchAll(/\blocal\s+(?:function\s+)?([A-Za-z_]\w*)/g)) if (x.startsWith(w) && x !== w && !chips.some(c => c.label === x)) take(x, last.at, x, 'yours');
-      }
-    } else if (last.s === '.' && before?.kind === 'word') for (const c of all.find(t => t.name === before.s)?.cols ?? []) take(c, at, c, 'column');
-    else if (last.kind === 'text' && !/^".*"$/s.test(last.s) && last.s[0] === '"') {
-      const typed = last.s.slice(1);
-      if (before?.s === '=') choose(out.at(-3)?.s, last.at, typed, '"');
-      else if (['chart', 'table', 'heatmap', 'grid', 'spread', 'treemap', 'facts'].includes(fn)) for (const x of all) if (x.name.startsWith(typed)) take(x.name, last.at, `"${x.name}"`, 'data');
-    } else if (last.s === '=' && before?.kind === 'word') choose(before.s, at, '', (t[at - 1] === ' ' ? '' : ' ') + '"');
-    if (!chips.length) return values(0);
-    offer = chips[0].do;
-    strip.classList.add('offers');
-    strip.replaceChildren(...chips.slice(0, 14).map((c, i) => el('button', { className: i ? '' : 'first', onpointerdown: e => e.preventDefault(), onclick: c.do }, c.label, c.small ? el('small', {}, c.small) : null)), ...meaning());
-    strip.hidden = false;
-    strip.scrollLeft = 0;
+    const all = wise.offers();
+    if (!all.length) return values(0);
+    const chips = all.slice(0, touch ? 14 : 40).map(o => {
+      const take = () => { const c = o.put.indexOf('|'), z = area.selectionStart; unlist(); put(o.from, o.put.endsWith('"') && area.value[z] === '"' ? z + 1 : z, o.put.replace('|', ''), c < 0 ? undefined : c); area.focus({ preventScroll: true }); help(); };
+      offer ??= take;
+      return el('button', { className: take === offer ? 'first' : '', onpointerdown: e => e.preventDefault(), onclick: take }, el('b', {}, o.label), o.small ? el('small', {}, o.small) : null);
+    });
+    if (touch) {
+      strip.classList.add('offers');
+      strip.replaceChildren(...chips, ...meaning());
+      strip.hidden = false;
+      strip.scrollLeft = 0;
+      return;
+    }
+    strip.replaceChildren(...meaning()); strip.hidden = !strip.children.length;
+    list.replaceChildren(...chips);
+    list.hidden = false;
+    const { x, y } = spot(all[0].from), h = high();
+    list.style.left = `calc(${nums.offsetWidth}px + ${x})`;
+    // Above the line if there is more room.
+    const room = view.scrollTop + view.clientHeight - (y + 10 + h), tall = Math.min(chips.length, 8) * 28 + 10, over = room < tall && y + 10 - view.scrollTop > room;
+    list.style.top = over ? 'auto' : `${y + 12 + h}px`; list.style.bottom = over ? `${page.offsetHeight - y - 8}px` : 'auto';
+    list.style.marginLeft = '0'; const r = list.getBoundingClientRect(), v = view.getBoundingClientRect();
+    if (r.right > v.right - 6) list.style.marginLeft = `${v.right - 6 - r.right}px`;
   }
   /** The values of a statement, to change without typing. */
   function values(n) {
     offer = null;
+    unlist();
     strip.classList.remove('offers');
     if (!n) { strip.hidden = true; return; }
     const lines = area.value.split('\n'), [a, z] = statement(lines, n), from = lines.slice(0, a - 1).join('\n').length + (a > 1 ? 1 : 0), src = lines.slice(a - 1, z).join('\n');
@@ -442,6 +477,8 @@ const plain = v => JSON.stringify(v).replace(/\\u[\da-f]{4}/g, '');
     for (const p of own) if (out.some((o, i) => o.kind === 'word' && o.s === p.name && out[i + 1]?.s !== '=') && (p.from || p.line < a || p.line > z)) chips.push(el('button', { onclick: () => go(p.line, true) }, p.name, el('small', {}, p.from ? `component from ${p.from}` : `component, line ${p.line}`)));
     if (/^(card|row|column|text|heading|kpi|image|box|chart|draw|web|html)\b/.test(lines[a - 1])) chips.push(el('button', { onclick: () => reuse(a, z) }, 'Make reusable'));
     if (document.activeElement === area) { if (touch) chips.push(...meaning()); else chips.unshift(...meaning()); }
+    if (area.selectionStart === area.selectionEnd && area.selectionStart >= from && area.selectionStart <= from + src.length) chips.unshift(...wise.about());
+    chips.unshift(...wise.tips(a, z));
     const table = table_of(document.activeElement === area ? area.selectionStart : from + (lines[a - 1].match(/^.*?\[=*\[/)?.[0].length ?? 0));
     if (table) chips.unshift(...table);
     if (touch && !typing() && alone(lines.slice(a - 1, z))) {
@@ -482,14 +519,22 @@ const plain = v => JSON.stringify(v).replace(/\\u[\da-f]{4}/g, '');
     go(area.value.slice(0, from + def.lastIndexOf('\n')).split('\n').length + 1, true);
   }
   // The other way round: the lines at the cursor show their elements.
-  let where = 0;
+  let where = 0, spotted = -1;
   document.addEventListener('selectionchange', () => {
     if (document.activeElement !== area) return;
-    const n = area.value.slice(0, area.selectionStart).split('\n').length;
-    if (n === where) return;
+    const p = area.selectionStart, n = line_at(p);
+    if (p === spotted) return;
+    spotted = p;
+    const far = n !== where;
     where = n;
     clearTimeout(document.at);
-    document.at = setTimeout(() => { const l = area.value.split('\n'); at(n, l); if (touch && !typing()) mark(l[n - 1]?.trim() ? n : 0); else if (!offer && l[n - 1]?.trim()) values(n); }, 120);
+    if (!list.hidden && !timer) unlist();
+    document.at = setTimeout(() => {
+      const l = area.value.split('\n');
+      wise.draw();
+      if (far) at(n, l);
+      if (touch && !typing()) mark(l[n - 1]?.trim() ? n : 0); else if (!offer) { if (l[n - 1]?.trim()) values(n); else strip.hidden = true; }
+    }, 140);
   });
   // ---- find, replace, and the parts of the script to jump to
   let hits = [], hit = 0;
@@ -568,7 +613,7 @@ const plain = v => JSON.stringify(v).replace(/\\u[\da-f]{4}/g, '');
       else if (m && (m[1] !== 'heading' || /heading\s*[({]?\s*"/.test(l))) seen.push([m[1] === 'setting' ? /label\s*=\s*"([^"]*)"/.exec(l)?.[1] ?? m[2] : m[2], m[1], i + 1]);
       else if (c && i > 1) seen.push([c[1], '', i + 1]);
     });
-    parts_.replaceChildren(...seen.slice(0, 200).map(([name, kind, n]) => el('button', { onclick: () => { if (box.clientWidth < 460) search(false); go(n, true); at(n, area.value.split('\n')); } }, name.slice(0, 40) || '…', el('small', {}, `${kind} ${n}`.trim()))));
+    parts_.replaceChildren(el('button', { className: 'main', title: 'Shift+Alt+F', onclick: () => order() }, 'Tidy up'), ...seen.slice(0, 200).map(([name, kind, n]) => el('button', { onclick: () => { if (box.clientWidth < 460) search(false); go(n, true); at(n, area.value.split('\n')); } }, name.slice(0, 40) || '…', el('small', {}, `${kind} ${n}`.trim()))));
   }
   function search(open) {
     if (!open && find.contains(document.activeElement)) document.activeElement.blur();
@@ -583,6 +628,42 @@ const plain = v => JSON.stringify(v).replace(/\\u[\da-f]{4}/g, '');
       if (matchMedia('(pointer: fine)').matches) { what.focus(); what.select(); }
     } else { hits = []; draw_hits(); }
   }
+  /** Lines as far in as what they stand in. */
+  function order() {
+    const t = area.value, whole = unfold(t);
+    let s;
+    try { s = tidy(whole); } catch { return go(wrong || 1); }
+    if (s === whole) return;
+    const n = line_at(area.selectionStart), short = fold(s, t), top = view.scrollTop;
+    put(0, t.length, short, 0);
+    const p = short.split('\n').slice(0, n).join('\n').length;
+    area.setSelectionRange(p, p); view.scrollTop = top;
+  }
+  // ---- a mouse that rests on a word
+  const letter = (x, y) => {
+    for (const e of [area, under]) e.style.pointerEvents = e === area ? 'none' : 'auto';
+    const c = document.caretPositionFromPoint?.(x, y) ?? (r => r && { offsetNode: r.startContainer, offset: r.startOffset })(document.caretRangeFromPoint?.(x, y));
+    for (const e of [area, under]) e.style.pointerEvents = '';
+    if (!c || !under.contains(c.offsetNode) || c.offsetNode.nodeType !== 3) return -1;
+    const r = document.createRange(), line = wide ? [...under.children].findIndex(d => d.contains(c.offsetNode)) : 0, from = wide ? under.children[line] : under;
+    r.setStart(from, 0); r.setEnd(c.offsetNode, c.offset);
+    const w = document.createRange(); w.setStart(c.offsetNode, Math.max(0, c.offset - 1)); w.setEnd(c.offsetNode, Math.min(c.offsetNode.data.length, c.offset + 1));
+    const b = w.getBoundingClientRect();
+    if (x > b.right + 3 || x < b.left - 3 || y > b.bottom || y < b.top) return -1;
+    return r.toString().length + (wide ? area.value.split('\n').slice(0, line).join('\n').length + (line ? 1 : 0) : 0);
+  };
+  let rests = 0;
+  area.addEventListener('pointermove', e => {
+    if (e.pointerType !== 'mouse') return;
+    area.style.cursor = e.ctrlKey || e.metaKey ? 'pointer' : '';
+    clearTimeout(rests);
+    if (e.buttons || !list.hidden) { wise.card.hidden = true; return; }
+    rests = setTimeout(() => { const p = letter(e.clientX, e.clientY), o = page.getBoundingClientRect(); wise.hover(p, Math.min(e.clientX - o.left, view.scrollLeft + view.clientWidth - 330), Math.floor((e.clientY - o.top - 10) / high() + 1) * high() + 12); }, wise.card.hidden ? 380 : 120);
+  });
+  view.addEventListener('pointerleave', () => { clearTimeout(rests); wise.card.hidden = true; });
+  view.addEventListener('scroll', () => { wise.card.hidden = true; }, { passive: true });
+  area.addEventListener('blur', () => { setTimeout(() => { if (document.activeElement !== area) unlist(); }, 150); });
+  area.addEventListener('click', e => { if ((e.ctrlKey || e.metaKey) && !touch) wise.follow(area.selectionStart); });
   what.oninput = () => { hit = 0; look_up(); if (hits.length) { go(area.value.slice(0, hits[0]).split('\n').length, true); draw_hits(); } };
   what.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); step(e.shiftKey ? -1 : 1); } };
   by.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); swap(false); } };
@@ -608,7 +689,8 @@ const plain = v => JSON.stringify(v).replace(/\\u[\da-f]{4}/g, '');
     const word = /\w*$/.exec(t.slice(0, a))[0] + /^\w*/.exec(t.slice(a))[0], { out, open } = parts(t.slice(0, a)), fn = open.at(-1)?.fn;
     if (word in (OPTIONS[fn] ?? {})) return [fn, word];
     if (OPTIONS[word]) return [word];
-    const from = out.findLastIndex(p => p.fn === fn && p.depth === open.length && p.s === ',');
+    // The option before the cursor, within these brackets only.
+    const from = out.findLastIndex(p => p.depth === open.length && p.s === ',' || p.depth === open.length - 1 && '({['.includes(p.s));
     return OPTIONS[fn] ? [fn, out.slice(from + 1).find((p, i, l) => p.kind === 'word' && l[i + 1]?.s === '=')?.s] : [];
   }
   function read(open) {
@@ -619,6 +701,8 @@ const plain = v => JSON.stringify(v).replace(/\\u[\da-f]{4}/g, '');
   }
   /** What the word at the cursor means, in a line. A tap opens the guide there. */
   function meaning() {
+    // A name of the script's own means what the script says.
+    if (wise.at()) return [];
     const [id, name] = here(), e = entry(id);
     if (!guide.box.hidden) { if (id) guide.show(id, name); return []; }
     if (!e) return [];

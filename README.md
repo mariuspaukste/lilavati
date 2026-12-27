@@ -83,7 +83,7 @@ end)
 row{ Trip{ name = "Riga", price = 190 }, Trip{ name = "Nida", kind = "sea", note("Bring a book.") } }
 ```
 
-The editor knows the options: it suggests them, and shows them as controls. **Make reusable** turns the block at the cursor into a component. A document with `library()` at its top shares its components, theme, settings and words, and others start with `use("brand.lua")`. That is a document of the same server by its name, a file beside this one, or an address. Change the brand kit, and every document follows. See [`brand.lua`](web/examples/brand.lua) and [`trips.lua`](web/examples/trips.lua).
+The editor knows the options: it suggests them, and shows them as controls. It underlines what is spelled wrong and mends it with one press, and tells what each name holds while the script runs ([EDITOR.md](docs/EDITOR.md)). **Make reusable** turns the block at the cursor into a component. A document with `library()` at its top shares its components, theme, settings and words, and others start with `use("brand.lua")`. That is a document of the same server by its name, a file beside this one, or an address. Change the brand kit, and every document follows. See [`brand.lua`](web/examples/brand.lua) and [`trips.lua`](web/examples/trips.lua).
 
 ### Several languages
 

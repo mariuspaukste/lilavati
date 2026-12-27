@@ -2,7 +2,7 @@
 export const WORDS = new Set('and break do else elseif end false for function goto if in local nil not or repeat return then true until while'.split(' '));
 /** Words that Lilavati adds to Lua. The guide and the document's components fill it. */
 export const OURS = new Set();
-const TOKEN = /(--\[(=*)\[[\s\S]*?(?:\]\2\]|$)|--[^\n]*)|("(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?|\[(=*)\[[\s\S]*?(?:\]\4\]|$))|(\b0x[\da-fA-F]+|\b\d+\.?\d*(?:[eE][-+]?\d+)?)|([A-Za-z_]\w*)|([^\w"'[-]+|[[-])/g;
+const TOKEN = /(--\[(=*)\[[\s\S]*?(?:\]\2\]|$)|--[^\n]*)|("(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?|`(?:\\[\s\S]|[^`\\])*`?|\[(=*)\[[\s\S]*?(?:\]\4\]|$))|(\b0x[\da-fA-F]+|\b\d+\.?\d*(?:[eE][-+]?\d+)?)|([A-Za-z_]\w*)|([^\w"'`[-]+|[[-])/g;
 export const safe = s => s.replace(/[&<]/g, c => c === '&' ? '&amp;' : '&lt;');
 /** The words with their places, and for each the call it stands in. */
 export function parts(src, from = 0) {
@@ -24,6 +24,18 @@ export function parts(src, from = 0) {
     }
   }
   return { out, open };
+}
+/** How many blocks and brackets these words leave open, and how far below the first they go. An if that gives a value has no end. */
+export function depth(out) {
+  let n = 0, low = 0, value = 0;
+  out.forEach(({ s, kind }, i) => {
+    if (kind === 'text' || kind === 'note') return;
+    if (s === 'if' && /^([=(,{[+*/<>-]|return|\.|and|or|not)$/.test(out[i - 1]?.s ?? '')) value++;
+    else if (s === 'then' && value) { if (out[i - 1]) value--; }
+    else n += /^([({[]|do|then|function|repeat)$/.test(s) ? 1 : /^([)}\]]|end|until)$/.test(s) ? -1 : s === 'elseif' && !value ? -1 : 0;
+    low = Math.min(low, n);
+  });
+  return { n, low };
 }
 const color = (k, s) => k ? `<i class="${k}">${safe(s)}</i>` : safe(s);
 const LUA = /(\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\})/;
@@ -54,6 +66,8 @@ function markup(src) {
 export function paint(src) {
   let out = '';
   for (const [all, note, , str, , num, word] of src.matchAll(TOKEN)) {
+    // `Hello {name}`
+    if (str && all[0] === '`') { out += all.split(/(?<!\\)(\{[^{}]*\})/).map((p, i) => i % 2 ? `<b class="t">${color('k', '{')}${paint(p.slice(1, -1)).slice(0, -1)}${color('k', '}')}</b>` : p && color('s', p)).join(''); continue; }
     if (str && (all[0] === '[' && /<\/?[a-z]/i.test(all) || /\{\{|\{%/.test(all))) {
       const n = /^\[=*\[|^./.exec(all)[0].length, e = /\]=*\]$|["']$/.exec(all.slice(n))?.[0].length ?? 0, body = all.slice(n, all.length - e);
       out += color('s', all.slice(0, n)) + (all[0] === '[' && /<\/?[a-z]/i.test(all) ? markup(body) : body.split(LUA).map((p, i) => i % 2 ? lua(p) : p && color('s', p)).join('')) + (e ? color('s', all.slice(-e)) : '');

@@ -1100,7 +1100,7 @@ const beside = () => $('code').offsetLeft + $('code').offsetWidth < innerWidth -
 const shapeUp = () => { send(13, viewing && device.now ? +(device.now !== 'phone') : mode === 'script' && !small() ? 1 : 0); code.shape(small()); changed(); fit(); };
 readGuide(E.text('@guide'));
 const code = editor($('code'), {
-  el, picture: s => E.bytes('@sketch', s),
+  el, picture: s => E.bytes('@sketch', s), ask: () => E.call('@names'), value: q => E.call('@value', JSON.stringify(q)), tidy: s => E.text('@tidy', s),
   tables: () => state.tables.map(t => ({ ...t, number: t.numbers?.[0], text: t.cols.find(c => !t.numbers?.includes(c)) })),
   write(src) {
     let m = E.call('@write', src);

@@ -34,6 +34,8 @@ pub(crate) struct Host {
     missed: Vec<String>,
     /// Words without a translation to the current language.
     untranslated: Vec<String>,
+    /// A look at a name while the script runs: the way to a field of it, how often it came by, and what it was.
+    pub seen: Option<(Vec<String>, usize, Vec<Json>)>,
 }
 
 pub(crate) struct State {
@@ -44,6 +46,8 @@ pub(crate) struct State {
     failed: Vec<String>,
     pool: u64,
     rev: u64,
+    /// Names that the last script gave to everybody.
+    pub own: Vec<String>,
 }
 
 /// The Lua engine behind a document. Rebuilt when data, filters or inputs change.
@@ -76,7 +80,7 @@ impl Live {
             // What ran out before is likely to do so again.
             let pool = if self.0.as_ref().is_some_and(|s| s.pool == 0) { POOL / 10 } else { POOL };
             let compiled = self.0.take().map(|s| s.compiled).filter(|c| c.len() < 2000).unwrap_or_default();
-            let mut lua = Lua::new(Host { tables: data.tables.clone(), filters: data.filters.clone(), marks: vec![], texts: vec![], today: data.today, lang: data.lang(), reader: data.reader.clone(), library: data.library.clone(), given: data.tables.iter().map(|t| t.name.to_string()).collect(), inputs: data.inputs.clone(), payload: data.payload.clone(), asked: false, missed, untranslated });
+            let mut lua = Lua::new(Host { tables: data.tables.clone(), filters: data.filters.clone(), marks: vec![], texts: vec![], today: data.today, lang: data.lang(), reader: data.reader.clone(), library: data.library.clone(), given: data.tables.iter().map(|t| t.name.to_string()).collect(), inputs: data.inputs.clone(), payload: data.payload.clone(), asked: false, missed, untranslated, seen: None });
             lua.lenient = *data.payload != Json::Null;
             setup(&mut lua);
             let input = lua.table();
@@ -97,7 +101,7 @@ impl Live {
             lua.globals.borrow_mut().set_str("paper", Value::Bool(data.paper));
             lua.globals.borrow_mut().set_str("lang", Value::from(&*data.lang().code));
             let base = lua.globals.clone();
-            self.0 = Some(State { lua, base, compiled, rev: data.rev, pool, failed });
+            self.0 = Some(State { lua, base, compiled, rev: data.rev, pool, failed, own: vec![] });
         }
         let s = self.0.as_mut().unwrap();
         // Components are drawn with values of their own between ordinary elements.
@@ -142,6 +146,7 @@ impl State {
         l.output.clear();
         let r = l.call(&f, &[]);
         self.pool = self.pool.saturating_sub(budget - l.steps_left().min(budget));
+        self.own = l.globals.borrow().fields().filter_map(|(k, _)| k.text()).collect();
         l.globals = self.base.clone();
         r.map(|v| v.into_iter().next().unwrap_or(Value::Nil)).map_err(|e| {
             let e = e.to_string();

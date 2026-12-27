@@ -9,8 +9,11 @@ mod literal;
 pub mod narrative;
 pub mod port;
 pub mod texts;
+mod tips;
 pub mod trial;
 mod tools;
+/// Lines as far in as what they stand in.
+pub fn tidy(src: &str) -> std::result::Result<String, String> { lilavati_lua::names::tidy(src) }
 
 use lilavati_core::commands::COMMANDS;
 use lilavati_core::editor::Editor;

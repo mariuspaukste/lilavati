@@ -98,6 +98,16 @@ const checks = {
     assert.equal(await page.run(() => document.querySelector('#code .said').textContent), 'Works');
     await press('Close'); assert.equal(await picked(), false);
   },
+  async 'a hint is mended with one tap, and a name tells what it holds'() {
+    await phone();
+    await page.run(() => { const a = document.querySelector('#code textarea'); a.value = 'local total = 0\nfor i, n in ipairs{ 3, 5 } do\n  total += n\nend\nheading("Sum", { sise = 30 })\ntext(`{total}`)\n'; a.dispatchEvent(new Event('input')); }); await sleep(500);
+    await line('heading'); assert.equal(await up(), false);
+    await page.touch('#code .strip .tip'); await sleep(500);
+    assert.match(await text(), /\{ size = 30 \}/); assert.equal(await up(), false);
+    await line('total +='); assert.match(await page.run(() => document.querySelector('#code .strip').innerText.replace(/\s+/g, ' ')), /total = 3, 8/);
+    await press('Rename'); await page.type('all'); await page.key('Enter'); await sleep(400);
+    assert.match(await text(), /^local all = 0[^]*all \+= n[^]*`\{all\}`/);
+  },
   async 'words are typed below the result, which follows'() {
     for (const s of ['se', 'usual', 'large']) {
       await phone(s); await line('Written');

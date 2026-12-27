@@ -23,12 +23,16 @@ pub enum Expr {
     Table(Vec<(Option<Expr>, Expr)>, u32),
     /// Parentheses cut multiple results down to one.
     Paren(Box<Expr>),
+    /// One value or another.
+    If(Vec<(Expr, Expr)>, Box<Expr>),
 }
 
 pub enum Stmt {
     Local(Vec<u32>, Vec<Expr>),
     LocalFunc(u32, Rc<Proto>),
     Assign(Vec<Expr>, Vec<Expr>),
+    /// a += b
+    Change(Op, Expr, Expr, u32),
     Call(Expr),
     Do(Vec<Stmt>),
     While(Expr, Vec<Stmt>),
@@ -38,6 +42,7 @@ pub enum Stmt {
     GenFor(Vec<u32>, Vec<Expr>, Vec<Stmt>, u32),
     Return(Vec<Expr>),
     Break,
+    Continue,
     /// Go on after the label with this number.
     Goto(u32),
     Label(u32),

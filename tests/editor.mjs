@@ -2,7 +2,7 @@
 //   node tests/editor.mjs dist
 //   node tests/editor.mjs 'http://127.0.0.1:8080/?native' [part of a name…]
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { chrome, site, sleep, suite } from './chrome.mjs';
 
 const [where = 'dist', ...only] = process.argv.slice(2);
@@ -30,7 +30,7 @@ const text = () => page.run(() => document.querySelector('#code textarea').value
 const said = () => page.run(() => document.querySelector('#code .said').textContent);
 /** Puts the cursor after these words, or around them. */
 const cursor = (s, all) => page.run((s, all) => { const a = document.querySelector('#code textarea'), i = a.value.indexOf(s); if (i < 0) throw new Error('no ' + s); a.focus(); a.setSelectionRange(all ? i : i + s.length, i + s.length); }, s, all).then(settled);
-const chips = () => page.run(() => [...document.querySelectorAll('#code .strip > *')].map(e => e.innerText.replace(/\s+/g, ' ').trim()));
+const chips = () => page.run(() => [...document.querySelectorAll('#code .asks:not([hidden]) > *, #code .strip > *')].map(e => e.innerText.replace(/\s+/g, ' ').trim()));
 const chip = s => page.click(`#code .strip [data-x="${s}"]`);
 /** Chooses how to look at the document, from the menu at the top. */
 const mode = async n => { await page.click('#mode'); await page.run(n => [...document.querySelectorAll('#pop button')].find(b => b.innerText.startsWith(n)).click(), n); await settled(); };
@@ -38,6 +38,7 @@ const tap = name => page.run(n => { const b = [...document.querySelectorAll('#co
 /** Colors on the canvas: how many dots of this one there are. */
 const dots = hex => page.run(hex => { const c = document.getElementById('scene'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, [r, g, b] = hex.match(/\w\w/g).map(h => parseInt(h, 16)); let n = 0; for (let i = 0; i < d.length; i += 4) n += Math.abs(d[i] - r) + Math.abs(d[i + 1] - g) + Math.abs(d[i + 2] - b) < 12; return n; }, hex);
 
+const folder = process.env.LOOK, shot = async n => { if (folder) writeFileSync(`${folder}/ed-${n}.png`, await page.picture()); };
 /** One key after the other, as a person types. */
 const letters = async s => { for (const c of s) await page.type(c); };
 const checks = {
@@ -75,9 +76,9 @@ const checks = {
   async 'Enter goes in after an opening, Tab moves lines, Ctrl+/ makes comments'() {
     await fresh('');
     await page.type('for i = 1, 2 do'); await page.key('Enter');
-    assert.equal(await text(), 'for i = 1, 2 do\n  ');
+    assert.equal(await text(), 'for i = 1, 2 do\n  \nend');
     await page.type('text(i)'); await page.key('Enter');
-    assert.equal(await text(), 'for i = 1, 2 do\n  text(i)\n  ');
+    assert.equal(await text(), 'for i = 1, 2 do\n  text(i)\n  \nend');
     await fresh('text("a")\ntext("b")\n');
     await cursor('text("a")\ntext("b")', true);
     await page.key('Tab');
@@ -168,6 +169,72 @@ const checks = {
     await mode('Script');
     assert.ok((await text()).endsWith(SCRIPT), 'the script stays as it was');
     assert.match(await text(), /^customized\{ brand = "#008000" \}/);
+  },
+  async 'a slip is underlined, told, and mended with one press'() {
+    await fresh('local total = 4\nheading("Sum", { sise = 30 })\ntext("It is " .. totl)\n');
+    assert.equal(await said(), 'Line 3: there is no value totl. Did you mean total?');
+    assert.deepEqual(await page.run(() => [...document.querySelectorAll('#code .tips b:is(.bad, .odd)')].map(b => b.className)), ['bad', 'odd']);
+    await cursor('.. tot');
+    assert.match((await chips())[0], /^total there is no value totl\. Did you mean total\?/);
+    await shot('slip');
+    await page.key('Control+.'); await settled();
+    assert.match(await text(), /\.\. total\)/); assert.equal(await said(), 'Works · 1 hint');
+    await page.key('F8'); await settled();
+    await page.key('Control+.'); await settled();
+    assert.match(await text(), /\{ size = 30 \}/); assert.equal(await said(), 'Works');
+  },
+  async 'what is missing at the end is put where it belongs'() {
+    await fresh('for i = 1, 3 do\n  if i > 1 then\n    text(i)\nend\nheading("After")\n');
+    assert.equal(await said(), "Line 2: this if has no 'end'");
+    await cursor('i > 1'); assert.match((await chips())[0], /^Put end/); await page.key('Control+.'); await settled();
+    assert.equal(await text(), 'for i = 1, 3 do\n  if i > 1 then\n    text(i)\n  end\nend\nheading("After")\n');
+    await fresh('text("Hello)\nheading("After")\n'); await cursor('Hello'); await page.key('Control+.'); await settled();
+    assert.equal(await text(), 'text("Hello")\nheading("After")\n');
+  },
+  async 'a name tells what it holds, where it is used, and takes another name'() {
+    await fresh('local sum = 0\nfor i, r in ipairs{ 3, 5, 8 } do\n  sum += r\nend\nlocal function twice(sum) return sum * 2 end\ntext(`{sum} and {twice(sum)}`)\n');
+    await cursor('  su');
+    assert.equal(await page.run(() => document.querySelectorAll('#code .tips .use').length), 4);
+    let c = await chips(); assert.ok(c.some(c => /^sum = 3, 8, 16$/.test(c)) && !c.some(c => /Adds up/.test(c)), c.join(' | '));
+    await cursor('+= r'); c = await chips(); assert.ok(c.some(c => /^r = 3, 5, 8$/.test(c)), c.join(' | ')); await shot('holds');
+    await cursor('{su'); await page.key('F12'); await settled();
+    assert.equal(await page.run(() => document.querySelector('#code textarea').selectionStart), 6);
+    await page.key('F2'); await sleep(100); await page.type('total'); await page.key('Enter'); await settled();
+    assert.equal(await text(), 'local total = 0\nfor i, r in ipairs{ 3, 5, 8 } do\n  total += r\nend\nlocal function twice(sum) return sum * 2 end\ntext(`{total} and {twice(total)}`)\n');
+    await page.key('Control+z'); await settled(); assert.match(await text(), /^local sum = 0/);
+    // One that is there already isn't taken.
+    await cursor('ipairs{ 3, 5, 8 } do\n  sum += r'); await page.key('F2'); await sleep(100); await page.type('i'); await page.key('Enter'); await sleep(100);
+    assert.match(await page.run(() => document.querySelector('#code .strip').innerText), /taken/); await page.key('Escape');
+  },
+  async 'fields are offered from what is there, and arrows choose'() {
+    await fresh('sample{ customer = { name = "Asha", city = "Pune" } }\nlocal sales = data("sales", "month,units\\nJan,3\\n")\nfor i, r in ipairs(rows(sales)) do\n  \nend\n');
+    await cursor('do\n  '); await letters('text(r.'); await settled();
+    assert.deepEqual((await chips()).slice(0, 2), ['month "Jan"', 'units 3']); await shot('fields');
+    await page.key('ArrowDown'); await page.key('ArrowDown'); await page.key('Enter'); await settled();
+    assert.match(await text(), /text\(r\.units\)/);
+    await cursor('units)'); await letters(' text(payload.cu'); await page.key('Tab'); await letters('.ci'); await settled();
+    assert.match((await chips())[0], /^city "Pune"/); await page.key('Tab');
+    assert.match(await text(), /payload\.customer\.city\)/);
+    await cursor('city)'); await letters(' text("Hi {{ payload.customer.na'); await settled();
+    assert.match((await chips())[0], /^name "Asha"/); await page.key('Escape');
+    assert.equal(await page.run(() => document.querySelector('#code .asks').hidden), true);
+  },
+  async 'Enter gives a block its end, and Tidy up puts lines in order'() {
+    await fresh('text("a")\n');
+    await letters('for i = 1, 2 do'); await page.key('Enter'); await letters('text(i)'); await settled();
+    assert.equal(await text(), 'text("a")\nfor i = 1, 2 do\n  text(i)\nend'); assert.equal(await said(), 'Works');
+    await fresh('text("a")\n'); await letters('local t = {'); await page.key('Enter'); await letters('1');
+    assert.equal(await text(), 'text("a")\nlocal t = {\n  1\n}');
+    await fresh('for i = 1, 2 do\nif i > 1 then\n      text(i)\nend\nend\n'); await cursor('text(i)');
+    await page.key('Shift+Alt+F'); await settled();
+    assert.equal(await text(), 'for i = 1, 2 do\n  if i > 1 then\n    text(i)\n  end\nend\n');
+  },
+  async 'the mouse shows what is under it'() {
+    await fresh('local city = "Pune"\ntext("In " .. city)\nheading("x", { sise = 3 })\n');
+    const over = async s => { const [x, y] = await page.run(s => { const w = document.createTreeWalker(document.querySelector('#code .sheet > pre:not(.nums)'), NodeFilter.SHOW_TEXT); while (w.nextNode()) { const i = w.currentNode.data.indexOf(s); if (i >= 0) { const r = document.createRange(); r.setStart(w.currentNode, i + 1); r.setEnd(w.currentNode, i + 2); const b = r.getBoundingClientRect(); return [b.x + 3, b.y + 8]; } } }, s); await page.move(x, y); return page.until(() => { const c = document.querySelector('#code .card-tip'); return !c.hidden && c.innerText; }); };
+    assert.match(await over('city)'), /city = "Pune"/); await shot('hover');
+    await page.move(5, 5); await sleep(200);
+    assert.match(await over('sise'), /no option sise/);
   },
   async 'long scripts stay quick'() {
     await fresh(SCRIPT + Array.from({ length: 4000 }, (_, i) => `-- line ${i}`).join('\n') + '\n');

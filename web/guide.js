@@ -49,7 +49,7 @@ function complete(code, tables) {
   return entry('samples').examples[0].split(/^(?=data\()/m).filter(needs).map(d => d.trim() + '\n').join('') + code;
 }
 
-const KEYS = [['Tab', 'Take the suggestion, or move the chosen lines in'], ['Shift+Tab', 'Move the lines out'], ['Ctrl+/', 'Make a comment of the lines, and back'], ['Alt+↑ ↓', 'Move the lines'], ['Shift+Alt+↑ ↓', 'Copy the lines'], ['Alt+Z', 'Long lines go on below, or not'], ['Ctrl+F', 'Find, replace, and jump'], ['Ctrl+Z, Ctrl+Y', 'Undo, redo'], ['F1', 'What the word at the cursor means']];
+const KEYS = [['Tab', 'Take the suggestion, or move the chosen lines in'], ['↑ ↓', 'Choose among the suggestions, Enter takes one'], ['Ctrl+.', 'Mend what is underlined'], ['F8', 'To the next hint'], ['F2', 'Give a name another name, everywhere'], ['F12', 'Where a name is from, with Shift where it is used next'], ['Shift+Alt+F', 'Put lines in order'], ['Shift+Tab', 'Move the lines out'], ['Ctrl+/', 'Make a comment of the lines, and back'], ['Alt+↑ ↓', 'Move the lines'], ['Shift+Alt+↑ ↓', 'Copy the lines'], ['Alt+Z', 'Long lines go on below, or not'], ['Ctrl+F', 'Find, replace, and jump'], ['Ctrl+Z, Ctrl+Y', 'Undo, redo'], ['F1', 'What the word at the cursor means']];
 /** The panel: a search, the list of all words, and one of them in full. */
 export function pane({ el, sketch, insert, tables, close }) {
   const find = el('input', { type: 'search', placeholder: 'Search the guide', ariaLabel: 'Search the guide', autocapitalize: 'off', autocomplete: 'off', spellcheck: false });

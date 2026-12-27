@@ -40,11 +40,16 @@ impl Desk {
         if let Some(m) = &self.mistake {
             let (line, text) = (m.line as usize, self.text());
             let near: String = text.lines().enumerate().skip(line.saturating_sub(3)).take(if line > 0 { 5 } else { 0 }).map(|(i, l)| format!("\n{}{:>4} | {}", if i + 1 == line { '>' } else { ' ' }, i + 1, l.chars().take(160).collect::<String>())).collect();
-            return format!("The script is saved, but it stopped, so the document still shows the last version that worked. {}{near}", said(m));
+            let mend = self.tips().into_iter().find(|t| t.level == 2 && t.fix.is_some()).map_or(String::new(), |t| format!("\n{}{}", t.what, if t.title.is_empty() { String::new() } else { format!(" ({})", t.title) }));
+            let mend = if mend.trim().is_empty() || said(m).contains(mend.trim()) { String::new() } else { mend };
+            return format!("The script is saved, but it stopped, so the document still shows the last version that worked. {}{near}{mend}", said(m));
         }
         let found = self.ed.check();
         let pages = self.ed.doc.page.count;
         let mut s = format!("Done. {pages} page{}, {} elements.", if pages == 1 { "" } else { "s" }, self.ed.doc.nodes().len());
+        let slips: Vec<_> = self.tips().into_iter().filter(|t| t.level > 0).collect();
+        if !slips.is_empty() { s += " In the script:"; }
+        for t in slips.iter().take(8) { s += &format!("\n- line {}: {}", t.line, t.what); }
         if !found.is_empty() {
             s += &format!(" The check found {}:", found.len());
             for p in found.iter().take(8) {

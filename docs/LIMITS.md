@@ -12,6 +12,7 @@ Measured or tried, not guessed. December 2026.
 | Arabic vowel signs | They stand where the font puts them by itself, not where the letter below wants them | Marks by GPOS |
 | `row{ … }` in documents from right to left | Its order stays from left to right. Tables in `html` turn round | A direction for the whole page |
 | Calendars other than the Gregorian one (Persian, Buddhist, Hijri) | Dates are shown in the Gregorian calendar everywhere. Languages without rules of their own, beyond the 62, show `2026-12-26` | |
+| Several cursors at once in the script editor | Not made: it is a text field of the browser, which has one. Rename, and Replace all, do what they are mostly used for | An editor that draws its own cursors, at the price of the phone's own selection and dictation |
 | Forms that are filled in inside a PDF, and signatures | Not made | AcroForm fields, PAdES |
 | Variable fonts, .otf, .woff2 | The regular weight only; the others are refused with a reason | Reading `gvar`, `CFF`, Brotli |
 | HTML in columns that wrap (`flex-flow: column wrap`), `box-decoration-break` | With 28 cases of other renderers' tests in `tests/html/known.json`, each with its reason | |

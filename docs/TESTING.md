@@ -11,6 +11,7 @@ Every push runs all of them on GitHub. Only what passed gets to the page and to 
 | Part | What is held against what |
 |---|---|
 | `engine` | Unit tests in Rust. Among them the 19,346 cases of Unicode's line breaking, JSONTestSuite, CommonMark, PNG files, the examples of FIPS 180-4 and 197, every example of the guide, and reports for hundreds of made-up people whose page ends have to keep to the rules |
+| `names` in `engine` | Names, their places and values, 14 common mistakes that have to be mended to a script without mistakes. All examples of the guide and of the page must have no hints, and make the same script when tidied twice |
 | `html` | Pages of HTML drawn here and by Chrome: each word has to stand within 1.5 pixels. The cases come from the CSS specifications and WeasyPrint. `tests/html/known.json` lists where another result is meant, with the reason |
 | `pdf` | Every example as a PDF, read by qpdf, poppler, pikepdf and veraPDF: PDF/A, PDF/UA, letters that can be copied, tags, and a picture against our own drawing |
 | `langs` | Names, dates, numbers and plurals of 62 languages beside the Unicode data in Node |

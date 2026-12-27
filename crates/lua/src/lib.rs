@@ -4,11 +4,15 @@
 //! or OS access. Work, memory and call depth are limited, so a bad script ends
 //! with an error instead of hanging the program.
 //!
-//! Left out: coroutines, goto,
-//! `load`, `require`, `io` and `os`.
+//! Left out: coroutines, `load`, `require`, `io` and `os`.
+//!
+//! Taken from Luau, because people expect them: `+=` and its like, `continue`,
+//! `if a then b else c` as a value, and `Hello {name}` between backticks. Also
+//! `!=` for `~=`.
 mod ast;
 mod lib_string;
 mod lib_utf8;
+pub mod names;
 mod parse;
 mod stdlib;
 mod value;
@@ -47,7 +51,7 @@ impl<T: Into<Value>> From<T> for Vals { fn from(v: T) -> Vals { Vals::One(v.into
 
 pub type Native<H> = fn(&mut Lua<H>, &[Value]) -> Result<Vals>;
 
-enum Ctl { Go, Break, Goto(u32), Return(Vals) }
+enum Ctl { Go, Break, Continue, Goto(u32), Return(Vals) }
 
 struct Frame<'a> { base: usize, clo: &'a Closure, extra: &'a [Value] }
 
@@ -305,17 +309,31 @@ impl<H> Lua<H> {
                     for l in l { self.store(l, v.next().unwrap_or(Value::Nil), f)?; }
                 }
             }
+            Stmt::Change(op, l, r, line) => {
+                if let Expr::Index(e, at) = l {
+                    // What is changed is looked for once.
+                    let (o, k) = (self.eval(&e.0, f)?, self.eval(&e.1, f)?);
+                    let was = self.index(&o, &k).map_err(|x| add_line(x, *at))?;
+                    let v = self.eval(r, f)?;
+                    let v = self.binary(*op, was, v).map_err(|x| add_line(named(x, l, r), *line))?;
+                    self.set_index(&o, &k, v).map_err(|x| add_line(x, *at))?;
+                } else {
+                    let (was, v) = (self.eval(l, f)?, self.eval(r, f)?);
+                    let v = self.binary(*op, was, v).map_err(|x| add_line(named(x, l, r), *line))?;
+                    self.store(l, v, f)?;
+                }
+            }
             Stmt::Call(e) => { self.multi(e, f)?; }
             Stmt::Do(b) => return self.block(b, f),
             Stmt::While(c, b) => {
                 while self.eval(c, f)?.truthy() {
                     self.step(1)?;
-                    match self.block(b, f)? { Ctl::Go => {} Ctl::Break => break, r => return Ok(r) }
+                    match self.block(b, f)? { Ctl::Go | Ctl::Continue => {} Ctl::Break => break, r => return Ok(r) }
                 }
             }
             Stmt::Repeat(b, c) => loop {
                 self.step(1)?;
-                match self.block(b, f)? { Ctl::Go => {} Ctl::Break => break, r => return Ok(r) }
+                match self.block(b, f)? { Ctl::Go | Ctl::Continue => {} Ctl::Break => break, r => return Ok(r) }
                 if self.eval(c, f)?.truthy() { break; }
             },
             Stmt::If(arms, other) => {
@@ -332,7 +350,7 @@ impl<H> Lua<H> {
                     while if st > 0 { i <= z } else { i >= z } {
                         self.step(1)?;
                         self.declare(f, *s, Value::Int(i));
-                        match self.block(b, f)? { Ctl::Go => {} Ctl::Break => break, r => return Ok(r) }
+                        match self.block(b, f)? { Ctl::Go | Ctl::Continue => {} Ctl::Break => break, r => return Ok(r) }
                         i = match i.checked_add(st) { Some(i) => i, None => break };
                     }
                 } else {
@@ -342,7 +360,7 @@ impl<H> Lua<H> {
                     while if st > 0.0 { i <= z } else { i >= z } {
                         self.step(1)?;
                         self.declare(f, *s, Value::Num(i));
-                        match self.block(b, f)? { Ctl::Go => {} Ctl::Break => break, r => return Ok(r) }
+                        match self.block(b, f)? { Ctl::Go | Ctl::Continue => {} Ctl::Break => break, r => return Ok(r) }
                         i += st;
                     }
                 }
@@ -362,11 +380,12 @@ impl<H> Lua<H> {
                     if k.is_nil() { break; }
                     self.declare(f, slots[0], k.clone());
                     for s in &slots[1..] { self.declare(f, *s, v.next().unwrap_or(Value::Nil)); }
-                    match self.block(b, f)? { Ctl::Go => {} Ctl::Break => break, r => return Ok(r) }
+                    match self.block(b, f)? { Ctl::Go | Ctl::Continue => {} Ctl::Break => break, r => return Ok(r) }
                 }
             }
             Stmt::Return(e) => return Ok(Ctl::Return(match &e[..] { [] => Vals::Zero, [e] => self.multi(e, f)?, e => Vals::Many(self.list(e, f)?) })),
             Stmt::Break => return Ok(Ctl::Break),
+            Stmt::Continue => return Ok(Ctl::Continue),
             Stmt::Goto(l) => return Ok(Ctl::Goto(*l)),
             Stmt::Label(_) => {}
         }
@@ -471,13 +490,14 @@ impl<H> Lua<H> {
             Expr::Call(..) | Expr::Method(..) => self.multi(e, f)?.first(),
             Expr::Vararg => f.extra.first().cloned().unwrap_or(Value::Nil),
             Expr::Paren(e) => self.eval(e, f)?,
+            Expr::If(arms, other) => { for (c, v) in arms { if self.eval(c, f)?.truthy() { return self.eval(v, f); } } self.eval(other, f)? }
             Expr::Func(p) => self.closure(p, f),
             Expr::Bin(Op::And, e, _) => { let a = self.eval(&e.0, f)?; if a.truthy() { self.eval(&e.1, f)? } else { a } }
             Expr::Bin(Op::Or, e, _) => { let a = self.eval(&e.0, f)?; if a.truthy() { a } else { self.eval(&e.1, f)? } }
             Expr::Bin(op, e, line) => {
                 let a = self.eval(&e.0, f)?;
                 let b = self.eval(&e.1, f)?;
-                self.binary(*op, a, b).map_err(|x| add_line(x, *line))?
+                self.binary(*op, a, b).map_err(|x| add_line(named(x, &e.0, &e.1), *line))?
             }
             Expr::Un(op, e, line) => { let v = self.eval(e, f)?; self.unary(*op, v).map_err(|x| add_line(x, *line))? }
             Expr::Table(items, line) => {
@@ -618,6 +638,19 @@ impl<H> Lua<H> {
     }
 }
 
+/// Say which of the two has no value, if a name tells it.
+fn named(x: Error, a: &Expr, b: &Expr) -> Error {
+    let Value::Str(s) = &x.0 else { return x };
+    let s = String::from_utf8_lossy(s);
+    if s.starts_with("line ") || !s.contains("nil") { return x; }
+    let word = |e: &Expr| match e {
+        Expr::Global(n) => Some(n.show()),
+        Expr::Index(e, _) => match &e.1 { Expr::Const(k @ Value::Str(_)) => Some(k.show()), _ => None },
+        _ => None,
+    };
+    // With two names it isn't known which one it was.
+    match (word(a), word(b)) { (Some(n), None) | (None, Some(n)) => format!("{s}: {n} has no value").into(), _ => x }
+}
 fn describe(e: &Expr) -> String {
     match e {
         Expr::Global(n) => format!("'{}'", n.show()),

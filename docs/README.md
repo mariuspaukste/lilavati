@@ -3,6 +3,7 @@
 | Read this | For |
 |---|---|
 | [WORDS.md](WORDS.md) | Every word that a script can say, with options and examples. The same guide opens beside the script in the page |
+| [EDITOR.md](EDITOR.md) | The script editor: hints that mend, what a name holds, suggestions, keys, phones |
 | [FORMAT.md](FORMAT.md) | The files: scripts, plain documents, the packed form, how versions and merging work |
 | [CHARTS.md](CHARTS.md) | Charts by ECharts and drawings with D3, and how they get into a PDF |
 | [NARRATIVE.md](NARRATIVE.md) | Texts chosen by score, translation, and why they are kept the way they are |

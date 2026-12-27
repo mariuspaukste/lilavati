@@ -12,11 +12,13 @@ use std::rc::Rc;
 pub struct Desk {
     pub ed: Editor,
     /// A script that makes the document. Without one, the document speaks for itself.
-    script: Option<String>,
+    pub(crate) script: Option<String>,
     /// What a program sent, instead of the script's own example.
-    payload: Rc<Json>,
+    pub(crate) payload: Rc<Json>,
     /// Tables that came from outside, instead of the script's own.
-    tables: Vec<Rc<Table>>,
+    pub(crate) tables: Vec<Rc<Table>>,
+    /// Names that the script could use the last time it worked.
+    pub known: Vec<String>,
     /// Which line made each element.
     pub lines: Vec<(u32, u32)>,
     /// Components the script can use: name, line, options.
@@ -36,7 +38,7 @@ pub struct Desk {
 
 impl Default for Desk {
     fn default() -> Desk {
-        Desk { ed: crate::editor(), script: None, payload: Rc::new(Json::Null), tables: vec![], lines: vec![], parts: Json::Arr(vec![]), placed: Json::Null, texts: Json::Null, told: Json::Null, trial: None, asked: false, begun: vec![], seen: (vec![], vec![]), mistake: None }
+        Desk { ed: crate::editor(), script: None, payload: Rc::new(Json::Null), tables: vec![], known: vec![], lines: vec![], parts: Json::Arr(vec![]), placed: Json::Null, texts: Json::Null, told: Json::Null, trial: None, asked: false, begun: vec![], seen: (vec![], vec![]), mistake: None }
     }
 }
 
@@ -67,6 +69,7 @@ impl Desk {
             self.ed.notes = b.ed.notes.clone();
             self.ed.gaps = b.ed.gaps.clone();
             (self.lines, self.asked, self.parts, self.placed, self.texts, self.told) = (b.lines, b.asked, b.parts, b.placed, b.texts, b.told);
+            self.known = b.known;
             self.script = Some(src.into());
         }
         self.payload = Rc::new(Json::Null);
@@ -167,6 +170,7 @@ impl Desk {
                 self.ed.notes = b.ed.notes.clone();
                 self.ed.gaps = b.ed.gaps.clone();
                 self.parts = b.parts;
+                self.known = b.known;
                 self.placed = b.placed;
                 (self.texts, self.told) = (b.texts, b.told);
                 self.ed.adopt(b.ed);

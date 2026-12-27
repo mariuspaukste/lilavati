@@ -17,6 +17,8 @@ const STEPS: u64 = 60_000_000;
 pub struct Built {
     /// The document, laid out.
     pub ed: Editor,
+    /// Names that are there for everybody once it has run.
+    pub known: Vec<String>,
     /// Which line made each element.
     pub lines: Vec<(u32, u32)>,
     /// It reads inputs or filters, and wants to run again when they change.
@@ -37,8 +39,24 @@ pub struct Mistake {
     pub line: u32,
     pub what: String,
 }
+/// The words of the guide that can be called.
+pub(crate) fn words() -> &'static [String] {
+    static ALL: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut live = Live::default();
+        let Ok(s) = ready(&mut live, &Data::default()) else { return vec![] };
+        let b = s.base.borrow();
+        b.fields().filter_map(|(k, _)| k.text()).chain(["payload", "input", "filter", "reader", "prop"].map(String::from)).collect()
+    })
+}
 /// The word that somebody meant who called one that isn't there.
 fn meant(wrong: &str) -> Option<&'static str> {
+    let all: Vec<&'static str> = include_str!("guide.md").lines().filter_map(|l| l.strip_prefix("## ")).map(|l| l.split([' ', '{']).next().unwrap_or("")).filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_lowercase() || c == '_')).collect();
+    meant_among(wrong, &mut all.into_iter())
+}
+/// The same among any words.
+pub(crate) fn meant_among<'a>(wrong: &str, among: &mut dyn Iterator<Item = &'a str>) -> Option<&'a str> {
+    let all: Vec<&str> = among.collect();
     let far = |a: &str, b: &str| {
         let b: Vec<char> = b.chars().collect();
         let mut row: Vec<usize> = (0..=b.len()).collect();
@@ -54,7 +72,7 @@ fn meant(wrong: &str) -> Option<&'static str> {
         if row[b.len()] == 2 && letters(&mut a.chars()) == letters(&mut b.iter().copied()) { 1 } else { row[b.len()] }
     };
     let w = wrong.to_lowercase();
-    let words = || include_str!("guide.md").lines().filter_map(|l| l.strip_prefix("## ")).map(|l| l.split([' ', '{']).next().unwrap_or("")).filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_lowercase() || c == '_'));
+    let words = || all.iter().copied();
     let begun = |a: &str, b: &str| a.len() > 2 && b.starts_with(a);
     let longer = words().filter(|n| begun(&w, n)).min_by_key(|n| n.len());
     longer.or_else(|| words().map(|n| (far(&w, n), n)).filter(|(d, n)| *d <= 1 + (n.len() > 4) as usize && *d < n.len().min(w.len())).min().map(|n| n.1)).or_else(|| words().filter(|n| begun(n, &w)).max_by_key(|n| n.len()))
@@ -75,7 +93,7 @@ fn mistake(e: String, at: u32) -> Mistake {
     n.map_or(Mistake { line: 0, what: e.clone() }, |(line, what)| Mistake { line, what })
 }
 
-fn fill(to: &str, s: &str) -> Result<Option<String>, String> {
+pub(crate) fn fill(to: &str, s: &str) -> Result<Option<String>, String> {
     let html = matches!(to, "html" | "web" | "svg");
     if !(html || matches!(to, "text" | "heading" | "note" | "kpi" | "footer" | "header" | "title")) || !(s.contains("{{") || s.contains("{%")) {
         return Ok(None);
@@ -111,11 +129,8 @@ pub fn begin(src: &str, data: &mut Data, begun: &mut Vec<(Rc<str>, Cell)>) -> Re
     Ok(b)
 }
 
-/// `data` brings the day, the payload, inputs and filters of the moment, and
-/// tables from outside, which take the place of the script's own by that name.
-pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
-    let mut live = Live::default();
-    let outside = data.tables.clone();
+/// A state with all words of a script in it, before the script itself runs.
+fn ready<'a>(live: &'a mut Live, data: &Data) -> Result<&'a mut crate::hook::State, Mistake> {
     let given = Data { tables: data.tables.clone(), payload: data.payload.clone(), filters: data.filters.clone(), inputs: data.inputs.clone(), today: data.today, lang: data.lang.clone(), reader: data.reader.clone(), library: data.library.clone(), languages: data.languages.clone(), ..Data::default() };
     let s = live.state(&given);
     let l = &mut s.lua;
@@ -261,7 +276,68 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     l.at = 0;
     // {{ }} and {% %} in texts and HTML see everything the script does.
     s.lua.fill = Some(fill);
+    Ok(s)
+}
+/// Run a script to see what a name is: how often it came by, its first values, and its fields.
+pub(crate) fn look_inside(src: &str, data: &Data, path: Vec<String>) -> Json {
+    fn short(v: &Value, room: usize) -> String {
+        let cut = |s: String| if s.chars().count() > room { s.chars().take(room).collect::<String>() + "…" } else { s };
+        match v {
+            Value::Nil => "nothing".into(),
+            Value::Str(_) => format!("\"{}\"", cut(v.show().replace('\n', " "))),
+            Value::Table(t) => {
+                let t = t.borrow();
+                let named: Vec<(String, Value)> = t.fields().filter_map(|(k, v)| Some((k.text()?, v.clone()))).filter(|(k, _)| !k.starts_with('_')).collect();
+                if !t.arr.is_empty() { let of = if room > 20 { short(&t.arr[0], 24) } else { String::new() }; return if t.arr.len() == 1 { format!("1 × {of}") } else { format!("{} × {of}", t.arr.len()) }.trim_end_matches(['×', ' ']).to_string(); }
+                if named.is_empty() { return "{ }".into(); }
+                let mut s = String::from("{ ");
+                for (i, (k, v)) in named.iter().enumerate() {
+                    if s.chars().count() > room || i > 5 { s += "…"; return s + " }"; }
+                    if i > 0 { s += ", "; }
+                    s += &format!("{k} = {}", if matches!(v, Value::Table(_)) { "{…}".into() } else { short(v, 16) });
+                }
+                s + " }"
+            }
+            Value::Func(_) | Value::Native(_) => "function".into(),
+            v => cut(v.show()),
+        }
+    }
+    let mut live = Live::default();
+    let Ok(s) = ready(&mut live, data) else { return Json::Null };
+    s.lua.host.seen = Some((path, 0, vec![]));
+    let seen = s.lua.native(|l, a| {
+        let mut v = a.first().cloned().unwrap_or(Value::Nil);
+        let Some((path, n, had)) = l.host.seen.as_mut() else { return Ok(Value::Nil.into()) };
+        *n += 1;
+        if had.len() >= 12 { return Ok(Value::Nil.into()); }
+        for k in path.clone() { v = l.index(&v, &Value::from(&*k)).unwrap_or(Value::Nil); }
+        let mut j = Json::obj().with("text", short(&v, 60));
+        if let Value::Table(t) = &v {
+            let t = t.borrow();
+            let of = |t: &lilavati_lua::Table| Json::from(t.fields().filter_map(|(k, v)| Some((k.text()?, v))).filter(|(k, _)| !k.starts_with('_')).take(80).map(|(k, v)| Json::from(vec![Json::from(k), Json::from(short(v, 24))])).collect::<Vec<_>>());
+            j = j.with("fields", of(&t));
+            if let Some(Value::Table(first)) = t.arr.first() { j = j.with("rows", of(&first.borrow())); }
+        }
+        if let Some(h) = l.host.seen.as_mut() { h.2.push(j); }
+        Ok(Value::Nil.into())
+    });
+    s.base.borrow_mut().set_str("_seen", seen);
+    // Also what came by before a mistake is worth showing.
+    let _ = s.run(src, false, &[], STEPS / 4);
+    let (_, n, had) = s.lua.host.seen.take().unwrap_or_default();
+    if n == 0 { return Json::Null; }
+    Json::obj().with("count", n as u32).with("values", had)
+}
+
+/// `data` brings the day, the payload, inputs and filters of the moment, and
+/// tables from outside, which take the place of the script's own by that name.
+pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
+    let mut live = Live::default();
+    let outside = data.tables.clone();
+    let s = ready(&mut live, data)?;
     let v = s.run(src, false, &[], STEPS).map_err(|e| mistake(e, s.lua.at))?;
+    let mut known = std::mem::take(&mut s.own);
+    known.extend(s.base.borrow().fields().filter_map(|(k, _)| k.text()).filter(|k| !k.starts_with('_')));
     let finish = s.base.borrow().get_str("_finish");
     s.lua.set_budget(STEPS);
     let out = s.lua.call(&finish, &[v]).map_err(|e| mistake(e.to_string(), 0))?;
@@ -349,7 +425,7 @@ pub fn build(src: &str, data: &Data) -> Result<Built, Mistake> {
     }
     ed.doc.heads = heads;
     ed.doc.scripted = true;
-    Ok(Built { ed, lines, asked, starts, parts, placed, texts, told })
+    Ok(Built { ed, known, lines, asked, starts, parts, placed, texts, told })
 }
 
 /// The document with everything in its place, on the screen or on paper.

@@ -81,7 +81,7 @@ impl App {
         let arg = &*String::from_utf8_lossy(if matches!(name, "@unpack" | "@compare") { &[] } else { raw });
         // The phone layout is only for looking at. Everything else works on the
         // document itself, and the layout is made again from the result.
-        let flowed = !matches!(name, "@live" | "@charts" | "@drawn" | "@measured" | "@playing" | "@view" | "@boxes" | "@tip" | "@state" | "@asset" | "@font" | "@tools" | "@guide" | "@sketch" | "@compare") && self.desk.ed.unflow();
+        let flowed = !matches!(name, "@live" | "@charts" | "@drawn" | "@measured" | "@playing" | "@view" | "@boxes" | "@tip" | "@state" | "@asset" | "@font" | "@tools" | "@guide" | "@sketch" | "@compare" | "@names" | "@value" | "@tidy") && self.desk.ed.unflow();
         let r = if name == "@unpack" { self.desk.unpack(raw).map(|_| vec![]) } else if name == "@compare" { compared(raw) } else { self.answer(name, arg) };
         if flowed {
             self.desk.ed.reflow();
@@ -168,6 +168,12 @@ impl App {
                 let desk = &mut self.desk;
                 text(lilavati_mcp::handle(arg, "", lilavati_mcp::tools, |n, a| lilavati_mcp::call(desk, n, a)).map_or(String::new(), |j| j.to_string()))
             }
+            // For the editor: names with their places, what belongs together, and tips.
+            "@names" => text(self.desk.names().to_string()),
+            // What a name holds: { name, line, col, path, script }.
+            "@value" => text(self.desk.value(&Json::parse(arg)?).to_string()),
+            // The same script with its lines in order.
+            "@tidy" => text(lilavati_script::tidy(arg)?),
             "@save" => text(self.desk.text()),
             // The script as it is being typed. Says what is wrong with it, if anything.
             // Another tool's document as a script: { name, text, beside: { "a.png": base64 } }
