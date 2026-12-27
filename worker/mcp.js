@@ -11,7 +11,7 @@ const NOTE = { type: 'string', description: 'for the history: what you change an
 /** Tools that only tell something, and those after which a chart may be wrong. */
 const LOOKS = new Set(['look', 'check', 'picture']), WRITES = new Set(['write_script', 'edit_script', 'import', 'customize', 'payload', 'narrative', 'port']);
 /** What is different about `port` when a server has the files. */
-const HERE = ' On this server the old PDFs and payloads are the originals beside the open document (tool compare), so files is only for narratives, fonts and more people. All of it is kept from call to call.';
+const HERE = ' Here the old PDFs and payloads are the originals beside the open document (tool compare), so files is for narratives, fonts and more people. All is kept from call to call.';
 
 export class Mcp {
   constructor(space) { this.space = space; }

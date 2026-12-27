@@ -67,14 +67,14 @@ const checks = {
   },
   // spec: claude.protocol
   async 'ids of words, as sent'() { const r = await raw({ jsonrpc: '2.0', id: 'ęž-1', method: 'ping' }); assert.equal(r.id, 'ęž-1'); },
-  // spec: programs.tools
+  // spec: programs.tools, claude.short
   async 'tools/list: every tool is described as it should be'() {
     for (const v of VERSIONS) fits(await ask('tools/list', undefined, v), 'ListToolsResult', v);
     const { tools } = await ask('tools/list');
     assert.ok(tools.length > 8);
     assert.equal(new Set(tools.map(t => t.name)).size, tools.length);
     for (const t of tools) {
-      assert.match(t.name, /^[\w.-]{1,128}$/);
+      assert.match(t.name, /^[\w.-]{1,128}$/); assert.ok(t.description.length <= 1000, `${t.name}: ${t.description.length} letters`);
       assert.equal(t.inputSchema.type, 'object');
       assert.ok(t.description.length > 20, t.name);
       assert.ok(t.annotations?.title ?? t.title, `${t.name} has no title`);
