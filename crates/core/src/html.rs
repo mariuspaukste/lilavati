@@ -8,21 +8,7 @@ use crate::model::*;
 use crate::props::{element_link, input_link, page_link};
 use std::fmt::Write;
 
-/// Text made safe to put inside HTML.
-pub fn esc(s: &str) -> String {
-    let mut o = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '&' => o.push_str("&amp;"),
-            '<' => o.push_str("&lt;"),
-            '>' => o.push_str("&gt;"),
-            '"' => o.push_str("&quot;"),
-            c if (c as u32) < 32 && c != '\n' && c != '\t' => {}
-            c => o.push(c),
-        }
-    }
-    o
-}
+pub use crate::dom::esc;
 /// What `frame.html` gives live content, for pages without the editor.
 const FRAME: &str = "<meta charset=\"utf-8\"><style>body{margin:0;font:16px/1.4 Arial,sans-serif}table{border-collapse:collapse}</style><script>window.lila={set(){},still(){},on(f){f({})}}</script>";
 /// Two decimals are plenty, and "10" is shorter than "10.00".

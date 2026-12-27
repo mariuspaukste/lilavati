@@ -223,7 +223,7 @@ impl Setting {
             s.value = Cell::from_json(v);
         }
         let ok = match SETTINGS[s.ty as usize] {
-            "color" => crate::model::Color::parse(&s.value.to_string()).is_ok(),
+            "color" => crate::color::Color::parse(&s.value.to_string()).is_ok(),
             "number" => s.value.num().is_some(),
             "toggle" => matches!(s.value, Cell::Bool(_)),
             _ => true,

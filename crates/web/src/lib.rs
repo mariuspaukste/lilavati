@@ -28,7 +28,7 @@ impl App {
     /// Pointer, view and mode changes. Returns flags: 1 repaint the scene,
     /// 2 repaint the overlay, 4 start editing the selected text.
     pub fn input(&mut self, kind: u32, a: f32, b: f32, c: f32) -> u32 {
-        lilavati_core::fonts::of_page(&self.desk.ed.doc.page);
+        self.desk.ed.doc.page.begin();
         let e = &mut self.desk.ed;
         match kind {
             0 => e.pointer_down([a, b], c as u32),
@@ -63,7 +63,7 @@ impl App {
 
     /// Fill `out` with a display list: 0 scene, 1 overlay, 2 a page at a scale, 3 a sheet of the PDF.
     pub fn paint(&mut self, which: u32, page: u32, scale: f32) {
-        lilavati_core::fonts::of_page(&self.desk.ed.doc.page);
+        self.desk.ed.doc.page.begin();
         match which {
             0 => self.desk.ed.paint(&mut self.list),
             1 => self.desk.ed.paint_overlay(&mut self.list),
@@ -77,7 +77,7 @@ impl App {
     /// Text in, text out. The first byte of the reply is 1 for success.
     /// Commands starting with @ are for the page; the rest are editor commands.
     pub fn exec(&mut self, name: &str, raw: &[u8]) {
-        lilavati_core::fonts::of_page(&self.desk.ed.doc.page);
+        self.desk.ed.doc.page.begin();
         let arg = &*String::from_utf8_lossy(if matches!(name, "@unpack" | "@compare") { &[] } else { raw });
         // The phone layout is only for looking at. Everything else works on the
         // document itself, and the layout is made again from the result.
@@ -161,7 +161,7 @@ impl App {
                     };
                     pages.push(Json::obj().with("page", p).with("top", top).with("high", high));
                 }
-                lilavati_core::fonts::of_page(&self.desk.ed.doc.page);
+                self.desk.ed.doc.page.begin();
                 text(Json::obj().with("old", count[0]).with("now", count[1]).with("pages", pages).with("why", why).to_string())
             }
             // A page of another version, or a part of it: { script, page, w, top, high }.
@@ -171,7 +171,7 @@ impl App {
                 let (mut d, w) = (self.aside(j.get("script").and_then(Json::str).ok_or("script is missing")?)?, n("w", 800.0).clamp(50.0, 2000.0));
                 let k = w / d.ed.doc.page.w;
                 let s = d.ed.shot(lilavati_core::picture::View::Page, n("page", 0.0) as u32, w, n("top", 0.0), n("high", 2600.0 / k as f64) * k);
-                lilavati_core::fonts::of_page(&self.desk.ed.doc.page);
+                self.desk.ed.doc.page.begin();
                 Ok(s.png)
             }
             // A PDF for one person, made aside: { payload, language, settings }. What is open stays as it is.

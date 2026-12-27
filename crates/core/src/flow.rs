@@ -3,7 +3,7 @@
 //! close up, and whatever no longer fits goes on to new pages or makes the
 //! page taller. The document itself keeps the layout its author drew.
 use crate::grid::{table, table_height};
-use crate::art::{build, place, repeat, Env, Mark, Prim};
+use crate::art::{build, line_tops, place, repeat, Env, Mark, Prim};
 use crate::editor::{Editor, FULL};
 use crate::model::*;
 use crate::props::page_link;
@@ -80,35 +80,6 @@ pub(crate) fn drawn(n: &Node) -> f32 {
     }
 }
 
-/// Tops of the lines in a text's marks, leaving out places where a cut would
-/// strand a heading.
-pub fn line_tops(art: &[Mark], any: bool) -> Vec<f32> {
-    let mut lines: Vec<(f32, f32)> = vec![];
-    for m in art {
-        if let Prim::Text { y, size, .. } = &m.prim {
-            match lines.last_mut() {
-                Some(l) if (l.0 - y).abs() < 0.5 => l.1 = l.1.max(*size),
-                _ => lines.push((*y, *size)),
-            }
-        }
-    }
-    // The size most lines have. A small note doesn't make the rest headings.
-    let body = lines.iter().map(|l| l.1).max_by_key(|s| (lines.iter().filter(|l| l.1 == *s).count(), -(s * 100.0) as i64)).unwrap_or(0.0);
-    let mut tops: Vec<f32> = lines.windows(2).filter(|w| any || w[0].1 <= body * 1.05).map(|w| w[1].0 - w[1].1).collect();
-    // Columns side by side need a place where all of them can be cut.
-    let solid: Vec<(f32, f32)> = art
-        .iter()
-        .filter_map(|m| match &m.prim {
-            Prim::Text { y, size, .. } => Some((y - size * 0.75, y + size * 0.2)),
-            Prim::Image { y, h, .. } | Prim::Ellipse { y, h, .. } => Some((*y, y + h)),
-            _ => None,
-        })
-        .collect();
-    tops.retain(|t| !solid.iter().any(|s| s.0 < t - 0.5 && s.1 > t + 0.5));
-    tops.sort_by(f32::total_cmp);
-    tops.dedup();
-    tops
-}
 /// Divide a drawing at a height. Boxes that reach across are cut in two.
 pub(crate) fn split(art: &[Mark], at: f32) -> (Vec<Mark>, Vec<Mark>) {
     let (mut a, mut b) = (vec![], vec![]);

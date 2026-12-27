@@ -4,7 +4,7 @@ use crate::hook::Live;
 use lilavati_core::data::{Cell, Data, Table};
 use lilavati_core::editor::Editor;
 use lilavati_core::json::Json;
-use lilavati_core::flow::line_tops;
+use lilavati_core::art::line_tops;
 use lilavati_core::model::{Flowing, Kind, Node, Paging, TableView};
 use lilavati_lua::Value;
 use std::collections::HashMap;

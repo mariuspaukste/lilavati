@@ -6,7 +6,7 @@ use crate::art::{between, Ink, Mark, Prim, Shade};
 use crate::css::{color, declarations, length, Said};
 use crate::dom::{El, Item};
 use crate::font::Face;
-use crate::model::Color;
+use crate::color::Color;
 use std::collections::HashMap;
 
 /// a b c d e f, as in SVG's matrix().

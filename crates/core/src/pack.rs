@@ -12,6 +12,7 @@
 //! doesn't know. Tables are columns: numbers as varint differences, words as a
 //! dictionary with run lengths or bit-packed codes. Pictures are raw bytes.
 use crate::column::Column;
+use crate::deflate::crc32;
 use crate::data::{Cell, Table};
 use crate::image::{base64, to_base64};
 use crate::json::Json;
@@ -76,16 +77,6 @@ pub fn unpack(b: &[u8]) -> Result<(Json, Vec<Table>), String> {
     read().ok_or_else(|| "the file can't be read".into())
 }
 
-pub(crate) fn crc32(b: &[u8]) -> u32 {
-    let mut c = !0u32;
-    for x in b {
-        c ^= *x as u32;
-        for _ in 0..8 {
-            c = c >> 1 ^ (0xEDB8_8320 & (c & 1).wrapping_neg());
-        }
-    }
-    !c
-}
 fn zigzag(v: i64) -> u64 {
     ((v << 1) ^ (v >> 63)) as u64
 }

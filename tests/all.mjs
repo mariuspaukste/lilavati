@@ -20,7 +20,7 @@ const PARTS = {
   moved: { run: ['python3', 'tests/migrate/all.py'] },
   mcp: { run: ['node', 'tests/mcp.mjs', wasm] }, api: { run: ['node', 'tests/api.mjs', wasm] }, app: { run: ['node', 'tests/app.mjs', wasm], needs: 'wasm' },
   backup: { run: ['node', 'tests/backup.mjs', wasm] }, health: { run: ['node', 'tests/health.mjs', wasm] }, copies: { run: ['node', 'tests/copies.mjs', wasm === 'native' ? URL_ : 'dist', wasm], needs: 'server' },
-  together: { run: ['node', 'worker/test.mjs', wasm], needs: 'wasm' }, server: { run: ['node', 'tests/server.mjs', wasm === 'native' ? URL_ : 'dist', wasm], needs: 'server' }, private: { run: ['node', 'tests/private.mjs', 'dist', wasm], needs: 'wasm' }, login: { run: ['node', 'tests/login.mjs', 'dist', wasm], needs: 'wasm' },
+  together: { run: ['node', 'worker/test.mjs', wasm] }, server: { run: ['node', 'tests/server.mjs', wasm === 'native' ? URL_ : 'dist', wasm], needs: 'server' }, private: { run: ['node', 'tests/private.mjs', 'dist', wasm], needs: 'wasm' }, login: { run: ['node', 'tests/login.mjs', 'dist', wasm], needs: 'wasm' },
 };
 for (const o of only) if (!PARTS[o]) { console.error(`there is no part ${o}. There are ${Object.keys(PARTS).join(', ')}`); process.exit(2); }
 const todo = Object.entries(PARTS).filter(([n, p]) => only.length ? only.includes(n) : !(fast && p.slow));

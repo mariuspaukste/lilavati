@@ -32,7 +32,7 @@ thread_local!(static CLOSE: std::cell::Cell<bool> = const { std::cell::Cell::new
 /// then their lines end elsewhere.
 pub fn kerning() -> bool { CLOSE.get() }
 /// The font and the habits of the page that is laid out now.
-pub fn of_page(p: &crate::model::Page) { BASE.set(p.font); CLOSE.set(p.kerning); LIKE.set(p.like); }
+pub fn begin(font: u8, close: bool, like: u8) { BASE.set(font); CLOSE.set(close); LIKE.set(like); }
 /// Whose lines and page ends it should have: its own, or those of a browser or
 /// an office program, for reports that are moved over from one.
 pub const LIKES: [&str; 3] = ["own", "browser", "office"];
