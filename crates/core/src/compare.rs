@@ -38,7 +38,16 @@ fn css(c: Option<[u8; 3]>) -> Json { c.map_or(Json::Null, |c| Json::from(format!
 fn middle(v: &mut [f64]) -> f64 { v.sort_by(f64::total_cmp); v.get(v.len() / 2).copied().unwrap_or(0.0) }
 
 type Pairs<'a> = Vec<(&'a Word, &'a Word)>;
-/// Each old word with the nearest new one of the same letters, on the same page first.
+/// Words as they are read: line by line, and from left to right.
+fn read_order<'a>(l: &[&'a Word]) -> Vec<&'a Word> {
+    let mut l = l.to_vec();
+    l.sort_by(|a, b| a.foot.total_cmp(&b.foot));
+    let mut from = 0;
+    for i in 1..=l.len() { if i == l.len() || l[i].foot - l[i - 1].foot > 3.0 { l[from..i].sort_by(|a, b| a.x0.total_cmp(&b.x0)); from = i; } }
+    l
+}
+/// Each old word with the new one of the same letters: the same one in the order of
+/// reading where a page has as many, and otherwise the nearest.
 fn pair<'a>(old: &[&'a Word], new: &[&'a Word]) -> (Pairs<'a>, Vec<&'a Word>, Vec<&'a Word>) {
     let mut groups: BTreeMap<String, [Vec<&Word>; 2]> = BTreeMap::new();
     for w in old { groups.entry(key(&w.text)).or_default()[0].push(w); }
@@ -46,6 +55,11 @@ fn pair<'a>(old: &[&'a Word], new: &[&'a Word]) -> (Pairs<'a>, Vec<&'a Word>, Ve
     let way = |a: &Word, b: &Word| a.page.abs_diff(b.page) as f64 * 1e4 + (a.top - b.top).abs() + (a.x0 - b.x0).abs() / 4.0;
     let (mut pairs, mut gone, mut added) = (vec![], vec![], vec![]);
     for [a, b] in groups.values() {
+        let mut pages: BTreeMap<usize, [Vec<&Word>; 2]> = BTreeMap::new();
+        for w in a { pages.entry(w.page).or_default()[0].push(w); }
+        for w in b { pages.entry(w.page).or_default()[1].push(w); }
+        let (mut a, mut b): (Vec<&Word>, Vec<&Word>) = (vec![], vec![]);
+        for [p, q] in pages.values() { if p.len() == q.len() { pairs.extend(read_order(p).into_iter().zip(read_order(q))); } else { a.extend(p); b.extend(q); } }
         let mut near: Vec<(f64, usize, usize)> = if a.len() * b.len() < 200_000 { a.iter().enumerate().flat_map(|(i, p)| b.iter().enumerate().map(move |(j, q)| (way(p, q), i, j))).collect() } else { (0..a.len().min(b.len())).map(|i| (0.0, i, i)).collect() };
         near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
         let (mut ai, mut bi) = (vec![false; a.len()], vec![false; b.len()]);
@@ -110,7 +124,12 @@ fn both(a: &Read, b: &Read, may: &May, size: [usize; 2]) -> Json {
     let (ta, tb): (Vec<&Thing>, Vec<&Thing>) = (seen(a).into_iter().map(|i| &a.things[i]).collect(), seen(b).into_iter().map(|i| &b.things[i]).collect());
     let t = may.tolerance.max(2.0) * 1.5;
     let (ga, gb) = (alone(&ta, &tb, t), alone(&tb, &ta, t));
-    let drawn = share((ta.len() + tb.len()).saturating_sub(ga.len() + gb.len()), ta.len() + tb.len());
+    // What only stands elsewhere, because all around it moved, isn't gone.
+    let mut found = vec![false; gb.len()];
+    let ga: Vec<&Thing> = ga.into_iter().filter(|p| match gb.iter().enumerate().find(|(i, q)| !found[*i] && p.page == q.page && p.is == q.is && (p.w - q.w).abs() <= 1.5 && (p.h - q.h).abs() <= 1.5 && p.color == q.color && (p.x - q.x).abs() < 120.0 && (p.y - q.y).abs() < 200.0) { Some((i, _)) => { found[i] = true; false } None => true }).collect();
+    let went = found.iter().filter(|f| **f).count();
+    let gb: Vec<&Thing> = gb.into_iter().zip(&found).filter(|x| !x.1).map(|x| x.0).collect();
+    let drawn = share((ta.len() + tb.len()).saturating_sub(ga.len() + gb.len() + 2 * went), ta.len() + tb.len());
     let sizes = a.pages.len() == b.pages.len() && a.pages.iter().zip(&b.pages).all(|(p, q)| (p[0] - q[0]).abs() < 1.0 && (p[1] - q[1]).abs() < 1.0);
     let is = if sizes && gone.is_empty() && added.is_empty() && placed >= 99.0 && styled >= 99.0 { "same" } else if a.pages.len() == b.pages.len() && text >= 99.0 && placed >= 90.0 { "close" } else { "different" };
     let word = |w: &&Word| Json::from(vec![Json::from(w.page), Json::from(round(w.x0)), Json::from(round(w.top)), Json::from(round(w.x1 - w.x0)), Json::from(round(w.foot - w.top)), Json::from(&*w.text)]);
@@ -135,6 +154,7 @@ fn both(a: &Read, b: &Read, may: &May, size: [usize; 2]) -> Json {
         .with("other_page", pairs.len() - here)
         .with("steps", steps(&pairs, may.tolerance).into_iter().take(40).collect::<Vec<_>>())
         .with("styles", odd.into_iter().take(12).map(|(k, (n, w))| Json::obj().with("words", n).with("such_as", w).with("old", style(k.0, k.1, k.2)).with("new", style(k.3, k.4, k.5))).collect::<Vec<_>>())
+        .with("moved_things", went)
         .with("gone_things", things(&ga)).with("added_things", things(&gb))
         .with("old", facts(a, size[0])).with("new", facts(b, size[1]))
 }

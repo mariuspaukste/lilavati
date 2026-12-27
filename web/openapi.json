@@ -380,6 +380,454 @@
     }
    }
   },
+  "/api/documents/{name}/many": {
+   "parameters": [
+    {
+     "name": "name",
+     "in": "path",
+     "required": true,
+     "description": "Name of the document, such as \"Motivation report\"",
+     "schema": {
+      "type": "string"
+     }
+    }
+   ],
+   "post": {
+    "operationId": "fillMany",
+    "summary": "PDFs for many people at once, as one .zip",
+    "description": "A payload that the script can't work with doesn't stop the others. It stands in mistakes.json in the .zip.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "payloads"
+        ],
+        "properties": {
+         "payloads": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+           "description": "One JSON value of any shape. The script reads it as `payload`.",
+           "oneOf": [
+            {
+             "type": "object"
+            },
+            {
+             "type": "array"
+            }
+           ]
+          }
+         },
+         "name": {
+          "type": "string",
+          "description": "How the files are called: {n} counts, {customer.id} is a field of the payload",
+          "default": "{n}"
+         },
+         "settings": {
+          "type": "object",
+          "additionalProperties": true
+         },
+         "language": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "The PDFs",
+      "content": {
+       "application/zip": {
+        "schema": {
+         "type": "string",
+         "format": "binary"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "The payloads are missing",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "There is no such document",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/documents/{name}/originals": {
+   "parameters": [
+    {
+     "name": "name",
+     "in": "path",
+     "required": true,
+     "description": "Name of the document, such as \"Motivation report\"",
+     "schema": {
+      "type": "string"
+     }
+    }
+   ],
+   "get": {
+    "operationId": "originals",
+    "summary": "PDFs that another system made, and how the document stands against them",
+    "responses": {
+     "200": {
+      "description": "All of them, and what may differ",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Originals"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "There is no such document",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "operationId": "compareAll",
+    "summary": "Compare all that aren't compared since the last change, as many as fit in 15 seconds",
+    "responses": {
+     "200": {
+      "description": "How they stand. If left isn't 0, ask again",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Originals"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "There is no such document",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "operationId": "mayDiffer",
+    "summary": "What may differ in all of them",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/May"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "As it is kept",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/May"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "There is no such document",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/documents/{name}/originals/{original}": {
+   "parameters": [
+    {
+     "name": "name",
+     "in": "path",
+     "required": true,
+     "description": "Name of the document, such as \"Motivation report\"",
+     "schema": {
+      "type": "string"
+     }
+    },
+    {
+     "name": "original",
+     "in": "path",
+     "required": true,
+     "description": "Whose it is, such as \"asha\"",
+     "schema": {
+      "type": "string"
+     }
+    }
+   ],
+   "post": {
+    "operationId": "compareOne",
+    "summary": "Everything that one of them differs in",
+    "responses": {
+     "200": {
+      "description": "docs/COMPARE.md tells what is measured",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Compared"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "There is no such original",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "There is only a payload",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "operationId": "dropOriginal",
+    "summary": "Take one away",
+    "responses": {
+     "200": {
+      "description": "It is gone",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "name"
+         ],
+         "properties": {
+          "name": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "There is no such original",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/documents/{name}/originals/{original}/pdf": {
+   "parameters": [
+    {
+     "name": "name",
+     "in": "path",
+     "required": true,
+     "description": "Name of the document, such as \"Motivation report\"",
+     "schema": {
+      "type": "string"
+     }
+    },
+    {
+     "name": "original",
+     "in": "path",
+     "required": true,
+     "description": "Whose it is, such as \"asha\"",
+     "schema": {
+      "type": "string"
+     }
+    }
+   ],
+   "put": {
+    "operationId": "putOriginal",
+    "summary": "Add or replace the old PDF of a person",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/pdf": {
+       "schema": {
+        "type": "string",
+        "format": "binary"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Kept",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "name"
+         ],
+         "properties": {
+          "name": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "There is no such document",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "It is no PDF",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/documents/{name}/originals/{original}/payload": {
+   "parameters": [
+    {
+     "name": "name",
+     "in": "path",
+     "required": true,
+     "description": "Name of the document, such as \"Motivation report\"",
+     "schema": {
+      "type": "string"
+     }
+    },
+    {
+     "name": "original",
+     "in": "path",
+     "required": true,
+     "description": "Whose it is, such as \"asha\"",
+     "schema": {
+      "type": "string"
+     }
+    }
+   ],
+   "put": {
+    "operationId": "putOriginalPayload",
+    "summary": "Add or replace the data of a person",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "description": "One JSON value of any shape. The script reads it as `payload`.",
+        "oneOf": [
+         {
+          "type": "object"
+         },
+         {
+          "type": "array"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Kept",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "name"
+         ],
+         "properties": {
+          "name": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "There is no such document",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "It is no JSON",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/narrative": {
    "post": {
     "operationId": "narrative",
@@ -846,6 +1294,160 @@
    }
   },
   "schemas": {
+   "Original": {
+    "type": "object",
+    "required": [
+     "name",
+     "payload",
+     "original",
+     "is"
+    ],
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "payload": {
+      "type": "boolean"
+     },
+     "original": {
+      "type": "boolean",
+      "description": "Whether its old PDF is there"
+     },
+     "pictures": {
+      "type": "integer"
+     },
+     "is": {
+      "type": "string",
+      "enum": [
+       "same",
+       "close",
+       "different",
+       "failed",
+       "waiting",
+       "no original"
+      ]
+     },
+     "score": {
+      "type": "number"
+     },
+     "pages": {
+      "type": "array",
+      "items": {
+       "type": "integer"
+      }
+     },
+     "gone": {
+      "type": "integer",
+      "description": "words only in the original"
+     },
+     "added": {
+      "type": "integer"
+     },
+     "moved": {
+      "type": "integer"
+     },
+     "styles": {
+      "type": "integer"
+     },
+     "things": {
+      "type": "integer"
+     },
+     "error": {
+      "type": "string"
+     },
+     "rev": {
+      "type": "integer"
+     }
+    }
+   },
+   "May": {
+    "type": "object",
+    "properties": {
+     "tolerance": {
+      "type": "number",
+      "description": "points, 2 as usual"
+     },
+     "ignore": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Words. * is anything, # a digit"
+     },
+     "areas": {
+      "type": "array",
+      "items": {
+       "type": "array",
+       "items": {
+        "type": "number"
+       }
+      },
+      "description": "[page or 0 for all, left, top, width, height] in points"
+     }
+    }
+   },
+   "Originals": {
+    "type": "object",
+    "required": [
+     "originals"
+    ],
+    "properties": {
+     "originals": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Original"
+      }
+     },
+     "may": {
+      "$ref": "#/components/schemas/May"
+     },
+     "left": {
+      "type": "integer"
+     }
+    }
+   },
+   "Compared": {
+    "type": "object",
+    "required": [
+     "is",
+     "score"
+    ],
+    "properties": {
+     "is": {
+      "type": "string",
+      "enum": [
+       "same",
+       "close",
+       "different",
+       "failed"
+      ]
+     },
+     "score": {
+      "type": "number"
+     },
+     "error": {
+      "type": "string"
+     },
+     "told": {
+      "type": "string",
+      "description": "The differences in words"
+     },
+     "text": {
+      "type": "number",
+      "description": "% of words alike"
+     },
+     "placed": {
+      "type": "number"
+     },
+     "styled": {
+      "type": "number"
+     },
+     "drawn": {
+      "type": "number"
+     }
+    },
+    "additionalProperties": true
+   },
    "Problem": {
     "type": "object",
     "required": [

@@ -8,13 +8,15 @@ import { DatabaseSync } from 'node:sqlite';
 import { existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-const wasm = [process.argv[2], new URL('./lilavati.wasm', import.meta.url).pathname, 'dist/lilavati.wasm'].find(f => f && existsSync(f));
+// Without a build of the engine for the web, `native` takes the one for this computer.
+const own = process.argv[2] === 'native', wasm = own ? '/none' : [process.argv[2], new URL('./lilavati.wasm', import.meta.url).pathname, 'dist/lilavati.wasm'].find(f => f && existsSync(f));
 register('data:text/javascript,' + encodeURIComponent(`
-  const wasm = ${JSON.stringify(pathToFileURL(wasm).href)}, engine = ${JSON.stringify(new URL(existsSync(new URL('./engine.js', import.meta.url)) ? './engine.js' : '../web/engine.js', import.meta.url).href)};
+  const wasm = ${JSON.stringify(pathToFileURL(wasm).href)}, engine = ${JSON.stringify(own ? new URL('../tests/native.mjs', import.meta.url).href : new URL(existsSync(new URL('./engine.js', import.meta.url)) ? './engine.js' : '../web/engine.js', import.meta.url).href)};
   export async function resolve(s, c, next) {
     if (s === 'cloudflare:workers') return { url: 'data:text/javascript,export class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }', shortCircuit: true };
+    if (s.endsWith('.wasm') && wasm === 'file:///none') return { url: 'data:text/javascript,export default null', shortCircuit: true };
     if (s.endsWith('.wasm')) return { url: 'data:text/javascript,' + encodeURIComponent('import { readFileSync } from "node:fs"; export default new WebAssembly.Module(readFileSync(new URL("' + wasm + '")));'), shortCircuit: true };
-    if (s === './charts.js') return { url: engine.replace('engine.js', 'charts.js'), shortCircuit: true };
+    if (s === './charts.js') return { url: engine.replace(/[^/]+$/, '').replace(/tests\\/$/, 'web/') + 'charts.js', shortCircuit: true };
     if (s === './engine.js') return { url: engine, shortCircuit: true };
     return next(s, c);
   }`));

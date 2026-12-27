@@ -7,7 +7,7 @@ For reports that exist elsewhere, by the dozen or by the hundred, and have to co
 | The narratives, in any form | `texts(…)` in the document, word for word | `narrative` |
 | The JSON that the old system fills reports with | `payload`, as it is. Nothing has to be renamed | `sample` and `payload` |
 | The design: Word, Photoshop, SVG, HTML, LaTeX, or only a PDF | the script | `import`, or Claude by looking at the PDF |
-| PDFs that the old system made, or its address | what the new ones are held against | `tools/compare.py`, see [COMPARE.md](COMPARE.md) |
+| PDFs that the old system made, or its address | what the new ones are held against | **Compare with originals** in the page, Claude, `lilavati compare` or HTTP, see [COMPARE.md](COMPARE.md) |
 
 ## The order that works
 
@@ -16,7 +16,7 @@ For reports that exist elsewhere, by the dozen or by the hundred, and have to co
 3. **Payload.** Put one of the payloads into `sample{…}` as it is.
 4. **Layout.** Import the design, or build the page from the measures of the PDF. Elements with `x`, `y`, `w` stand exactly where the old ones stood; those without flow.
 5. **Fonts.** Bring in the font files of the old report ([FONTS.md](FONTS.md)). With other fonts lines end elsewhere, and nothing below it can match.
-6. **Compare.** Run the comparison, look at the worst page, change the script, run again, until all pairs are `same`.
+6. **Compare.** Drop the old PDFs and payloads under **Menu > Compare with originals**, look at the worst page, change the script, run again, until all pairs are `same`.
 7. **All of them.** The same comparison over some hundred payloads finds the rare branches: a text for a score that nobody had yet, a table with one row more.
 
 ## Five that were moved
@@ -94,7 +94,7 @@ Ten real reports leave most texts unseen. Make the people instead:
 lilavati tryout report.lua --payload one-real.json --pairs -o people/
 ```
 
-Send `people/*.json` to the old system, keep its PDFs in `old/`, and give both folders to `tools/compare.py`. Then every text and every pair of bands was compared, with the fewest calls. [NARRATIVE.md](NARRATIVE.md) tells how they are chosen.
+Send `people/*.json` to the old system, keep its PDFs in `old/`, and drop both folders' files into the page, or give the folders to `lilavati compare`. Then every text and every pair of bands was compared, with the fewest calls. [NARRATIVE.md](NARRATIVE.md) tells how they are chosen.
 
 ## Over HTTP
 

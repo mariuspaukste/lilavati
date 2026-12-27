@@ -78,6 +78,24 @@ const checks = {
     await use('open', { name: 'From Claude', existing: true });
     assert.match(await use('read_script'), /texts\("library"/);
   },
+  async 'originals of a shared document are there for all, and for Claude'() {
+    const at = f => readFileSync(new URL(`migrate/feedback/${f}`, import.meta.url));
+    await use('open', { name: 'Moved' }); await use('write_script', { script: at('report.lua').toString() });
+    const own = await browser.open(JSON.parse(await use('links')).edit, { width: 1100, height: 800 });
+    await own.until(() => document.querySelector('#live-badge')?.dataset.on === 'edit' && document.documentElement.dataset.ready);
+    const push = async (words, within) => { await own.click(await own.until((w, q) => { const b = [...document.querySelectorAll(q + ' button')].find(b => b.offsetParent && (b.getAttribute('aria-label') === w || b.innerText.trim().startsWith(w))); if (!b) return; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, words, within)); await sleep(300); };
+    await own.click('#menu'); await push('Compare with originals', '#pop'); await sleep(300);
+    await own.run(all => { const d = new DataTransfer(); for (const [n, b] of all) d.items.add(new File([Uint8Array.from(atob(b), c => c.charCodeAt(0))], n)); document.querySelector('#sheet').dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })); }, ['rita', 'tom'].flatMap(w => [[w + '.pdf', at(`old/${w}.pdf`).toString('base64')], [w + '.json', at(`people/${w}.json`).toString('base64')]]));
+    assert.deepEqual((await own.until(() => { const l = [...document.querySelectorAll('.person .badge')]; return l.length === 2 && document.querySelector('#sheet progress')?.hidden && l.map(b => b.textContent); })), ['Same', 'Same']);
+    await sleep(1500);
+    // Claude sees the same ones, with a picture of the old page.
+    const said = await use('compare');
+    assert.match(said, /rita/); assert.match(said, /same/i);
+    const rpc = await (await fetch(`http://127.0.0.1:${port}/${KEY}/mcp`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'compare', arguments: { name: 'rita', page: 1 } } }), headers: { 'content-type': 'application/json' } })).json();
+    assert.ok(rpc.result.content.some(c => c.type === 'image'), JSON.stringify(rpc).slice(0, 600));
+    assert.deepEqual(own.errors, []);
+    await use('remove_document', { name: 'Moved' });
+  },
 };
 await suite('The page and a server', checks, only);
 await browser.stop(); child.kill(); stop();

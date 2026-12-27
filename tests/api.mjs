@@ -16,7 +16,7 @@ async function ask(method, path, body, { key = KEY, type = 'application/json' } 
   const r = await fetch(home + path, { method, body: body === undefined ? undefined : typeof body === 'string' || body instanceof Uint8Array ? body : JSON.stringify(body), headers: { ...key && { authorization: 'Bearer ' + key }, 'content-type': type } });
   const parts = path.split('/'), at = Object.keys(spec.paths).sort((a, b) => a.split('{').length - b.split('{').length).find(p => { const q = p.split('/'); return q.length === parts.length && q.every((x, i) => x.startsWith('{') || x === parts[i]); });
   const said = spec.paths[at]?.[method.toLowerCase()];
-  const kind = (r.headers.get('content-type') ?? '').split(';')[0], got = kind === 'application/json' ? await r.json() : kind === 'application/pdf' ? Buffer.from(await r.arrayBuffer()) : await r.text();
+  const kind = (r.headers.get('content-type') ?? '').split(';')[0], got = kind === 'application/json' ? await r.json() : /pdf|zip/.test(kind) ? Buffer.from(await r.arrayBuffer()) : await r.text();
   if (said) {
     met.add(said.operationId);
     const of = said.responses[r.status] ?? (r.status === 400 || r.status === 401 ? { content: { 'application/json': { schema: { $ref: '#/components/schemas/Problem' } } } } : null);
@@ -109,6 +109,46 @@ const checks = {
     assert.ok(v.length >= 2 && v[0].there, JSON.stringify(v));
     assert.equal((await ask('GET', '/api/documents/Nothing/versions')).status, 404);
     await ask('DELETE', '/api/documents/Twice');
+  },
+  async 'many people at once, and one whose data is wrong doesn’t stop them'() {
+    const payloads = [...Array.from({ length: 12 }, (_, i) => ({ name: 'Ona', id: i, scores: [] })), { name: 'Bad', id: 99, scores: [{ skill: { a: 1 } }] }];
+    const r = await ask('POST', '/api/documents/Score%20report/many', { payloads, name: '{name}-{id}' }), z = r.got.toString('latin1');
+    assert.equal(r.kind, 'application/zip');
+    assert.equal(z.match(/%PDF-/g).length, 12); assert.match(z, /Ona-11\.pdf/); assert.match(z, /mistakes\.json[^]*"name": "Bad-99"/);
+    assert.equal((await ask('POST', '/api/documents/Score%20report/many', { payloads: [] })).status, 400);
+    assert.equal((await ask('GET', '/api/documents/Score%20report/lua')).got, SCRIPT);
+  },
+  async 'old PDFs of another system stand beside the document, for programs and for Claude'() {
+    const from = f => readFileSync(new URL(`migrate/feedback/${f}`, import.meta.url)), at = '/api/documents/Feedback', people = ['rita', 'tom', 'ugne'], claude = async (name, args = {}) => { const r = await (await fetch(`${home}/${KEY}/mcp`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }), headers: { 'mcp-session-id': 'moving' } })).json(); return r.result.content[0].text; };
+    await ask('PUT', at, from('report.lua').toString(), lua);
+    for (const p of people) { assert.equal((await ask('PUT', `${at}/originals/${p}/pdf`, from(`old/${p}.pdf`), { type: 'application/pdf' })).got.name, p); await ask('PUT', `${at}/originals/${p}/payload`, from(`people/${p}.json`).toString()); }
+    assert.equal((await ask('PUT', `${at}/originals/no/pdf`, 'no pdf', { type: 'application/pdf' })).status, 422);
+    assert.deepEqual((await ask('GET', `${at}/originals`)).got.originals.map(o => o.is), ['waiting', 'waiting', 'waiting']);
+    const all = (await ask('POST', `${at}/originals`)).got;
+    assert.deepEqual([all.left, ...all.originals.map(o => `${o.name} ${o.is}`)], [0, 'rita same', 'tom same', 'ugne same'], JSON.stringify(all));
+    // A change makes them unknown again, and what it broke is told with its place.
+    const lines = from('report.lua').toString(), worse = lines.replace('margin = { 68,', 'margin = { 80,');
+    assert.notEqual(worse, lines, 'the script has a margin'); await ask('PUT', at, worse, lua);
+    assert.equal((await ask('GET', `${at}/originals`)).got.originals[0].is, 'waiting');
+    await claude('open', { name: 'Feedback' });
+    const seen = JSON.parse(await claude('compare'));
+    assert.ok(seen.originals.every(o => o.is === 'different' || o.is === 'close'), JSON.stringify(seen));
+    assert.match(await claude('compare', { name: 'rita' }), /^(different|close): .*% in place[^]*(lower|stands at)/);
+    assert.match(await claude('compare', { name: 'nobody' }), /There are: rita, tom, ugne/);
+    assert.match(await claude('compare', { do: 'payload', name: 'tom' }), /^\{/);
+    assert.match(await claude('compare', { name: 'tom', page: 1 }), /no picture of page 1/);
+    // What Claude suggests is compared before anybody agreed to it.
+    await claude('write_script', { script: lines }); assert.match(await claude('changes'), /margin/);
+    assert.ok(JSON.parse(await claude('compare')).originals.every(o => o.is === 'same'));
+    assert.equal((await ask('POST', `${at}/originals/rita`)).got.is === 'same', false, 'the document itself is still as it was');
+    await claude('keep_changes', { said: 'yes' });
+    assert.equal((await ask('POST', `${at}/originals/rita`)).got.is, 'same');
+    // What may differ in all.
+    assert.equal((await ask('PUT', `${at}/originals`, { tolerance: 40, ignore: ['Rita*'] })).got.tolerance, 40);
+    assert.equal((await ask('DELETE', `${at}/originals/tom`)).got.name, 'tom');
+    assert.equal((await ask('POST', `${at}/originals/tom`)).status, 404);
+    await claude('remove_document', { name: 'Feedback' }); await ask('PUT', at, SCRIPT, lua);
+    assert.deepEqual((await ask('GET', `${at}/originals`)).got.originals, [], 'they went with their document');
   },
   async 'texts of another system'() {
     const files = { 'en.json': JSON.stringify([{ skill: 'Order', results: [{ score: 'low', text: 'Hello [Name], begin with one drawer.' }] }]), 'lt.json': JSON.stringify([{ skill: 'Order', results: [{ score: 'low', text: 'Sveiki, [Name], pradėkite nuo vieno stalčiaus.' }] }]) };

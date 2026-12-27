@@ -142,7 +142,7 @@ export function home({ E, give, feed, open, now, title, blank, sheet, done, toas
     n.select();
   }
   function remove(i) {
-    sheet(`${t('Delete')} “${i.name}”?`, 'It is kept only in this browser, so it will be gone for good.', el('div', { className: 'row' }, el('button', { onclick: done }, 'Cancel'), el('button', { onclick: () => file(i) }, 'Save to a file'), el('button', { className: 'bad', onclick: async () => { await shelf('readwrite', s => s.delete('item:' + i.id)); if (current === i.id) current = null; done(); show(); } }, 'Delete')));
+    sheet(`${t('Delete')} “${i.name}”?`, 'It is kept only in this browser, so it will be gone for good.', el('div', { className: 'row' }, el('button', { onclick: done }, 'Cancel'), el('button', { onclick: () => file(i) }, 'Save to a file'), el('button', { className: 'bad', onclick: async () => { await shelf('readwrite', s => { s.delete('item:' + i.id); s.delete('may:' + i.id); return s.delete(IDBKeyRange.bound(`old:${i.id}|`, `old:${i.id}|\uffff`)); }); if (current === i.id) current = null; done(); show(); } }, 'Delete')));
   }
   function earlier(i) {
     // A document made by hand has no lines to compare. What it says is close enough.
@@ -229,5 +229,5 @@ export function home({ E, give, feed, open, now, title, blank, sheet, done, toas
   return { text, show, begin, place, visit, signed, join: far.join, fonts: far.fonts,
     /** Whether the list comes first when the page is opened: someone has to sign in, or is. */
     first: async () => !!(await get('word') || (await get('server') ?? site) && !await get('alone')),
-    hide, save, last, start, add, bring, leave: () => { current = null; body = null; }, adopt: i => { [current, body] = [i.id, i.body]; }, get listed() { return !box.hidden; }, count: async () => (await read()).length };
+    hide, save, last, start, add, bring, get id() { return current; }, leave: () => { current = null; body = null; }, adopt: i => { [current, body] = [i.id, i.body]; }, get listed() { return !box.hidden; }, count: async () => (await read()).length };
 }

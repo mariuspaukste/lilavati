@@ -18,6 +18,7 @@ Every push runs all of them on GitHub. Only what passed gets to the page and to 
 | `compare` | The PDF comparer, with changes made on purpose |
 | `moved` | Whole reports of other systems, made anew here and held against the old PDFs ([MIGRATE.md](MIGRATE.md)) |
 | `editor` `form` `home` `texts` `fonts` `charts` | The page in Chrome, with clicks and keys, also at the size of a phone |
+| `originals` | Old PDFs of three systems dropped into the page, compared, shown on top of each other, and a list of people made into PDFs |
 | `iphone` | The same on iPhones of four sizes, with a keyboard that covers half of the page as Safari's does. Chrome plays the phone; no real one is asked |
 | `mcp` `api` `app` | What Claude and programs talk to. The API is held against its own OpenAPI description: an operation that isn't tested is a fault |
 | `together` `server` `private` `login` | Several people at once, documents of a server, who may see what, signing in |
@@ -30,4 +31,6 @@ Every push runs all of them on GitHub. Only what passed gets to the page and to 
 - **Never change what is expected** to make a test pass, unless the expectation was wrong. Then say in the commit why.
 - **A report that someone moved over** goes into `tests/migrate/NAME` with its payloads and old PDFs: `plan.json` is all that the test needs.
 
-`tests/all.mjs` leaves out the parts that need the engine as WebAssembly unless `dist/lilavati.wasm` is there, and says so.
+`tests/all.mjs` leaves out the parts that need the engine as WebAssembly unless `dist/lilavati.wasm` is there, and says so. `tests/api.mjs`, `tests/server.mjs` and `worker/local.mjs` also take `native` instead of a file: then the engine of `cargo build --examples` answers.
+
+`ROUNDS=1500 cargo test --release --test compare` reads some twelve thousand damaged PDFs.

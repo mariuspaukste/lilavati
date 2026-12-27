@@ -2,7 +2,7 @@
 
 A template engine with a drag-and-drop editor, for reports, dashboards and websites. Design a page once, fill it with any data, and get an interactive page, a plain website or a clean PDF.
 
-Written in Rust with **no third-party crates**, compiled to WASM, and drawn on a canvas. The page brings two JavaScript libraries for those who want them, [ECharts and D3](docs/CHARTS.md); they are fetched only by documents that use them. You can edit it by hand, with Lua, through MCP, or by asking Claude on the page.
+Written in Rust with **no third-party crates**, compiled to WASM, and drawn on a canvas. The page brings two JavaScript libraries for those who want them, [ECharts and D3](docs/CHARTS.md); they are fetched only by documents that use them. A third, PDF.js, draws the PDFs of other systems when you [compare them with the new ones](docs/COMPARE.md). You can edit it by hand, with Lua, through MCP, or by asking Claude on the page.
 
 ## How it works
 

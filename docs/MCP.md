@@ -144,6 +144,20 @@ Fonts beside sans, serif and mono, for all documents. do = add brings one in fro
 | `url` | string |  |
 | `name` | string | the family it will be known by, if not its own name |
 
+## compare
+
+The open document against PDFs that another system made, for moving reports over exactly. Each original is one person: their payload and the old PDF. The person puts them there in the page (Menu > Compare with originals), or a program over HTTP. Without name: how each one stands, compared anew where the script changed, with your changes that still wait. With name: what differs in that one, in words, with places to look for in the script. With page: a picture of that page of the original, to see how it should look. do = payload gives a person's data, to look at or to set it. do = may sets what may differ in all: words as patterns (* is anything, # a digit) in ignore, areas as [page or 0, left, top, width, height] in points, and tolerance in points, 2 as usual.
+
+| Argument | Type | |
+|---|---|---|
+| `do` | `compare`, `payload`, `may` |  |
+| `name` | string | of the person |
+| `page` | integer |  |
+| `payload` |  | with do = payload: the data to set |
+| `ignore` | array of strings |  |
+| `areas` | array of arrays |  |
+| `tolerance` | number |  |
+
 ## remove_document
 
 Delete a document for good. Ask the person first.

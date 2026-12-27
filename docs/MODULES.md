@@ -30,6 +30,7 @@ The engine: documents, layout, drawing, PDF. It has no script language of its ow
 | [`check.rs`](../crates/core/src/check.rs) | Looks a document over as a reader would meet it: on a page, on a phone and on paper. Finds words that overlap, are hidden, cut off, tiny, faint or missing from the fonts, so that nobody has to look through every page. |
 | [`column.rs`](../crates/core/src/column.rs) | Columns of a data table, stored by type. Numbers sit in plain arrays and repeated words are kept once, so large tables stay small and quick to scan. |
 | [`commands.rs`](../crates/core/src/commands.rs) | The commands that the page, Lua, MCP and Claude share. |
+| [`compare.rs`](../crates/core/src/compare.rs) | Whether two PDFs say the same, in the same places, in the same letters, with the same lines and fills around. The page, Claude, the server and the command line all ask here. docs/COMPARE.md says what is measured. |
 | [`crypt.rs`](../crates/core/src/crypt.rs) | A password for a PDF: SHA-2 (FIPS 180-4), AES (FIPS 197) and the way in which ISO 32000-2 uses them (7.6, revision 6, AES with 256 bits). |
 | [`css.rs`](../crates/core/src/css.rs) | The part of CSS that is drawn: selectors, media, variables, and values. |
 | [`csv.rs`](../crates/core/src/csv.rs) | Reads CSV files the way people have them: with commas, semicolons or tabs, "1 234,50 €" or "$1,234.50", and dates such as 24.12.2026. How a column is written is decided from the whole column. If its cells disagree or could mean two things, they stay as they are. |
@@ -65,6 +66,7 @@ The engine: documents, layout, drawing, PDF. It has no script language of its ow
 | [`pdf/file.rs`](../crates/core/src/pdf/file.rs) | The finished file: pages, pictures, links, bookmarks and what it says about itself. |
 | [`pdf/font.rs`](../crates/core/src/pdf/font.rs) | Fonts inside a PDF, with only the letters that are used. |
 | [`pdf/objects.rs`](../crates/core/src/pdf/objects.rs) | The pieces that a PDF file is made of: numbered objects, streams, strings. |
+| [`pdf/read.rs`](../crates/core/src/pdf/read.rs) | Reads PDFs of any maker, as far as comparing them needs it: every word with its place, size, weight and color, and the lines, fills and pictures around them. Nothing is drawn here. |
 | [`pdf/tags.rs`](../crates/core/src/pdf/tags.rs) | What is what, for screen readers and for copying text in order (PDF/UA). |
 | [`picture.rs`](../crates/core/src/picture.rs) | Pages as pixels, without a browser: so that Claude can see what it made, and tests can compare the page with the PDF. |
 | [`props.rs`](../crates/core/src/props.rs) | Element properties: reading, checking and default values. |
@@ -170,6 +172,7 @@ The page.
 | [`home.js`](../web/home.js) | The listing page. Someone who is signed in has the templates in the database of a server, see server.js. Without that they are kept in this browser: made, opened, copied, renamed, brought in and taken out here. Changes save themselves, and a few earlier states of each are kept. |
 | [`i18n.js`](../web/i18n.js) | The language of the app itself. Each is one JSON file in i18n/, with the English phrase and what it is in that language; {0} stands for what is filled in. A phrase that is missing stays English. To add a language, add a file and a line in i18n/index.json. |
 | [`live.js`](../web/live.js) | Live versions of elements, above the canvas. The engine always has a still version to draw; this only takes over while something is really running, so a page that can't run frames still shows every document whole. |
+| [`originals.js`](../web/originals.js) | The document beside PDFs that another system made. Each person has a payload and an old PDF. For all of them at once it is told what still differs, and one can be looked at with both PDFs beside or on top of each other. Without old PDFs it makes the PDFs for a list of people. |
 | [`paint.js`](../web/paint.js) | The words of a script: their places, and their colors. |
 | [`server.js`](../web/server.js) | Signing in, and the documents that are kept in the database of a server, such as the one that Claude writes to: the list, who may open them, and the owner's tables. |
 | [`texts.js`](../web/texts.js) | The narrative library of a document: every text by score, a try-out with any facts, what is missing, and the way to translators and back. |
@@ -186,6 +189,7 @@ The server on Cloudflare.
 | [`api.js`](../worker/api.js) | The same documents over plain HTTP, for programs that aren't Claude: send a payload, get a PDF. MCP describes its own tools; this is described by OpenAPI. |
 | [`index.js`](../worker/index.js) | Lilavati for Claude, on Cloudflare: an MCP server and documents that open live in the page. Everything is behind a secret in the address. |
 | [`links.js`](../worker/links.js) | Who may open what. Every document has three links that follow from the secret of the server, and any number of others that are given out one by one, with an end or without. Both kinds can be cancelled. |
+| [`originals.js`](../worker/originals.js) | PDFs that another system made, kept with the document that has to give the same: for each person the payload and the old PDF. Whoever changes the script sees for all of them at once what still differs. |
 | [`owner.js`](../worker/owner.js) | The owner signs in with a passkey: the fingerprint, face or code of a device. Until there is one, the owner's link alone opens the list, and whoever has it may add the first. After that only someone signed in can add another. |
 | [`shelf.js`](../worker/shelf.js) | What the owner's page on the list asks for: documents, links, tables and queries, and signing in. The key in the address is the owner's, and once there is a passkey, a word from it has to come along. |
 | [`space.js`](../worker/space.js) | Documents that Claude and people work on together. This part knows nothing of Cloudflare: it gets the engine, a place to keep things and a way to send. |

@@ -17,6 +17,7 @@ import { texts } from './texts.js';
 import { home as listing, keep as store } from './home.js';
 import { fonts } from './fonts.js';
 import { versions, waiting } from './history.js';
+import { far as onServer, near as inBrowser, originals } from './originals.js';
 import { theme, THEMES } from './theme.js';
 
 // ---- start the engine
@@ -1230,6 +1231,9 @@ $('mode').onclick = () => {
 $('fillbar').onclick = () => { propsOpen = !propsOpen; propsKey = ''; changed(); };
 const talk = chat($('chat'), { engine: E, el, icon: n => icon(ICONS[n]), changed, close: () => { $('chat').hidden = true; changed(); } });
 $('ask').onclick = () => { $('chat').hidden = !$('chat').hidden; changed(); if (!$('chat').hidden) talk.open(); };
+/** Old PDFs are kept beside the document: on its server, or in this browser. */
+const olds = originals({ E, sheet, done, toast, pop, download, fileName, settled: async () => { code.flush(); if (!shared) await shelf.save(); if (state.script && /\becharts\b/.test(E.text('@save'))) await charts.load().catch(() => {}); },
+  store: () => shared?.may === 'edit' ? onServer(String(shared.address).replace(/^ws/, 'http').replace('/live/', '/originals/')) : inBrowser(store, shelf.id ?? state.title) });
 $('menu').onclick = () => {
   const r = $('menu').getBoundingClientRect();
   if (limited) return pop([r.right, r.bottom], [['Fit to screen', fit], ['Export PDF', () => exportPdf()], ['Export picture', exportPng, null, 'PNG'], ['Save', save, null, '.lua']], true);
@@ -1242,7 +1246,8 @@ $('menu').onclick = () => {
     ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''],
     ['Settings and components', () => { tab = 'settings'; if (mode === 'script') setMode('fill'); propsOpen = true; propsKey = ''; changed(); }],
     ['Fonts', () => letters.open()],
-    ['Check layout', checkSheet], '-',
+    ['Check layout', checkSheet],
+    ['Compare with originals', olds.open, null, 'old PDFs, many people'], '-',
     ['Export PDF', () => exportPdf()],
     further('Export', [
       ...(choice().length ? [['PDF in each language', eachTongue, null, '.zip']] : []),

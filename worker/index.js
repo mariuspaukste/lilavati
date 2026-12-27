@@ -10,6 +10,7 @@ import { keyring, PARTS } from './links.js';
 import { Tables } from './tables.js';
 import { Owner } from './owner.js';
 import { shelf } from './shelf.js';
+import { serve } from './originals.js';
 
 const say = (body, status = 200) => new Response(body, { status, headers: { 'content-type': 'text/plain; charset=utf-8' } });
 
@@ -101,9 +102,10 @@ export class SpaceObject extends DurableObject {
     if (role === 'link') {
       key = decodeURIComponent(rest.shift());
       let name = '';
-      try { name = decodeURIComponent(rest[0] === 'font' ? rest[1] : rest[0] === 'live' ? rest.slice(1).join('/') : (rest[0] ?? '').replace(/\.\w+$/, '')); } catch { /* no name */ }
+      try { name = decodeURIComponent(rest[0] === 'font' ? rest[1] : rest[0] === 'live' ? rest.slice(1).join('/') : rest[0] === 'originals' ? rest[1] : (rest[0] ?? '').replace(/\.\w+$/, '')); } catch { /* no name */ }
       // Everyone knows this address of the owner's part, so it opens only with a passkey.
       role = key === 'me' && PARTS.includes(rest[0]) ? 'me' : await this.ring.role(key, name);
+      if (rest[0] === 'originals' && request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST, PUT, DELETE', 'access-control-allow-headers': 'content-type' } });
       if (!role) return say('Not found', 404);
     }
     const [what, ...more] = rest;
@@ -122,6 +124,11 @@ export class SpaceObject extends DurableObject {
       return r ? Response.json(r, { headers: session ? { 'mcp-session-id': session } : {} }) : new Response(null, { status: 202 });
     }
     if (role === 'claude') return say('Not found', 404);
+    // Old PDFs of a document, for those who may change it.
+    if (what === 'originals' && role === 'edit') {
+      try { return await serve(space, request, ...more.slice(0, 2).map(decodeURIComponent), more.slice(2).join('/')) ?? say('Not found', 404); }
+      catch (e) { space.open = null; return Response.json({ error: e.message }, { status: e.status ?? 422, headers: { 'access-control-allow-origin': '*' } }); }
+    }
     if (role === 'shelf' || role === 'me') return shelf(space, this.owner, request, what, more, new URL(this.env.PAGE).origin, role === 'shelf');
     try {
       if (what === 'live') {

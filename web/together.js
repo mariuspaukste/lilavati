@@ -79,6 +79,7 @@ export function together({ E, address, start, update, busy, say, status, library
   };
   const asked = new Map();
   const api = {
+    address,
     /** Claude's changes that wait: keep them, or not. */
     decide(keep, time) { ws.send(JSON.stringify({ type: 'decide', keep, time })); },
     /** Something about earlier versions. */

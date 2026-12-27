@@ -1,5 +1,6 @@
 // The same documents over plain HTTP, for programs that aren't Claude: send a
 // payload, get a PDF. MCP describes its own tools; this is described by OpenAPI.
+import { serve } from './originals.js';
 const FORMATS = { pdf: ['application/pdf', 'The document as a PDF (PDF/A-2a, PDF/UA-1)'], html: ['text/html', 'One web page that needs nothing else'], lua: ['text/x-lua', 'The script itself'] };
 const text = (description, type = 'string') => ({ description, schema: { type } });
 const problem = description => ({ description, content: { 'application/json': { schema: { $ref: '#/components/schemas/Problem' } } } });
@@ -30,6 +31,20 @@ export const openapi = {
     },
     '/api/render/{format}': { parameters: [format], post: { operationId: 'render', summary: 'Make something from a script without keeping it', requestBody: { required: true, content: json({ allOf: [{ $ref: '#/components/schemas/Fill' }, { type: 'object', required: ['script'], properties: { script: { type: 'string', description: 'The Lua script' } } }] }) }, responses: { 200: made, 422: problem('The script has a mistake, and where') } } },
     '/api/documents/{name}/versions': { parameters: [name], get: { operationId: 'versions', summary: 'What happened to a document, the newest first', responses: { 200: { description: 'Its versions', content: json({ type: 'array', items: { $ref: '#/components/schemas/Version' } }) }, 404: problem('There is no such document') } } },
+    '/api/documents/{name}/many': { parameters: [name], post: { operationId: 'fillMany', summary: 'PDFs for many people at once, as one .zip', description: 'A payload that the script can\'t work with doesn\'t stop the others. It stands in mistakes.json in the .zip.', requestBody: { required: true, content: json({ type: 'object', required: ['payloads'], properties: { payloads: { type: 'array', minItems: 1, maxItems: 200, items: payload }, name: { type: 'string', description: 'How the files are called: {n} counts, {customer.id} is a field of the payload', default: '{n}' }, settings: { type: 'object', additionalProperties: true }, language: { type: 'string' } } }) }, responses: { 200: { description: 'The PDFs', content: { 'application/zip': { schema: { type: 'string', format: 'binary' } } } }, 400: problem('The payloads are missing'), 404: problem('There is no such document') } } },
+    '/api/documents/{name}/originals': {
+      parameters: [name],
+      get: { operationId: 'originals', summary: 'PDFs that another system made, and how the document stands against them', responses: { 200: { description: 'All of them, and what may differ', content: json({ $ref: '#/components/schemas/Originals' }) }, 404: problem('There is no such document') } },
+      post: { operationId: 'compareAll', summary: 'Compare all that aren\'t compared since the last change, as many as fit in 15 seconds', responses: { 200: { description: 'How they stand. If left isn\'t 0, ask again', content: json({ $ref: '#/components/schemas/Originals' }) }, 404: problem('There is no such document') } },
+      put: { operationId: 'mayDiffer', summary: 'What may differ in all of them', requestBody: { required: true, content: json({ $ref: '#/components/schemas/May' }) }, responses: { 200: { description: 'As it is kept', content: json({ $ref: '#/components/schemas/May' }) }, 404: problem('There is no such document') } },
+    },
+    '/api/documents/{name}/originals/{original}': {
+      parameters: [name, { name: 'original', in: 'path', required: true, ...text('Whose it is, such as "asha"') }],
+      post: { operationId: 'compareOne', summary: 'Everything that one of them differs in', responses: { 200: { description: 'docs/COMPARE.md tells what is measured', content: json({ $ref: '#/components/schemas/Compared' }) }, 404: problem('There is no such original'), 422: problem('There is only a payload') } },
+      delete: { operationId: 'dropOriginal', summary: 'Take one away', responses: { 200: { ...gone }, 404: problem('There is no such original') } },
+    },
+    '/api/documents/{name}/originals/{original}/pdf': { parameters: [name, { name: 'original', in: 'path', required: true, ...text('Whose it is, such as "asha"') }], put: { operationId: 'putOriginal', summary: 'Add or replace the old PDF of a person', requestBody: { required: true, content: { 'application/pdf': { schema: { type: 'string', format: 'binary' } } } }, responses: { 200: { description: 'Kept', content: gone.content }, 404: problem('There is no such document'), 422: problem('It is no PDF') } } },
+    '/api/documents/{name}/originals/{original}/payload': { parameters: [name, { name: 'original', in: 'path', required: true, ...text('Whose it is, such as "asha"') }], put: { operationId: 'putOriginalPayload', summary: 'Add or replace the data of a person', requestBody: { required: true, content: json(payload) }, responses: { 200: { description: 'Kept', content: gone.content }, 404: problem('There is no such document'), 422: problem('It is no JSON') } } },
     '/api/narrative': { post: { operationId: 'narrative', summary: 'Texts of another system as a library, by rules or by guessing', description: 'JSON, XML, CSV or Excel of any shape. Nothing is kept: put the csv into a script as texts("library", [==[ … ]==]). docs/MIGRATE.md tells of the rules.', requestBody: { required: true, content: json({ type: 'object', required: ['files'], properties: { files: { type: 'object', description: 'Content by file name', additionalProperties: true }, rules: { type: 'object', additionalProperties: true } } }) }, responses: { 200: { description: 'What was found', content: json({ type: 'object', required: ['csv', 'rows', 'languages', 'rules', 'ways', 'notes'], properties: { csv: { type: 'string' }, rows: { type: 'integer' }, languages: { type: 'array', items: { type: 'string' } }, rules: { type: 'object' }, ways: { type: 'array', items: { type: 'object' } }, notes: { type: 'array', items: { type: 'string' } } } }) }, 422: problem('They can’t be read, or the rules take nothing') } } },
     '/api/fonts': { get: { operationId: 'fonts', summary: 'The fonts beside sans, serif and mono', responses: { 200: { description: 'All of them, one for each style', content: json({ type: 'array', items: { $ref: '#/components/schemas/Font' } }) } } } },
     '/api/fonts/{name}': { parameters: [{ name: 'name', in: 'path', required: true, ...text('The family it will be known by, such as "Lato"') }], put: { operationId: 'putFont', summary: 'Add a font file, .ttf or .woff. Whether it is bold or italic is read from it', requestBody: { required: true, content: { 'font/ttf': { schema: { type: 'string', format: 'binary' } } } }, responses: { 200: { description: 'Added', content: json({ $ref: '#/components/schemas/Font' }) }, 422: problem('It is no font, or one that can’t be used') } }, delete: { operationId: 'deleteFont', summary: 'Take all styles of a font away', responses: { 200: gone, 422: problem('There is no such font') } } },
@@ -41,6 +56,10 @@ export const openapi = {
   components: {
     securitySchemes: { key: { type: 'http', scheme: 'bearer', description: 'The KEY of this server, as set in Cloudflare' } },
     schemas: {
+      Original: { type: 'object', required: ['name', 'payload', 'original', 'is'], properties: { name: { type: 'string' }, payload: { type: 'boolean' }, original: { type: 'boolean', description: 'Whether its old PDF is there' }, pictures: { type: 'integer' }, is: { type: 'string', enum: ['same', 'close', 'different', 'failed', 'waiting', 'no original'] }, score: { type: 'number' }, pages: { type: 'array', items: { type: 'integer' } }, gone: { type: 'integer', description: 'words only in the original' }, added: { type: 'integer' }, moved: { type: 'integer' }, styles: { type: 'integer' }, things: { type: 'integer' }, error: { type: 'string' }, rev: { type: 'integer' } } },
+      May: { type: 'object', properties: { tolerance: { type: 'number', description: 'points, 2 as usual' }, ignore: { type: 'array', items: { type: 'string' }, description: 'Words. * is anything, # a digit' }, areas: { type: 'array', items: { type: 'array', items: { type: 'number' } }, description: '[page or 0 for all, left, top, width, height] in points' } } },
+      Originals: { type: 'object', required: ['originals'], properties: { originals: { type: 'array', items: { $ref: '#/components/schemas/Original' } }, may: { $ref: '#/components/schemas/May' }, left: { type: 'integer' } } },
+      Compared: { type: 'object', required: ['is', 'score'], properties: { is: { type: 'string', enum: ['same', 'close', 'different', 'failed'] }, score: { type: 'number' }, error: { type: 'string' }, told: { type: 'string', description: 'The differences in words' }, text: { type: 'number', description: '% of words alike' }, placed: { type: 'number' }, styled: { type: 'number' }, drawn: { type: 'number' } }, additionalProperties: true },
       Problem: { type: 'object', required: ['error'], properties: { error: { type: 'string', description: 'What is wrong, in words' }, line: { type: 'integer', description: 'The line of the script, if it is there' } } },
       Document: { type: 'object', required: ['name', 'changed'], properties: { name: { type: 'string' }, changed: { type: 'string', format: 'date-time' } } },
       Saved: { type: 'object', required: ['name', 'pages'], properties: { name: { type: 'string' }, pages: { type: 'integer' } } },
@@ -60,7 +79,7 @@ const answer = (body, status = 200) => Response.json(body, { status, headers: { 
 
 /** One request below /api. `space` holds the engine and the documents. */
 export async function api(space, request, path) {
-  const E = space.E, [what, n, form] = path.map(decodeURIComponent);
+  const E = space.E, [what, n, form, ...rest] = path.map(decodeURIComponent);
   const body = async () => { try { const j = JSON.parse(await request.text() || '{}'); if (!j || typeof j !== 'object' || Array.isArray(j)) throw 0; return j; } catch { throw new Wrong(400, 'the body has to be a JSON object'); } };
   const mistake = () => { const m = E.call('@state').mistake; if (m) throw new Wrong(422, m.what, m.line || undefined); };
   const load = () => { if (!space.info(n)) throw new Wrong(404, `there is no document "${n}"`); space.load(n); };
@@ -82,6 +101,19 @@ export async function api(space, request, path) {
     if (what === 'documents' && n && !form) {
       if (m === 'GET') { load(); const s = E.call('@state'); return answer({ name: n, pages: s.page.count, settings: s.settings.filter(s => s.type !== 'panel'), payload: E.call('payload', {}) ?? undefined }); }
       if (m === 'PUT') return answer({ name: n, pages: space.save(n, await request.text(), mistake) });
+    }
+    if (what === 'documents' && n && form === 'originals') {
+      let r;
+      try { r = await serve(space, request, n, rest[0], rest.slice(1).join('/')); } catch (e) { throw new Wrong(e.status ?? 422, e.message); }
+      if (r) return r;
+      throw new Wrong(404, 'there is nothing here. /openapi.json tells what there is');
+    }
+    if (what === 'documents' && n && form === 'many' && m === 'POST') {
+      const a = await body();
+      if (!space.info(n)) throw new Wrong(404, `there is no document "${n}"`);
+      if (!Array.isArray(a.payloads) || !a.payloads.length || a.payloads.length > 200) throw new Wrong(400, 'payloads is a list of 1 to 200 payloads');
+      const r = space.originals.many(n, a);
+      return new Response(r.zip, { headers: { 'content-type': 'application/zip', 'cache-control': 'no-store', 'x-made': `${r.made}`, 'x-mistakes': `${r.bad.length}` } });
     }
     if (what === 'documents' && form && (m === 'GET' || m === 'POST')) { const a = m === 'POST' ? await body() : {}; load(); return fill(a, form); }
     if (what === 'fonts') {

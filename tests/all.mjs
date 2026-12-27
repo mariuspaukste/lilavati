@@ -7,18 +7,18 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 
 const root = new URL('..', import.meta.url).pathname, args = process.argv.slice(2), only = args.filter(a => !a.startsWith('-')), fast = args.includes('--fast');
-const URL_ = 'http://127.0.0.1:8080/?native', wasm = root + 'dist/lilavati.wasm', cli = root + 'target/release/lilavati';
+const URL_ = 'http://127.0.0.1:8080/?native', wasm = existsSync(root + 'dist/lilavati.wasm') ? root + 'dist/lilavati.wasm' : 'native', cli = root + 'target/release/lilavati';
 const has = c => spawnSync(c, ['--version']).error === undefined;
 const page = n => ({ run: ['node', `tests/${n}.mjs`, URL_], needs: 'server' });
 const PARTS = {
   engine: { run: ['cargo', 'test', '--release', '--workspace'], slow: true },
-  html: page('html'), editor: page('editor'), iphone: page('iphone'), form: page('form'), home: page('home'), texts: page('texts'), fonts: page('fonts'), charts: { run: ['node', 'tests/charts.mjs', 'dist', wasm], needs: 'wasm' },
+  html: page('html'), editor: page('editor'), iphone: page('iphone'), form: page('form'), home: page('home'), originals: page('originals'), texts: page('texts'), fonts: page('fonts'), charts: { run: ['node', 'tests/charts.mjs', 'dist', wasm], needs: 'wasm' },
   langs: { run: ['sh', '-c', 'cargo run --release -q -p lilavati-core --example langs -- zebra ördög þing apple | node crates/core/examples/langs.mjs'] },
   shape: { run: ['node', 'tests/shape.mjs'] },
   pdf: { run: ['python3', 'tests/pdf.py', cli], slow: true },
   compare: { run: ['python3', 'tests/compare.py'] },
   moved: { run: ['python3', 'tests/migrate/all.py'] },
-  mcp: { run: ['node', 'tests/mcp.mjs', wasm], needs: 'wasm' }, api: { run: ['node', 'tests/api.mjs', wasm], needs: 'wasm' }, app: { run: ['node', 'tests/app.mjs', wasm], needs: 'wasm' },
+  mcp: { run: ['node', 'tests/mcp.mjs', wasm], needs: 'wasm' }, api: { run: ['node', 'tests/api.mjs', wasm] }, app: { run: ['node', 'tests/app.mjs', wasm], needs: 'wasm' },
   together: { run: ['node', 'worker/test.mjs', wasm], needs: 'wasm' }, server: { run: ['node', 'tests/server.mjs', 'dist', wasm], needs: 'wasm' }, private: { run: ['node', 'tests/private.mjs', 'dist', wasm], needs: 'wasm' }, login: { run: ['node', 'tests/login.mjs', 'dist', wasm], needs: 'wasm' },
 };
 for (const o of only) if (!PARTS[o]) { console.error(`there is no part ${o}. There are ${Object.keys(PARTS).join(', ')}`); process.exit(2); }

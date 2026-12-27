@@ -2,6 +2,7 @@
 // of Cloudflare: it gets the engine, a place to keep things and a way to send.
 import { VIEW } from './view.js';
 import { diff, told } from '../web/diff.js';
+import { Originals } from './originals.js';
 /** So many versions are kept of each document, and those that somebody wants to keep. The list of what happened goes back further. */
 const KEEP = 100, LOG = 500;
 const HELP = 'Reports, dashboards and small websites, kept online. Each is one Lua script. Open one by name (this also starts a new one), read help once, then write_script or edit_script. Everyone who has the link sees each change at once and can edit too. Things that repeat go into component(…); a document that says library() shares its components, and others use("its name"). Expose what others may change, such as brand color, logo and names, as settings: the customize link shows only those, with controls you may draw in HTML. Where others should add things themselves, put a slot(…) and components they can search. Data that nobody else may see goes into tables, and a document gets only the answers of queries that it may ask. For a link to one person, which ends or can be cancelled, there is share. Look at the picture after a change, fix what the check finds, then use show, so that the person sees the page and its script in the chat, and give the edit link. Your changes to a document that was there before this chat wait until the person agrees: tell them in a few words what changes, and use keep_changes only after their yes.';
@@ -26,6 +27,7 @@ const OWN = [
   tool('tables', 'The owner\'s private SQL tables, to look after and to work on. They are kept apart from all documents, which get only the answers of queries. Without do: names, columns and numbers of rows. do = put makes or replaces a whole table from CSV with a heading. do = add puts more rows from CSV at its end, columns found by name. do = change runs one INSERT, UPDATE or DELETE and says how many rows it touched. do = undo brings back the rows from before the last put, add or change. To look at rows, use queries with do = try. Before you delete or overwrite rows that you didn\'t make, say which and how many, and ask.', { do: { type: 'string', enum: ['list', 'put', 'add', 'change', 'undo', 'remove'] }, name: { type: 'string', description: 'letters, digits and _' }, csv: { type: 'string' }, sql: { type: 'string', description: 'for change' } }, [], { destructiveHint: true }),
   tool('queries', 'SQL questions (SQLite, SELECT only) to the owner\'s tables, each with a name. A document asks one with data("sales", { query = "Sales by month" }) and gets the answer as a table, never the SQL or what is behind it. Everyone with a link to the document can get at the whole answer, so add things up and leave out names of people who aren\'t shown. do = try shows the first rows. do = set keeps one for the documents in the list, or the open one. Answers follow the tables.', { do: { type: 'string', enum: ['list', 'try', 'set', 'remove'] }, name: { type: 'string' }, sql: { type: 'string' }, documents: { type: 'array', items: { type: 'string' }, description: 'names of documents that may ask it, or "*" for all' } }, [], { destructiveHint: true }),
   tool('fonts', 'Fonts beside sans, serif and mono, for all documents. do = add brings one in from the https address of a .ttf or .woff, such as https://raw.githubusercontent.com/google/fonts/main/ofl/lato/Lato-Regular.ttf, one file for each style. Then page{ font = "Lato" } or font-family in HTML. do = remove takes a family away.', { do: { type: 'string', enum: ['list', 'add', 'remove'] }, url: { type: 'string' }, name: { type: 'string', description: 'the family it will be known by, if not its own name' } }),
+  tool('compare', 'The open document against PDFs that another system made, for moving reports over exactly. Each original is one person: their payload and the old PDF. The person puts them there in the page (Menu > Compare with originals), or a program over HTTP. Without name: how each one stands, compared anew where the script changed, with your changes that still wait. With name: what differs in that one, in words, with places to look for in the script. With page: a picture of that page of the original, to see how it should look. do = payload gives a person\'s data, to look at or to set it. do = may sets what may differ in all: words as patterns (* is anything, # a digit) in ignore, areas as [page or 0, left, top, width, height] in points, and tolerance in points, 2 as usual.', { do: { type: 'string', enum: ['compare', 'payload', 'may'] }, name: { type: 'string', description: 'of the person' }, page: { type: 'integer', minimum: 1 }, payload: { description: 'with do = payload: the data to set' }, ignore: { type: 'array', items: { type: 'string' } }, areas: { type: 'array', items: { type: 'array', items: { type: 'number' } } }, tolerance: { type: 'number' } }),
   tool('remove_document', 'Delete a document for good. Ask the person first.', { name }, ['name'], { destructiveHint: true }),
 ];
 const text = (t, isError = false) => ({ content: [{ type: 'text', text: typeof t === 'string' ? t : JSON.stringify(t) }], isError });
@@ -51,6 +53,7 @@ export class Space {
     Object.assign(this, { settle, lib, example, links, tables });
     this.E = engine;
     this.store = store;
+    this.originals = new Originals(this);
     this.send = send;
     this.address = address;
     this.open = null;
@@ -298,7 +301,7 @@ export class Space {
       const { name: n, arguments: given } = m.params ?? {}, a = given && typeof given === 'object' && !Array.isArray(given) ? given : {};
       if (!OWN.some(t => t.name === n) && !this.names().includes(n)) return { jsonrpc: '2.0', id: m.id, error: { code: -32602, message: `there is no tool ${n}` } };
       try {
-        if (OWN.some(t => t.name === n)) return answer(text(await this.own(n, a, session)));
+        if (OWN.some(t => t.name === n)) { const r = await this.own(n, a, session); return answer(Array.isArray(r?.content) ? r : text(r)); }
         const at = this.current(session);
         if (this.info(at)) this.loadDraft(at); else this.create(at, session);
         if (a.script) this.feed(a.script, at);
@@ -349,6 +352,7 @@ export class Space {
     this.send(n, { type: 'gone' });
     // A new document with this name must not open for those who had the old one.
     this.links?.cancel(n);
+    this.originals.move(n, null);
     for (const q of this.queries()) if (q.documents.includes(n)) this.store.put('query:' + q.name, JSON.stringify({ ...this.query(q.name), documents: q.documents.filter(d => d !== n) }));
     return 'removed';
   }
@@ -397,6 +401,7 @@ export class Space {
     this.open = null;
     this.send(from, { type: 'gone' });
     this.links?.move(from, n);
+    this.originals.move(from, n);
     this.pass(from); this.pass(n);
     return { name: n, links: await this.address(n) };
   }
@@ -468,6 +473,29 @@ export class Space {
         if (session) this.store.put('session:' + session, want);
         const w = this.waiting(want);
         return { open: want, ...await this.address(want), script_lines: o.text.split('\n').length, ...w ? { waiting: `${w.added} lines added and ${w.removed} removed wait for the person's yes. See changes` } : {}, ...this.waits(want, session) ? { note: 'This document was there before. What you change waits until the person agrees' } : {} };
+      }
+      case 'compare': {
+        if (!this.info(at)) throw new Error('open a document first');
+        const o = this.originals, draft = !!this.draft(at), c = String(a.name ?? '').trim();
+        if (a.do === 'may') return o.setMay(at, { ...o.may(at), ...['ignore', 'areas', 'tolerance'].reduce((m, k) => a[k] === undefined ? m : { ...m, [k]: a[k] }, {}) });
+        if (a.do === 'payload') {
+          if (!c) throw new Error('say whose with name');
+          if (a.payload !== undefined) return o.put(at, c, 'payload', typeof a.payload === 'string' ? a.payload : JSON.stringify(a.payload));
+          return o.get(at, c, 'payload') ?? 'There is no payload for this one, so the sample in the script is used.';
+        }
+        if (!c) {
+          if (!o.names(at).length) return 'There are no originals yet. Ask the person to open this document in the page and drop the old PDFs, with their payloads as .json files of the same names, under Menu > Compare with originals.';
+          const { originals, left } = o.judgeAll(at, { draft });
+          return { originals: originals.map(({ rev, ...x }) => x), ...left ? { left: `${left} aren't compared yet, call again` } : {}, ...draft ? { note: 'compared with your changes that still wait' } : {} };
+        }
+        if (a.page) {
+          const b = o.get(at, c, `page/${a.page}`);
+          if (!b) return o.about(at, c) ? `There is no picture of page ${a.page}. Pictures are made when a PDF is added in the page: ${o.about(at, c).pictures ?? 0} are there.` : `There is no original "${c}". There are: ${o.names(at).slice(0, 40).join(', ')}`;
+          let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192));
+          return { content: [{ type: 'image', data: btoa(s), mimeType: 'image/jpeg' }] };
+        }
+        const r = o.judge(at, c, draft);
+        return r.error ? `failed: ${r.error}` : r.told;
       }
       case 'show': {
         const want = clean(a.name) || at;

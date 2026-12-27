@@ -78,11 +78,11 @@ impl App {
     /// Commands starting with @ are for the page; the rest are editor commands.
     pub fn exec(&mut self, name: &str, raw: &[u8]) {
         lilavati_core::fonts::of_page(&self.desk.ed.doc.page);
-        let arg = &*String::from_utf8_lossy(if name == "@unpack" { &[] } else { raw });
+        let arg = &*String::from_utf8_lossy(if matches!(name, "@unpack" | "@compare") { &[] } else { raw });
         // The phone layout is only for looking at. Everything else works on the
         // document itself, and the layout is made again from the result.
-        let flowed = !matches!(name, "@live" | "@charts" | "@drawn" | "@measured" | "@playing" | "@view" | "@boxes" | "@tip" | "@state" | "@asset" | "@font" | "@tools" | "@guide" | "@sketch") && self.desk.ed.unflow();
-        let r = if name == "@unpack" { self.desk.unpack(raw).map(|_| vec![]) } else { self.answer(name, arg) };
+        let flowed = !matches!(name, "@live" | "@charts" | "@drawn" | "@measured" | "@playing" | "@view" | "@boxes" | "@tip" | "@state" | "@asset" | "@font" | "@tools" | "@guide" | "@sketch" | "@compare") && self.desk.ed.unflow();
+        let r = if name == "@unpack" { self.desk.unpack(raw).map(|_| vec![]) } else if name == "@compare" { compared(raw) } else { self.answer(name, arg) };
         if flowed {
             self.desk.ed.reflow();
         }
@@ -118,6 +118,23 @@ impl App {
                 d.ed.doc.data.charts = self.desk.ed.doc.data.charts.clone();
                 d.open(arg)?;
                 Ok(d.ed.shot(lilavati_core::picture::View::Page, 0, 360.0, 0.0, 460.0).png)
+            }
+            // A PDF for one person, made aside: { payload, language, settings }. What is open stays as it is.
+            "@filled" => {
+                let j = Json::parse(arg)?;
+                let mut d = lilavati_script::Desk::default();
+                let own = &self.desk.ed.doc.data;
+                let (library, charts, today) = (own.library.clone(), own.charts.clone(), own.today);
+                d.ed.set_today(today);
+                d.ed.doc.data.library = library;
+                d.ed.doc.data.charts = charts.clone();
+                d.open(&self.desk.text())?;
+                d.ed.doc.data.charts = charts;
+                if let Some(l) = j.get("language").and_then(Json::str) { d.read_by(l); }
+                if let Some(Json::Obj(o)) = j.get("settings") { for (k, v) in o { d.customize(k, v)?; } }
+                if let Some(p) = j.get("payload") { d.send(p.clone())?; }
+                if let Some(m) = &d.mistake { return Err(if m.line > 0 { format!("line {}: {}", m.line, m.what) } else { m.what.to_string() }); }
+                Ok(d.ed.pdf().bytes)
             }
             // The tools that Claude has, for asking on the page itself.
             "@desk" => text(Json::Arr(lilavati_script::desk_tools()).to_string()),
@@ -458,6 +475,19 @@ mod ffi {
     pub extern "C" fn out_len() -> usize {
         APP.with_borrow(|x| x.out.len())
     }
+}
+
+/// Two PDFs: the length of a JSON, that JSON with the length of the old one and
+/// with what may differ, the old one, the new one.
+fn compared(raw: &[u8]) -> Result<Vec<u8>, String> {
+    use lilavati_core::compare::{compare, told, May};
+    let (n, rest) = raw.split_first_chunk::<4>().ok_or("nothing to compare")?;
+    let (head, rest) = rest.split_at_checked(u32::from_le_bytes(*n) as usize).ok_or("nothing to compare")?;
+    let j = Json::parse(&String::from_utf8_lossy(head))?;
+    let (old, new) = rest.split_at_checked(j.get("old").and_then(Json::num).unwrap_or(0.0) as usize).ok_or("nothing to compare")?;
+    let r = compare(old, new, &May::from(&j))?;
+    let words = told(&r);
+    Ok(r.with("told", words).to_string().into_bytes())
 }
 
 /// The fields of a payload for a menu: path, whether it's a list, and the keys
