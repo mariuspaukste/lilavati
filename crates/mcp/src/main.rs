@@ -76,6 +76,17 @@ impl Server {
     }
     /// The tools that have to do with files. None for the others.
     fn act(&mut self, name: &str, a: &Json) -> Option<Result<Answer, String>> {
+        // Old reports are many and large, so they are read from where they are.
+        if let ("port", Some(f)) = (name, a.get("folder").and_then(Json::str)) {
+            let p = Path::new(f);
+            if !p.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) { return Some(Err("folder must be inside the working folder".into())); }
+            let files = || -> Result<Vec<(String, Vec<u8>)>, String> {
+                let mut v: Vec<PathBuf> = std::fs::read_dir(self.root.join(p)).map_err(|e| format!("{f}: {e}"))?.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect(); v.sort();
+                v.into_iter().map(|p| std::fs::read(&p).map(|b| (p.file_name().unwrap_or_default().to_string_lossy().to_string(), b)).map_err(|e| e.to_string())).collect()
+            };
+            let check = a.get("do").and_then(Json::str) == Some("check");
+            return Some(files().and_then(|l| self.desk.move_over(&l, a.get("rules"), a.get("name").and_then(Json::str).unwrap_or("Report"), check)).map(Into::into));
+        }
         if !matches!(name, "documents" | "open" | "save" | "export_pdf" | "export_html") {
             // A new script may use the components of another file.
             if let Some(s) = a.get("script").and_then(Json::str) {

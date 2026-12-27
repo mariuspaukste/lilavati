@@ -7,6 +7,10 @@
 use crate::image::{inflate, unfilter};
 use std::collections::HashMap;
 use std::rc::Rc;
+pub mod trace;
+mod glyphs;
+pub mod sketch;
+pub mod typeface;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Obj { Null, Bool(bool), Num(f64), Str(Vec<u8>), Name(String), Arr(Vec<Obj>), Dict(Rc<Dict>), Ref(u32), Stream(Rc<Dict>, usize, usize, [u32; 2]), Op(String) }
@@ -561,6 +565,39 @@ fn joined(mut all: Vec<Thing>) -> Vec<Thing> {
         all = out;
     }
     all
+}
+
+/// Each page: its instructions, what they need, how it is turned, and its size.
+fn sheets(f: &File, each: &mut dyn FnMut(&[u8], Rc<Dict>, M, [f64; 2])) -> Result<(), String> {
+    let root = f.tops.iter().rev().find_map(|t| { let d = f.dict(t.get("Root")); d.contains_key("Pages").then_some(d) }).or_else(|| f.objs.values().find_map(|o| if let Obj::Dict(d) = o { (f.name(d.get("Type")) == "Catalog").then(|| d.clone()) } else { None })).ok_or("no pages can be found in this PDF")?;
+    let mut n = 0;
+    // The tree of pages. What a branch says holds for all its pages.
+    let mut todo = vec![(root.get("Pages").cloned().unwrap_or(Obj::Null), Dict::new(), 0)];
+    while let Some((o, mut had, deep)) = todo.pop() {
+        let d = f.dict(Some(&o));
+        for k in ["Resources", "MediaBox", "CropBox", "Rotate"] { if let Some(v) = d.get(k) { had.insert(k.into(), v.clone()); } }
+        if d.contains_key("Kids") { if deep < 50 { for k in f.list(d.get("Kids")).into_iter().rev() { todo.push((k, had.clone(), deep + 1)); } } continue; }
+        if d.is_empty() || n >= 5000 { continue; }
+        let mut b = f.nums(had.get("CropBox"));
+        if b.len() != 4 { b = f.nums(had.get("MediaBox")); }
+        if b.len() != 4 { b = vec![0.0, 0.0, 612.0, 792.0]; }
+        let (x0, y0, x1, y1) = (b[0].min(b[2]), b[1].min(b[3]), b[0].max(b[2]), b[1].max(b[3]));
+        let (w, h) = (x1 - x0, y1 - y0);
+        // From the top left, with the page turned as it is shown.
+        let (m, size) = match (f.num(had.get("Rotate")).unwrap_or(0.0) as i64).rem_euclid(360) {
+            90 => ([0.0, 1.0, 1.0, 0.0, -y0, -x0], [h, w]),
+            180 => ([-1.0, 0.0, 0.0, 1.0, x1, -y0], [w, h]),
+            270 => ([0.0, -1.0, -1.0, 0.0, y1, x1], [h, w]),
+            _ => ([1.0, 0.0, 0.0, -1.0, -x0, y1], [w, h]),
+        };
+        n += 1;
+        let c = f.get(d.get("Contents"));
+        let mut code = vec![];
+        for s in if let Obj::Arr(a) = c { a } else { vec![c] } { if let Some(b) = f.bytes(Some(&s)) { code.extend(b); code.push(b'\n'); } }
+        each(&code, f.dict(had.get("Resources")), m, size);
+    }
+    if n == 0 { return Err("no pages can be found in this PDF".into()); }
+    Ok(())
 }
 
 /// Everything that a PDF says and shows.

@@ -993,6 +993,21 @@ Listening,tip,1-3,Say back what you heard.,"Pakartokite, ką išgirdote."
 text(say("skills", { skill = "Listening", part = "line", score = 8, name = "Rasa" }))
 ```
 
+## Porting old reports {port}
+> porting
+Work with the tool `port`. It learns from old PDFs and data, and you repair what it couldn't learn. Always go on until `port` with `do = "check"` says that all are the same.
+
+1. **Collect.** The old PDFs of three or more people, better eight to twenty; for each the payload with the same file name (`ada.pdf`, `ada.json`); the narratives as they were exported (Excel, CSV, JSON, XML); font files, if they can be had. Ask for people with the lowest and the highest scores, long names, short and long lists, and each language. One PDF alone gives an exact shell with a named place for each text, and the rest can follow.
+2. **Shell.** `port` with the files. Drawings become SVG, letters become fonts, texts go into the table `words`, one row for each place such as `p2_7`.
+3. **Narratives.** The library goes into the table `library`, a row for each text with its conditions. If the texts aren't found, the rules were guessed wrong: give `rules`, as for the tool `narrative`.
+4. **Data.** The table `from` says what stands in which place: facts for a narrative, or a field of the payload. `filled` says what stands for names in braces. A rule that fits several fields is a guess. Settle it with more people, or ask.
+5. **Compare and repair.** Read the list from the top: places that are wrong for the most people come first. Look at the original and the new page, change the rule with edit_script, `port` with `do = "check"`, and again. Repair rules, never a single person. What the tool leaves to you is mostly this: rows that depend on several fields, lists in a grid, texts that run over to the next page, a score that is worked out from others.
+6. **Prove.** Give people that weren't used yet, with `do = "check"`: it counts them by themselves. Letters that no PDF had are named there. Ask for the font file then.
+7. **Translate.** The narratives can be taken out for translators and brought back, and the report stays the same script. The tool `texts` with `name = "library"`: `do = "language", to = "de"` adds the language, `do = "xliff", to = "de"` gives a file for a translator's program (`csv` one for a spreadsheet), `do = "take", file = …` brings it back and says what looks wrong, such as a lost name in braces. Do the same with `name = "words"`, which holds headings and labels. Give the real font file to `port` before that: the letters in old PDFs are only those that were used, so ä, ß or ė may be missing, and the check names them. Then `tryout` in that language, because translated texts are longer, and compare with an original in that language if there is one.
+8. **Hand over.** Say how many people were compared, how many were the same, and what stays open. Don't say that it is exact for what wasn't compared.
+
+A finished Word file goes through `import` with places, and its texts are bound to the narratives in the same way.
+
 ## Bringing reports over {migrate}
 Reports of another system come over in this order: narratives, payload, layout, fonts, comparison.
 The tool `narrative`, `POST /api/narrative`, Import under Texts and `lilavati narrative FILES` read texts from JSON, XML, CSV or Excel of any shape, in one file or one for each language. Without rules they guess them and show every way that leads to a text. Then put the rules right:
