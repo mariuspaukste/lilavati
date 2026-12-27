@@ -380,6 +380,13 @@ fn setup(l: &mut Lua<Host>) {
         let places = a.get(2).and_then(Value::int).map(|d| d.clamp(0, 12) as usize);
         Ok(Value::from(l.host.lang.money(v, &currency, places)).into())
     });
+    // A share as people write it: percent(0.38) is 38%, and 38 % where a space stands before the sign.
+    l.set_native("percent", |l, a| {
+        let Some(v) = (!blank(a)).then(|| a.first().and_then(Value::num).ok_or("percent needs a share, such as 0.38")).transpose()?.filter(|v| v.is_finite()) else { return Ok(Value::from("–").into()) };
+        let places = a.get(1).and_then(Value::int).unwrap_or(0).clamp(0, 9) as usize;
+        let far = ["de", "fr", "es", "lt", "sv", "nb", "da", "fi", "cs", "sk", "ru"].contains(&l.host.lang.code.split('-').next().unwrap_or(""));
+        Ok(Value::from(format!("{}{}%", l.host.lang.fixed(v * 100.0, places, true), if far { "\u{a0}" } else { "" })).into())
+    });
     l.set_native("_before", |l, a| {
         let t = |i: usize| a.get(i).map_or(String::new(), |v: &Value| v.show().to_string());
         Ok(Value::Bool(l.host.lang.order(&t(0), &t(1)).is_lt()).into())

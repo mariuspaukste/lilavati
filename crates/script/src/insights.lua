@@ -20,7 +20,7 @@ local function tint(c, t) return mix(c, "#ffffff", t) end
 local function dark(c) local r, g, b = bytes(c) return r * 0.3 + g * 0.59 + b * 0.11 < 150 end
 -- Colors for several series: the accent first, then others that can be told
 -- from it. Two that belong together, such as now and before, get two shades.
-function _series(accent, pair)
+function _series(accent, pair, from)
   if pair then return { accent, mix(accent, "#ffffff", 0.58) } end
   local function hue(c)
     local r, g, b = bytes(c)
@@ -30,9 +30,9 @@ function _series(accent, pair)
     return h * 60 % 360
   end
   local out, own = { accent }, hue(accent)
-  for _, c in ipairs{ "#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647" } do
-    local d = own and math.abs(hue(c) - own) or 180
-    if math.min(d, 360 - d) > 24 then out[#out + 1] = c end
+  for _, c in ipairs(from or { "#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647" }) do
+    local d = own and hue(c) and math.abs(hue(c) - own) or 180
+    if math.min(d, 360 - d) > (from and 45 or 24) then out[#out + 1] = c end
   end
   return out
 end
