@@ -12,7 +12,7 @@ const has = c => spawnSync(c, ['--version']).error === undefined;
 const page = n => ({ run: ['node', `tests/${n}.mjs`, URL_], needs: 'server' });
 const PARTS = {
   engine: { run: ['cargo', 'test', '--release', '--workspace'], slow: true },
-  html: page('html'), editor: page('editor'), form: page('form'), home: page('home'), texts: page('texts'), fonts: page('fonts'), charts: { run: ['node', 'tests/charts.mjs', 'dist', wasm], needs: 'wasm' },
+  html: page('html'), editor: page('editor'), iphone: page('iphone'), form: page('form'), home: page('home'), texts: page('texts'), fonts: page('fonts'), charts: { run: ['node', 'tests/charts.mjs', 'dist', wasm], needs: 'wasm' },
   langs: { run: ['sh', '-c', 'cargo run --release -q -p lilavati-core --example langs -- zebra ördög þing apple | node crates/core/examples/langs.mjs'] },
   shape: { run: ['node', 'tests/shape.mjs'] },
   pdf: { run: ['python3', 'tests/pdf.py', cli], slow: true },

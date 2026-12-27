@@ -92,6 +92,13 @@ export async function chrome() {
         await to('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
         for (let c = 1; c <= count; c++) for (const type of ['mousePressed', 'mouseReleased']) await to('Input.dispatchMouseEvent', { type, x, y, button, buttons: 1, clickCount: c });
       },
+      /** A finger touches here for a moment. */
+      async touch(at) {
+        const [x, y] = Array.isArray(at) ? at : await page.until(s => { const e = document.querySelector(s); if (!e) return; e.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = e.getBoundingClientRect(); return r.width && [r.x + r.width / 2, r.y + r.height / 2]; }, at);
+        await to('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+        await sleep(40);
+        await to('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      },
       async drag([x, y], [a, b]) {
         await to('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
         for (let i = 1; i <= 5; i++) await to('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + (a - x) * i / 5, y: y + (b - y) * i / 5, button: 'left', buttons: 1 });

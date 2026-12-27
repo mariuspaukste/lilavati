@@ -18,6 +18,7 @@ Every push runs all of them on GitHub. Only what passed gets to the page and to 
 | `compare` | The PDF comparer, with changes made on purpose |
 | `moved` | Whole reports of other systems, made anew here and held against the old PDFs ([MIGRATE.md](MIGRATE.md)) |
 | `editor` `form` `home` `texts` `fonts` `charts` | The page in Chrome, with clicks and keys, also at the size of a phone |
+| `iphone` | The same on iPhones of four sizes, with a keyboard that covers half of the page as Safari's does. Chrome plays the phone; no real one is asked |
 | `mcp` `api` `app` | What Claude and programs talk to. The API is held against its own OpenAPI description: an operation that isn't tested is a fault |
 | `together` `server` `private` `login` | Several people at once, documents of a server, who may see what, signing in |
 

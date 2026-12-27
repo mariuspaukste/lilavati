@@ -1133,15 +1133,36 @@ try { const s = localStorage.getItem('lilavati.split'); if (/^\d+(\.\d+)?%$/.tes
 // The keyboard of a phone covers the page. Use what is left.
 // The keyboard of a phone lies over the page, and Safari moves the page up for it.
 // What is seen stays all that there is, with the last row right above the keys.
+/** A field of a panel that would be under the keyboard comes to the middle of what is left. */
+const in_sight = () => {
+  const e = document.activeElement;
+  if (!e?.matches('input, textarea, select, [contenteditable]') || e.id === 'overlay' || code.focused) return;
+  for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) {
+    if (p.scrollHeight <= p.clientHeight + 1 || !/auto|scroll/.test(getComputedStyle(p).overflowY)) continue;
+    const a = e.getBoundingClientRect(), b = p.getBoundingClientRect();
+    if (a.top < b.top + 24 || a.bottom > b.bottom - 8) p.scrollTop += a.top + a.height / 2 - b.top - b.height / 2;
+  }
+};
+let raised = false;
 const keyboard = () => {
-  const v = visualViewport, up = innerHeight - v.height > 120 && v.scale < 1.05, own = up && matchMedia('(max-width: 899px)').matches && code.focused;
-  document.body.classList.toggle('peek', own && v.height >= 360 && v.height > v.width);
+  const v = visualViewport, up = innerHeight - v.height > 120 && v.scale < 1.05, own = up && matchMedia('(max-width: 899px)').matches && code.focused, c = document.body.classList;
+  c.toggle('peek', own === 'script' && v.height >= 330 && v.height > v.width * .8);
+  c.toggle('words', own === 'words');
   document.body.style.height = up ? v.height + 'px' : '';
   document.body.style.transform = up && v.offsetTop > 0 ? `translateY(${v.offsetTop}px)` : '';
-  if (document.body.classList.toggle('keys', own) || up) requestAnimationFrame(code.seen);
+  c.toggle('up', up && !own && innerWidth < 900);
+  // Dialogs don't belong to the page's height, so they are told what is left.
+  c.toggle('over', up);
+  document.body.style.setProperty('--seen', v.height + 'px');
+  document.body.style.setProperty('--push', v.offsetTop + 'px');
+  if (up && !own) requestAnimationFrame(in_sight);
+  if (raised && !up) { code.rested(); scrollTo(0, 0); }
+  raised = up;
+  if (c.toggle('keys', !!own) || up) requestAnimationFrame(code.seen);
 };
 for (const e of ['resize', 'scroll']) visualViewport?.addEventListener(e, keyboard);
 document.addEventListener('focusout', () => setTimeout(keyboard, 60));
+document.addEventListener('focusin', () => { if (raised) setTimeout(keyboard, 60); });
 /** Frames around elements, as long as their lines are marked. */
 let framed = [];
 function outline(ids, follow) {

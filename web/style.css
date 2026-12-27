@@ -460,11 +460,10 @@ dialog .check input { width: auto; min-width: 18px; min-height: 18px; }
 /* The script on a phone: long lines go on below, and while the keyboard is up the script has all the room. */
 #code.wraps .sheet { min-width: 0; width: 100%; } #code.wraps textarea, #code.wraps .sheet > pre:not(.nums) { white-space: break-spaces; overflow-wrap: anywhere; min-width: 0; }
 #code.wraps textarea, #code.wraps .sheet > pre:not(.nums) { padding-left: 8px; padding-right: 8px; } #code.wraps .nums { padding: 10px 5px 60px 4px; min-width: 30px; font-size: 11px; }
-#code .keys { display: none; gap: 5px; padding: 5px 6px; border-top: 1px solid var(--edge); background: var(--hover); overflow-x: auto; scrollbar-width: none; }
+#code .keys { display: none; gap: 5px; padding: 5px 6px; }
 #code .keys button { flex: 1 0 auto; min-width: 34px; min-height: 40px; padding: 0 7px; font: 15px ui-monospace, monospace; box-shadow: none; }
-#code .keys .main { position: sticky; right: 0; font: 600 14px system-ui, sans-serif; padding: 0 12px; }
 #code .light { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 4px; background: #6fd79a; } #code .light.bad { background: #ff6b5e; }
-body.keys #code .keys { display: flex; } body.keys #code .bar { display: none; } body.keys #top, body.keys:not(.peek) #stage, body.keys #tools, body.keys #code .grip { display: none; }
+body.keys #code .bar { display: none; } body.keys #top, body.keys:not(.peek) #stage, body.keys #tools, body.keys #code .grip { display: none; }
 body.keys { grid-template: "code" minmax(0, 1fr) / minmax(0, 1fr); } body.keys #code { border-top: 0; padding-top: env(safe-area-inset-top); } body.keys::after { display: none; }
 /* Where there is room above the keyboard, a strip of the result shows what is typed. */
 body.keys.peek { grid-template: "stage" 30% "code" minmax(0, 1fr) / minmax(0, 1fr); } body.keys.peek #stage { padding-top: 0; } body.keys.peek #code { border-top: 1px solid var(--edge); padding-top: 0; }
@@ -481,3 +480,28 @@ body.keys.peek #chips, body.keys.peek #pager { display: none; }
 .row.between { justify-content: space-between; align-items: center; gap: 10px; } .row.between small { display: block; color: var(--soft); } .faces { display: grid; gap: 4px; margin: 8px 0; } .row .bad { color: var(--bad); }
 /* What is searched stays where it is while pictures come and the list gets shorter. */
 dialog:has(.gallery) { margin-top: max(20px, 8dvh); max-height: calc(100dvh - 20px - max(20px, 8dvh)); }
+
+/* The row at the bottom. With a mouse it is what can be changed in the line. For fingers it takes the place of the buttons
+   while a line is chosen, and above the keyboard it has suggestions and signs in one row, so that the script keeps the room. */
+#code .foot > button { display: none; } #code .roll { min-width: 0; }
+#code.touch .foot { display: none; align-items: center; gap: 6px; padding: 0 6px calc(0px + env(safe-area-inset-bottom)); border-top: 1px solid var(--edge); background: var(--hover); }
+#code.touch.picked .foot { display: flex; } #code.touch.picked .bar { display: none; } #code.touch.picked.stuck .bar { display: flex; padding: 2px 6px; } #code.touch.picked.stuck .bar button:not(.said) { display: none; }
+#code.touch .foot > button { display: block; flex: none; min-height: 40px; } #code.touch .foot > .shut { min-width: 40px; padding: 0; } #code.touch .foot > .main { padding: 0 14px; font-weight: 600; }
+#code.touch .roll { flex: 1; display: flex; align-items: center; min-height: 51px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; } #code.touch .roll::-webkit-scrollbar { display: none; }
+#code.touch .strip { flex: none; border: 0; padding: 5px 0; overflow: visible; background: none; } #code.touch .strip[hidden] { display: none; }
+#code.touch .strip span button { min-height: 40px; width: 40px; margin: 0 -4px; border: 0; background: none; } #code.touch .strip > span { padding-block: 0; }
+/* Safari enlarges the page for smaller letters than these. */
+#code.touch .strip :is(input:not([type]), textarea, select) { font-size: 16px; min-height: 30px; } #code.touch .strip textarea { width: 190px; height: 30px; padding: 4px 6px; line-height: 20px; border: 1px solid var(--edge); border-radius: 6px; background: var(--panel); color: var(--ink); resize: none; white-space: pre; overflow: hidden; font-family: inherit; }
+body.keys #code .foot { display: flex; padding-bottom: 0; } body.keys #code .foot > .shut { display: none; } body.keys:not(.words) #code .roll { min-height: 48px; }
+body.keys:not(.words) #code .keys { display: flex; padding: 4px 0; } body.keys:not(.words) #code .strip:not(.offers) { display: none; } body.keys #code .strip.offers { padding: 4px 0; }
+body.keys #code:has(.find :focus, .guide :focus) .foot { display: none; } body.keys #code .guide { inset: 0; }
+/* Words of a line are typed below the result, which has all the room that there is. */
+body.keys.words { grid-template: "stage" minmax(0, 1fr) "code" auto / minmax(0, 1fr); } body.keys.words #stage { display: block; padding-top: 0; } body.keys.words #code .scroll { display: none; }
+body.keys.words #code .strip { flex: 1; min-width: 0; } body.keys.words #code .strip > :not(:focus-within) { display: none; } body.keys.words #code .strip > :focus-within { flex: 1; min-width: 0; padding: 4px 8px; } body.keys.words #code .strip textarea { flex: 1; width: auto; height: 50px; white-space: pre-wrap; overflow: auto; }
+#code.touch .strip.offers { margin-right: 6px; }
+/* On its side the result stays beside the script while somebody types. */
+@media (min-width: 600px) and (max-width: 899px) and (orientation: landscape) { body.script.keys, body.script.keys.peek, body.script.keys.words { grid-template: "code stage" minmax(0, 1fr) / var(--split, 46%) minmax(0, 1fr); } body.keys:not(.peek) #stage { display: block; padding-top: 0; } }
+/* The same for the panels: the header goes while the keyboard is up. */
+body.up #top { display: none; } body.up::after { display: none; } body.up #stage { padding-top: 0; }
+@media (max-width: 599px) { body.up #props { max-height: 58%; } }
+body.over dialog { top: var(--push); bottom: auto; margin-block: 8px; max-height: calc(var(--seen) - 16px); }

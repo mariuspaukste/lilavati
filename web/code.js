@@ -65,9 +65,71 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
   page.prepend(marks);
   // Above the keyboard of a phone: signs that are far away there, and moving by one letter.
   const KEYS = [['⇥', 'Take the suggestion, or two spaces', () => offer ? offer() : type('  ')], ['↶', 'Undo', () => back(past, ahead)], ['"', '', () => pair('"')], ['( )', 'Round brackets', () => pair('(')], ['{ }', 'Curly brackets', () => pair('{')], ['=', '', () => type(area.value[area.selectionStart - 1] === ' ' ? '= ' : ' = ')], [',', '', () => type(', ')], ['←', 'Back by one letter', () => by_one(-1)], ['→', 'On by one letter', () => by_one(1)]];
-  const hold = e => e.preventDefault(), light = el('b', { className: 'light' }), keys = el('div', { className: 'keys' }, ...KEYS.map(([k, name, f]) => { const b = el('button', { onclick: f }, k); b.onpointerdown = b.onmousedown = hold; if (name) b.setAttribute('aria-label', say(name)); return b; }), el('button', { className: 'main', onclick: () => area.blur() }, light, 'Done'));
-  box.append(grip, view, guide.box, strip, keys, find, el('div', { className: 'bar' }, book, seek, said, speech, shape));
   let timer = 0, wrong = 0, marked = 0, last = null;
+  const hold = e => e.preventDefault(), light = el('b', { className: 'light' }), keys = el('div', { className: 'keys' }, ...KEYS.map(([k, name, f]) => { const b = el('button', { onclick: f }, k); b.onpointerdown = b.onmousedown = hold; if (name) b.setAttribute('aria-label', say(name)); return b; }));
+  // On a phone the keyboard takes half of the screen, so it comes only to who wants to type. A tap on a line chooses
+  // it and shows what can be changed there. A tap on the chosen line, or the button at the end of the row, is for typing.
+  const word = el('span', {}), turn = el('button', { className: 'main', onclick: () => typing() ? rest() : open_keys() }, light, word), foot = el('div', { className: 'foot' }, el('button', { className: 'shut', ariaLabel: say('Close'), onclick: () => { mark(0); area.blur(); pose(); } }, '✕'), el('div', { className: 'roll' }, strip, keys), turn);
+  turn.onpointerdown = turn.onmousedown = hold;
+  const coarse = matchMedia('(pointer: coarse)');
+  let touch = false;
+  const field = () => box.contains(document.activeElement) && document.activeElement.matches('.strip :is(input, textarea):not([type])'), typing = () => field() || document.activeElement === area && area.inputMode !== 'none';
+  const pose = () => { box.classList.toggle('picked', touch && (marked > 0 || document.activeElement === area || field())); word.textContent = say(typing() ? 'Done' : 'Type'); };
+  const line_at = p => area.value.slice(0, p).split('\n').length;
+  function open_keys() {
+    const n = marked, lines = area.value.split('\n');
+    if (n) { const [a, z] = statement(lines, n), l = line_at(area.selectionStart); if (l < a || l > z) { const p = lines.slice(0, n).join('\n').length; area.setSelectionRange(p, p); } }
+    area.inputMode = 'text';
+    // Safari looks at the kind of keyboard only when a field is entered.
+    api.turning = true; area.blur(); api.turning = false;
+    area.focus({ preventScroll: true });
+    band.hidden = true; marked = 0; show(); help(); pose();
+  }
+  /** The keyboard goes, and the line stays chosen. */
+  function rest() {
+    if (field()) return document.activeElement.blur();
+    const n = line_at(area.selectionStart);
+    area.blur();
+    if (area.value.split('\n')[n - 1].trim()) mark(n);
+    pose();
+  }
+  let before = null;
+  area.addEventListener('pointerdown', () => { before = marked ? statement(area.value.split('\n'), marked) : null; });
+  area.addEventListener('click', e => {
+    if (!touch || area.inputMode !== 'none' || area.selectionStart !== area.selectionEnd) return;
+    const row = Math.floor((e.clientY - under.getBoundingClientRect().top - 10) / high()), n = tops().findLastIndex(t => t <= row) + 1;
+    if (before && n >= before[0] && n <= before[1]) open_keys();
+  });
+  area.addEventListener('focus', () => pose());
+  area.addEventListener('blur', () => { if (!api.turning) { if (touch) area.inputMode = 'none'; pose(); } });
+  strip.addEventListener('focusin', () => pose());
+  strip.addEventListener('focusout', () => setTimeout(pose));
+  const feel = () => { touch = coarse.matches; box.classList.toggle('touch', touch); area.inputMode = touch ? 'none' : 'text'; };
+  /** Whether what begins in these lines ends in them, so that they can stand elsewhere. */
+  const alone = lines => {
+    let n = 0, low = 0;
+    for (const { s, kind } of parts(lines.join('\n')).out) if (kind !== 'text') { n += /^([({[]|do|then|function|repeat)$/.test(s) ? 1 : /^([)}\]]|end|until|elseif)$/.test(s) ? -1 : 0; low = Math.min(low, n); }
+    return !n && !low;
+  };
+  /** Put the statement elsewhere, twice, or away. */
+  function arrange(n, how) {
+    const lines = area.value.split('\n'), [a, z] = statement(lines, n), part = lines.slice(a - 1, z);
+    let to = a;
+    if (how === 'copy') { lines.splice(z, 0, ...part); to = z + 1; }
+    else if (how === 'away') { lines.splice(a - 1, part.length); to = Math.min(a, lines.length); }
+    else if (how === 'up' && a > 1) { [to] = statement(lines, a - 1); lines.splice(a - 1, part.length); lines.splice(to - 1, 0, ...part); }
+    else if (how === 'down' && z < lines.length) { const [, y] = statement(lines, z + 1); lines.splice(y, 0, ...part); lines.splice(a - 1, part.length); to = a + y - z; }
+    else return;
+    const top = view.scrollTop;
+    put(0, area.value.length, lines.join('\n'), 0);
+    view.scrollTop = top;
+    mark(lines[to - 1]?.trim() ? to : 0);
+    at(to, lines);
+    const y = tops()[to - 1] * high();
+    if (y < view.scrollTop || y + 40 > view.scrollTop + view.clientHeight) view.scrollTop = Math.max(0, y - view.clientHeight / 3);
+    pose();
+  }
+  box.append(grip, view, guide.box, foot, find, el('div', { className: 'bar' }, book, seek, said, speech, shape));
   // Outside, lines are counted in the whole script.
   const at = (n, lines) => { const t = lines.join('\n'); shown_at(outward(t, n), unfold(t).split('\n')); };
 
@@ -121,7 +183,7 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     counted = [area.value, wide, out];
     return out;
   }
-  const refit = () => { const w = measure(); if (w !== wide) { wide = w; if (last !== null) { last = null; show(); if (marked) mark(marked); if (!find.hidden) draw_hits(); } } };
+  const refit = () => { if (!view.offsetParent) return; const w = measure(); if (w !== wide) { wide = w; if (last !== null) { last = null; show(); if (marked) mark(marked); if (!find.hidden) draw_hits(); } } };
   new ResizeObserver(refit).observe(area);
   /** Where a letter stands, from the first one of the script. */
   const spot = p => {
@@ -280,6 +342,7 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
   function mark(n) {
     marked = n;
     band.hidden = !n;
+    pose();
     if (!n) { strip.hidden = true; return; }
     const [a, z] = statement(area.value.split('\n'), n), h = high(), y = tops();
     band.style.marginTop = 10 + y[a - 1] * h + 'px';
@@ -303,6 +366,7 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     const at = area.selectionStart, t = area.value;
     if (at !== area.selectionEnd) return;
     const table = table_of(at);
+    strip.classList.remove('offers');
     if (table) { strip.replaceChildren(...table); strip.hidden = false; return; }
     if (t.length > 300000) return;
     const { out, open } = parts(t.slice(0, at)), last = out.at(-1), fn = open.at(-1)?.fn, before = out.at(-2);
@@ -330,6 +394,7 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     } else if (last.s === '=' && before?.kind === 'word') choose(before.s, at, '', (t[at - 1] === ' ' ? '' : ' ') + '"');
     if (!chips.length) return values(0);
     offer = chips[0].do;
+    strip.classList.add('offers');
     strip.replaceChildren(...chips.slice(0, 14).map((c, i) => el('button', { className: i ? '' : 'first', onpointerdown: e => e.preventDefault(), onclick: c.do }, c.label, c.small ? el('small', {}, c.small) : null)), ...meaning());
     strip.hidden = false;
     strip.scrollLeft = 0;
@@ -337,6 +402,7 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
   /** The values of a statement, to change without typing. */
   function values(n) {
     offer = null;
+    strip.classList.remove('offers');
     if (!n) { strip.hidden = true; return; }
     const lines = area.value.split('\n'), [a, z] = statement(lines, n), from = lines.slice(0, a - 1).join('\n').length + (a > 1 ? 1 : 0), src = lines.slice(a - 1, z).join('\n');
     const { out } = parts(src, from), chips = [], met = new Set();
@@ -361,7 +427,11 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
       } else if (p.kind === 'word' && /^(true|false)$/.test(p.s) && key) {
         chips.push(el('label', {}, key, el('input', { type: 'checkbox', checked: p.s === 'true', onchange: () => set(p, p.s === 'true' ? 'false' : 'true') })));
       } else if (text != null && (kind === 'text' || (!key && ['text', 'heading', 'note', 'kpi', 'footer', 'header'].includes(p.fn)))) {
-        const f = el('input', { value: text, size: Math.max(6, Math.min(26, text.length)), onchange: () => set(p, JSON.stringify(f.value).replace(/\\u[\da-f]{4}/g, '')) });
+const plain = v => JSON.stringify(v).replace(/\\u[\da-f]{4}/g, '');
+        const f = el(touch ? 'textarea' : 'input', { value: text, onchange: () => { clearTimeout(f.t); set(p, plain(f.value)); }, onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); f.blur(); } } });
+        if (touch) f.rows = 1; else f.size = Math.max(6, Math.min(26, text.length));
+        // The result follows while the words are typed.
+        f.oninput = () => { clearTimeout(f.t); f.t = setTimeout(() => { const s = plain(f.value); put(p.at, p.to, s); p.to = p.at + s.length; band.hidden = false; }, 200); };
         chips.push(el('label', {}, key || 'words', f));
       } else if (p.kind === 'word' && !met.has(p.s) && out[i + 1]?.s !== '=') {
         // A setting that is used here is set somewhere else.
@@ -371,9 +441,16 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     });
     for (const p of own) if (out.some((o, i) => o.kind === 'word' && o.s === p.name && out[i + 1]?.s !== '=') && (p.from || p.line < a || p.line > z)) chips.push(el('button', { onclick: () => go(p.line, true) }, p.name, el('small', {}, p.from ? `component from ${p.from}` : `component, line ${p.line}`)));
     if (/^(card|row|column|text|heading|kpi|image|box|chart|draw|web|html)\b/.test(lines[a - 1])) chips.push(el('button', { onclick: () => reuse(a, z) }, 'Make reusable'));
-    if (document.activeElement === area) chips.unshift(...meaning());
+    if (document.activeElement === area) { if (touch) chips.push(...meaning()); else chips.unshift(...meaning()); }
     const table = table_of(document.activeElement === area ? area.selectionStart : from + (lines[a - 1].match(/^.*?\[=*\[/)?.[0].length ?? 0));
     if (table) chips.unshift(...table);
+    if (touch && !typing() && alone(lines.slice(a - 1, z))) {
+      const beside = i => { if (i < 1 || i > lines.length) return false; const [x, y] = statement(lines, i); return (i < a ? y === i : x === i) && alone(lines.slice(x - 1, y)); }, row = (sign, name, how) => chips.push(el('button', { ariaLabel: say(name), title: say(name), onclick: () => arrange(n, how) }, sign));
+      if (beside(a - 1)) row('↑', 'Move up', 'up');
+      if (beside(z + 1)) row('↓', 'Move down', 'down');
+      row('Copy', 'Copy', 'copy');
+      row('Delete', 'Delete', 'away');
+    }
     strip.replaceChildren(...chips);
     strip.hidden = !chips.length;
     strip.scrollLeft = 0;
@@ -412,7 +489,7 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     if (n === where) return;
     where = n;
     clearTimeout(document.at);
-    document.at = setTimeout(() => { const l = area.value.split('\n'); at(n, l); if (!offer && l[n - 1]?.trim()) values(n); }, 120);
+    document.at = setTimeout(() => { const l = area.value.split('\n'); at(n, l); if (touch && !typing()) mark(l[n - 1]?.trim() ? n : 0); else if (!offer && l[n - 1]?.trim()) values(n); }, 120);
   });
   // ---- find, replace, and the parts of the script to jump to
   let hits = [], hit = 0;
@@ -494,6 +571,7 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     parts_.replaceChildren(...seen.slice(0, 200).map(([name, kind, n]) => el('button', { onclick: () => { if (box.clientWidth < 460) search(false); go(n, true); at(n, area.value.split('\n')); } }, name.slice(0, 40) || '…', el('small', {}, `${kind} ${n}`.trim()))));
   }
   function search(open) {
+    if (!open && find.contains(document.activeElement)) document.activeElement.blur();
     find.hidden = !open;
     seek.setAttribute('aria-pressed', open);
     if (open) {
@@ -534,6 +612,7 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     return OPTIONS[fn] ? [fn, out.slice(from + 1).find((p, i, l) => p.kind === 'word' && l[i + 1]?.s === '=')?.s] : [];
   }
   function read(open) {
+    if (!open && guide.box.contains(document.activeElement)) document.activeElement.blur();
     guide.box.hidden = !open;
     book.setAttribute('aria-pressed', open);
     if (open && !guide.show(...here())) guide.list();
@@ -556,7 +635,10 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
     shape(phone) { shape.textContent = say(phone ? 'Phone' : 'Page'); shape.title = say(phone ? 'Shown as on a phone. Press for the page' : 'Shown as pages. Press for the phone layout'); },
     flush, seen, told: tell,
     go: (n, only) => go(n && inward(area.value, n), only), undo: () => back(past, ahead), redo: () => back(ahead, past),
-    get focused() { return document.activeElement === area; },
+    /** What the keyboard is up for: the script, words of a line, or a search. */
+    get focused() { return document.activeElement === area ? 'script' : field() ? 'words' : box.contains(document.activeElement) ? 'search' : ''; },
+    /** The keyboard was put away without leaving the field, as on Android. */
+    rested() { if (touch && document.activeElement === area && area.inputMode !== 'none') rest(); },
     /** Show the text as it is now, with the cursor at the same words. */
     set(text, mistake) {
       const was = area.value;
@@ -579,5 +661,8 @@ export function editor(box, { el, write, moved, tables, look, tongue, library, a
       tell(mistake);
     },
   };
+  feel();
+  coarse.addEventListener('change', feel);
+  pose();
   return api;
 }
