@@ -8,6 +8,7 @@ use std::path::PathBuf;
 fn dir(name: &str) -> PathBuf { PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/specs").join(name) }
 
 /// JSONTestSuite: y_ must be read, n_ must be refused, i_ may be either.
+// spec: data.json
 #[test]
 fn json() {
     let all = std::fs::read_to_string(dir("json.txt")).unwrap();
@@ -30,6 +31,7 @@ fn json() {
 }
 
 /// csv-spectrum: what each file says, as JSON.
+// spec: data.csv
 #[test]
 fn csv() {
     let mut n = 0;
@@ -51,6 +53,7 @@ fn csv() {
 }
 
 /// PngSuite: every kind of PNG there is, checked against libpng's reading.
+// spec: packing.png
 #[test]
 fn png() {
     let mut bad = vec![];

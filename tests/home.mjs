@@ -27,6 +27,7 @@ const bytes = (...names) => page.run(all => { const d = new DataTransfer(); for 
 const doc = (title, words = 'Hello') => `page{ size = "A4", title = "${title}" }\nheading("${title}")\ntext("${words}")\n`;
 
 const checks = {
+  // spec: list.saves
   async 'a new template saves itself and is there the next time'() {
     await fresh();
     await write(doc('Offer'));
@@ -41,6 +42,7 @@ const checks = {
     assert.equal(await page.run(() => document.querySelector('#home').hidden), true);
     assert.match(await script(), /heading\("Offer"\)/);
   },
+  // spec: list.saves
   async 'a change is saved, and the version before it can be brought back'() {
     await fresh();
     await write(doc('Plan', 'first'));
@@ -68,6 +70,7 @@ const checks = {
     await page.run(() => { const i = document.querySelector('#home input'); i.value = ''; i.dispatchEvent(new Event('input')); }); await sleep(200);
     assert.ok(!(await names()).includes('Second <b>'));
   },
+  // spec: list.files
   async 'a file is imported, and the same file updates it'() {
     await fresh(); await list();
     await give([['Report.lua', doc('Report', 'one')]]); await sleep(500);
@@ -84,6 +87,7 @@ const checks = {
     await list(); await give([['x.exe', 'MZ']]); await sleep(200);
     assert.match(await page.run(() => document.querySelector('#toast').textContent), /x\.exe/);
   },
+  // spec: port.page
   async 'designs from Word, with a spreadsheet of texts, and from Photoshop become templates'() {
     await fresh(); await list(); await bytes('feedback.docx', 'feedback.texts.xlsx'); await sleep(800);
     assert.match(await script(), /texts\("library"/);
@@ -94,6 +98,7 @@ const checks = {
     await list(); await bytes('badge.svg'); await sleep(800);
     assert.match(await script(), /payload\.person\.name/);
   },
+  // spec: list.files
   async 'all of them go out in one file and come back'() {
     await fresh(); await write(doc('Ąžuolas', 'one')); await list(); await more('Ąžuolas'); await press('Make a copy', '#pop');
     const was = (await names()).sort();
@@ -107,12 +112,14 @@ const checks = {
     await list();
     assert.ok(await page.until(() => [...document.querySelectorAll('#home .doc img')].filter(i => i.naturalWidth > 100).length >= 1));
   },
+  // spec: script.components
   async 'one template lends its components to another'() {
     await fresh(); await list();
     await give([['Kit.lua', 'library()\ncomponent("Stamp", { t = "" }, function(p) return text("Stamped " .. p.t) end)\n']]); await sleep(400); await list();
     await give([['User.lua', 'use("Kit")\nStamp{ t = "here" }\n']]); await sleep(700);
     assert.equal(await page.run(() => document.querySelector('#code .said').textContent), 'Works');
   },
+  // spec: list.phone
   async 'on a phone nothing sticks out'() {
     await fresh({ width: 390, height: 800, phone: true }); await list();
     assert.ok(await page.run(() => document.querySelector('#home').scrollWidth <= innerWidth));

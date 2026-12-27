@@ -22,6 +22,7 @@ fn mended(src: &str, told: &str, want: &str) {
     assert!(look(&new, None).1.is_none(), "{new}: {:?}", look(&new, None).1);
 }
 
+// spec: lua.comforts
 #[test]
 fn taken_from_luau() {
     is("local a = 1 a += 2 a *= 5 a -= 1 a /= 2 return a", "7.0");
@@ -41,6 +42,7 @@ fn taken_from_luau() {
     assert!(run("return if true then 1").unwrap_err().contains("needs an else"));
     assert!(run("local a = 1\n\nlocal b = `x\ny{nothing.a}`").unwrap_err().starts_with("line 4"), "{:?}", run("local a = 1\n\nlocal b = `x\ny{nothing.a}`"));
 }
+// spec: lua.mistakes
 #[test]
 fn mistakes_are_told_where_they_are_and_mended() {
     mended("for i = 1, 3 do\n  f(i)\n\ng()\n", "line 1: this for has no 'end'", "for i = 1, 3 do\n  f(i)\nend\n\ng()\n");
@@ -59,6 +61,7 @@ fn mistakes_are_told_where_they_are_and_mended() {
     mended("f(\"a)\ng(\"b\")", "line 1: unfinished string", "f(\"a\")\ng(\"b\")");
     mended("heading(\"Hello\nf()", "line 1: unfinished string", "heading(\"Hello\")\nf()");
 }
+// spec: lua.names
 #[test]
 fn names_are_found_where_they_are_known() {
     let src = "local a = 1\nlocal function f(x, y)\n  local a = x + a\n  for i, r in ipairs(y) do a += r.size end\n  return a\nend\nprint(f(a, {}), `{a}`)\nb = zoo.name\n";
@@ -79,6 +82,7 @@ fn names_are_found_where_they_are_known() {
     // Half a script tells what it can.
     assert_eq!(look("local one = 1\nprint(one", None).0.all[0].uses.len(), 1);
 }
+// spec: lua.order
 #[test]
 fn lines_are_put_in_order() {
     let untidy = "local t = {\n1,\n      2,\n}\nfor i = 1, 3 do\nif i > 1 then\nf(i, {\na = 1 })\n   else\n-- why\ng()\nend\nend\nlocal s = [[\n  kept\nas it is]]\nlocal x = 1\n+ 2\nh(function()\nreturn 1\nend)\nlocal v = if x then\n1 else 2\nk()\n";

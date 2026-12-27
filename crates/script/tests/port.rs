@@ -5,6 +5,7 @@ fn files(at: &str) -> Vec<(String, Vec<u8>)> {
     for d in ["old", "people"] { let mut l: Vec<_> = std::fs::read_dir(format!("{root}/{d}")).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "pdf" || e == "json")).collect(); l.sort(); for p in l { o.push((p.file_name().unwrap().to_string_lossy().to_string(), std::fs::read(&p).unwrap())); } }
     o
 }
+// spec: porting.learns
 #[test]
 fn learns_a_report_and_compares_everyone() {
     let mut f = files("feedback"); let root = format!("{}/../../tests/migrate/feedback", env!("CARGO_MANIFEST_DIR"));

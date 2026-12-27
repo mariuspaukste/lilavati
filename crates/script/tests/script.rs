@@ -21,6 +21,7 @@ fn ex(e: &mut Editor, name: &str, a: &str) -> Json {
     e.exec(name, &Json::parse(a).unwrap()).unwrap()
 }
 
+// spec: script.words
 #[test]
 fn sample_has_no_errors() {
     let e = sample();
@@ -29,6 +30,7 @@ fn sample_has_no_errors() {
         assert!(!w.contains("line ") && !w.contains("attempt") && !w.contains("No "), "{w}");
     }
 }
+// spec: output.same
 #[test]
 fn files_round_trip() {
     let e = sample();
@@ -41,6 +43,7 @@ fn files_round_trip() {
         assert_eq!(a, b);
     }
 }
+// spec: output.same
 #[test]
 fn odd_strings_round_trip() {
     let mut e = editor();
@@ -54,6 +57,7 @@ fn odd_strings_round_trip() {
     load(&mut f, &s).unwrap_or_else(|x| panic!("{x}\n{s}"));
     assert_eq!(e.save().to_string(), f.save().to_string());
 }
+// spec: output.bad
 #[test]
 fn bad_files_change_nothing() {
     let mut e = sample();
@@ -63,6 +67,7 @@ fn bad_files_change_nothing() {
         assert_eq!(before, save(&e), "{bad}");
     }
 }
+// spec: document.live
 #[test]
 fn live_text_filters_and_conditions() {
     let mut e = editor();
@@ -83,6 +88,7 @@ fn live_text_filters_and_conditions() {
     ex(&mut e, "set", &format!(r#"{{"id":{t},"text":"{{{{ 1 + nil }}}} ok"}}"#));
     assert!(words(&e, t).contains("arithmetic"));
 }
+// spec: document.step
 #[test]
 fn scripts_are_one_step() {
     let mut e = editor();
@@ -96,6 +102,7 @@ fn scripts_are_one_step() {
     assert!(run(&mut e, "doc.rect{} doc.set(1,{x=500}) error('no')").unwrap_err().contains("no"));
     assert_eq!(before, save(&e));
 }
+// spec: document.alone
 #[test]
 fn widgets_are_isolated() {
     let mut e = editor();
@@ -105,6 +112,7 @@ fn widgets_are_isolated() {
     let c = ex(&mut e, "add", r#"{"kind":"custom","code":"while true do end"}"#).num().unwrap() as u32;
     assert!(words(&e, c).contains("too long"));
 }
+// spec: document.complete
 #[test]
 fn pdf_continues_long_tables() {
     let mut e = sample();
@@ -112,6 +120,7 @@ fn pdf_continues_long_tables() {
     assert!(p.pages > 1 && p.missing.is_empty());
     assert!(p.bytes.starts_with(b"%PDF-1.7"));
 }
+// spec: document.repaint
 #[test]
 fn drag_repaints_a_small_area() {
     let mut e = editor();
@@ -130,6 +139,7 @@ fn drag_repaints_a_small_area() {
     assert!(e.undo());
     assert_eq!(e.doc.nodes()[0].x, 100.0);
 }
+// spec: document.undo
 #[test]
 fn random_edits_undo_and_redo_exactly() {
     let mut e = sample();
@@ -171,6 +181,7 @@ fn random_edits_undo_and_redo_exactly() {
     assert!(!matches!(e.doc.nodes()[0].kind, Kind::Image { .. }));
 }
 
+// spec: script.words
 #[test]
 fn examples_have_no_errors() {
     for f in ["invoice", "finance", "operations", "website", "template", "project", "explorer", "loan", "certificate", "shop", "letters", "inspection", "slides", "branches", "lesson", "assessment", "feedback360", "factsheet", "motivation", "leadership", "workstyle"] {
@@ -201,6 +212,7 @@ fn examples_have_no_errors() {
         assert_eq!(s, save(&e), "{f}");
     }
 }
+// spec: document.rich
 #[test]
 fn rich_text_handles_any_letters() {
     let mut e = editor();
@@ -210,6 +222,7 @@ fn rich_text_handles_any_letters() {
     }
     assert_eq!(words(&e, 1), "ąčę|žąsis|ū|ė");
 }
+// spec: document.live
 #[test]
 fn computed_tables_follow_filters_and_undo() {
     let mut e = editor();
@@ -232,6 +245,7 @@ fn computed_tables_follow_filters_and_undo() {
     assert_eq!(words(&e, t), "16");
 }
 
+// spec: document.settings
 #[test]
 fn settings_drive_linked_properties() {
     let mut e = editor();
@@ -255,6 +269,7 @@ fn settings_drive_linked_properties() {
     load(&mut f, &s).unwrap();
     assert_eq!(s, save(&f));
 }
+// spec: document.components
 #[test]
 fn components_have_their_own_values() {
     let mut e = editor();
@@ -307,6 +322,7 @@ fn groups_and_locks() {
     assert!(e.selection().is_empty());
 }
 
+// spec: document.components
 #[test]
 fn components_repeat_for_rows() {
     let mut e = editor();
@@ -331,6 +347,7 @@ fn components_repeat_for_rows() {
     let h = e.html();
     assert!(h.contains("<main class=\"wide\">") && !h.contains("<script"));
 }
+// spec: web.safe
 #[test]
 fn web_pages_escape_everything() {
     let mut e = editor();
@@ -341,6 +358,7 @@ fn web_pages_escape_everything() {
     assert!(!h.contains("<script"), "{h}");
 }
 
+// spec: script.payload
 #[test]
 fn text_templates_loop_and_branch() {
     let mut e = editor();
@@ -368,6 +386,7 @@ fn all_words(e: &Editor) -> Vec<String> {
     }
     out
 }
+// spec: document.grows
 #[test]
 fn growing_content_moves_the_rest() {
     let mut e = editor();
@@ -431,6 +450,7 @@ fn growing_content_moves_the_rest() {
     assert!(e.doc.node(long).unwrap().h > 1000.0);
 }
 
+// spec: document.grows
 #[test]
 fn repeated_blocks_grow_with_their_words() {
     let mut e = editor();
@@ -448,6 +468,7 @@ fn repeated_blocks_grow_with_their_words() {
     assert!(y("below", 1) < boxes[0][1]);
 }
 
+// spec: document.rich
 #[test]
 fn links_and_colors_inside_text() {
     let mut e = editor();
@@ -460,6 +481,7 @@ fn links_and_colors_inside_text() {
     assert!(n.art.iter().any(|m| matches!(&m.prim, lilavati_core::art::Prim::Text { s, color, .. } if &**s == "red" && color.0 == 0xcc0000ff)));
     assert!(e.html().contains("href=\"mailto:a@b.c\""));
 }
+// spec: document.components
 #[test]
 fn copies_see_only_their_rows() {
     let mut e = editor();
@@ -473,6 +495,7 @@ fn copies_see_only_their_rows() {
     assert_eq!(words(&e, t), "33");
 }
 
+// spec: document.html
 #[test]
 fn web_content_has_a_screen_and_a_paper_form() {
     let mut e = editor();
@@ -499,6 +522,7 @@ fn web_content_has_a_screen_and_a_paper_form() {
     let h = e.html();
     assert!(h.contains("sandbox=\"allow-scripts") && !h.contains("allow-same-origin") && !h.contains("<script>go()"), "scripts only run inside a sandbox");
 }
+// spec: document.html
 #[test]
 fn any_html_is_survived() {
     let mut e = editor();
@@ -521,6 +545,7 @@ fn any_html_is_survived() {
     }
 }
 
+// spec: document.svg
 #[test]
 fn svg_and_radar_draw_shapes() {
     use lilavati_core::art::Prim;
@@ -542,6 +567,7 @@ fn svg_and_radar_draw_shapes() {
     assert_eq!(n.art.iter().filter(|m| m.tip.is_some()).count(), 3);
     assert!(n.art.iter().any(|m| matches!(&m.prim, Prim::Path { ink, .. } if ink.stroke.0 == 0x123456ff)));
 }
+// spec: document.contents
 #[test]
 fn contents_follow_growing_pages() {
     let mut e = editor();
@@ -558,6 +584,7 @@ fn contents_follow_growing_pages() {
     assert_eq!(words(&e, id).replace('|', " "), format!("second 2 third {pages}"));
 }
 
+// spec: document.phone
 #[test]
 fn phones_keep_sections_whole_and_stack_components() {
     let mut e = editor();
@@ -583,6 +610,7 @@ fn phones_keep_sections_whole_and_stack_components() {
     assert!(n.art.iter().any(|m| matches!(&m.prim, Prim::Rect { w, h, .. } if *w == 6.0 && (*h - n.h).abs() < 1.0)), "the strip reaches the bottom");
 }
 
+// spec: output.check
 #[test]
 fn the_checker_finds_what_readers_would() {
     let mut e = editor();
@@ -606,6 +634,7 @@ fn the_checker_finds_what_readers_would() {
     }
     assert!(!found.iter().any(|p| p.text == "white"));
 }
+// spec: data.empty
 #[test]
 fn nothing_to_show_reads_as_a_dash() {
     let mut e = editor();
@@ -655,6 +684,7 @@ fn lists_with_a_small_note_still_break() {
     assert!(found.is_empty(), "{found:?}");
 }
 
+// spec: document.settings
 #[test]
 fn linked_positions_hold() {
     let mut e = editor();
@@ -665,6 +695,7 @@ fn linked_positions_hold() {
     assert_eq!((n.x, n.y), (60.0, 90.0));
 }
 
+// spec: script.payload
 #[test]
 fn payloads_decide_what_is_shown() {
     let mut e = editor();
@@ -711,6 +742,7 @@ fn payloads_decide_what_is_shown() {
         assert!(e.exec("payload", &Json::obj().with("value", bad)).is_err(), "{bad}");
     }
 }
+// spec: script.payload
 #[test]
 fn statements_fit_the_score() {
     let mut e = editor();
@@ -728,6 +760,7 @@ impl Dice {
         (self.0 >> 33) as usize % n
     }
 }
+// spec: script.plain
 #[test]
 fn saved_files_need_no_interpreter() {
     let mut e = editor();
@@ -759,6 +792,7 @@ fn saved_files_need_no_interpreter() {
         assert!(load(&mut e, s).is_err(), "{s}");
     }
 }
+// spec: output.newer
 #[test]
 fn what_is_unknown_survives() {
     let mut e = editor();
@@ -792,6 +826,7 @@ fn what_is_unknown_survives() {
     assert!(e.exec("add", &Json::parse(r#"{"kind":"text","glow":3}"#).unwrap()).is_err());
     assert!(load(&mut e, "return { lilavati = 99, nodes = {} }").is_err());
 }
+// spec: output.same
 #[test]
 fn a_picture_is_stored_once() {
     let mut e = editor();
@@ -808,6 +843,7 @@ fn a_picture_is_stored_once() {
     assert_eq!(s, save(&f));
     assert!(e.pack().len() < 1500);
 }
+// spec: output.same
 #[test]
 fn heights_that_follow_are_left_out() {
     let mut e = editor();
@@ -818,6 +854,7 @@ fn heights_that_follow_are_left_out() {
     assert_eq!(a.lines().last(), save(&e).lines().last());
     assert_eq!(a.replace("short", "much longer words that take several lines in a narrow box"), save(&e));
 }
+// spec: merging.elements
 #[test]
 fn merging_keeps_both_sides() {
     use lilavati_core::merge::{diff, merge};
@@ -859,6 +896,7 @@ fn merging_keeps_both_sides() {
     assert!(d.len() == 4 && d.iter().any(|l| l.contains("x: ") && l.ends_with("→ 77")) && d.iter().any(|l| l.starts_with("- nodes")), "{d:?}");
     assert!(diff(&a, &a).is_empty());
 }
+// spec: merging.nothing
 #[test]
 fn merging_random_edits_loses_nothing() {
     use lilavati_core::merge::merge;
@@ -895,6 +933,7 @@ fn merging_random_edits_loses_nothing() {
     }
 }
 
+// spec: data.languages
 #[test]
 fn languages_are_configuration() {
     let mut e = editor();
@@ -953,6 +992,7 @@ fn languages_are_configuration() {
     assert!(e.html().contains("<html lang=\"en\">"));
 }
 
+// spec: script.empty
 #[test]
 fn a_table_without_rows_ends() {
     let mut e = editor();
@@ -966,6 +1006,7 @@ fn a_table_without_rows_ends() {
     assert!(e.check().iter().any(|p| p.what == "error" && p.text.contains("nobody")));
 }
 
+// spec: output.together
 #[test]
 fn two_people_edit_at_once() {
     use lilavati_script::{adopt, join};
@@ -1015,6 +1056,7 @@ fn two_people_edit_at_once() {
         assert_eq!(save(&b), joined, "round {round}, joined");
     }
 }
+// spec: output.together
 #[test]
 fn numbers_from_different_blocks_never_meet() {
     let (mut a, mut b) = (editor(), editor());
@@ -1031,6 +1073,7 @@ fn numbers_from_different_blocks_never_meet() {
     assert_eq!((add(&mut a), add(&mut a), add(&mut b)), (1, 2, first + 1));
 }
 
+// spec: merging.lines
 #[test]
 fn texts_come_together_line_by_line() {
     use lilavati_core::weave::weave;
@@ -1084,6 +1127,7 @@ fn texts_come_together_line_by_line() {
     }
 }
 
+// spec: script.makes
 #[test]
 fn scripts_make_documents() {
     use lilavati_script::Desk;
@@ -1128,6 +1172,7 @@ fn scripts_make_documents() {
     assert!(d.write(&src.replace("'A'", "'B'")));
     assert!(texts(&d).contains(&"Jonas 7,00".to_string()), "typing goes on with the same data");
 }
+// spec: script.makes
 #[test]
 fn scripts_fill_pages() {
     use lilavati_script::Desk;
@@ -1149,6 +1194,7 @@ fn scripts_fill_pages() {
     assert!(d.ed.doc.page.count == 1 && d.ed.doc.page.h > 1500.0);
 }
 
+// spec: script.inputs
 #[test]
 fn inputs_start_where_the_script_says() {
     use lilavati_script::Desk;
@@ -1190,6 +1236,7 @@ fn pieces_for_assessments_draw() {
 }
 
 /// Web content is as tall as the browser says, on a page and on a phone.
+// spec: document.grows
 #[test]
 fn web_heights() {
     let mut d = lilavati_script::Desk::default();
@@ -1208,6 +1255,7 @@ fn web_heights() {
 }
 
 /// A page shrinks back when its web content turns out shorter than guessed.
+// spec: document.grows
 #[test]
 fn page_shrinks() {
     let mut d = lilavati_script::Desk::default();
@@ -1223,6 +1271,7 @@ fn page_shrinks() {
 
 /// Lua in HTML and texts sees local variables, loops over tables, and can't
 /// be tricked into tags by what the data says.
+// spec: web.safe
 #[test]
 fn embedded_lua() {
     let run = |s: &str| {
@@ -1269,6 +1318,7 @@ fn insights() {
 }
 
 /// On a phone, what a script put together stays together and in order.
+// spec: document.phone
 #[test]
 fn phone_keeps_groups() {
     let mut d = lilavati_script::Desk::default();
@@ -1291,6 +1341,7 @@ fn texts_of(d: &lilavati_script::Desk) -> Vec<String> {
 }
 
 /// Words in several languages: the reader's, the one chosen, the one sent.
+// spec: script.languages
 #[test]
 fn languages_of_a_script() {
     let mut d = lilavati_script::Desk::default();
@@ -1321,6 +1372,7 @@ fn languages_of_a_script() {
 
 /// Components: options with defaults, things inside, mistakes in plain words,
 /// and those of another document.
+// spec: script.components
 #[test]
 fn script_components() {
     let run = |s: &str| {
@@ -1367,6 +1419,7 @@ fn script_components() {
 
 /// PDFs say what is what: headings to jump to, a page of its own for each
 /// part, tables by row, and words that stay apart. Pictures show the page.
+// spec: pdf.says
 #[test]
 fn pdf_structure_and_pictures() {
     let mut d = lilavati_script::Desk::default();
@@ -1391,6 +1444,7 @@ fn pdf_structure_and_pictures() {
 }
 
 /// A heading, with a note under it, goes to the next page along with its chart.
+// spec: document.pages
 #[test]
 fn headings_stay_with_their_chart() {
     let mut d = lilavati_script::Desk::default();
@@ -1410,6 +1464,7 @@ fn on(d: &lilavati_script::Desk) -> Vec<u32> {
 }
 const LONG: &str = "(\"Several words that make up a sentence, and then some. \"):rep(20)";
 
+// spec: document.pages
 #[test]
 fn paragraph_rules() {
     // Room for a few lines: the text goes on, on the next page, and what follows stands right below it.
@@ -1434,6 +1489,7 @@ fn paragraph_rules() {
     assert_eq!(on(&laid("heading(\"T\")\nbox{ h = 850 }\nheading(\"a\", { stick = false })\nbox{ h = 200 }")), [0, 0, 0, 1]);
 }
 
+// spec: document.pages
 #[test]
 fn page_rules() {
     assert_eq!(on(&laid("text(\"a\")\ntext(\"b\", { newpage = true })\ntext(\"c\", { newpage = \"right\", after = true })\ntext(\"d\")\ntext(\"e\", { newpage = \"left\" })")), [0, 1, 2, 3, 5]);
@@ -1448,6 +1504,7 @@ fn page_rules() {
     assert_eq!(d.ed.doc.nodes()[1].y - d.ed.doc.page.rect(1).y0, 56.0);
 }
 
+// spec: document.tables
 #[test]
 fn table_rules() {
     let rows = "local o = {} for i = 1, 60 do o[i] = { g = \"G\" .. (i - 1) // 6, n = i } end data(\"t\", o)";
@@ -1470,6 +1527,7 @@ fn table_rules() {
     }
 }
 
+// spec: document.tables
 #[test]
 fn merged_cells() {
     use lilavati_core::art::Prim;
@@ -1488,6 +1546,7 @@ fn merged_cells() {
     assert!(lilavati_script::Desk::default().open(&format!("{data}table{{ \"t\", merge = \"zz\" }}")).is_ok());
 }
 
+// spec: document.tables
 #[test]
 fn long_words_in_cells() {
     use lilavati_core::art::Prim;
@@ -1512,6 +1571,7 @@ fn long_words_in_cells() {
     assert!(d.ed.doc.nodes().iter().all(|n| n.y + n.h <= p.rect(p.at(n.y)).y0 + p.h - 55.0));
 }
 
+// spec: document.html
 #[test]
 fn html_over_pages() {
     use lilavati_core::model::Kind;
@@ -1531,6 +1591,7 @@ fn html_over_pages() {
     assert_eq!(words.iter().filter(|w| w.starts_with("row")).cloned().collect::<Vec<_>>(), (1..=90).map(|i| format!("row{i}")).collect::<Vec<_>>());
 }
 
+// spec: document.contents
 #[test]
 fn contents_know_their_pages() {
     let d = laid("heading(\"Title\")\ncontents()\nheading(\"One\", { level = 2 })\ntext(\"a\")\nheading(\"Two\", { level = 2, newpage = true })\nheading(\"Not this\", { level = 3 })\ncolumn{ heading(\"Three\", { level = 2, newpage = true }) }");
@@ -1547,6 +1608,7 @@ fn map_and_grouped() {
     assert_eq!(t, ["1-2-3", "x8", "y4"]);
 }
 
+// spec: document.tables
 #[test]
 fn long_columns_get_the_room() {
     // A long text beside short ones must not end up in a narrow column.
@@ -1609,6 +1671,7 @@ fn time_on_an_axis() {
 }
 
 /// Options in the reader's language: what was chosen before may be gone.
+// spec: script.inputs
 #[test]
 fn a_choice_that_is_gone() {
     let src = "page{ langs = { \"en\", \"lt\" } }\nwords{ en = { all = \"All\" }, lt = { all = \"Visi\" } }\nlanguage{ w = 100 }\ninput{ name = \"team\", options = { tr(\"all\"), \"Sales\" } }\ntext(\"[\" .. tostring(input.team) .. \"]\")";
@@ -1629,6 +1692,7 @@ fn a_choice_that_is_gone() {
 
 /// The reference is true: every example works and has nothing to complain
 /// about, and every word that scripts know is explained.
+// spec: script.words
 #[test]
 fn the_guide_is_true() {
     use lilavati_script::guide::{entries, help, staged};
@@ -1656,6 +1720,7 @@ fn the_guide_is_true() {
 }
 
 /// A filter may leave no rows. Then things say so, and the rest goes on.
+// spec: script.empty
 #[test]
 fn nothing_left_after_filtering() {
     let d = laid("data(\"t\", {})\nchart{ \"t\", x = \"a\", y = \"b\", title = \"T\" }\nchart{ \"t\", x = \"a\", y = \"b\", type = \"scatter\" }\ntable{ \"t\", cols = { \"a\" }, merge = \"a\", total = true }\nspread{ \"t\", x = \"a\" }\nheatmap{ \"t\", x = \"a\", y = \"b\", value = \"c\" }\ntreemap{ \"t\", name = \"a\", value = \"b\" }\ngrid{ \"t\", x = \"a\", y = \"b\" }\nlocal f = facts(\"t\", { by = \"a\", value = \"b\" })\ntext(\"[\" .. f.best.name .. f.total .. \"]\")\ntext(\"end\")");
@@ -1663,6 +1728,7 @@ fn nothing_left_after_filtering() {
 }
 
 /// People put elements into a slot. That is kept in one line, whatever they write.
+// spec: script.slots
 #[test]
 fn elements_of_others() {
     let src = "component(\"Quote\", { text = \"…\", big = false }, function(p) return text(p.text) end, { about = \"Words\", sample = { text = \"Hi\" } })\nslot(\"notes\", { start = { { \"Quote\", text = \"first\" } }, most = 3 })\n";

@@ -6,8 +6,8 @@ use super::pdf;
 use super::places::{band, compose, even, key, literal, quoted, Entry, Library, Map};
 use lilavati_core::compare::{compare, May};
 use lilavati_core::json::Json;
-use lilavati_core::pdf::typeface::Typeface;
-use lilavati_core::pdf::{sketch::{self, plain_words, Slot}, trace::{self, Item, Paint, Seg, Shape}};
+use lilavati_core::pdf::read::typeface::Typeface;
+use lilavati_core::pdf::read::{sketch::{self, plain_words, Slot}, trace::{self, Item, Paint, Seg, Shape}};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub struct Case { pub name: String, /// Whether the rules were learned from it.
@@ -16,7 +16,8 @@ pub struct Case { pub name: String, /// Whether the rules were learned from it.
 #[derive(Clone)]
 struct Bar { page: usize, x: f64, y: f64, w: f64, h: f64, fill: [u8; 3], see: f64, item: usize }
 #[derive(Default)]
-pub struct Moving { pub cases: Vec<Case>, pub library: Option<Library>, pub round: u32, pub notes: Vec<String>, pub last: Option<(usize, f64)>, pub fonts: Vec<(String, Vec<u8>)> }
+pub struct Moving { pub cases: Vec<Case>, pub library: Option<Library>, pub round: u32, pub notes: Vec<String>, pub last: Option<(usize, f64)>, pub fonts: Vec<(String, Vec<u8>)>, /// Whom the rules were learned from in calls before this one.
+    pub learned: Vec<String> }
 /// A paragraph at the foot of a page that goes on at the top of the next, for each person by as many lines as there was no room for.
 struct Spill { page: usize, rest: Vec<usize>, id: String, limit: f64, top: f64, lead: f64, gap: f64 }
 /// A condition that is true for exactly those that have something, if a field gives one.
@@ -126,7 +127,7 @@ impl Fields {
         let low = |s: &str| s.to_lowercase();
         let own = w.iter().filter(|p| words.contains(&low(p.trim_start_matches(['@', '-', '+'])))).count();
         let up = &w[..w.len().saturating_sub(1)];
-        let beside = if w.iter().any(|p| p.starts_with('#')) { self.all[0].iter().filter(|(k, v)| k.len() == w.len() && k[..k.len() - 1] == *up && *k != w).filter(|(_, v)| v.str().is_some_and(|s| words.contains(&low(s)))).count() } else { 0 };
+        let beside = if w.iter().any(|p| p.starts_with('#')) { self.all[0].iter().filter(|(k, _)| k.len() == w.len() && k[..k.len() - 1] == *up && *k != w).filter(|(_, v)| v.str().is_some_and(|s| words.contains(&low(s)))).count() } else { 0 };
         own * 2 + beside * 2
     }
     /// The likeliest of several, and whether another is as likely.
@@ -235,6 +236,7 @@ impl Moving {
             self.library = Some(match own { Some(l) => l, None => { let r = crate::narrative::read(&texts, rules)?; if rules.is_none() { self.notes.push(format!("the rules for the narratives were guessed: {}. If the texts below aren't found, put them right and give them as rules (help with topic migrate)", r.rules)); } Library::read(&r.csv, "library")? } });
         }
         if self.cases.is_empty() { return Err("an old PDF is needed to begin with".into()); }
+        for c in &mut self.cases { if self.learned.contains(&c.name) { c.used = true; } }
         Ok(())
     }
     /// The whole script from what is known now. Second: what couldn't be found out.

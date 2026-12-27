@@ -214,7 +214,7 @@ impl Editor {
         let Some(wide) = self.wide.take() else { return false };
         let data = std::mem::take(&mut self.doc.data);
         self.doc = wide;
-        crate::fonts::of_page(&self.doc.page);
+        self.doc.page.begin();
         self.doc.data = data;
         self.heights.clear();
         self.starts.clear();

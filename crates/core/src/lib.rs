@@ -11,6 +11,7 @@ pub mod csv;
 mod adopt;
 mod archive;
 pub mod art;
+mod color;
 pub mod column;
 pub mod commands;
 pub mod compare;

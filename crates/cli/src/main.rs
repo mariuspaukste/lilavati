@@ -217,7 +217,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         Some("svg") => {
             let from = args.get(1).ok_or("svg needs a FILE")?;
             let to = args.iter().position(|a| a == "-o").and_then(|i| args.get(i + 1)).ok_or("svg needs -o FOLDER")?;
-            let s = lilavati_core::pdf::sketch::shell(lilavati_core::pdf::trace::trace(&read(from)?)?);
+            let s = lilavati_core::pdf::read::sketch::shell(lilavati_core::pdf::read::trace::trace(&read(from)?)?);
             std::fs::create_dir_all(to).map_err(|e| format!("{to}: {e}"))?;
             for i in 0..s.t.pages.len() { std::fs::write(format!("{to}/{}.svg", i + 1), s.svg(i)).map_err(|e| e.to_string())?; }
             s.t.notes.iter().for_each(|n| eprintln!("- {n}"));

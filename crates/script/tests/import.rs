@@ -27,19 +27,23 @@ fn has(name: &str, parts: &[&str]) {
     }
 }
 
+// spec: port.kinds
 #[test]
 fn markdown() {
     has("notes.md", &["heading(\"Harbour notes\")", "Rasa Upytė", "^[At the foot.]", "1. one\n  - a\n  - b\n    1. deep\n2. two", "- another list", "Gulbė,4", "return x", "Bring a rope.", "$a^2$", "formula("]);
 }
+// spec: port.kinds
 #[test]
 fn notebooks() {
     has("model.ipynb", &["Tides", "import math\nmath.pi", "3.141592653589793", "high", "ZeroDivisionError"]);
     has("old.ipynb", &["Old one", "First line", "def f(x):\n    return x + 1"]);
 }
+// spec: port.kinds
 #[test]
 fn latex() {
     has("paper.tex", &["columns = 2", "Upytė", "cite(\"knuth81\", \"upyte\")", "ref(\"fig:walk\")", "id = \"eq:step\"", "{\\mathbb{R}}", "Shrinking,310,0.9", "data:image/png;base64,", "**Theorem 1 (Rest).** ", "sources{", "for k in range(n):\n    x -="]);
 }
+// spec: port.kinds
 #[test]
 fn pages_and_sheets() {
     let (s, d) = made("page.html");
@@ -49,6 +53,7 @@ fn pages_and_sheets() {
     assert_eq!(d.ed.doc.data.tables[0].len, 2);
 }
 /// A file that ends anywhere gives a script that runs, or says what is wrong.
+// spec: port.cut
 #[test]
 fn cut_short() {
     for name in ["notes.md", "model.ipynb", "paper.tex", "page.html", "sales.csv"] {
@@ -72,6 +77,7 @@ fn design(name: &str) -> (String, Desk) {
     assert!(d.mistake.is_none(), "{name}: {:?}\n{s}", d.mistake.as_ref().map(said));
     (s, d)
 }
+// spec: port.kinds
 #[test]
 fn word_with_a_library() {
     let (s, mut d) = design("feedback.docx");
@@ -82,6 +88,7 @@ fn word_with_a_library() {
     let v = lilavati_core::json::Json::parse(r#"{"person":{"name":"Ona"},"ready":false,"scores":[{"name":"Listening","score":2}]}"#).unwrap();
     d.ed.exec("payload", &lilavati_core::json::Json::obj().with("value", v)).ok();
 }
+// spec: port.kinds
 #[test]
 fn photoshop_and_drawings() {
     let (s, _) = design("card.psd");
@@ -95,6 +102,7 @@ fn photoshop_and_drawings() {
     assert!(s.contains("texts(\"library\""));
 }
 /// Damaged files say so, and never stop the program.
+// spec: port.cut
 #[test]
 fn designs_cut_short() {
     for name in ["feedback.docx", "card.psd", "feedback.texts.xlsx"] {
@@ -110,6 +118,7 @@ fn designs_cut_short() {
 }
 
 /// A script of our own is taken as it is, to the last sign.
+// spec: port.kinds
 #[test]
 fn own_scripts() {
     let s = "page{ size = \"A4\" }\ntext(\"Hello\")  -- a note\n";

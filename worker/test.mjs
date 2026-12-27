@@ -1,3 +1,4 @@
+// spec: sharing.same
 // Several people and Claude change one document at the same time, over slow and
 // breaking connections. In the end all must see the same, with nothing lost.
 //   node worker/test.mjs dist/lilavati.wasm [rounds]
@@ -7,7 +8,8 @@ import { fromWasm } from '../web/engine.js';
 import { together } from '../web/together.js';
 import { Space } from './space.js';
 
-const bytes = await readFile(process.argv[2]), engine = () => fromWasm(bytes);
+// Without a build for the web: `native`, the engine of this computer.
+const own = process.argv[2] === 'native' && (await import('../tests/native.mjs')).fromWasm, bytes = own ? null : await readFile(process.argv[2]), engine = () => own ? own() : fromWasm(bytes);
 globalThis.Response ??= class {};
 let seed = 5, twice = 0;
 const dice = n => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };

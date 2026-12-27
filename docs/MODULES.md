@@ -28,6 +28,7 @@ The engine: documents, layout, drawing, PDF. It has no script language of its ow
 | [`breaks/classes.rs`](../crates/core/src/breaks/classes.rs) | Line breaking classes of all characters, from the Unicode Character Database. Made by a program from ICU 78 (Unicode licence, see docs/LICENCES.md). Each entry is where a stretch begins and its class: bits 0-5 index `Class`, 64 is East Asian width, 128 an opening quote or a sign not yet assigned to a picture, 256 a closing quote. |
 | [`chart.rs`](../crates/core/src/chart.rs) | Charts: rows of a table grouped, put in order, and drawn. |
 | [`check.rs`](../crates/core/src/check.rs) | Looks a document over as a reader would meet it: on a page, on a phone and on paper. Finds words that overlap, are hidden, cut off, tiny, faint or missing from the fonts, so that nobody has to look through every page. |
+| [`color.rs`](../crates/core/src/color.rs) | A color, as `#rgb`, `#rrggbb` or `#rrggbbaa`. |
 | [`column.rs`](../crates/core/src/column.rs) | Columns of a data table, stored by type. Numbers sit in plain arrays and repeated words are kept once, so large tables stay small and quick to scan. |
 | [`commands.rs`](../crates/core/src/commands.rs) | The commands that the page, Lua, MCP and Claude share. |
 | [`compare.rs`](../crates/core/src/compare.rs) | Whether two PDFs say the same, in the same places, in the same letters, with the same lines and fills around. The page, Claude, the server and the command line all ask here. docs/COMPARE.md says what is measured. |
@@ -67,6 +68,10 @@ The engine: documents, layout, drawing, PDF. It has no script language of its ow
 | [`pdf/font.rs`](../crates/core/src/pdf/font.rs) | Fonts inside a PDF, with only the letters that are used. |
 | [`pdf/objects.rs`](../crates/core/src/pdf/objects.rs) | The pieces that a PDF file is made of: numbered objects, streams, strings. |
 | [`pdf/read.rs`](../crates/core/src/pdf/read.rs) | Reads PDFs of any maker, as far as comparing them needs it: every word with its place, size, weight and color, and the lines, fills and pictures around them. Nothing is drawn here. |
+| [`pdf/read/glyphs.rs`](../crates/core/src/pdf/read/glyphs.rs) | The shapes of letters in fonts that are inside a PDF: TrueType, PostScript (CFF, Type 1) and letters that are little drawings (Type 3). All come out the same: outlines of straight lines and simple curves, in sizes of the letter, y upwards. |
+| [`pdf/read/sketch.rs`](../crates/core/src/pdf/read/sketch.rs) | What was traced as SVG, small and readable: equal shapes are said once, looks are classes, words are words. And the words by themselves, as places that others can fill: which section, what kind, where, how wide. |
+| [`pdf/read/trace.rs`](../crates/core/src/pdf/read/trace.rs) | Everything that is painted on the pages of a PDF, in order: outlines, words in their fonts, and pictures. Nothing is made into dots. |
+| [`pdf/read/typeface.rs`](../crates/core/src/pdf/read/typeface.rs) | Font files made of the letters that a PDF holds: only those, but with the distances that the old program kept between them. So words stay words, and any browser or program can take the font (OpenType 1.9, TrueType outlines). |
 | [`pdf/tags.rs`](../crates/core/src/pdf/tags.rs) | What is what, for screen readers and for copying text in order (PDF/UA). |
 | [`picture.rs`](../crates/core/src/picture.rs) | Pages as pixels, without a browser: so that Claude can see what it made, and tests can compare the page with the PDF. |
 | [`props.rs`](../crates/core/src/props.rs) | Element properties: reading, checking and default values. |
@@ -88,12 +93,14 @@ A Lua interpreter with limits on time and memory. It can be used by itself.
 | File | What it is for |
 |---|---|
 | [`ast.rs`](../crates/lua/src/ast.rs) | The tree that the parser makes and the interpreter walks. |
+| [`lex.rs`](../crates/lua/src/lex.rs) | From text to words: names, numbers, texts and signs, each with its line and its place. |
 | [`lib.rs`](../crates/lua/src/lib.rs) | A small interpreter for a large part of Lua 5.4. |
 | [`lib_string.rs`](../crates/lua/src/lib_string.rs) | The library `string`, with its patterns and `format`. |
 | [`lib_utf8.rs`](../crates/lua/src/lib_utf8.rs) | The library `utf8`. |
 | [`names.rs`](../crates/lua/src/names.rs) | What an editor asks about a script: which names there are, where each is used and until where it is known, what a mistake needs, and how lines should stand. |
-| [`parse.rs`](../crates/lua/src/parse.rs) | From text to a tree: words, precedence, scopes and `goto`. |
+| [`parse.rs`](../crates/lua/src/parse.rs) | From words to a tree: precedence, scopes and `goto`, and what to say about a mistake. |
 | [`stdlib.rs`](../crates/lua/src/stdlib.rs) | The basic functions, `table`, `math` and `os`, without files, network or processes. |
+| [`tidy.rs`](../crates/lua/src/tidy.rs) | Puts the lines of a script in order. Only spaces at their beginnings and ends change, and a script that would come out as another one is left alone. |
 | [`value.rs`](../crates/lua/src/value.rs) | Values, tables and functions, and how numbers and strings turn into each other. |
 
 ## crates/script
@@ -112,11 +119,15 @@ Scripts that make documents, on top of the two above.
 | [`literal.rs`](../crates/script/src/literal.rs) | Reads a document that is plain data: `return { ... }` with nothing but tables, text, numbers, true and false. That is what we save. Such a file is read straight into values, without running anything, which is quicker and leaves nothing to abuse. Everything else is left to the interpreter. |
 | [`narrative.rs`](../crates/script/src/narrative.rs) | Reads libraries of texts that other systems keep: JSON of any shape, XML, CSV and Excel, in one file or one for each language. Rules say where the texts are and what the way to them means; without rules they are guessed and given back, so that a person or Claude can put them right. docs/MIGRATE.md tells of them. |
 | [`paper.lua`](../crates/script/src/paper.lua) | Words for papers, books and reports: formulas, numbered figures, references to them, sources, notes at the foot of a page, code and quotes. |
+| [`place.rs`](../crates/script/src/place.rs) | Puts what a script made in its place: below each other, beside each other, and on pages. Which rows and lines stay together is told in docs/BREAKS.md. |
 | [`port.rs`](../crates/script/src/port.rs) | Turns documents of other tools into scripts: Word, Photoshop, SVG, Excel, Markdown, Jupyter notebooks, LaTeX and web pages. What comes out is ordinary script, meant to be read and changed. |
 | [`port/markdown.rs`](../crates/script/src/port/markdown.rs) | Markdown: CommonMark, tables, footnotes, formulas, and the front matter of Quarto and others. |
+| [`port/mover.rs`](../crates/script/src/port/mover.rs) | Moves a report over by itself, as far as data can tell how: the first old PDF gives the shell, the narratives take their places, and payloads of several people show which field is behind each text, number, bar and color. Then everybody is made anew and held against the original, and what is left is told in words that lead to the next step. |
 | [`port/notebook.rs`](../crates/script/src/port/notebook.rs) | Jupyter notebooks (nbformat 3 and 4): cells of Markdown, code, and what came out of it, the richest form that can be drawn. |
 | [`port/page.rs`](../crates/script/src/port/page.rs) | Web pages and spreadsheets. |
+| [`port/pdf.rs`](../crates/script/src/port/pdf.rs) | A PDF as a template: drawings stay sharp drawings, fonts come along, and every text is a place in a library, with its section and what it is for. So the shell looks like the original at once, and real narratives take the places later. |
 | [`port/photoshop.rs`](../crates/script/src/port/photoshop.rs) | Photoshop files (.psd, .psb) as templates: words stay words, plain areas become boxes, and everything else is a picture at its place. A field in a text layer, such as {name}, is filled from the payload, and so is a picture whose layer is called {photo}. |
+| [`port/places.rs`](../crates/script/src/port/places.rs) | Texts as places. `lift` takes the words out of a script that was made of a Word file and puts them into one table, as the reader of PDFs does. `fit` finds out which narrative of a library stood at which place, and lets the library speak there. |
 | [`port/tex.rs`](../crates/script/src/port/tex.rs) | LaTeX: articles and reports with sections, lists, formulas, figures, tables, theorems, footnotes, references and a list of sources. Macros made with \newcommand are put in; packages that draw are not run. |
 | [`port/word.rs`](../crates/script/src/port/word.rs) | Word and Excel files. A Word file becomes a template: fields to fill in, written {name}, {{ name }} or as Word's own merge fields and content controls, are taken from the payload, and {#list} … {/list} repeats what stands between, also rows of a table. |
 | [`prelude.lua`](../crates/script/src/prelude.lua) | What a document script can say. Everything lands on the page from top to bottom, unless it is given an x and a y. |
@@ -162,15 +173,18 @@ The page.
 | [`claude.js`](../web/claude.js) | Claude on the page, editing through the same commands as Lua and MCP. Inside claude.ai it asks as the signed-in viewer. Anywhere else it uses your own Claude API key, sent only to api.anthropic.com. |
 | [`code.js`](../web/code.js) | The script of the document, beside what it makes. |
 | [`device.js`](../web/device.js) | How the result is looked at: as on this screen, on a phone, a tablet, a computer, or on paper. Paper shows the sheets of the PDF, one below another. |
+| [`dialogs.js`](../web/dialogs.js) | Dialogs about the whole document: data, pages, language, a command script, what a reader could stumble over, and sharing. |
 | [`diff.js`](../web/diff.js) | What changed between two texts, line by line, with the words that differ. The page and the server both use it. |
 | [`dom.js`](../web/dom.js) | Small helpers for building the page, and its icons. |
 | [`draw.js`](../web/draw.js) | Draws the engine's display lists on a canvas. The codes match render.rs. |
 | [`engine-native.js`](../web/engine-native.js) | Talks to the native engine in `devserver`, for work without a WASM build. |
 | [`engine.js`](../web/engine.js) | The compiled editor. Numbers go in, bytes come out of one shared buffer. |
+| [`file.js`](../web/file.js) | Files that come in and go out: choosing them, reading text in any writing, pictures of a sensible size, and saving. |
 | [`fold.js`](../web/fold.js) | Long tables and blocks of a script, folded away to one line while it is edited. The document keeps them as they are; only the field on the page is shorter, which also keeps typing quick. A fold is known by what is in it, so undo and changes by others find it again. |
 | [`fonts.js`](../web/fonts.js) | Fonts that people bring in: kept in this browser and, for those who are signed in, in the database of the server. The engine measures with the same files that are drawn here and put into PDFs. |
 | [`form.js`](../web/form.js) | The form for people who change a document without its script: settings, with controls that the author may draw in HTML, and elements that they look up, put in, fill in, move and save for later. |
 | [`guide.js`](../web/guide.js) | The documentation beside the script. All of it comes from guide.md, which Claude's help and the suggestions while writing read as well. |
+| [`hands.js`](../web/hands.js) | What fingers, a mouse and a wheel do on the canvas, typing right on it, the controls of a document that is read, and the toolbar. |
 | [`history.js`](../web/history.js) | What happened to a document: who changed what and when, one version beside another, and changes by Claude that wait for a yes. |
 | [`home.js`](../web/home.js) | The listing page. Someone who is signed in has the templates in the database of a server, see server.js. Without that they are kept in this browser: made, opened, copied, renamed, brought in and taken out here. Changes save themselves, and a few earlier states of each are kept. |
 | [`i18n.js`](../web/i18n.js) | The language of the app itself. Each is one JSON file in i18n/, with the English phrase and what it is in that language; {0} stands for what is filled in. A phrase that is missing stays English. To add a language, add a file and a line in i18n/index.json. |
@@ -178,7 +192,9 @@ The page.
 | [`names.js`](../web/names.js) | What the editor knows about the names in a script: where each is used, what it holds, what is most likely misspelled, and which words fit where the cursor is. |
 | [`originals.js`](../web/originals.js) | The document beside PDFs that another system made. Each person has a payload and an old PDF. For all of them at once it is told what still differs, and one can be looked at with both PDFs beside or on top of each other. Without old PDFs it makes the PDFs for a list of people. |
 | [`paint.js`](../web/paint.js) | The words of a script: their places, and their colors. |
+| [`panel.js`](../web/panel.js) | The panel beside the canvas: what is selected, the layers, the settings that an author exposes, and the form for those who only fill them in. |
 | [`server.js`](../web/server.js) | Signing in, and the documents that are kept in the database of a server, such as the one that Claude writes to: the list, who may open them, and the owner's tables. |
+| [`sheet.js`](../web/sheet.js) | Dialogs, small menus, and a word at the bottom of the page. They know nothing of the document. |
 | [`texts.js`](../web/texts.js) | The narrative library of a document: every text by score, a try-out with any facts, what is missing, and the way to translators and back. |
 | [`theme.js`](../web/theme.js) | How the tool itself looks: pixel art, in four seasons of light. Documents keep their own looks. Its pictures are SVG, painted here dot by dot. |
 | [`together.js`](../web/together.js) | A document that lives on a server, open in several places at once. Changes travel as whole documents and are joined element by element by the engine. |
@@ -203,6 +219,7 @@ The server on Cloudflare.
 | [`mcp.js`](../worker/mcp.js) | What Claude talks to: the Model Context Protocol, and the tools that are about the server. Those about one document are the engine's own. |
 | [`originals.js`](../worker/originals.js) | PDFs that another system made, kept with the document that has to give the same: for each person the payload and the old PDF. Whoever changes the script sees for all of them at once what still differs. |
 | [`owner.js`](../worker/owner.js) | The owner signs in with a passkey: the fingerprint, face or code of a device. Until there is one, the owner's link alone opens the list, and whoever has it may add the first. After that only someone signed in can add another. |
+| [`porting.js`](../worker/porting.js) | Moving a report over with the tool `port`, on a server. The old PDFs and payloads are the originals beside the document; narratives, font files and what was learned are kept here. The rules are in spec/porting.md. |
 | [`queries.js`](../worker/queries.js) | What documents get of the owner's tables: answers of queries that the owner wrote, never the tables themselves. |
 | [`shelf.js`](../worker/shelf.js) | What the owner's page on the list asks for: documents, links, tables and queries, and signing in. The key in the address is the owner's, and once there is a passkey, a word from it has to come along. |
 | [`space.js`](../worker/space.js) | Documents that Claude and people work on together. This part knows nothing of Cloudflare: it gets the engine, a place to keep things and a way to send. It is the one door to all parts below, so none of them has to know another. |

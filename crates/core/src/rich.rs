@@ -71,7 +71,7 @@ pub(crate) fn expand(s: &str, data: &Data, script: &mut dyn Script, html: bool) 
         let Some((e, after)) = b.split_once("}}") else { break };
         out.push_str(a);
         match script.eval(e, data) {
-            Ok(v) if html => out.push_str(&crate::html::esc(&v.show(&lang))),
+            Ok(v) if html => out.push_str(&crate::dom::esc(&v.show(&lang))),
             Ok(v) => out.push_str(&v.show(&lang)),
             Err(e) => {
                 out.push_str("⟨");
@@ -788,7 +788,7 @@ pub(crate) fn stops(s: &str, t: &Text, width: f32, lang: &str, orphans: usize, w
             _ => lines.push((p, *y, *size)),
         }
     }
-    let free = crate::flow::line_tops(&art, true);
+    let free = crate::art::line_tops(&art, true);
     let mut out = [vec![], vec![]];
     for i in 1..lines.len() {
         let (a, b) = (lines[i - 1], lines[i]);
@@ -969,6 +969,7 @@ fn spans(s: &str, base: &Look) -> Vec<Bit> {
 #[cfg(test)]
 mod speed {
     /// cargo test --release -p lilavati-core speed -- --ignored --nocapture
+    // spec: document.rich
     #[test]
     #[ignore = "it only measures"]
     fn five_hundred_texts() {

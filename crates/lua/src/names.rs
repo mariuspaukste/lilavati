@@ -50,5 +50,5 @@ pub fn look(src: &str, fill: Option<Fill>) -> (Names, Option<(String, Option<Fix
 /// The same script with its lines as far in as what they stand in. Texts and
 /// tables between [[ ]] stay as they are, and so does the meaning of all else.
 pub fn tidy(src: &str) -> Result<String, String> {
-    crate::parse::tidy(src)
+    crate::tidy::tidy(src)
 }

@@ -32,7 +32,7 @@ thread_local!(static CLOSE: std::cell::Cell<bool> = const { std::cell::Cell::new
 /// then their lines end elsewhere.
 pub fn kerning() -> bool { CLOSE.get() }
 /// The font and the habits of the page that is laid out now.
-pub fn of_page(p: &crate::model::Page) { BASE.set(p.font); CLOSE.set(p.kerning); LIKE.set(p.like); }
+pub fn begin(font: u8, close: bool, like: u8) { BASE.set(font); CLOSE.set(close); LIKE.set(like); }
 /// Whose lines and page ends it should have: its own, or those of a browser or
 /// an office program, for reports that are moved over from one.
 pub const LIKES: [&str; 3] = ["own", "browser", "office"];
@@ -317,6 +317,7 @@ mod tests {
     use super::*;
     use crate::font::{Face, FILES};
 
+    // spec: letters.brought
     #[test]
     fn brought_in_and_known() {
         let about = add(FILES[2], Some("Garden Serif")).unwrap();
@@ -335,6 +336,7 @@ mod tests {
     }
     /// Whatever is broken in a file, it is refused or can be used without harm.
     /// A letter that a font lacks comes from one that has it.
+    // spec: letters.missing
     #[test]
     fn letters_from_another_font() {
         use crate::font::Face;
@@ -350,6 +352,7 @@ mod tests {
         assert!(split("\u{1f600}", sans).is_none(), "nobody has it");
         remove("Signs");
     }
+    // spec: letters.brought
     #[test]
     fn damaged_files() {
         let mut seed = 9u64;

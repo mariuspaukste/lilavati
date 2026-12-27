@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# spec: compare.finds
 """Whether tools/compare.py sees what it should: each change made on purpose is told, and nothing else."""
 import os, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))

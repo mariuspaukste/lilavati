@@ -21,6 +21,7 @@ fn send(d: &mut Desk, lang: &str, score: i32) -> String {
 }
 
 /// A row for women that only Lithuanian needs is no business of the others.
+// spec: texts.languages
 #[test]
 fn a_language_may_have_texts_of_its_own() {
     let mut d = Desk::default();
@@ -44,6 +45,7 @@ fn bands_have_names() {
     assert!(d.open(&ONLY_LT.replace("score = { low", "mood = { low")).unwrap_err().contains("bands are for a column mood"));
 }
 /// Every text comes up with few people, and one that can't is named.
+// spec: texts.people
 #[test]
 fn a_few_people_show_every_text() {
     let mut d = Desk::default();
@@ -107,6 +109,7 @@ fn texts_get_a_document_of_their_own() {
     assert!(lib.ends_with("a,One\n]==]\n") && script == "page{ size = \"A4\" }\nuse(\"W\")\ntext(tr(\"a\"))\n", "{script}");
 }
 /// The example says in which language it wants to be read, wherever it stands.
+// spec: script.languages
 #[test]
 fn the_language_of_the_example() {
     let mut d = Desk::default();

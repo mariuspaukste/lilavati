@@ -20,6 +20,7 @@ const stage = () => page.run(() => { const s = document.querySelector('#stage');
 const drawn = q => page.until(q => { const c = document.querySelector(q); if (!c?.width) return; const d = c.getContext('2d').getImageData(0, 0, c.width, Math.min(c.height, 900)).data, s = new Set(); for (let i = 0; i < d.length; i += 404) s.add(d[i] << 16 | d[i + 1] << 8 | d[i + 2]); return s.size > 5; }, q);
 
 const checks = {
+  // spec: base.devices
   async 'screens of other sizes on a computer'() {
     await open('invoice', { width: 1500, height: 1000 });
     for (const [n, w] of [['Phone', 390], ['Tablet', 820], ['Computer', 1366]]) {
@@ -31,6 +32,7 @@ const checks = {
     await choose('View');
     assert.deepEqual((await stage()).filter((_, i) => i !== 1), [1500, false]);
   },
+  // spec: base.devices
   async 'a phone shows a larger screen smaller'() {
     await open('hiring', { width: 390, height: 844, phone: true });
     await choose('Computer');
@@ -40,6 +42,7 @@ const checks = {
     const charts = await page.run(() => [...document.querySelectorAll('#live .chart')].map(c => c.offsetLeft));
     assert.ok(new Set(charts).size > 1, charts.join());
   },
+  // spec: base.devices
   async 'paper has the sheets of the PDF'() {
     await open('hiring', { width: 1280, height: 900 });
     await choose('Paper');

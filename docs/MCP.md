@@ -221,13 +221,25 @@ Turn a document of another tool into the script of the open document, all of it 
 | `texts` | string | with Word: the narrative library as CSV, such as part,score,en,lt |
 | `note` | string | for the history: what you change and why, in a few words the person understands |
 
-## texts
+## port
 
-The narrative library of a document: texts(…) chosen by score and other data. Without do: every text with its conditions, where nothing is said for a score, what isn't translated. do = find tries facts such as { driver: "Goals", score: 8 }. do = todo with to = lt gives only what still needs translating, as CSV with id, note, original and an empty column to fill in; do = take puts that back, or an XLIFF or CSV of a translator. do = check asks what a second reader would: lost names, other numbers, a length that is odd. do = xliff or csv gives a file for translators. do = set changes one cell.
+Move a report over from another system until it is the same. Give the old PDFs (three or more people, better eight to twenty), for each the payload as .json of the same name, and the narratives in any form. It draws the shell, brings the fonts, puts the narratives in their places, finds the field behind each text, number, bar and color, makes everyone anew, and says what still differs, where, and what to do. Then work through its list: edit_script, port with do = check, and again until all are the same. Don't tell the person that it is done before check says so. What data can't show, ask the person. Steps: help with topic port. Here the old PDFs and payloads are the originals beside the open document (tool compare), so files is for narratives, fonts and more people. All is kept from call to call.
 
 | Argument | Type | |
 |---|---|---|
-| `do` | `report`, `find`, `todo`, `check`, `csv`, `xliff`, `take`, `set` |  |
+| `files` | object | content by file name: PDFs and Excel as base64, JSON, CSV and XML as text. Files given before are kept, so more people can follow later |
+| `rules` | object | how the narratives are read, as for the tool narrative |
+| `do` | `build`, `check` | build, the default, makes the script from all that is known, and writes over changes by hand. check only compares the script as it is now |
+| `name` | string | title of the report |
+| `note` | string | for the history: what you change and why, in a few words the person understands |
+
+## texts
+
+The narrative library of a document: texts(…) chosen by score and other data. Without do: every text with its conditions, where nothing is said for a score, what isn't translated. do = find tries facts such as { driver: "Goals", score: 8 }. do = todo with to = lt gives only what still needs translating, as CSV with id, note, original and an empty column to fill in; do = take puts that back, or an XLIFF or CSV of a translator. do = check asks what a second reader would: lost names, other numbers, a length that is odd. do = language with to = de adds a language. do = xliff or csv gives a file for translators. do = set changes one cell.
+
+| Argument | Type | |
+|---|---|---|
+| `do` | `report`, `find`, `todo`, `check`, `csv`, `xliff`, `take`, `set`, `language` |  |
 | `name` | string | which texts, if there are several |
 | `facts` | object |  |
 | `language` | string |  |

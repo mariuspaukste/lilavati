@@ -3,8 +3,7 @@
 Tells which documents have stopped working, before somebody needs one. A document can stop without being touched: another one that it uses changes, a query fails, or the language gets a new word.
 
 Files: worker/health.js
-Uses: documents
-Used by: server, page
+Uses: nothing
 
 ## Rules
 

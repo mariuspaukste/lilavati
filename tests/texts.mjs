@@ -33,6 +33,7 @@ const tab = n => page.run(n => [...document.querySelectorAll('.texts [role=tab]'
 const said = () => page.run(() => [...document.querySelectorAll('.texts .said .first')].map(p => p.textContent));
 const script = () => page.run(() => document.querySelector('#code textarea').value);
 const checks = {
+  // spec: texts.exact
   async 'facts are tried, and the most exact text comes'() {
     await fresh();
     await put('skill', 'Listening'); await put('part', 'line'); await put('try-score', 9);
@@ -41,6 +42,7 @@ const checks = {
     await put('Language', 'lt'); assert.deepEqual(await said(), ['{name} tai daro kaip dauguma.']);
     assert.match(await page.run(() => document.querySelector('.texts .warn').textContent), /Lietuvių: 2/);
   },
+  // spec: texts.script
   async 'a text is changed in the script itself, whatever is in it'() {
     await fresh();
     await press('{name} talks first.');
@@ -53,6 +55,7 @@ const checks = {
     await press('Save');
     assert.match(await script(), /Order,line,,Tidy\.,\n\]==\]/);
   },
+  // spec: texts.translator
   async 'out to a translator and back'() {
     await fresh();
     await tab('Languages'); await press('For translators'); await page.run(() => { document.querySelectorAll('#sheet select')[1].value = 'lt'; }); await press('Save the file');
@@ -76,6 +79,7 @@ const checks = {
     assert.match(await script(), /texts\("tips", \[==\[\n\w+,score,en,lt\nOrder,1-3,Begin with one drawer\.,Pradėkite nuo vieno stalčiaus\./);
     assert.match(await script(), /texts\("skills"/, 'the others stay');
   },
+  // spec: texts.left
   async 'a translator goes through what is left'() {
     await fresh({ width: 390, height: 800, phone: true });
     await tab('Translate');
@@ -94,6 +98,7 @@ const checks = {
     assert.match(await script(), /talks first\.,\{name\} Pirmas kalba\./);
     assert.ok(await page.run(() => { const s = document.querySelector('#sheet'); return s.scrollWidth <= s.clientWidth + 1; }));
   },
+  // spec: texts.languages
   async 'several languages at once'() {
     await fresh();
     await tab('Languages'); await press('Add languages');
@@ -127,6 +132,7 @@ const checks = {
     await page.run(() => [...document.querySelectorAll('#code .strip button')].find(b => b.textContent.startsWith('Open as a table')).click()); await sleep(300);
     assert.ok(await page.run(() => document.querySelector('.texts .pick')));
   },
+  // spec: texts.people
   async 'a few made-up people get every text'() {
     await fresh(undefined, SCRIPT.replace('texts("skills"', 'sample{ listening = 5 }\ntexts("skills"').replace('ipairs{ 9, 5, 2 }', 'ipairs{ payload.listening }'));
     await press('Try with made-up people'); await press('Try');

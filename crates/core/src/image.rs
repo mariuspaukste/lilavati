@@ -91,7 +91,7 @@ fn png(b: &[u8]) -> Option<Picture> {
         let name = b.get(i + 4..i + 8)?;
         let body = b.get(i + 8..(i + 8).checked_add(len)?)?;
         // Parts with a capital letter first are needed, so they have to be whole.
-        if name[0].is_ascii_uppercase() && be(i + 8 + len)? != crate::pack::crc32(&b[i + 4..i + 8 + len]) {
+        if name[0].is_ascii_uppercase() && be(i + 8 + len)? != crate::deflate::crc32(&b[i + 4..i + 8 + len]) {
             return None;
         }
         match name {

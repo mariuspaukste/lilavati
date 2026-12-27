@@ -1,6 +1,6 @@
 // What documents use of each other: components of one in another, and answers of
 // queries. Whoever asks gets only what is theirs to have.
-import { QUERY, uses } from './common.js';
+import { QUERY, clean, uses } from './common.js';
 
 export class Library {
   constructor(space) { this.space = space; }

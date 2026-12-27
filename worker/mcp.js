@@ -9,7 +9,9 @@ const text = (t, isError = false) => ({ content: [{ type: 'text', text: typeof t
 /** With these, a word for the history can be left. */
 const NOTE = { type: 'string', description: 'for the history: what you change and why, in a few words the person understands' };
 /** Tools that only tell something, and those after which a chart may be wrong. */
-const LOOKS = new Set(['look', 'check', 'picture']), WRITES = new Set(['write_script', 'edit_script', 'import', 'customize', 'payload', 'narrative']);
+const LOOKS = new Set(['look', 'check', 'picture']), WRITES = new Set(['write_script', 'edit_script', 'import', 'customize', 'payload', 'narrative', 'port']);
+/** What is different about `port` when a server has the files. */
+const HERE = ' Here the old PDFs and payloads are the originals beside the open document (tool compare), so files is for narratives, fonts and more people. All is kept from call to call.';
 
 export class Mcp {
   constructor(space) { this.space = space; }
@@ -27,12 +29,13 @@ export class Mcp {
         if (a.script) this.space.feed(a.script, at);
         for (const e of Array.isArray(a.edits) ? a.edits : []) this.space.feed(e?.new ?? '', at);
         this.space.settle(this.space.E);
-        const say = JSON.stringify(m), ask = () => JSON.parse(this.space.E.text('@mcp', say));
+        const say = JSON.stringify(n === 'port' ? { ...m, params: { ...m.params, arguments: this.space.porting.ready(at, a) } } : m), ask = () => JSON.parse(this.space.E.text('@mcp', say));
         let r = ask();
         // Only now it is known which charts there are, or how wide they are on a phone.
         if (this.space.settle(this.space.E) && LOOKS.has(n)) { r = ask(); if (this.space.settle(this.space.E)) r = ask(); }
         else if (WRITES.has(n)) r = this.space.also(r);
-        const w = this.space.settled(at, session, a.note);
+        const w = this.space.settled(at, session, a.note), more = n === 'port' && !r.result?.isError ? this.space.porting.after(at) : '';
+        if (more) r.result.content.push({ type: 'text', text: more });
         if (w && r.result?.content) r.result.content.push({ type: 'text', text: w.waiting === false ? 'The document is as it was, so nothing waits any more.' : `Not in the document yet. It waits for the person's yes: ${w.added} lines added, ${w.removed} removed in all.\n${told(w, 60)}\nWhen you are done, tell the person what changes and ask them. After their yes use keep_changes. In the page they see it too, with Keep and Discard.` });
         return r;
       } catch (e) {
@@ -52,7 +55,7 @@ export class Mcp {
     if (!r) return null;
     const j = JSON.parse(r);
     if (m?.method === 'initialize' && j.result) { j.result.instructions = HELP; j.result.capabilities.resources = {}; }
-    if (m?.method === 'tools/list' && j.result) j.result.tools = [...OWN, ...j.result.tools.map(t => WRITES.has(t.name) && t.name !== 'payload' ? { ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties, note: NOTE } } } : t)];
+    if (m?.method === 'tools/list' && j.result) j.result.tools = [...OWN, ...j.result.tools.map(t => t.name === 'port' ? { ...t, description: t.description + HERE, inputSchema: { ...t.inputSchema, properties: Object.fromEntries(Object.entries(t.inputSchema.properties).filter(([k]) => k !== 'folder')) } } : t).map(t => WRITES.has(t.name) && t.name !== 'payload' ? { ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties, note: NOTE } } } : t)];
     return j;
   }
   /** An answer, and what ECharts had to say about the charts that came with it. */

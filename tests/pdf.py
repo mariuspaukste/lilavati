@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# spec: pdf.standard, pdf.looks
 """Checks PDFs of every example and of the hard cases in tests/cases with
 programs that aren't ours. What it needs: pikepdf, numpy, Pillow, poppler
 (pdftotext, pdftoppm) and qpdf. With --verapdf COMMAND it also asks veraPDF,

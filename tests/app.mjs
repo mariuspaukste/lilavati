@@ -47,6 +47,7 @@ let page;
 const tap = async (x, y) => { await page.click([x, y]); await sleep(500); };
 
 const checks = {
+  // spec: claude.shows
   async 'the tool says what shows it, and the rest is hidden from Claude'() {
     const tools = (await rpc('tools/list')).result.tools, of = n => tools.find(t => t.name === n);
     assert.equal(of('show')._meta.ui.resourceUri, 'ui://lilavati/view');
@@ -55,6 +56,7 @@ const checks = {
     assert.equal(read.mimeType, 'text/html;profile=mcp-app');
     assert.ok((await rpc('initialize', { protocolVersion: '2025-11-25' })).result.capabilities.resources);
   },
+  // spec: claude.shows
   async 'the page, the phone, paper and the script come through the chat'() {
     page = await browser.open(url, { width: 760, height: 800 });
     await page.until(() => log.filter(m => m.method === 'tools/call').length === 1);
@@ -70,6 +72,7 @@ const checks = {
     const s = await new Response(new Blob([Buffer.from(gz, 'base64')]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
     assert.match(s, /class="phone"/); assert.match(s, />Vilnius</); assert.doesNotMatch(s, /open the web page/);
   },
+  // spec: changes.waits
   async 'changes that wait are seen there, and kept'() {
     const other = async (name, args = {}) => (await (await fetch(`http://127.0.0.1:${port}/${KEY}/mcp`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }), headers: { 'content-type': 'application/json', 'mcp-session-id': 'two' } })).json()).result;
     await other('open', { name: 'Cities' });
@@ -85,6 +88,7 @@ const checks = {
     assert.match((await use('read_script')).content[0].text, /Kaunas/);
     await other('edit_script', { edits: [{ old: 'Kaunas', new: 'Vilnius' }] }); await other('keep_changes', { said: 'yes' });
   },
+  // spec: changes.some
   async 'some changes are kept and others not, unless they need each other'() {
     const other = async (name, args = {}) => (await (await fetch(`http://127.0.0.1:${port}/${KEY}/mcp`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }), headers: { 'content-type': 'application/json', 'mcp-session-id': 'two' } })).json()).result;
     const line = n => `text("Line ${n}")\n`, base = 'heading("A")\n' + [1, 2, 3, 4, 5, 6, 7, 8].map(line).join('');

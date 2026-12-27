@@ -5,6 +5,7 @@ use lilavati_core::{fonts, shape};
 
 fn hindi() -> Face { Face { font: fonts::number(fonts::DEVANAGARI).unwrap(), ..Default::default() } }
 
+// spec: letters.join
 #[test]
 fn letters_join_and_stand_where_they_should() {
     let f = hindi().font();
@@ -19,6 +20,7 @@ fn letters_join_and_stand_where_they_should() {
     assert!((run("र्क").width - f.advance('क')).abs() < 0.01);
     assert!(shape::run("plain", f).is_none());
 }
+// spec: letters.whole
 #[test]
 fn syllables_stay_whole() {
     assert_eq!(shape::parts("नमस्ते हिन्दी").collect::<Vec<_>>(), ["न", "म", "स्ते", " ", "हि", "न्दी"]);
@@ -31,6 +33,7 @@ fn syllables_stay_whole() {
         for l in &lines { assert!(shape::parts(long).any(|p| l.starts_with(p)), "{l}"); assert!(hindi().width(l, 20.0) <= width + 0.1 || shape::parts(l).count() == 1, "{l}"); }
     }
 }
+// spec: letters.any
 #[test]
 fn whatever_is_written_it_does_not_break() {
     let mut n = 7u64;

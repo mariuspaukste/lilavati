@@ -23,6 +23,7 @@ fn wrapping() {
     }
     assert!("ąčęėįšųūžĄČĘĖĮŠŲŪŽ€„“–".chars().all(|c| f.font().glyph(c) != 0));
 }
+// spec: data.csv
 #[test]
 fn csv_as_people_have_it() {
     let get = |src: &str| {
@@ -52,6 +53,7 @@ fn csv_as_people_have_it() {
     assert_eq!(get("\"a,b,c\";d\n1;2\n").0, "a,b,c|d");
     assert!(get("a,b\n1,2,3\n").2.contains("1 row has more cells"));
 }
+// spec: data.csv
 #[test]
 fn csv() {
     let t = Table::from_csv("t", "\u{feff}a;b;c\r\n1;\"x;\"\"y\"\"\";007\r\n-2.5;;1e3\r\n\r\n").unwrap();
@@ -65,6 +67,7 @@ fn csv() {
     assert_eq!(built_in()[0].number(-0.001), "0");
     assert_eq!(built_in()[0].number(2026.0), "2026");
 }
+// spec: data.json
 #[test]
 fn json() {
     let s = r#"{"a":[1,-2.5,1e3,"x\n\"\u00e9\ud83d\ude00"],"b":null,"c":true}"#;
@@ -75,6 +78,7 @@ fn json() {
     }
     assert!(Json::parse(&"[".repeat(9999)).is_err());
 }
+// spec: output.commands
 #[test]
 fn schemas_and_errors() {
     assert_eq!(tools().len(), COMMANDS.len());
@@ -116,6 +120,7 @@ fn order_and_pointer() {
     }
 }
 
+// spec: packing.saved
 #[test]
 fn packed_files() {
     let mut e = Editor::default();
@@ -159,6 +164,7 @@ fn packed_files() {
     }
     assert!(e.unpack(b"LILA").is_err());
 }
+// spec: data.dates
 #[test]
 fn dates() {
     use lilavati_core::date::*;
@@ -176,6 +182,7 @@ fn dates() {
 }
 
 /// What is compressed comes out the same, whatever it is.
+// spec: packing.deflate
 #[test]
 fn compression() {
     use lilavati_core::deflate::zlib;

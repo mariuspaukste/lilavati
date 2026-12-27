@@ -15,6 +15,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
+      - name: Every rule has a test, every file a module, and no border is crossed
+        run: node tests/spec.mjs
+      - name: Every name in the programs is known
+        run: node --expose-internals tests/names.cjs
       - run: cargo test --workspace --locked
       - run: cargo build --locked --release -p lilavati-web --target wasm32-unknown-unknown
       - name: Assemble the site
@@ -59,6 +63,8 @@ jobs:
         run: node tests/editor.mjs dist
       - name: Writing on an iPhone
         run: node tests/iphone.mjs dist
+      - name: Arranging by hand, with a mouse and with fingers
+        run: node tests/canvas.mjs dist
       - name: Someone without the script fills in a form and adds elements
         run: node tests/form.mjs dist
       - name: Templates kept in the browser
@@ -104,6 +110,8 @@ jobs:
       - name: MCP over stdin and stdout
         run: node tests/mcp.mjs target/release/lilavati-mcp
       - run: sudo apt-get install -qq poppler-utils qpdf && pip install -q --break-system-packages pikepdf numpy pillow pdfplumber opencv-python-headless && docker pull -q verapdf/cli
+      - name: Reports moved over, as many the same as before or more
+        run: cargo build --locked --release --example pipe -p lilavati-web && node tests/port.mjs native
       - run: python3 tests/pdf.py target/release/lilavati --keep /tmp/pdf --verapdf "docker run --rm -v /tmp/pdf:/tmp/pdf verapdf/cli"
       - name: Whether the comparer sees what it should
         run: python3 tests/compare.py

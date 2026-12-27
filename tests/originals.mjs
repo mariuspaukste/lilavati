@@ -24,6 +24,7 @@ const report = (name, ...who) => who.flatMap(w => [[`${w}.pdf`, readFileSync(at(
 /** The list, once all are compared. */
 const people = async () => { await shot('last'); return page.until(() => { const b = document.querySelector('#sheet progress'), l = [...document.querySelectorAll('.person')]; return b?.hidden && l.length && l.map(e => [e.querySelector('b').textContent, e.querySelector('.badge').textContent, e.querySelector('small').textContent]); }); };
 const checks = {
+  // spec: compare.many
   async 'old PDFs and data dropped in are compared at once, and stay here'() {
     await fresh(readFileSync(at('feedback/report.lua'), 'utf8'));
     await open(); await shot('empty');
@@ -33,6 +34,7 @@ const checks = {
     await write(() => {}); await open();
     assert.equal((await people()).length, 3);
   },
+  // spec: compare.many
   async 'a change shows what it broke, and where'() {
     await write(() => { const a = document.querySelector('#code textarea'); a.value = a.value.replace('margin = { 68,', 'margin = { 84,').replace('What others see', 'What others think'); a.dispatchEvent(new Event('input')); });
     await open();
@@ -46,6 +48,7 @@ const checks = {
     assert.ok(ink > .08, `${ink} of the mark is ink`);
     for (const w of ['Side by side', 'Old', 'New']) { await press(w); await page.until(n => document.querySelectorAll('.leaf').length === n, w === 'Side by side' ? 2 : 1); await sleep(300); await shot(w); }
   },
+  // spec: compare.may
   async 'what may differ is said once, and holds for all'() {
     await press('Side by side'); await sleep(200);
     await page.run(() => [...document.querySelectorAll('.place')].find(p => p.querySelector('button').innerText === 'think').querySelectorAll('button')[1].click()); await sleep(500);

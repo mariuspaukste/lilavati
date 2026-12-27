@@ -255,6 +255,7 @@ mod tests {
     use super::*;
     fn hex(b: &[u8]) -> String { b.iter().map(|b| format!("{b:02x}")).collect() }
     /// The examples of the standards themselves.
+    // spec: pdf.crypt
     #[test]
     fn as_the_standards_say() {
         let c = Crypt::default();
@@ -267,6 +268,7 @@ mod tests {
         assert_eq!(hex(&c.cbc(&key(16), [0; 16], &plain)), "69c4e0d86a7b0430d8cdb78070b4c55a");
         assert_eq!(hex(&c.cbc(&key(32), [0; 16], &plain)), "8ea2b7ca516745bfeafc49904b496089");
     }
+    // spec: pdf.crypt
     #[test]
     fn strings_in_objects() {
         let mut l = Lock::new("x", true, true, b"seed");

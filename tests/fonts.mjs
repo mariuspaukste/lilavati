@@ -40,6 +40,7 @@ const checks = {
     const now = await ink();
     assert.ok(Math.abs(now[1] - was[1]) < 3, `${was} and ${now}`);
   },
+  // spec: letters.brought
   async 'what is no font is refused, with a reason'() {
     await page.click('#menu'); await sleep(200); await press('Fonts', '#pop'); await sleep(200); await press('Add font files', '#sheet');
     await give('x.ttf', btoa('hello, this is no font')); await sleep(400);

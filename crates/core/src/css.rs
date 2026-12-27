@@ -1,6 +1,6 @@
 //! The part of CSS that is drawn: selectors, media, variables, and values.
 use crate::dom::El;
-use crate::model::Color;
+use crate::color::Color;
 
 /// What a step asks of an element beside its tag, id and classes.
 #[derive(Clone)]

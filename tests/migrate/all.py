@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# spec: compare.moved
 """The reports in this folder against the PDFs that their old systems made, which are kept beside
 them. With --old they are made again, which needs those systems (Chrome, ReportLab, LibreOffice, LaTeX).
     python3 tests/migrate/all.py [names…] [--old]"""

@@ -22,6 +22,7 @@ const far = () => page.until(() => { const s = document.querySelector('#home mai
 const files = (where, ...names) => page.run((where, all) => { const d = new DataTransfer(); for (const [n, b] of all) d.items.add(new File([Uint8Array.from(atob(b), c => c.charCodeAt(0))], n)); document.querySelector(where).dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })); }, where, names.map(n => [n, readFileSync(new URL('import/' + n, import.meta.url)).toString('base64')]));
 
 const checks = {
+  // spec: list.server
   async 'the link asks before a server is on the list'() {
     await page.until(() => document.documentElement?.dataset.ready);
     assert.match(await page.until(() => document.querySelector('#sheet').innerText), /127\.0\.0\.1/);
@@ -42,6 +43,7 @@ const checks = {
     await press('badge: more', '#home main > section'); await press('Delete', '#pop'); await press('Delete', '#sheet'); await sleep(300);
     assert.deepEqual((await listed()).names, ['From Claude']);
   },
+  // spec: documents.fonts
   async 'a font of the server is there for all who open the document'() {
     const file = readFileSync(new URL('../crates/core/fonts/serif-bold.ttf', import.meta.url)), shelf = link.match(/shelf=(.*)/)[1], at = decodeURIComponent(shelf).replace(/shelf$/, 'fonts');
     const r = await (await fetch(at + '?name=Garden', { method: 'PUT', body: file })).json();
@@ -78,6 +80,7 @@ const checks = {
     await use('open', { name: 'From Claude', existing: true });
     assert.match(await use('read_script'), /texts\("library"/);
   },
+  // spec: changes.some, changes.shows
   async 'only some of the changes are kept, and the page shows before and after'() {
     const base = 'page{ size = "A4" }\nheading("Rivers")\ntext("Long and short ones.")\n\nspace(20)\nspace(20)\nspace(20)\nspace(20)\nheading("Lakes")\ntext("Deep ones, and a very long line that goes on and on, so that there is something to leave out where nothing changed at all, in the end quiet.")\n';
     await use('open', { name: 'Waters' }); await use('write_script', { script: base });

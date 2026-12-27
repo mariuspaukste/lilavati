@@ -19,6 +19,7 @@
 | [SERVER.md](SERVER.md) | A server of one's own: where documents are kept, and how they get on the list in the page |
 | [LICENCES.md](LICENCES.md) | What comes from others |
 | [LIMITS.md](LIMITS.md) | What it can't do yet, and what would help |
+| [spec](../spec/README.md) | What each module promises, rule by rule, with the tests that hold it to that, and how to add a module |
 | [TESTING.md](TESTING.md) | What is tested against what, and how to add to it |
 | [MODULES.md](MODULES.md) | What each file of the code is for |
 

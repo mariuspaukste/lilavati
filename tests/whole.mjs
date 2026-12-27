@@ -1,3 +1,4 @@
+// spec: server.whole
 // Is every file there that a program asks for? The server is put together from
 // parts of the repository, and one that is missing would only be seen at Cloudflare.
 //   node tests/whole.mjs worker/index.js

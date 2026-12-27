@@ -35,6 +35,7 @@ for _, s in ipairs(payload.scores) do text(s.skill .. ": " .. s.v) end
 const lua = { type: 'text/x-lua' };
 
 const checks = {
+  // spec: server.described
   async 'the description is OpenAPI 3.1 whose references lead somewhere'() {
     assert.match(spec.openapi, /^3\.1\./);
     const walk = o => { if (o && typeof o === 'object') { if (o.$ref) assert.ok(o.$ref.slice(2).split('/').reduce((x, k) => x?.[k], spec), o.$ref); Object.values(o).forEach(walk); } };
@@ -43,6 +44,7 @@ const checks = {
     assert.equal(new Set(ids).size, ids.length);
     for (const [p, o] of Object.entries(spec.paths)) for (const v of p.matchAll(/\{(\w+)\}/g)) assert.ok([...o.parameters].some(x => x.name === v[1]), `${p} doesn't tell of ${v[1]}`);
   },
+  // spec: server.key
   async 'without the key there is nothing'() {
     for (const key of [null, 'wrong', KEY.slice(1)]) assert.equal((await ask('GET', '/api/documents', undefined, { key })).status, 401);
   },
@@ -61,10 +63,12 @@ const checks = {
     const pdf = await ask('POST', '/api/documents/Score%20report/pdf', { payload: { name: 'Jonas', scores: [] } });
     assert.equal(pdf.got.subarray(0, 5).toString(), '%PDF-');
   },
+  // spec: documents.apart
   async 'a hundred reports from one document don’t mix'() {
     const all = await Promise.all(Array.from({ length: 100 }, (_, i) => ask('POST', '/api/documents/Score%20report/html', { payload: { name: `Person no ${i}.`, scores: [] } })));
     all.forEach((r, i) => assert.deepEqual([...r.got.matchAll(/Person no (\d+)\./g)].map(m => +m[1]).filter(n => n !== i), []));
   },
+  // spec: documents.mistakes
   async 'mistakes are told, and nothing is saved'() {
     const r = await ask('PUT', '/api/documents/Score%20report', 'heading("a")\nnothing()\n', lua);
     assert.equal(r.status, 422); assert.equal(r.got.line, 2);
@@ -96,6 +100,7 @@ const checks = {
     assert.equal((await ask('DELETE', '/api/tables/sales')).status, 200);
     assert.equal((await ask('DELETE', '/api/tables/sales')).status, 422);
   },
+  // spec: documents.versions
   async 'fonts, and what happened to a document'() {
     const file = readFileSync(new URL('../crates/core/fonts/serif-bold.ttf', import.meta.url));
     const put = await ask('PUT', '/api/fonts/Garden', file, { type: 'font/ttf' });
@@ -110,6 +115,7 @@ const checks = {
     assert.equal((await ask('GET', '/api/documents/Nothing/versions')).status, 404);
     await ask('DELETE', '/api/documents/Twice');
   },
+  // spec: documents.apart
   async 'many people at once, and one whose data is wrong doesn’t stop them'() {
     const payloads = [...Array.from({ length: 12 }, (_, i) => ({ name: 'Ona', id: i, scores: [] })), { name: 'Bad', id: 99, scores: [{ skill: { a: 1 } }] }];
     const r = await ask('POST', '/api/documents/Score%20report/many', { payloads, name: '{name}-{id}' }), z = r.got.toString('latin1');
@@ -118,6 +124,7 @@ const checks = {
     assert.equal((await ask('POST', '/api/documents/Score%20report/many', { payloads: [] })).status, 400);
     assert.equal((await ask('GET', '/api/documents/Score%20report/lua')).got, SCRIPT);
   },
+  // spec: compare.many
   async 'old PDFs of another system stand beside the document, for programs and for Claude'() {
     const from = f => readFileSync(new URL(`migrate/feedback/${f}`, import.meta.url)), at = '/api/documents/Feedback', people = ['rita', 'tom', 'ugne'], claude = async (name, args = {}) => { const r = await (await fetch(`${home}/${KEY}/mcp`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }), headers: { 'mcp-session-id': 'moving' } })).json(); return r.result.content[0].text; };
     await ask('PUT', at, from('report.lua').toString(), lua);
@@ -150,6 +157,7 @@ const checks = {
     await claude('remove_document', { name: 'Feedback' }); await ask('PUT', at, SCRIPT, lua);
     assert.deepEqual((await ask('GET', `${at}/originals`)).got.originals, [], 'they went with their document');
   },
+  // spec: port.library
   async 'texts of another system'() {
     const files = { 'en.json': JSON.stringify([{ skill: 'Order', results: [{ score: 'low', text: 'Hello [Name], begin with one drawer.' }] }]), 'lt.json': JSON.stringify([{ skill: 'Order', results: [{ score: 'low', text: 'Sveiki, [Name], pradėkite nuo vieno stalčiaus.' }] }]) };
     const guess = (await ask('POST', '/api/narrative', { files })).got;
@@ -161,6 +169,7 @@ const checks = {
   async 'backup.programs: everything as one file'() {
     const { got, kind } = await ask('GET', '/api/backup'); assert.equal(kind, 'application/zip'); assert.equal(got.subarray(0, 2).toString(), 'PK');
   },
+  // spec: server.described
   async 'every operation was tried'() { assert.deepEqual(Object.values(spec.paths).flatMap(p => Object.values(p)).map(o => o.operationId).filter(o => o && !met.has(o)), []); },
 };
 await suite('HTTP and its description', checks, process.argv.slice(3));

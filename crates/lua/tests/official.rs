@@ -43,6 +43,7 @@ fn parts(src: &str) -> Vec<(usize, String)> {
     out
 }
 
+// spec: lua.official
 #[test]
 fn lua_tests_itself() {
     // Without optimizing, deep calls need more room than a test's thread has.

@@ -42,6 +42,7 @@ const folder = process.env.LOOK, shot = async n => { if (folder) writeFileSync(`
 /** One key after the other, as a person types. */
 const letters = async s => { for (const c of s) await page.type(c); };
 const checks = {
+  // spec: editor.shows
   async 'what is typed shows in the document'() {
     await fresh();
     assert.equal(await said(), 'Works');
@@ -50,6 +51,7 @@ const checks = {
     await settled();
     assert.ok(await dots('ff00aa') > 1000, `${await dots('ff00aa')} dots`);
   },
+  // spec: editor.shows
   async 'a mistake is told with its line, and the document stays'() {
     await fresh();
     const before = await dots('257de0');
@@ -61,6 +63,7 @@ const checks = {
     await settled();
     assert.equal(await said(), 'Works');
   },
+  // spec: editor.undo
   async 'undo and redo, step by step'() {
     await fresh();
     await page.type('text("a")'); await sleep(800);
@@ -73,6 +76,7 @@ const checks = {
     await page.key('Control+y'); await settled();
     assert.equal(await text(), SCRIPT + 'text("a")\ntext("b")');
   },
+  // spec: editor.keys
   async 'Enter goes in after an opening, Tab moves lines, Ctrl+/ makes comments'() {
     await fresh('');
     await page.type('for i = 1, 2 do'); await page.key('Enter');
@@ -90,6 +94,7 @@ const checks = {
     await page.key('Control+/');
     assert.equal(await text(), 'text("a")\ntext("b")\n');
   },
+  // spec: editor.offers
   async 'words are offered, and Tab takes the first'() {
     await fresh();
     await page.type('cha'); await settled();
@@ -100,6 +105,7 @@ const checks = {
     await cursor('type = "'); await page.key('Backspace'); await page.type('"li'); await settled();
     assert.ok((await chips()).some(c => /^line/.test(c)), (await chips()).join());
   },
+  // spec: editor.offers
   async 'columns of the data are offered after x ='() {
     await fresh(SCRIPT.replace('x = "city"', 'x = ""'));
     await cursor('x = "'); await page.type('c'); await settled();
@@ -113,6 +119,7 @@ const checks = {
     assert.match(await text(), /text\("Two \\"towns\\"\."\)/);
     assert.equal(await said(), 'Works');
   },
+  // spec: editor.finds
   async 'find, step, replace one and all'() {
     await fresh();
     await page.key('Control+f'); await settled();
@@ -130,6 +137,7 @@ const checks = {
     await page.key('Escape'); await settled();
     assert.equal(await page.run(() => document.querySelector('#code .find').hidden), true);
   },
+  // spec: editor.finds
   async 'find lists the parts of the script'() {
     await fresh();
     await page.key('Control+f'); await settled();
@@ -143,6 +151,7 @@ const checks = {
     assert.equal(await page.run(() => document.querySelector('#code .guide h2')?.textContent.trim()), 'chart');
     await page.until(() => document.querySelectorAll('#code .guide img').length);
   },
+  // spec: editor.both
   async 'a tap on an element shows its line, and the line shows the element'() {
     await fresh();
     await page.run(() => document.activeElement.blur());
@@ -160,6 +169,7 @@ const checks = {
     assert.match(await text(), /\nBlock\{ title = "Ann", text = "Rows" \}/);
     assert.equal(await said(), 'Works');
   },
+  // spec: app.settings
   async 'settings change the document, not the script'() {
     await fresh();
     await mode('Customize');
@@ -170,6 +180,7 @@ const checks = {
     assert.ok((await text()).endsWith(SCRIPT), 'the script stays as it was');
     assert.match(await text(), /^customized\{ brand = "#008000" \}/);
   },
+  // spec: help.slips
   async 'a slip is underlined, told, and mended with one press'() {
     await fresh('local total = 4\nheading("Sum", { sise = 30 })\ntext("It is " .. totl)\n');
     assert.equal(await said(), 'Line 3: there is no value totl. Did you mean total?');
@@ -191,6 +202,7 @@ const checks = {
     await fresh('text("Hello)\nheading("After")\n'); await cursor('Hello'); await page.key('Control+.'); await settled();
     assert.equal(await text(), 'text("Hello")\nheading("After")\n');
   },
+  // spec: help.holds
   async 'a name tells what it holds, where it is used, and takes another name'() {
     await fresh('local sum = 0\nfor i, r in ipairs{ 3, 5, 8 } do\n  sum += r\nend\nlocal function twice(sum) return sum * 2 end\ntext(`{sum} and {twice(sum)}`)\n');
     await cursor('  su');
@@ -206,6 +218,7 @@ const checks = {
     await cursor('ipairs{ 3, 5, 8 } do\n  sum += r'); await page.key('F2'); await sleep(100); await page.type('i'); await page.key('Enter'); await sleep(100);
     assert.match(await page.run(() => document.querySelector('#code .strip').innerText), /taken/); await page.key('Escape');
   },
+  // spec: editor.offers
   async 'fields are offered from what is there, and arrows choose'() {
     await fresh('sample{ customer = { name = "Asha", city = "Pune" } }\nlocal sales = data("sales", "month,units\\nJan,3\\n")\nfor i, r in ipairs(rows(sales)) do\n  \nend\n');
     await cursor('do\n  '); await letters('text(r.'); await settled();
@@ -219,6 +232,7 @@ const checks = {
     assert.match((await chips())[0], /^name "Asha"/); await page.key('Escape');
     assert.equal(await page.run(() => document.querySelector('#code .asks').hidden), true);
   },
+  // spec: editor.keys
   async 'Enter gives a block its end, and Tidy up puts lines in order'() {
     await fresh('text("a")\n');
     await letters('for i = 1, 2 do'); await page.key('Enter'); await letters('text(i)'); await settled();
@@ -236,6 +250,7 @@ const checks = {
     await page.move(5, 5); await sleep(200);
     assert.match(await over('sise'), /no option sise/);
   },
+  // spec: editor.folds
   async 'any block folds away, and nothing gets lost in it'() {
     const whole = 'local total = 0\nfor i = 1, 3 do\n  if i > 1 then\n    total += i\n    text(`{total}`)\n  end\n  text("x")\nend\ncard{\n  text("one"),\n  text("two", { sise = 9 }),\n}\ntext(`All {total}`)\n';
     const copied = () => page.run(() => { let s; const d = new DataTransfer(), a = document.querySelector('#code textarea'), at = [a.selectionStart, a.selectionEnd]; a.select(); a.dispatchEvent(new ClipboardEvent('copy', { clipboardData: d, bubbles: true, cancelable: true })); s = d.getData('text/plain') || a.value; a.setSelectionRange(...at); return s; });
@@ -268,6 +283,7 @@ const checks = {
     assert.match(await text(), /text\("two"/); assert.equal(await page.run(() => document.querySelectorAll('#code .hits .on').length), 1);
     await tap('Find'); await cursor('▸ 5'); await page.key('Enter'); await settled(); assert.equal(await text(), now);
   },
+  // spec: editor.quick
   async 'long scripts stay quick'() {
     await fresh(SCRIPT + Array.from({ length: 4000 }, (_, i) => `-- line ${i}`).join('\n') + '\n');
     const t = await page.run(() => { const a = document.querySelector('#code textarea'), t = performance.now(); for (let i = 0; i < 10; i++) { a.setRangeText('x'); a.dispatchEvent(new Event('input')); } return (performance.now() - t) / 10; });
@@ -306,6 +322,7 @@ const checks = {
     await page.run(() => document.querySelector('#code textarea').blur()); await sleep(300);
     assert.notEqual(await page.run(() => getComputedStyle(document.querySelector('#stage')).display), 'none');
   },
+  // spec: editor.finds
   async 'words stay whole in long lines, in any script, and what is found is marked where it stands'() {
     await fresh('page{ size = "A4" }\nlocal a = "' + 'यह रिपोर्ट व्यक्तित्व के बारे में है '.repeat(6) + '日本語の長い文章です。'.repeat(8) + '"\n\n  \nheading("Ends")', { width: 390, height: 844, mobile: true });
     await settled();
@@ -318,6 +335,7 @@ const checks = {
     const off = await page.run(() => { const u = document.querySelector('#code .sheet > pre:not(.nums)'), walk = document.createTreeWalker(u, NodeFilter.SHOW_TEXT), r = document.createRange(); while (walk.nextNode()) { const i = walk.currentNode.data.indexOf('बारे'); if (i >= 0) { r.setStart(walk.currentNode, i); r.setEnd(walk.currentNode, i + 4); break; } } const a = r.getBoundingClientRect(), b = document.querySelector('#code .hits b').getBoundingClientRect(); return [a.left - b.left, a.width - b.width, (a.top + a.bottom - b.top - b.bottom) / 2]; });
     assert.ok(Math.abs(off[0]) < 1.5 && Math.abs(off[1]) < 1.5 && Math.abs(off[2]) < 6, off.join());
   },
+  // spec: editor.keys
   async 'Alt moves and copies lines, and says whether long ones go on below'() {
     await fresh('page{ size = "A4" }\ntext("one")\ntext("two")\ntext("three")', { width: 1200, height: 800 });
     const alt = (key, code, shiftKey = false) => page.run((key, code, shiftKey) => document.querySelector('#code textarea').dispatchEvent(new KeyboardEvent('keydown', { key, code, altKey: true, shiftKey, bubbles: true, cancelable: true })), key, code, shiftKey).then(settled);
@@ -331,6 +349,7 @@ const checks = {
     await alt('z', 'KeyZ'); assert.notEqual(await on(), was); await alt('z', 'KeyZ'); assert.equal(await on(), was);
     await page.run(() => localStorage.removeItem('lilavati.wrap'));
   },
+  // spec: editor.folds
   async 'a long table is one line in the editor, and whole in the document'() {
     const rows = Array.from({ length: 60 }, (_, i) => `Skill ${i},"You do ${i} well."`).join('\n'), whole = `page{ size = "A4", title = "T" }\ntexts("work", [==[\nskill,en\n${rows}\n]==])\ntext(say("work", { skill = "Skill 7" }))\ntext("end")\n`;
     await fresh();

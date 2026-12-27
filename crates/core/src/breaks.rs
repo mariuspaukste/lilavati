@@ -202,6 +202,7 @@ pub fn habits(text: &[char], lang: &str, strict: bool) -> Option<Vec<bool>> {
 mod tests {
     use super::*;
     /// Unicode's own file, all of it: LineBreakTest.txt, about 19 000 lines.
+    // spec: letters.breaks
     #[test]
     fn as_unicode_says() {
         let file = lilavati_test_file("LineBreakTest.txt");
@@ -225,6 +226,7 @@ mod tests {
         let Some(o) = habits(&t, lang, false) else { return s.replace(' ', " |") };
         t.iter().zip(o).map(|(c, b)| if b { format!("|{c}") } else { c.to_string() }).collect()
     }
+    // spec: letters.habits
     #[test]
     fn habits_of_languages() {
         for (lang, s) in [

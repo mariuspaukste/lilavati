@@ -1,5 +1,5 @@
 //! The library `utf8`.
-use crate::parse::put_char;
+use crate::lex::put_char;
 use crate::stdlib::*;
 use crate::*;
 
