@@ -3,7 +3,7 @@
 Moves a report over from another system: it learns the template from old PDFs, payloads and narratives, makes everybody anew, and says what still differs. docs/MIGRATE.md is the guide, and the steps are in the help under `port`.
 
 Files: crates/script/src/port/mover.rs, crates/script/src/port/mover/lively.rs, worker/porting.js
-Uses: compare, data, letters, port, reading
+Uses: compare, data, letters, port, reading, store
 Longest file: 900
 
 ## Rules

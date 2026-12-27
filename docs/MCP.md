@@ -27,7 +27,7 @@ Show a document to the person right here in the chat: its page, how it looks on 
 | Argument | Type | |
 |---|---|---|
 | `name` | string | name of the document. The open one if left out |
-| `view` | `changes`, `page`, `phone`, `paper`, `script` | what to begin with. changes if some are waiting |
+| `view` | `changes`, `page`, `phone`, `paper`, `styles`, `script` | what to begin with. changes if some are waiting, styles to let them choose a look by tapping |
 
 ## panel_read
 
@@ -45,7 +45,8 @@ For the view in the chat: the script that the person changed.
 | Argument | Type | |
 |---|---|---|
 | `name` (needed) | string | name of the document |
-| `script` (needed) | string |  |
+| `script` | string |  |
+| `style` | string |  |
 | `rev` (needed) | integer |  |
 
 ## panel_answer
@@ -194,7 +195,7 @@ The Lua script that makes the open document, with its number of lines.
 
 ## edit_script
 
-Change parts of the script. Each old text must be there exactly once, or give all = true to change it everywhere. Everyone who has the document open sees the result at once. Answers with the mistake and its line, or with what the layout check found.
+Change parts of the script. Each old text must be there exactly once, or give all = true to change it everywhere. Or replace whole lines with from and to, as read_script counts them, or put new ones in with after. Everyone who has the document open sees the result at once. Answers with the mistake and its line, or with what the layout check found.
 
 | Argument | Type | |
 |---|---|---|
@@ -277,7 +278,7 @@ Lay the report out for a few made-up people who together get every text: each sc
 
 ## look
 
-What the script made: pages, tables with their columns, settings, and each element with the line it comes from, its text, place and size.
+What the script made: pages, what each column of the data holds (range, sum, values, empty ones), settings, and each element with the line it comes from, its text, place and size.
 
 ## check
 
@@ -307,6 +308,17 @@ See the page as a picture, the way a reader does. Look at it after you made or c
 
 | Argument | Type | |
 |---|---|---|
-| `view` | `page`, `phone`, `pdf` | page is the default |
+| `view` | `page`, `all`, `phone`, `pdf` | page is the default. all shows up to 12 pages side by side |
 | `page` | integer | from 1 |
 | `top` | integer | where to begin on a tall page, in pixels |
+
+## styles
+
+How the whole report looks, by one name: letters, headings, cards, tables, paper and chart colors. Without style: a picture of this document in all styles side by side, and what each is for. Use it when a new report is done, or when the person wants another look: name two or three that suit it, and let them choose. They see the same choice with show, view = styles. With style: takes that one. The words, the data and a brand color stay as they are.
+
+| Argument | Type | |
+|---|---|---|
+| `style` | string | the one to take |
+| `only` | array of strings | compare only these, larger |
+| `page` | integer | which page to show, from 1 |
+| `note` | string | for the history: what you change and why, in a few words the person understands |

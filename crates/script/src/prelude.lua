@@ -2,7 +2,7 @@
 -- bottom, unless it is given an x and a y.
 local doc = { page = { w = 794, h = 1123, flow = "pages" }, data = {}, settings = {}, starts = {} }
 -- Room at the left, and all four in the order of CSS: above, right, below, left.
-local margin, gap = 56, 14
+local margin, gap, spaced = 56, 14, false
 local edges = { 56, 56, 56, 56 }
 local look = { size = 14, color = "#1f2430", soft = "#667085", accent = "#257de0" }
 local given, count, flow = {}, 0, {}
@@ -63,7 +63,7 @@ function page(a, b)
     for i = 1, 4 do if type(m) ~= "table" or type(m[i]) ~= "number" then fail("page: margin is a number, or { above, right, below, left }") end end
     edges, margin, t.margin = m, m[4], nil
   end
-  if t.gap then gap = t.gap t.gap = nil end
+  if t.gap then gap, spaced = t.gap, true t.gap = nil end
   if t.like == "office" and t.kerning == nil then t.kerning = false end
   if t.columns then doc.columns, t.columns = t.columns, nil end
   if t.apart then doc.apart, t.apart = t.apart, nil end
@@ -116,7 +116,7 @@ function pdf(t)
   end
   doc.pdf = merge(doc.pdf or {}, t)
 end
-function theme(t) for k, v in pairs(args("theme", nil, t)) do if look[k] == nil and k ~= "font" and k ~= "colors" and k ~= "leading" then fail("theme has size, leading, color, soft, accent, colors and font, but no " .. tostring(k)) end look[k] = v end end
+function theme(t) for k, v in pairs(args("theme", nil, t)) do if type(look[k]) == "table" and k ~= "colors" or look[k] == nil and k ~= "font" and k ~= "colors" and k ~= "leading" then fail("theme has size, leading, color, soft, accent, colors and font, but no " .. tostring(k)) end look[k] = v end end
 
 -- What people may change without the script. Gives the value it has now.
 function customized(t) for k, v in pairs(t) do given[k] = v end end
@@ -203,8 +203,10 @@ function heading(a, b)
     t.text = t._mark .. "\u{a0}\u{a0}" .. tostring(t.text)
   end
   t.number, t.id = nil, nil
-  t.text, t.size, t.bold, t.before = tostring(t.text), t.size or LEVEL[n] or 15, true, t.before or (#flow > 0 and 12 or nil)
-  t.fill, t.color, t.font, t._stay = t.fill or t.color or look.color, nil, t.font or look.font, true
+  t.text, t.size, t.bold, t.before = tostring(t.text), t.size or math.floor((LEVEL[n] or 15) * (look.head and look.head.size or 1) * (look.size / 14) ^ 0.5 + 0.5), t.bold == nil and not (look.head and look.head.bold == false and n == 1) or t.bold == true, t.before or (#flow > 0 and 12 or nil)
+  local h = look.head or {}
+  if n <= 2 and not t.color and not t.fill then t._line_over, t._line_under, t._bar = n == 2 and h.over or nil, n == 1 and h.under or nil, n == 1 and h.bar and look.accent or nil end
+  t.fill, t.color, t.font, t._stay = t.fill or t.color or h.color or look.color, nil, t.font or h.font or look.font, true
   if t.stick ~= nil then t._stay = t.stick end
   local words = t._mark or t.text
   local e = put(t, "text")
@@ -276,7 +278,7 @@ end
 function image(a, b) return put(args("image", "src", a, b), "image") end
 function video(a, b) return put(args("video", "video", a, b), "video") end
 function draw(a, b) return put(args("draw", "code", a, b), "custom") end
-function line(t) t = args("line", nil, t or {}) t.h = 1 t.fill = t.fill or t.color or "#d9dee8" t.color = nil return put(t, "rect") end
+function line(t) t = args("line", nil, t or {}) t.h = 1 t.fill = t.fill or t.color or look.line or "#d9dee8" t.color = nil return put(t, "rect") end
 function box(t) t = args("box", nil, t or {}) t.fill = t.fill or t.color or look.accent t.color = nil return put(t, "rect") end
 function chart(a, b)
   local t = args("chart", "data", a, b)
@@ -290,6 +292,7 @@ setmetatable(table, { __call = function(_, a, b)
   local t = args("table", "data", a, b)
   if t[1] then t.cols = t.cols or t[1] t[1] = nil end
   t.fill = t.fill or t.color or look.accent t.color = nil
+  for k, v in pairs(look.table or {}) do if t[k] == nil then t[k] = v end end
   -- Columns to merge: true for all with words, one name, or several.
   if t.merge == true then t.merge = { "*" } elseif type(t.merge) == "string" then t.merge = { t.merge } elseif not t.merge then t.merge = nil end
   -- Names above the headings: one for each column, or { "2026", 3 } for three.
@@ -678,7 +681,19 @@ function _finish(result)
     return o
   end
   local lay
-  local function stack(items, x, w) local out = {} for i, e in ipairs(items) do out[i] = lay(e, x, w) end return out end
+  -- Lines that a style puts at its headings. They belong to the heading, wherever that goes.
+  local function dressed(items)
+    local o = {}
+    for _, e in ipairs(items) do
+      local function add(fill, h, w) count = count + 1 o[#o + 1] = { kind = "rect", _id = count, _line = e._line, h = h, w = w, fill = fill, _stay = true } return o[#o] end
+      if e._line_over then add(e._line_over, 1).before = e.before e.before = nil end
+      o[#o + 1] = e
+      if e._line_under then add(e._line_under, 1) end
+      if e._bar then add(e._bar, 5, 64) end
+    end
+    return o
+  end
+  local function stack(items, x, w) items = dressed(items) local out = {} for i, e in ipairs(items) do out[i] = lay(e, x, w) end return out end
   function lay(e, x, w)
     local k = e.kind
     if e.w and e.w < w then
@@ -691,8 +706,10 @@ function _finish(result)
     if k == "space" or k == "break" then tree.k = k return tree end
     if k == "column" then tree.k, tree.gap, tree.items = k, e.gap or gap, stack(e.items, x, w) return tree end
     if k == "card" then
-      local pad = e.pad or 16
-      emit{ kind = "rect", _id = e._id, x = x, y = 0, w = w, h = 10, fill = e.fill or e.color or "#f4f6fa", stroke = e.stroke, radius = e.radius or 10, shadow = e.shadow, link = e.link, show = e.show }
+      local c = look.card or {}
+      if e.fill or e.color then c = { radius = c.radius, pad = c.pad } end
+      local pad = e.pad or c.pad or 16
+      emit{ kind = "rect", _id = e._id, x = x, y = 0, w = w, h = 10, fill = e.fill or e.color or c.fill or "#f4f6fa", stroke = e.stroke or c.stroke, radius = e.radius or c.radius or 10, shadow = e.shadow, link = e.link, show = e.show }
       tree.k, tree.n, tree.pad, tree.gap, tree.items = k, e._id, pad, e.gap or 4, stack(e.items, x + pad, w - 2 * pad)
       return tree
     end
@@ -721,6 +738,7 @@ function _finish(result)
   local room, cols = doc.page.w - margin - edges[2], doc.columns or 1
   local part = (room - (cols - 1) * (doc.apart or 24)) / cols
   local all, feet = {}, {}
+  flow = dressed(flow)
   for i, e in ipairs(flow) do
     all[i] = lay(e, margin, e.wide and room or part)
     all[i].wide = e.wide and cols > 1 or nil
@@ -753,5 +771,5 @@ end
 
 -- Words that data can't take for its name.
 taken = {}
-for _, w in ipairs{ "page", "title", "theme", "customized", "setting", "panel", "slot", "data", "sample", "text", "heading", "note", "words", "texts", "say", "says", "language", "component", "library", "use", "html", "web", "svg", "echarts", "raw", "json", "image", "video", "draw", "line", "box", "chart", "table", "control", "input", "filter", "row", "column", "card", "kpi", "space", "newpage", "footer", "header", "contents", "mix", "scales", "gauge", "bell", "heatmap", "grid", "funnel", "spread", "waterfall", "treemap", "facts", "formula", "figure", "ref", "cite", "sources", "code", "quote",
+for _, w in ipairs{ "page", "title", "theme", "style", "customized", "setting", "panel", "slot", "data", "sample", "text", "heading", "note", "words", "texts", "say", "says", "language", "component", "library", "use", "html", "web", "svg", "echarts", "raw", "json", "image", "video", "draw", "line", "box", "chart", "table", "control", "input", "filter", "row", "column", "card", "kpi", "space", "newpage", "footer", "header", "contents", "mix", "scales", "gauge", "bell", "heatmap", "grid", "funnel", "spread", "waterfall", "treemap", "facts", "formula", "figure", "ref", "cite", "sources", "code", "quote",
   "sum", "avg", "min", "max", "count", "unique", "groupby", "sortby", "top", "bottom", "without", "where", "map", "grouped", "pivot", "rows", "fmt", "money", "datefmt", "today", "days", "adddays", "addmonths", "plural", "tr", "lang", "paper", "payload", "string", "math" } do taken[w] = true end

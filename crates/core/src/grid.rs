@@ -1,6 +1,6 @@
 //! Tables: columns as wide as their content needs, cells that cover several
 //! columns or rows, and parts of long tables for one page after another.
-use crate::art::{label, CellStyle, Ink, Mark, Prim, Script, Tip, BOLD, GRID, INK, INK2, SANS, SERIES};
+use crate::art::{label, CellStyle, Ink, Mark, Prim, Script, Tip, BOLD, faint, pen, pen2, SANS, SERIES};
 use crate::data::{Cell, Data, Table};
 use crate::font::{fit, wrap, Face};
 use crate::lang::Lang;
@@ -628,6 +628,10 @@ fn paint(v: &TableView, w: f32, l: &Laid) -> Vec<Mark> {
             spare[b.col] = spare[b.col].max(words + 1.6 * pad);
         }
     }
+    let lead = l.boxes.iter().filter(|b| b.head).map(|b| b.row + b.rows).max().unwrap_or(0);
+    if v.head.visible() && lead > 0 { m.push(rect(0.0, 0.0, w, l.ys[lead], 0.0, v.head.0)); }
+    if v.zebra.visible() { for r in (lead + 1..l.lines).step_by(2) { m.push(rect(0.0, l.ys[r], w, l.ys[r + 1] - l.ys[r], 0.0, v.zebra.0)); } }
+    let on_head = if v.head.visible() { let c = v.head.0; if (c >> 24) * 299 + (c >> 16 & 255) * 587 + (c >> 8 & 255) * 114 < 150_000 { 0xffffffff } else { 0x191919ff } } else { pen() };
     for b in &l.boxes {
         let [x, y, bw, bh] = b.at;
         if let Some(f) = b.look.fill {
@@ -643,7 +647,7 @@ fn paint(v: &TableView, w: f32, l: &Laid) -> Vec<Mark> {
         let tx = [x + pad, x + bw / 2.0, x + bw - pad][align.min(2) as usize];
         // A heading stands right above its column.
         let top = if b.head { y + bh - rh - b.lines.len().saturating_sub(1) as f32 * fs * LEADING } else { y } + rh / 2.0 + fs * 0.35;
-        let (face, color) = (if b.look.bold { BOLD } else { SANS }, b.look.color.map_or(INK, |c| c.0));
+        let (face, color) = (if b.look.bold { BOLD } else { SANS }, b.look.color.map_or(if b.head { on_head } else { pen() }, |c| c.0));
         let tap = l.taps.get(b.col).cloned().flatten().filter(|_| b.head && b.cols == 1);
         for (i, s) in b.lines.iter().enumerate().filter(|(_, s)| !s.is_empty()) {
             let mut words = label(tx, top + i as f32 * fs * LEADING, s.clone(), fs, face, color, align);
@@ -654,7 +658,7 @@ fn paint(v: &TableView, w: f32, l: &Laid) -> Vec<Mark> {
             // A small arrow in the space beside the heading.
             let (cx, cy, r) = (if align == 2 { x + pad * 0.45 } else { x + bw - pad * 0.45 }, y + bh - rh / 2.0, fs * 0.22);
             let d = if down { r } else { -r };
-            m.push(Prim::Path { pts: [[cx - r * 1.2, cy - d], [cx + r * 1.2, cy - d], [cx, cy + d]].into(), closed: true, ink: Ink::fill(INK2) }.into());
+            m.push(Prim::Path { pts: [[cx - r * 1.2, cy - d], [cx + r * 1.2, cy - d], [cx, cy + d]].into(), closed: true, ink: Ink::fill(if v.head.visible() { on_head } else { pen2() }) }.into());
         }
         if b.look.trend.len() > 1 {
             let words = b.lines.iter().map(|s| face.width(s, fs)).fold(0.0, f32::max);
@@ -675,17 +679,16 @@ fn paint(v: &TableView, w: f32, l: &Laid) -> Vec<Mark> {
         }
     }
     let mut line = |pts: [[f32; 2]; 2], c: u32| m.push(Prim::Path { pts: pts.into(), closed: false, ink: Ink::line(c, 1.0) }.into());
-    let lead = l.boxes.iter().filter(|b| b.head).map(|b| b.row + b.rows).max().unwrap_or(0);
     let bottom = l.boxes.iter().map(|b| b.row + b.rows).max().unwrap_or(0);
     // Between rows, except where a cell covers both.
     for r in (if v.borders || lead == 0 { 0 } else { 1 })..=if v.borders { bottom } else { l.lines } {
         let y = l.ys[r];
-        let color = if r == lead && lead > 0 { INK2 } else { GRID };
+        let color = if r == lead && lead > 0 { pen2() } else { faint() };
         let mut over: Vec<[f32; 2]> = l.boxes.iter().filter(|b| b.row < r && r < b.row + b.rows).map(|b| [b.at[0], b.at[0] + b.at[2]]).collect();
         if r < lead && !v.borders {
             // Under a name for several columns, just as wide as they are.
             for b in l.boxes.iter().filter(|b| b.head && b.row + b.rows == r) {
-                line([[b.at[0] + pad * 0.7, y], [b.at[0] + b.at[2] - pad * 0.7, y]], GRID);
+                line([[b.at[0] + pad * 0.7, y], [b.at[0] + b.at[2] - pad * 0.7, y]], faint());
             }
             continue;
         }
@@ -706,7 +709,7 @@ fn paint(v: &TableView, w: f32, l: &Laid) -> Vec<Mark> {
             let end = l.ys[bottom];
             for o in over.iter().chain([&[end, end]]) {
                 if o[0] > y + 0.5 {
-                    line([[*x, y], [*x, o[0]]], GRID);
+                    line([[*x, y], [*x, o[0]]], faint());
                 }
                 y = y.max(o[1]);
             }

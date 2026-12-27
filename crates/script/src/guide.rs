@@ -21,7 +21,7 @@ impl<'a> Entry<'a> {
             let (name, rest) = l.strip_prefix("- `")?.split_once("` (")?;
             Some(format!("{name} ({})", rest.split_once(") ")?.0))
         });
-        let more = self.body.lines().filter_map(|l| l.strip_prefix("+ ")).flat_map(|l| l.split(", ")).map(|g| format!("and those of {g}"));
+        let more = self.body.lines().filter_map(|l| l.strip_prefix("+ ")).flat_map(|l| l.split(", ")).map(|g| format!("+{g}"));
         own.chain(more).collect::<Vec<_>>().join(", ")
     }
     pub fn examples(&self) -> impl Iterator<Item = &'a str> {
@@ -44,7 +44,7 @@ pub fn entries() -> Vec<Entry<'static>> {
 
 /// What to know before writing: how it works, and each word in a line or two.
 fn brief(all: &[Entry]) -> String {
-    let mut s = String::from("Ask for help with a topic, such as \"table\", for its options in words and examples that work.\n");
+    let mut s = String::from("Ask for help with a topic, such as \"table\", for its options in words and examples that work. +writing, +anywhere and +paper stand for the options told there.\n");
     let mut chapter = "";
     for e in all.iter().filter(|e| e.id != "samples") {
         if e.chapter != chapter {

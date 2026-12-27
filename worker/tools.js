@@ -1,7 +1,7 @@
 // The tools for Claude that are about the server: what each is for, and what it
 // does. A new one is an entry in both lists; tests/mcp.mjs asks for the rest.
 import { called, rows, told } from '../web/diff.js';
-import { KEEP, clean } from './common.js';
+import { KEEP, clean, coded } from './common.js';
 
 const tool = (name, description, properties = {}, required = [], hints = {}) => ({ name, title: name[0].toUpperCase() + name.slice(1).replaceAll('_', ' '), description, inputSchema: { type: 'object', properties, required }, annotations: { readOnlyHint: false, ...hints } });
 const name = { type: 'string', description: 'name of the document' };
@@ -9,10 +9,10 @@ export const PANEL = 'ui://lilavati/view';
 export const OWN = [
   tool('documents', 'The documents in this space, newest first, and which one is open. stops tells of one that doesn\'t work any more: the line and the reason. templates_page is a link for the owner alone: it puts all of them on the list of templates in the page.', {}, [], { readOnlyHint: true }),
   tool('open', 'Open a document by name. Makes an empty one if there is none with this name, unless existing is true. Everything after this is about it. With from, a new document begins as a copy: of another document here, or of an example such as drivers, talent, insights, web, website, invoice, paper, slides or board.', { name, existing: { type: 'boolean' }, from: { type: 'string', description: 'name of a document or an example' } }, ['name']),
-  { ...tool('show', 'Show a document to the person right here in the chat: its page, how it looks on a phone and on paper, and its script, which they can change there. Use it when they ask to see a document or its script, and after you finished one. You don\'t see it yourself; picture is for that. Where a chat can\'t show it, give the links instead.', { name: { type: 'string', description: 'name of the document. The open one if left out' }, view: { type: 'string', enum: ['changes', 'page', 'phone', 'paper', 'script'], description: 'what to begin with. changes if some are waiting' } }, [], { readOnlyHint: true }), _meta: { ui: { resourceUri: PANEL }, 'ui/resourceUri': PANEL } },
+  { ...tool('show', 'Show a document to the person right here in the chat: its page, how it looks on a phone and on paper, and its script, which they can change there. Use it when they ask to see a document or its script, and after you finished one. You don\'t see it yourself; picture is for that. Where a chat can\'t show it, give the links instead.', { name: { type: 'string', description: 'name of the document. The open one if left out' }, view: { type: 'string', enum: ['changes', 'page', 'phone', 'paper', 'styles', 'script'], description: 'what to begin with. changes if some are waiting, styles to let them choose a look by tapping' } }, [], { readOnlyHint: true }), _meta: { ui: { resourceUri: PANEL }, 'ui/resourceUri': PANEL } },
   // Only what is shown there may use these.
   { ...tool('panel_read', 'For the view in the chat: a part of a document.', { name, part: { type: 'string', enum: ['changes', 'page', 'phone', 'paper', 'script'] } }, ['name', 'part'], { readOnlyHint: true }), _meta: { ui: { visibility: ['app'] } } },
-  { ...tool('panel_save', 'For the view in the chat: the script that the person changed.', { name, script: { type: 'string' }, rev: { type: 'integer' } }, ['name', 'script', 'rev']), _meta: { ui: { visibility: ['app'] } } },
+  { ...tool('panel_save', 'For the view in the chat: the script that the person changed.', { name, script: { type: 'string' }, style: { type: 'string' }, rev: { type: 'integer' } }, ['name', 'rev']), _meta: { ui: { visibility: ['app'] } } },
   { ...tool('panel_answer', 'For the view in the chat: the person keeps or drops the waiting changes.', { name, keep: { type: 'boolean' }, time: { type: 'integer' }, only: { type: 'array', items: { type: 'integer' }, description: 'numbers of the places to keep, if not all' } }, ['name', 'keep', 'time']), _meta: { ui: { visibility: ['app'] } } },
   tool('links', 'Addresses of the open document: edit (script and result side by side), customize (only the settings), look, PDF, web page, and the script as a file.', {}, [], { readOnlyHint: true }),
   tool('history', 'What happened to the open document: each version with its time, who made it, how much changed and the note that was left. With rev, or from and to: what changed there, line by line. do = keep marks a version, so that it is never thrown away. Give it a label then.', { rev: { type: 'integer' }, from: { type: 'integer' }, to: { type: 'integer' }, do: { type: 'string', enum: ['keep'] }, label: { type: 'string' } }, []),
@@ -85,6 +85,11 @@ export const RUN = {
   async panel_read(space, a, { at, session, names }) {
     const waiting = space.waiting(clean(a.name)), o = space.loadDraft(clean(a.name)), { edit, pdf } = await space.address(o.name), about = { name: o.name, rev: o.rev, edit, pdf, waiting: waiting && { time: waiting.time, note: waiting.note, added: waiting.added, removed: waiting.removed } };
     if (a.part === 'changes') return { ...about, part: 'changes', gz: await packed(JSON.stringify(waiting && { note: waiting.note, places: waiting.places.map(p => ({ name: called(waiting.text, p), line: (p.find(l => l.k === '+') ?? p.find(l => l.k !== ' ') ?? p[0]).n, rows: rows(p) })) })) };
+    if (a.part === 'styles') {
+      const E = space.E, src = E.text('@save'), now = /^\s*style\s*[({]?\s*["'](\w+)["']/m.exec(src)?.[1] ?? 'clean', high = Math.min(1.3 * E.call('@state').page.w, E.call('@state').page.h);
+      const all = JSON.parse(E.text('@styles')).map(s => ({ ...s, now: s.name === now, png: coded(E.bytes('@shot', JSON.stringify({ script: E.text('@restyled', JSON.stringify({ script: src, style: s.name })), page: 0, w: 300, high })).slice()) }));
+      return { ...about, part: 'styles', gz: await packed(JSON.stringify(all)) };
+    }
     if (a.part === 'script') return { ...about, gz: await packed(waiting ? space.draft(o.name).text : o.text) };
     const make = p => { space.settle(space.E); let s = space.E.text('@layer', p); if (space.settle(space.E)) s = space.E.text('@layer', p); return s; };
     const own = make(a.part), s = own || make('page');
@@ -95,7 +100,9 @@ export const RUN = {
     if (!i) throw new Error(`there is no document "${n}"`);
     if (i.rev !== a.rev) return { late: true };
     if (space.draft(n)) return { mistake: 'Changes by Claude are waiting here. Keep or drop them first' };
-    try { space.save(n, String(a.script ?? ''), () => { const m = space.E.call('@state').mistake; if (m) throw Object.assign(new Error(m.what), { line: m.line }); }, 'person'); } catch (e) { space.open = null; return { mistake: e.message, line: e.line || null }; }
+    let script = String(a.script ?? '');
+    if (a.style) { space.load(n); script = space.E.text('@restyle', String(a.style)); }
+    try { space.save(n, script, () => { const m = space.E.call('@state').mistake; if (m) throw Object.assign(new Error(m.what), { line: m.line }); }, 'person'); } catch (e) { space.open = null; return { mistake: e.message, line: e.line || null }; }
     return { rev: space.info(n).rev };
   },
   async panel_answer(space, a, { at }) { return space.answerDraft(clean(a.name), { keep: !!a.keep, time: a.time, only: a.only }); },

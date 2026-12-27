@@ -8,3 +8,5 @@ export const clean = n => String(n ?? '').trim().replace(/[\s/\\]+/g, ' ').slice
 export const QUERY = 'query:';
 /** Names that a script gives to use("…"), and those of the queries that it asks. */
 export const uses = t => [...[...String(t).matchAll(/^[ \t]*use\s*\(?\s*(["'])(.*?)\1/gm)].map(m => m[2]), ...[...String(t).matchAll(/(?<![\p{L}\p{N}_.])query\s*=\s*(["'])(.*?)\1/gu)].map(m => QUERY + m[2])];
+/** Bytes as base64. */
+export const coded = b => { let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return btoa(s); };

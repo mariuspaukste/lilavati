@@ -2,12 +2,14 @@
 //! the document file format.
 mod build;
 mod desk;
+mod figures;
 mod format;
 pub mod guide;
 mod hook;
 mod literal;
 pub mod narrative;
 mod place;
+mod styles;
 pub mod port;
 pub mod texts;
 mod tips;
@@ -25,6 +27,7 @@ pub use format::{adopt, join, json_text, load, read, save, text};
 pub use build::{build, Built, Mistake};
 pub use desk::{join as join_texts, said, Desk, shares, uses};
 pub use hook::Live;
+pub use styles::{restyle, styles};
 pub use tools::desk_tools;
 
 /// Today in UTC, for programs with a system clock.

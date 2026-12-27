@@ -148,6 +148,9 @@ pub struct TableView {
     pub sort: bool,
     /// Lines around every cell, not only between rows.
     pub borders: bool,
+    /// Behind every second row, and behind the headings, whose words turn white on a dark one.
+    pub zebra: Color,
+    pub head: Color,
     /// Headings come again where the table goes on, on another page.
     pub again: bool,
     /// The rows this part shows, from one up to another. 0 is up to the end.
@@ -518,6 +521,8 @@ impl Node {
                 .with("wrap", t.wrap)
                 .with("sort", t.sort)
                 .with("borders", t.borders)
+                .with("zebra", t.zebra.css())
+                .with("head_fill", t.head.css())
                 .with("repeat_head", t.again)
                 .with("cut", t.cut.map(Json::from).to_vec())
                 .with("lines", t.lines.map(|n| Json::from(n as f32)).to_vec()),
@@ -594,7 +599,7 @@ pub const PAGE_GAP: f32 = 40.0;
 
 impl Page {
     /// From now on words are measured in the font and with the habits of this page.
-    pub fn begin(&self) { crate::fonts::begin(self.font, self.kerning, self.like); }
+    pub fn begin(&self) { crate::fonts::begin(self.font, self.kerning, self.like); crate::art::begin(self.color); }
     pub fn rect(&self, i: u32) -> Rect {
         let y = i as f32 * (self.h + PAGE_GAP);
         Rect { x0: 0.0, y0: y, x1: self.w, y1: y + self.h }

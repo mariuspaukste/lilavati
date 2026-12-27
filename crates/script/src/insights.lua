@@ -473,8 +473,8 @@ function _under(t)
   local way = type(c) == "number" and (c > 0 and 1 or c < 0 and -1 or 0) or 0
   local trend = {}
   for i, v in ipairs(t.trend or {}) do trend[i] = tonumber(v) or fail("kpi: trend is a list of numbers") end
-  return piece({ least = 112, words = words or "", way = way, good = way * (t.better == "down" and -1 or 1), note = t.note or "", trend = trend }, [[
-local y, line = 13, d.good > 0 and "#1d7f5c" or d.good < 0 and "#b8432e" or d.soft
+  return piece({ least = 112, up = _dark() and "#4fd1a1" or "#1d7f5c", down = _dark() and "#ff8f7a" or "#b8432e", words = words or "", way = way, good = way * (t.better == "down" and -1 or 1), note = t.note or "", trend = trend }, [[
+local y, line = 13, d.good > 0 and d.up or d.good < 0 and d.down or d.soft
 local x = 0
 if d.way ~= 0 then
   path{ points = d.way > 0 and { { 0, 12 }, { 9, 12 }, { 4.5, 4 } } or { { 0, 5 }, { 9, 5 }, { 4.5, 13 } }, closed = true, fill = line }

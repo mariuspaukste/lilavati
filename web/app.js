@@ -118,7 +118,7 @@ const app = {
 const { show: showPanel, NAMES, repeatSheet, componentSheet, showItem } = panel(app);
 app.showItem = showItem;
 const canvas = hands(app), { at, editText, placeEditor, finishText } = canvas;
-const { dataSheet, luaSheet, pageSheet, checkSheet, eachSheet, shareSheet } = dialogs(app);
+const { styleSheet, dataSheet, luaSheet, pageSheet, checkSheet, eachSheet, shareSheet } = dialogs(app);
 
 // ---- panels that follow the document
 
@@ -541,6 +541,7 @@ $('menu').onclick = () => {
     ['Texts', () => library.open(), null, state.texts.length ? '' + state.texts.length : ''],
     ['Data', dataSheet, null, state.tables.length ? '' + state.tables.length : ''],
     ['Settings and components', () => { tab = 'settings'; if (mode === 'script') setMode('fill'); propsOpen = true; propsKey = ''; changed(); }],
+    ...(state.script ? [['Style', styleSheet, null, 'try and choose']] : []),
     ['Fonts', () => letters.open()],
     ['Check layout', checkSheet],
     ['Compare with originals', olds.open, null, 'old PDFs, many people'], '-',

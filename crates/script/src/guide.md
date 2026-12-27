@@ -109,6 +109,24 @@ heading("In another voice", { level = 2 })
 chart{ "sales", x = "month", y = "amount", by = "city", type = "stacked", h = 200 }
 ```
 
+## style
+> style("|classic")
+How the whole document looks, by one name: letters, headings, cards, tables, paper and the colors of charts. Put it at the top. The names are `clean`, `classic`, `editorial`, `bold`, `calm`, `formal`, `compact`, `sharp` and `night`. `accent` is your brand color.
+- `accent` (color) your brand color. The others follow it
+- `page` (color) the paper
+- `font` (font) all letters
+- `size` (number) of ordinary words
+- `gap` (number) between elements
+- `head` (table) headings: `font`, `color`, `size` as a factor, `under`, `over` and `bar`
+- `card` (table) cards: `fill`, `stroke`, `radius`, `pad`
+- `table` (table) tables: `head_fill`, `zebra`, `size`
+```lua
+style("formal", { accent = "#7a1f3d" })
+heading("Annual results")
+row{ kpi("Revenue", "4.2 M"), kpi("Margin", "18 %") }
+table{ "sales", cols = { "city", "amount" }, total = true }
+```
+
 ## newpage
 > newpage()|
 Goes on with a new page. `newpage("right")` goes on with one that is on the right in a book, and `"left"` on the left.
@@ -317,6 +335,8 @@ Rows of a data table. Words too long for a cell go on in another line, columns s
 - `merge` (column) One cell for equal values below each other. A name, a list of names, or `true` for every column of words.
 - `groups` (list) Names above the headings: `{ "", { "2026", 3 } }` puts one over three columns.
 - `borders` (flag) Lines around every cell.
+- `head_fill` (color) behind the headings
+- `zebra` (color) behind every second row
 - `wrap` (flag) `false` cuts long words with … instead of going on below.
 - `sort` (flag) `false` keeps the order when someone taps a heading.
 - `repeat_head` (flag) `false` shows the headings only once, not on every page.

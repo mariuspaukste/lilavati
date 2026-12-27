@@ -13,6 +13,7 @@ Longest file: 780
 - **app.dialogs** Data, pages, repeated cards and a command script change the document, and each change can be undone.
 - **app.form** Someone who fills in changes only what the author allows.
 - **app.controls** Controls that an author drew in HTML change the setting they are for.
+- **app.styles** A style is chosen by seeing the own document in each. A tap takes it, another tap takes another, and one press brings back how it was.
 - **app.settings** Settings change the document, not the script.
 
 ## Why so, and what is weak

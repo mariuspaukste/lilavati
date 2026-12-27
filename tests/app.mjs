@@ -61,11 +61,24 @@ const checks = {
     page = await browser.open(url, { width: 760, height: 800 });
     await page.until(() => log.filter(m => m.method === 'tools/call').length === 1);
     await sleep(700);
-    for (const x of [105, 175, 240]) await tap(x, 28);
+    for (const x of [105, 175, 240, 310]) await tap(x, 28);
     const parts = (await asked('tools/call')).map(m => m.params.arguments.part);
-    assert.deepEqual(parts, ['page', 'phone', 'paper', 'script']);
-    if (process.env.KEEP) for (const [n, x] of [['page', 40], ['phone', 105], ['paper', 175], ['script', 240]]) { await tap(x, 28); writeFileSync(`${process.env.KEEP}-${n}.png`, await page.picture()); }
+    assert.deepEqual(parts, ['page', 'phone', 'paper', 'styles', 'script']);
+    if (process.env.KEEP) for (const [n, x] of [['page', 40], ['phone', 105], ['paper', 175], ['styles', 240], ['script', 310]]) { await tap(x, 28); writeFileSync(`${process.env.KEEP}-${n}.png`, await page.picture()); }
     assert.deepEqual(page.errors, []);
+  },
+  // spec: claude.styles
+  async 'another style by a tap in the view, and Claude is told'() {
+    const p = await browser.open(url, { width: 390, height: 700 }); await sleep(1500);
+    const at = await p.run(() => [document.querySelector('iframe').getBoundingClientRect().width, log.length]);
+    const list = JSON.parse(gunzipSync(Buffer.from(JSON.parse((await use('panel_read', { name: 'Cities', part: 'styles' })).content[0].text).gz, 'base64')).toString()); assert.equal(list.length, 9); assert.ok(list.every(s => s.png.length > 500 && s.about));
+    await p.click([205, 28]); await sleep(1200); if (process.env.LOOK) writeFileSync(process.env.LOOK + '/app-styles.png', await p.picture());
+    assert.equal((await p.run(() => log.filter(m => m.method === 'tools/call').at(-1).params.arguments.part)), 'styles', JSON.stringify(at));
+    await p.click([280, 160]); await sleep(900);
+    const save = await p.run(() => log.find(m => m.method === 'tools/call' && m.params.name === 'panel_save')?.params.arguments); assert.ok(save?.style, 'a style was tapped');
+    assert.match((await use('read_script')).content[0].text, new RegExp(`style\\("${save.style}"\\)`)); assert.ok((await p.run(() => log.filter(m => m.method === 'ui/update-model-context').map(m => m.params.content[0].text))).some(t => t.includes(save.style)));
+    if (process.env.LOOK) writeFileSync(process.env.LOOK + '/app-styled.png', await p.picture());
+    assert.deepEqual(p.errors.filter(e => !/favicon|net::/.test(e)), []); await use('write_script', { script: script('Vilnius') });
   },
   async 'parts are drawings with their words'() {
     const { gz } = JSON.parse((await use('panel_read', { name: 'Cities', part: 'phone' })).content[0].text);

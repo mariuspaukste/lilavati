@@ -81,7 +81,7 @@ impl App {
         let arg = &*String::from_utf8_lossy(if matches!(name, "@unpack" | "@compare") { &[] } else { raw });
         // The phone layout is only for looking at. Everything else works on the
         // document itself, and the layout is made again from the result.
-        let flowed = !matches!(name, "@live" | "@charts" | "@drawn" | "@measured" | "@playing" | "@view" | "@boxes" | "@tip" | "@state" | "@asset" | "@font" | "@tools" | "@guide" | "@sketch" | "@compare" | "@names" | "@value" | "@tidy" | "@beside" | "@shot" | "@stopped") && self.desk.ed.unflow();
+        let flowed = !matches!(name, "@live" | "@charts" | "@drawn" | "@measured" | "@playing" | "@view" | "@boxes" | "@tip" | "@state" | "@asset" | "@font" | "@tools" | "@guide" | "@sketch" | "@compare" | "@names" | "@value" | "@tidy" | "@beside" | "@shot" | "@styles" | "@restyle" | "@restyled" | "@stopped") && self.desk.ed.unflow();
         let r = if name == "@unpack" { self.desk.unpack(raw).map(|_| vec![]) } else if name == "@compare" { compared(raw) } else { self.answer(name, arg) };
         if flowed {
             self.desk.ed.reflow();
@@ -94,17 +94,6 @@ impl App {
         });
     }
 
-    /// Another version of the open document, with the same data, that doesn't touch it.
-    fn aside(&self, script: &str) -> Result<lilavati_script::Desk, String> {
-        let mut d = lilavati_script::Desk::default();
-        let own = &self.desk.ed.doc.data;
-        d.ed.set_today(own.today);
-        d.ed.doc.data.library = own.library.clone();
-        d.ed.doc.data.charts = own.charts.clone();
-        d.ed.doc.data.reader = own.reader.clone();
-        d.open(script)?;
-        Ok(d)
-    }
     fn answer(&mut self, name: &str, arg: &str) -> Result<Vec<u8>, String> {
         let text = |s: String| Ok(s.into_bytes());
         match name {
@@ -134,7 +123,7 @@ impl App {
             "@beside" => {
                 let j = Json::parse(arg)?;
                 let mut both = vec![];
-                for k in ["old", "now"] { both.push(self.aside(j.get(k).and_then(Json::str).ok_or("old and now are missing")?)); }
+                for k in ["old", "now"] { both.push(self.desk.aside(j.get(k).and_then(Json::str).ok_or("old and now are missing")?)); }
                 // One that had stopped has no pages, and the other is shown by itself.
                 let count: Vec<u32> = both.iter().map(|d| d.as_ref().map_or(0, |d| d.ed.doc.page.count)).collect();
                 let why = both.iter().map(|d| d.as_ref().err().map_or(Json::Null, |e| Json::from(&**e))).collect::<Vec<_>>();
@@ -168,7 +157,7 @@ impl App {
             "@shot" => {
                 let j = Json::parse(arg)?;
                 let n = |k: &str, d: f64| j.get(k).and_then(Json::num).unwrap_or(d) as f32;
-                let (mut d, w) = (self.aside(j.get("script").and_then(Json::str).ok_or("script is missing")?)?, n("w", 800.0).clamp(50.0, 2000.0));
+                let (mut d, w) = (self.desk.aside(j.get("script").and_then(Json::str).ok_or("script is missing")?)?, n("w", 800.0).clamp(50.0, 2000.0));
                 let k = w / d.ed.doc.page.w;
                 let s = d.ed.shot(lilavati_core::picture::View::Page, n("page", 0.0) as u32, w, n("top", 0.0), n("high", 2600.0 / k as f64) * k);
                 self.desk.ed.doc.page.begin();
@@ -354,6 +343,10 @@ impl App {
                 let a = lilavati_core::fonts::add(&lilavati_core::image::base64(j.get("data").and_then(Json::str).ok_or("no data")?), j.get("name").and_then(Json::str))?;
                 text(Json::obj().with("name", a.family.as_str()).with("bold", a.bold).with("italic", a.italic).to_string())
             }
+            // Styles by name, and the script in another one.
+            "@styles" => text(Json::from(lilavati_script::styles().iter().map(|s| Json::obj().with("name", s.0).with("about", s.1)).collect::<Vec<_>>()).to_string()),
+            "@restyled" => { let j = Json::parse(arg)?; let of = |k: &str| j.get(k).and_then(Json::str).ok_or("script and style are missing"); text(lilavati_script::restyle(of("script")?, of("style")?)?) }
+            "@restyle" => text(lilavati_script::restyle(&self.desk.text(), arg)?),
             "@ported" => text(self.desk.ported().to_string()),
             "@dropfont" => { lilavati_core::fonts::remove(arg); Ok(vec![]) }
             "@data" => {
