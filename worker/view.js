@@ -15,7 +15,7 @@ button[aria-selected=true] { background: var(--desk); color: var(--ink); font-we
 button.main { background: var(--color-background-inverse, light-dark(#141413, #faf9f5)); color: var(--color-text-inverse, light-dark(#fff, #141413)); font-weight: 600; }
 button:disabled { opacity: .5; }
 :focus-visible { outline: 2px solid var(--color-ring-info, #3266ad); outline-offset: 1px; }
-#tabs { display: flex; flex: 1; }
+#tabs { display: flex; flex: 1; } @media (max-width: 480px) { header button { padding: 0 8px; } }
 #box { position: relative; background: var(--desk); min-height: 160px; height: 460px; overflow: hidden; }
 #box.more::after { content: ''; position: absolute; inset: auto 0 0; height: 60px; background: linear-gradient(transparent, var(--desk)); pointer-events: none; }
 body.full { height: 100vh; height: 100dvh; } body.full #box { flex: 1; height: auto; min-height: 0; overflow: auto; } body.full #box::after { display: none; }
@@ -23,6 +23,7 @@ body.full header { padding-top: calc(6px + var(--top, 0px)); }
 #say { padding: 0 12px; color: var(--soft); display: flex; gap: 8px; align-items: center; min-height: 44px; }
 body.full #say { padding-bottom: var(--low, 0px); }
 #say .bad { color: var(--bad); } #say span { flex: 1; }
+.looks { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; padding: 12px; } .looks button { padding: 6px; min-height: 0; } .looks img { display: block; width: 100%; border-radius: 3px; box-shadow: 0 1px 4px #0003; margin-bottom: 4px; } .looks b { text-transform: capitalize; } .looks [aria-pressed=true] { background: var(--back); color: var(--ink); outline: 2px solid var(--color-ring-info, #3266ad); }
 textarea { display: block; width: 100%; height: 100%; min-height: 100%; border: 0; padding: 12px; resize: none; outline: none; background: var(--back); color: var(--ink); font: 13px/1.5 var(--font-mono, ui-monospace, monospace); white-space: pre; tab-size: 2; }
 .diff { height: 100%; overflow: auto; background: var(--back); } .diff p { margin: 10px 12px; } .diff > div + div { border-top: 1px dashed var(--edge); }
 .diff > div > div { display: flex; font: 12.5px/1.5 var(--font-mono, ui-monospace, monospace); } .diff > div > div::before { content: attr(data-n); flex: none; width: 52px; padding-right: 8px; text-align: right; white-space: pre; color: var(--soft); }
@@ -54,7 +55,7 @@ textarea { display: block; width: 100%; height: 100%; min-height: 100%; border: 
     for (var i = 0; i < s.length; i++) b[i] = s.charCodeAt(i);
     return new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
   }
-  var NAMES = [['changes', 'Changes'], ['page', 'Page'], ['phone', 'Phone'], ['paper', 'Paper'], ['script', 'Script']];
+  var NAMES = [['changes', 'Changes'], ['page', 'Page'], ['phone', 'Phone'], ['paper', 'Paper'], ['styles', 'Styles'], ['script', 'Script']];
   NAMES.forEach(function (n) {
     var b = document.createElement('button');
     b.textContent = n[1]; b.setAttribute('role', 'tab'); b.dataset.part = n[0];
@@ -88,6 +89,15 @@ textarea { display: block; width: 100%; height: 100%; min-height: 100%; border: 
         l.append(b);
       });
       box.append(l);
+    } else if (p === 'styles') {
+      var g = document.createElement('div'); g.className = 'looks';
+      JSON.parse(s).forEach(function (x) {
+        var b = document.createElement('button'), i = document.createElement('img'), n = document.createElement('b');
+        i.src = 'data:image/png;base64,' + x.png; i.alt = ''; n.textContent = x.name; b.title = x.about; b.setAttribute('aria-pressed', !!x.now);
+        b.onclick = function () { choose(x.name); };
+        b.append(i, n); g.append(b);
+      });
+      box.append(g);
     } else if (p === 'script') {
       var a = document.createElement('textarea');
       a.value = draft === null ? s : draft; a.spellcheck = false; a.setAttribute('aria-label', 'Script'); a.autocapitalize = 'off';
@@ -146,6 +156,17 @@ textarea { display: block; width: 100%; height: 100%; min-height: 100%; border: 
       ask('ui/update-model-context', { content: [{ type: 'text', text: 'The person ' + (keep ? 'kept ' + some : 'dropped ') + 'the waiting changes of "' + name + '" in the view.' }] }).catch(function () {});
       look(innerWidth < 600 ? 'phone' : 'page');
     }).catch(function (e) { say(e.message, true); }).then(function () { $('keep').disabled = $('drop').disabled = false; });
+  }
+  /** Another style for the whole document. */
+  function choose(s) {
+    say('Changing the style…');
+    tool('panel_save', { name: name, style: s, rev: about.rev }).then(function (r) {
+      if (r.late) return say('Somebody changed this document in the meantime. Ask Claude to show it again.', true);
+      if (r.mistake) return say(r.mistake, true);
+      about.rev = r.rev; draft = null; kept = {};
+      ask('ui/update-model-context', { content: [{ type: 'text', text: 'The person chose the style "' + s + '" for "' + name + '" in the view.' }] }).catch(function () {});
+      look(innerWidth < 600 ? 'phone' : 'page').then(function () { say('Style: ' + s); });
+    }).catch(function (e) { say(e.message, true); });
   }
   function run() {
     var s = draft;

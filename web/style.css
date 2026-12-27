@@ -95,6 +95,7 @@ body.present #pager:hover, body.present #pager:focus-within { opacity: 1; }
 .cards button { display: block; text-align: left; padding: 12px 14px; }
 .cards b { display: block; }
 .cards small { color: var(--soft); }
+.cards.looks { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); } .cards.looks button { padding: 8px; } .cards.looks img { display: block; width: 100%; border: 1px solid var(--edge); background: #fff; margin-bottom: 6px; } .cards.looks [aria-pressed=true] { outline: 3px solid var(--accent); outline-offset: -1px; } .cards.looks b { text-transform: capitalize; }
 #tip {
   position: absolute; pointer-events: none; max-width: 240px; padding: 6px 10px; border-radius: 6px; background: var(--bar); color: var(--on-bar);
   font-size: 13px; font-variant-numeric: tabular-nums; box-shadow: var(--shadow);

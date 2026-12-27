@@ -111,6 +111,7 @@ Scripts that make documents, on top of the two above.
 |---|---|
 | [`build.rs`](../crates/script/src/build.rs) | Runs a document script: Lua that says what is in the document, from top to bottom, and which settings others may change. `prelude.lua` has the words. |
 | [`desk.rs`](../crates/script/src/desk.rs) | A document as people work on it: its text, and what the text makes. The text is what is kept. Files that are plain data can be changed by hand in the page as well, and then the text follows. |
+| [`figures.rs`](../crates/script/src/figures.rs) | Numbers in the words of a report. One that was typed by hand and that the data doesn't give is either wrong or will be, when the data changes. |
 | [`format.rs`](../crates/script/src/format.rs) | Documents are Lua files that return a table. Saved ones are plain data; handwritten ones may use loops and functions. Loading runs the file with no access to the editor, files or network. |
 | [`guide.rs`](../crates/script/src/guide.rs) | The reference of scripts. Everything that explains the vocabulary reads it: Claude's help, the documentation in the editor, and its suggestions. |
 | [`hook.rs`](../crates/script/src/hook.rs) | Evaluates `{{ expressions }}`, `show` conditions and custom widgets. |
@@ -131,6 +132,8 @@ Scripts that make documents, on top of the two above.
 | [`port/tex.rs`](../crates/script/src/port/tex.rs) | LaTeX: articles and reports with sections, lists, formulas, figures, tables, theorems, footnotes, references and a list of sources. Macros made with \newcommand are put in; packages that draw are not run. |
 | [`port/word.rs`](../crates/script/src/port/word.rs) | Word and Excel files. A Word file becomes a template: fields to fill in, written {name}, {{ name }} or as Word's own merge fields and content controls, are taken from the payload, and {#list} … {/list} repeats what stands between, also rows of a table. |
 | [`prelude.lua`](../crates/script/src/prelude.lua) | What a document script can say. Everything lands on the page from top to bottom, unless it is given an x and a y. |
+| [`styles.lua`](../crates/script/src/styles.lua) | How a whole document looks: letters, headings, cards, tables, paper and chart colors, by one name. The colors of charts were checked for color blindness. One style a line, because the list of them is read from here. |
+| [`styles.rs`](../crates/script/src/styles.rs) | Styles by name: which there are, and a script with another one. The styles themselves are in styles.lua. |
 | [`texts.rs`](../crates/script/src/texts.rs) | Texts chosen by data: a table with one whole sentence a row, columns that say when it is used, and a column for each language. `texts` and `say` in a script read it, people look through it by score, and translators get it as CSV or XLIFF and give it back. |
 | [`tips.rs`](../crates/script/src/tips.rs) | What helps while a script is written: its names and where each is used, words that nobody knows, options and fields that are spelled wrong, each with a change that mends it, and what a name holds while the script runs. |
 | [`tools.rs`](../crates/script/src/tools.rs) | What Claude can do with a document. It works on the script, like a person. |

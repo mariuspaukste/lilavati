@@ -1,7 +1,7 @@
 //! The Model Context Protocol, without saying how messages travel or where
 //! files are kept: the command line server and the one in the cloud add that.
 use lilavati_core::json::Json;
-use lilavati_core::picture::View;
+use lilavati_core::picture::{sheet, View};
 use lilavati_script::Desk;
 
 pub fn tool(name: &str, help: &str, props: &str, need: &str) -> Json {
@@ -29,17 +29,29 @@ pub fn hint(t: Json, reads: bool, destroys: bool) -> Json {
 
 /// Do what a tool does to the document that is open.
 pub fn call(desk: &mut Desk, name: &str, a: &Json) -> Result<Answer, String> {
+    if name == "styles" { return styles(desk, a); }
     if name != "picture" {
         return desk.tool(name, a).map(Into::into);
     }
     if let Some(m) = desk.mistake.as_ref().map(lilavati_script::said) {
         return Err(format!("The script stops, so there is nothing new to see. {m}"));
     }
+    if a.get("view").and_then(Json::str) == Some("all") {
+        // All pages at once shows whether they go together.
+        const MOST: u32 = 12;
+        let p = desk.ed.doc.page;
+        let from = a.get("page").and_then(Json::num).map_or(0, |n| n.max(1.0) as u32 - 1).min(p.count.max(1) - 1);
+        let wide = if p.w > p.h { 460.0 } else { 340.0 };
+        let mut tiles = vec![];
+        for i in from..p.count.min(from + MOST) { tiles.push((format!("Page {}", i + 1), desk.ed.tile(View::Page, i, wide, 0.0, 700.0).0)); }
+        let n = tiles.len() as u32;
+        return Ok(Answer { text: format!("Pages {} to {} of {}.{}", from + 1, from + n, p.count, if from + n < p.count { format!(" Go on with page = {}.", from + n + 1) } else { String::new() }), png: Some(sheet(&tiles, if p.w > p.h { 2 } else { 4 })) });
+    }
     let view = match a.get("view").and_then(Json::str).unwrap_or("page") {
         "page" => View::Page,
         "phone" => View::Phone,
-        "pdf" => View::Paper,
-        v => return Err(format!("view is page, phone or pdf, not {v}")),
+        "pdf" | "paper" => View::Paper,
+        v => return Err(format!("view is page, all, phone or pdf, not {v}")),
     };
     let num = |k: &str| a.get(k).and_then(|v| v.num().or_else(|| v.str()?.parse().ok()));
     let wide = desk.ed.doc.page.w;
@@ -60,11 +72,37 @@ pub fn call(desk: &mut Desk, name: &str, a: &Json) -> Result<Answer, String> {
     Ok(Answer { text: if text.is_empty() { "All of it.".into() } else { text.trim_end().into() }, png: Some(s.png) })
 }
 
+/// The document in other styles beside each other, or in one of them from now on.
+fn styles(desk: &mut Desk, a: &Json) -> Result<Answer, String> {
+    if let Some(s) = a.get("style").and_then(Json::str).filter(|s| !s.is_empty()) {
+        let script = lilavati_script::restyle(&desk.text(), s)?;
+        return desk.tool("write_script", &Json::obj().with("script", script)).map(Into::into);
+    }
+    if !desk.scripted() { return Err("this document has no script, so it has no styles".into()); }
+    let only: Vec<&str> = a.get("only").and_then(Json::arr).unwrap_or(&[]).iter().filter_map(Json::str).collect();
+    if let Some(s) = only.iter().find(|s| !lilavati_script::styles().iter().any(|x| x.0 == **s)) { lilavati_script::restyle("", s)?; }
+    let page = a.get("page").and_then(Json::num).map_or(0, |n| n.max(1.0) as u32 - 1);
+    let (mut tiles, mut text) = (vec![], String::from("The same page in each style:"));
+    let src = desk.text();
+    for (name, about) in lilavati_script::styles().iter().filter(|s| only.is_empty() || only.contains(&s.0)) {
+        let mut d = desk.aside(&lilavati_script::restyle(&src, name)?)?;
+        let p = d.ed.doc.page;
+        let wide = if !only.is_empty() && only.len() < 4 { 520.0 } else { 340.0 };
+        let (t, .., pages, _) = d.ed.tile(View::Page, page, wide, 0.0, (wide * p.h / p.w).min(wide * 1.45));
+        tiles.push((name.to_string(), t));
+        text += &format!("\n- {name}: {about}. {pages} page{}", if pages == 1 { "" } else { "s" });
+    }
+    desk.ed.doc.page.begin();
+    let n = tiles.len();
+    Ok(Answer { text: text + "\nTake one with style.", png: Some(sheet(&tiles, if n > 4 { 5 } else { n })) })
+}
+
 /// The tools for the document that is open.
 pub fn tools() -> Vec<Json> {
     let mut t = lilavati_script::desk_tools();
-    let see = r#""view":{"enum":["page","phone","pdf"],"description":"page is the default"},"page":{"type":"integer","description":"from 1"},"top":{"type":"integer","description":"where to begin on a tall page, in pixels"}"#;
+    let see = r#""view":{"enum":["page","all","phone","pdf"],"description":"page is the default. all shows up to 12 pages side by side"},"page":{"type":"integer","description":"from 1"},"top":{"type":"integer","description":"where to begin on a tall page, in pixels"}"#;
     t.push(tool("picture", "See the page as a picture, the way a reader does. Look at it after you made or changed something, also with view = phone: it shows what the check can't tell, such as balance, empty space and colors.", see, ""));
+    t.push(tool("styles", "How the whole report looks, by one name: letters, headings, cards, tables, paper and chart colors. Without style: a picture of this document in all styles side by side, and what each is for. Use it when a new report is done, or when the person wants another look: name two or three that suit it, and let them choose. They see the same choice with show, view = styles. With style: takes that one. The words, the data and a brand color stay as they are.", r#""style":{"type":"string","description":"the one to take"},"only":{"type":"array","items":{"type":"string"},"description":"compare only these, larger"},"page":{"type":"integer","description":"which page to show, from 1"}"#, ""));
     for c in &mut t {
         // MCP spells this key differently from the Claude API.
         if let Json::Obj(o) = c {
@@ -75,7 +113,7 @@ pub fn tools() -> Vec<Json> {
     }
     t.into_iter().map(|t| {
         let name = t.get("name").and_then(Json::str).unwrap_or("").to_string();
-        hint(t, matches!(&*name, "help" | "read_script" | "look" | "check" | "picture"), name == "write_script" || name == "import")
+        hint(t, matches!(&*name, "help" | "read_script" | "look" | "check" | "picture" ), name == "write_script" || name == "import")
     }).collect()
 }
 /// Answer one message, or a list of them. Notifications get no answer.

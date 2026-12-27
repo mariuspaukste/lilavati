@@ -1,9 +1,10 @@
 // Moving a report over with the tool `port`, on a server. The old PDFs and
 // payloads are the originals beside the document; narratives, font files and
 // what was learned are kept here. The rules are in spec/porting.md.
+import { coded } from './common.js';
+
 const PACKED = /\.(pdf|xlsx|docx|ttf|otf|woff)$/i, BIG = 8e6;
 const stem = n => String(n).split(/[/\\]/).pop().replace(/\.[^.]*$/, '');
-const coded = b => { let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return btoa(s); };
 
 export class Porting {
   constructor(space) { this.space = space; }

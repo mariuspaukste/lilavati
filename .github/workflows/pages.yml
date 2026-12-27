@@ -91,6 +91,8 @@ jobs:
         run: node tests/fonts.mjs dist
       - name: The library of texts
         run: node tests/texts.mjs dist
+      - name: Styles, and building reports with Claude
+        run: node tests/styles.mjs dist dist/lilavati.wasm
       - name: What Claude shows in a chat
         run: node tests/app.mjs dist/lilavati.wasm
       - name: MCP over HTTP

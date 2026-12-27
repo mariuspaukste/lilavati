@@ -30,7 +30,7 @@ pub fn template(s: &str, html: bool) -> Result<String, String> {
     while let Some(i) = [rest.find("{%"), rest.find("{{")].into_iter().flatten().min() {
         say(&mut lua, &rest[..i]);
         let code = rest[i..].starts_with("{%");
-        let (body, after) = rest[i + 2..].split_once(if code { "%}" } else { "}}" }).ok_or(if code { "{% has no %}" } else { "{{ has no }}" })?;
+        let (body, after) = rest[i + 2..].split_once(if code { "%}" } else { "}}" }).ok_or(if code { "{% has no %}" } else { "{{ has no }}. If there is a quotation mark inside of it, the text ended there: write {{ money(x, 'EUR') }} or put the whole text in [[ ]]" })?;
         if code {
             lua += &format!("{body} ");
             // A line holding only a block leaves no empty line behind.

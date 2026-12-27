@@ -1,5 +1,5 @@
 //! Charts: rows of a table grouped, put in order, and drawn.
-use crate::art::{bar, dim, label, Ink, Mark, Prim, Script, Tip, AXIS, BOLD, GRID, INK, INK2, SANS, SERIES};
+use crate::art::{bar, dim, label, Ink, Mark, Prim, Script, Tip, axes, BOLD, faint, paper, pen, pen2, SANS, SERIES};
 use crate::data::{Cell, Data, Table};
 use crate::font::{fit, LINE_HEIGHT};
 use crate::lang::Lang;
@@ -147,7 +147,7 @@ fn legend(m: &mut Vec<Mark>, c: &Chart, names: &[impl AsRef<str>], mut top: f32,
             top += lh;
         }
         m.push(bar(x, top + lh / 2.0 - fs * 0.4, fs * 0.8, fs * 0.8, r, c.color(s)));
-        m.push(label(x + fs * 1.2, top + SANS.baseline(fs), name, fs, SANS, INK2, 0));
+        m.push(label(x + fs * 1.2, top + SANS.baseline(fs), name, fs, SANS, pen2(), 0));
         x += nw + fs * 2.4;
     }
     top + lh + fs * 0.5
@@ -186,7 +186,7 @@ pub(crate) fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>,
     }
     if t.cols.is_empty() {
         let l = data.lang();
-        return Ok([(c.title.as_str(), BOLD, INK), (l.words.none.as_str(), SANS, INK2)].iter().filter(|s| !s.0.is_empty()).enumerate()
+        return Ok([(c.title.as_str(), BOLD, pen()), (l.words.none.as_str(), SANS, pen2())].iter().filter(|s| !s.0.is_empty()).enumerate()
             .map(|(i, (s, face, color))| label(0.0, c.size * (1.2 + 1.7 * i as f32), fit(s, *face, c.size, w), c.size, *face, *color, 0)).collect());
     }
     if CHARTS[c.ty as usize] == "scatter" {
@@ -202,11 +202,11 @@ pub(crate) fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>,
     let mut m: Vec<Mark> = vec![];
     let mut top = 0.0;
     if !c.title.is_empty() {
-        m.push(label(0.0, BOLD.baseline(fs * 1.2), fit(&c.title, BOLD, fs * 1.2, w), fs * 1.2, BOLD, INK, 0));
+        m.push(label(0.0, BOLD.baseline(fs * 1.2), fit(&c.title, BOLD, fs * 1.2, w), fs * 1.2, BOLD, pen(), 0));
         top = lh * 1.2 + fs * 0.6;
     }
     if keys.is_empty() {
-        m.push(label(0.0, top + fs, l.words.none.as_str(), fs, SANS, INK2, 0));
+        m.push(label(0.0, top + fs, l.words.none.as_str(), fs, SANS, pen2(), 0));
         return Ok(m);
     }
     let picked = data.filter(&c.x);
@@ -253,9 +253,9 @@ pub(crate) fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>,
         let x = (w - need).max(0.0);
         for i in 0..2 {
             let at = x + i as f32 * fs * 0.85;
-            m.push(Prim::Path { pts: [[at, y - fs * 0.35], [at + fs * 0.55, y - fs * 0.35]].into(), closed: false, ink: Ink::line(INK2, 1.5) }.into());
+            m.push(Prim::Path { pts: [[at, y - fs * 0.35], [at + fs * 0.55, y - fs * 0.35]].into(), closed: false, ink: Ink::line(pen2(), 1.5) }.into());
         }
-        m.push(label(w, y, s, fs, SANS, INK2, 2));
+        m.push(label(w, y, s, fs, SANS, pen2(), 2));
     }
     let (mut lo, mut hi) = (goal.unwrap_or(0.0).min(0.0), goal.unwrap_or(0.0).max(c.top.unwrap_or(0.0) as f64).max(0.0));
     for row in &vals {
@@ -288,8 +288,8 @@ pub(crate) fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>,
         let px = |v: f64| left + ((v - lo) / (hi - lo)) as f32 * pw;
         for v in &ticks {
             let x = px(*v);
-            m.push(Prim::Path { pts: [[x, top], [x, top + ph]].into(), closed: false, ink: Ink::line(if *v == 0.0 { AXIS } else { GRID }, 1.0) }.into());
-            m.push(label(x, top + ph + SANS.baseline(fs), tick(&l, *v, st) + unit, fs, SANS, INK2, 1));
+            m.push(Prim::Path { pts: [[x, top], [x, top + ph]].into(), closed: false, ink: Ink::line(if *v == 0.0 { axes() } else { faint() }, 1.0) }.into());
+            m.push(label(x, top + ph + SANS.baseline(fs), tick(&l, *v, st) + unit, fs, SANS, pen2(), 1));
         }
         let band = ph / n;
         let bh = ((band * 0.72) / ns).min(24.0);
@@ -297,7 +297,7 @@ pub(crate) fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>,
         for k in 0..keys.len() {
             let mid = top + band * (k as f32 + 0.5);
             if k % every == 0 {
-                m.push(label(left - fs * 0.6, mid + fs * 0.35, &*names[k], fs, SANS, INK2, 2));
+                m.push(label(left - fs * 0.6, mid + fs * 0.35, &*names[k], fs, SANS, pen2(), 2));
             }
             for s in 0..series.len() {
                 let (a, b) = (px(vals[k][s].min(0.0)), px(vals[k][s].max(0.0)));
@@ -319,8 +319,8 @@ pub(crate) fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>,
     let py = |v: f64| top + ph - ((v - lo) / (hi - lo)) as f32 * ph;
     for v in &ticks {
         let y = py(*v);
-        m.push(Prim::Path { pts: [[left, y], [w, y]].into(), closed: false, ink: Ink::line(if *v == 0.0 { AXIS } else { GRID }, 1.0) }.into());
-        m.push(label(left - fs * 0.6, y + fs * 0.35, tick(&l, *v, st) + unit, fs, SANS, INK2, 2));
+        m.push(Prim::Path { pts: [[left, y], [w, y]].into(), closed: false, ink: Ink::line(if *v == 0.0 { axes() } else { faint() }, 1.0) }.into());
+        m.push(label(left - fs * 0.6, y + fs * 0.35, tick(&l, *v, st) + unit, fs, SANS, pen2(), 2));
     }
     let band = pw / n;
     let names: Vec<String> = said.clone();
@@ -329,7 +329,7 @@ pub(crate) fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>,
     let every = ((widest.min(w * 0.25) + fs * 0.6) / band).ceil().max(1.0) as usize;
     let room = band * every as f32 - fs * 0.4;
     for (k, s) in names.iter().enumerate().step_by(every) {
-        m.push(label(left + band * (k as f32 + 0.5), top + ph + fs * 0.4 + SANS.baseline(fs), fit(s, SANS, fs, room), fs, SANS, INK2, 1));
+        m.push(label(left + band * (k as f32 + 0.5), top + ph + fs * 0.4 + SANS.baseline(fs), fit(s, SANS, fs, room), fs, SANS, pen2(), 1));
     }
     let line = |m: &mut Vec<Mark>| {
         if let Some(g) = goal {
@@ -392,7 +392,7 @@ pub(crate) fn chart(c: &Chart, w: f32, h: f32, data: &Data) -> Result<Vec<Mark>,
             let [x, y] = at(k, s);
             // Points double as hover targets; hide them when they would crowd.
             let r = if picked.is_some() && on(k) { 5.0 } else if band > 14.0 { 4.0 } else { 0.0 };
-            let ink = Ink { fill: Color(dim(c.color(s), on(k))), stroke: Color(0xFFFF_FFFF), width: if r > 0.0 { 1.5 } else { 0.0 }, dash: 0.0 };
+            let ink = Ink { fill: Color(dim(c.color(s), on(k))), stroke: Color(paper()), width: if r > 0.0 { 1.5 } else { 0.0 }, dash: 0.0 };
             let mut p: Mark = Prim::Ellipse { x: x - r, y: y - r, w: 2.0 * r, h: 2.0 * r, ink }.into();
             let (y0, y1) = if ns > 1.0 { (y - 12.0, y + 12.0) } else { (top, top + ph) };
             p.tip = tip(k, s, Rect { x0: x - slice, y0, x1: x + slice, y1 });
@@ -412,7 +412,7 @@ fn goal_line(m: &mut Vec<Mark>, a: [f32; 2], b: [f32; 2]) {
     let n = (dx.hypot(dy) / 10.0).clamp(1.0, 400.0) as usize;
     for i in 0..n {
         let at = |f: f32| [a[0] + dx * (i as f32 + f) / n as f32, a[1] + dy * (i as f32 + f) / n as f32];
-        m.push(Prim::Path { pts: [at(0.0), at(0.6)].into(), closed: false, ink: Ink::line(INK2, 1.5) }.into());
+        m.push(Prim::Path { pts: [at(0.0), at(0.6)].into(), closed: false, ink: Ink::line(pen2(), 1.5) }.into());
     }
 }
 
@@ -442,14 +442,14 @@ fn scatter(c: &Chart, t: &Table, w: f32, h: f32, data: &Data) -> Result<Vec<Mark
     let mut m = vec![];
     let mut top = 0.0;
     if !c.title.is_empty() {
-        m.push(label(0.0, BOLD.baseline(fs * 1.2), fit(&c.title, BOLD, fs * 1.2, w), fs * 1.2, BOLD, INK, 0));
+        m.push(label(0.0, BOLD.baseline(fs * 1.2), fit(&c.title, BOLD, fs * 1.2, w), fs * 1.2, BOLD, pen(), 0));
         top = lh * 1.2 + fs * 0.6;
     }
     if !names.is_empty() {
         top = legend(&mut m, c, &names, top, w, fs * 0.4);
     }
     if pts.is_empty() {
-        m.push(label(0.0, top + fs, "No numbers to plot", fs, SANS, INK2, 0));
+        m.push(label(0.0, top + fs, "No numbers to plot", fs, SANS, pen2(), 0));
         return Ok(m);
     }
     // Unlike bars, points may start their axis away from zero.
@@ -467,17 +467,17 @@ fn scatter(c: &Chart, t: &Table, w: f32, h: f32, data: &Data) -> Result<Vec<Mark
     let py = |v: f64| top + ph - ((v - y0) / (y1 - y0)) as f32 * ph;
     for v in &yt {
         let y = py(*v);
-        m.push(Prim::Path { pts: [[left, y], [left + pw, y]].into(), closed: false, ink: Ink::line(if *v == y0 { AXIS } else { GRID }, 1.0) }.into());
-        m.push(label(left - fs * 0.6, y + fs * 0.35, tick(&l, *v, ys), fs, SANS, INK2, 2));
+        m.push(Prim::Path { pts: [[left, y], [left + pw, y]].into(), closed: false, ink: Ink::line(if *v == y0 { axes() } else { faint() }, 1.0) }.into());
+        m.push(label(left - fs * 0.6, y + fs * 0.35, tick(&l, *v, ys), fs, SANS, pen2(), 2));
     }
     for i in 0..=((x1 - x0) / xs).round() as usize {
         let v = x0 + i as f64 * xs;
-        m.push(label(px(v), top + ph + fs * 0.4 + SANS.baseline(fs), tick(&l, v, xs), fs, SANS, INK2, 1));
+        m.push(label(px(v), top + ph + fs * 0.4 + SANS.baseline(fs), tick(&l, v, xs), fs, SANS, pen2(), 1));
     }
-    m.push(label(left + pw, h - fs * 0.25, format!("{} across, {} up", c.x, c.y[0]), fs, SANS, INK2, 2));
+    m.push(label(left + pw, h - fs * 0.25, format!("{} across, {} up", c.x, c.y[0]), fs, SANS, pen2(), 2));
     for (a, b, s, n) in &pts {
         let (x, y) = (px(*a), py(*b));
-        let ink = Ink { fill: Color(SERIES[*s] & 0xFFFF_FF00 | 0xCC), stroke: Color(0xFFFF_FFFF), width: 1.0, dash: 0.0 };
+        let ink = Ink { fill: Color(SERIES[*s] & 0xFFFF_FF00 | 0xCC), stroke: Color(paper()), width: 1.0, dash: 0.0 };
         let mut p: Mark = Prim::Ellipse { x: x - 4.5, y: y - 4.5, w: 9.0, h: 9.0, ink }.into();
         p.tip = Some(Rc::new(Tip { text: format!("{n}{}, {}{}", l.number(*a), l.number(*b), c.unit).into(), pick: None, link: "".into(), area: Rect { x0: x - 9.0, y0: y - 9.0, x1: x + 9.0, y1: y + 9.0 } }));
         m.push(p);
@@ -506,7 +506,7 @@ fn pie(
     }
     let total: f64 = slices.iter().map(|s| s.1).sum();
     if total <= 0.0 {
-        m.push(label(0.0, top + fs, "Nothing to show", fs, SANS, INK2, 0));
+        m.push(label(0.0, top + fs, "Nothing to show", fs, SANS, pen2(), 0));
         return;
     }
     let wide = w > (h - top) * 1.35;
@@ -527,7 +527,7 @@ fn pie(
         let mut pts: Vec<[f32; 2]> = (0..=steps).map(|t| arc(r, t)).collect();
         pts.extend((0..=steps).rev().map(|t| arc(inner, t)));
         let area = pts.iter().fold(Rect::EMPTY, |b, p| b.union(&Rect::new(*p, *p)));
-        let ink = Ink { fill: Color(color), stroke: Color(0xFFFF_FFFF), width: if *v < total { 2.0 } else { 0.0 }, dash: 0.0 };
+        let ink = Ink { fill: Color(color), stroke: Color(paper()), width: if *v < total { 2.0 } else { 0.0 }, dash: 0.0 };
         let mut p: Mark = Prim::Path { pts: pts.into(), closed: true, ink }.into();
         p.tip = match k {
             Some(k) => tip(*k, 0, area),
@@ -543,8 +543,8 @@ fn pie(
         m.push(bar(lx, ly + lh / 2.0 - fs * 0.4, fs * 0.8, fs * 0.8, 2.0, color));
         let pct = format!("{}%", (v / total * 100.0).round());
         let pw = SANS.width("100% ", fs);
-        m.push(label(lx + fs * 1.2, ly + SANS.baseline(fs), pct, fs, SANS, INK, 0));
-        m.push(label(lx + fs * 1.2 + pw, ly + SANS.baseline(fs), fit(name, SANS, fs, w - lx - pw - fs * 1.2), fs, SANS, INK2, 0));
+        m.push(label(lx + fs * 1.2, ly + SANS.baseline(fs), pct, fs, SANS, pen(), 0));
+        m.push(label(lx + fs * 1.2 + pw, ly + SANS.baseline(fs), fit(name, SANS, fs, w - lx - pw - fs * 1.2), fs, SANS, pen2(), 0));
     }
 }
 
@@ -564,7 +564,7 @@ fn radar(
     let (fs, lh) = (c.size, c.size * LINE_HEIGHT);
     let n = keys.len();
     if n < 3 {
-        m.push(label(0.0, top + fs, "A radar chart needs at least three groups", fs, SANS, INK2, 0));
+        m.push(label(0.0, top + fs, "A radar chart needs at least three groups", fs, SANS, pen2(), 0));
         return;
     }
     let most = vals.iter().flatten().copied().fold(c.top.unwrap_or(0.0) as f64, f64::max).max(1e-9);
@@ -584,21 +584,21 @@ fn radar(
     let ring = |v: f64| (0..n).map(|k| at(k, v)).collect::<Vec<_>>();
     let steps = (most / st).round() as usize;
     for i in 1..=steps {
-        m.push(Prim::Path { pts: ring(i as f64 * st).into(), closed: true, ink: Ink::line(if i == steps { AXIS } else { GRID }, 1.0) }.into());
+        m.push(Prim::Path { pts: ring(i as f64 * st).into(), closed: true, ink: Ink::line(if i == steps { axes() } else { faint() }, 1.0) }.into());
     }
     for (k, name) in names.iter().enumerate() {
         let e = at(k, most);
-        m.push(Prim::Path { pts: [[cx, cy], e].into(), closed: false, ink: Ink::line(GRID, 1.0) }.into());
+        m.push(Prim::Path { pts: [[cx, cy], e].into(), closed: false, ink: Ink::line(faint(), 1.0) }.into());
         let (dx, dy) = ((e[0] - cx) / r, (e[1] - cy) / r);
         let al = if dx > 0.12 { 0 } else if dx < -0.12 { 2 } else { 1 };
         let tall = name.len() as f32 * lh;
         let y = e[1] + dy * fs * 0.9 - tall * (1.0 - dy) / 2.0;
         for (i, l) in name.iter().enumerate() {
-            m.push(label(e[0] + dx * fs * 0.8, y + i as f32 * lh + SANS.baseline(fs), &**l, fs, SANS, INK2, al));
+            m.push(label(e[0] + dx * fs * 0.8, y + i as f32 * lh + SANS.baseline(fs), &**l, fs, SANS, pen2(), al));
         }
     }
     for i in 1..=steps {
-        m.push(label(cx + fs * 0.3, at(0, i as f64 * st)[1] + fs * 0.35, tick(l, i as f64 * st, st), fs * 0.8, SANS, INK2, 0));
+        m.push(label(cx + fs * 0.3, at(0, i as f64 * st)[1] + fs * 0.35, tick(l, i as f64 * st, st), fs * 0.8, SANS, pen2(), 0));
     }
     let series = vals.first().map_or(0, Vec::len);
     for s in 0..series {

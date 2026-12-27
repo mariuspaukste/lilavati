@@ -22,6 +22,7 @@ Every push runs all of them on GitHub. Only what passed gets to the page and to 
 | `originals` | Old PDFs of three systems dropped into the page, compared, shown on top of each other, and a list of people made into PDFs |
 | `iphone` | The same on iPhones of four sizes, with a keyboard that covers half of the page as Safari's does. Chrome plays the phone; no real one is asked |
 | `spec` | The [specifications](../spec/README.md) against the code: every rule has a test, every file a module, no module uses one that it may not |
+| `styles` | A style tried and chosen by tapping and by Claude; and what makes building a report with Claude quick: all slips at once, numbers typed by hand, all pages in one picture |
 | `backup` `health` `copies` | Backups with every step made to fail once, a year of nights, damaged files; documents that stopped; both on the page |
 | `port` | Reports learned from four people and tried on others: as many the same as `tests/port.json` says or more. On a server from the originals. Old PDFs as SVG in Chrome beside poppler |
 | `names` | Every name that a program uses is given by somebody, read with the parser inside Node |

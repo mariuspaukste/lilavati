@@ -70,6 +70,8 @@ impl Desk {
         let mut known: Vec<&str> = words().iter().map(|s| &**s).chain(self.known.iter().map(|s| &**s)).collect();
         known.extend(n.globals.iter().filter(|g| matches!(g.how, Use::Write | Use::Function)).map(|g| &*g.name));
         known.extend(self.tables.iter().map(|t| &*t.name));
+        // Tables are known by the line that makes them, also when the script stops before or after it.
+        known.extend(src.match_indices("data").filter(|(i, _)| !src[..*i].ends_with(|c: char| c.is_alphanumeric() || c == '_')).filter_map(|(i, _)| { let r = src[i + 4..].trim_start().trim_start_matches(['(', '{']).trim_start(); let q = r.chars().next().filter(|c| matches!(c, '"' | '\''))?; r[1..].split(q).next().filter(|n| n.len() < 60) }));
         known.sort_unstable();
         known.dedup();
         let mut told = None;

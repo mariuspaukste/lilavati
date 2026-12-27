@@ -2,10 +2,28 @@
 // what a reader could stumble over, and sharing.
 import { el } from './dom.js';
 import { pick, tableName } from './file.js';
+import { forgetPictures } from './draw.js';
 import { attempt, done, sheet, toast } from './sheet.js';
 
 export function dialogs(app) {
   const { E, added, changed, cmd, exportPdf, fit, save, send, sendPayload, setMode, takeFile, watchData } = app;
+  /** The first page in every style. A tap takes one, and the dialog stays, so that another can be tried. */
+  function styleSheet() {
+    if (!app.state.script) return toast('Styles are for documents with a script.');
+    const list = JSON.parse(E.text('@styles')), box = el('div', { className: 'cards looks' }), page = app.state.page, high = Math.min(page.h, page.w * 1.45);
+    const now = () => /^\s*style\s*[({]?\s*["'](\w+)["']/m.exec(E.text('@save'))?.[1] ?? 'clean', mark = () => { for (const b of box.children) b.setAttribute('aria-pressed', b.dataset.name === now()); };
+    const was = E.text('@save');
+    for (const s of list) {
+      const img = el('img', { alt: '', onload: () => { img.style.aspectRatio = ''; } }), b = el('button', { onclick: () => attempt(() => { E.text('@write', E.text('@restyle', s.name)); forgetPictures(); changed(); app.code.flush?.(); mark(); }) }, img, el('b', {}, s.name), el('small', {}, s.about));
+      b.dataset.name = s.name; img.style.aspectRatio = `${page.w} / ${high}`; box.append(b);
+    }
+    mark();
+    const d = sheet('Style', 'Your report in each style. Tap one to use it. Words, data and your brand color stay.', box, el('div', { className: 'row' }, el('button', { onclick: () => { attempt(() => { E.text('@write', was); forgetPictures(); changed(); }); done(); } }, 'As it was'), el('button', { className: 'main', onclick: done }, 'Done')));
+    // One after the other, so that the dialog is there at once.
+    const from = E.text('@save'); let i = 0;
+    const next = () => { if (!d.open || !box.isConnected || i >= list.length) return; const s = list[i], b = box.children[i++]; try { b.querySelector('img').src = URL.createObjectURL(new Blob([E.bytes('@shot', JSON.stringify({ script: E.text('@restyled', JSON.stringify({ script: from, style: s.name })), page: 0, w: 420, high })).slice()], { type: 'image/png' })); } catch (e) { b.querySelector('small').textContent = e.message; } setTimeout(next); };
+    setTimeout(next, 30);
+  }
   function dataSheet() {
     const csv = el('textarea', { className: 'code', rows: 8, placeholder: 'month,amount\nJan,120\nFeb,90' });
     csv.setAttribute('aria-label', 'CSV data');
@@ -105,5 +123,5 @@ end`;
       el('div', { className: 'row' }, el('button', { onclick: save }, 'Save the file'), el('button', { className: 'main', onclick: async () => { if (!out.textContent) return u.focus(); try { await navigator.clipboard.writeText(out.textContent); toast('Link copied.'); } catch { toast('Select the link and copy it.'); } } }, 'Copy link')));
   }
 
-  return { dataSheet, luaSheet, pageSheet, checkSheet, eachSheet, shareSheet };
+  return { styleSheet, dataSheet, luaSheet, pageSheet, checkSheet, eachSheet, shareSheet };
 }

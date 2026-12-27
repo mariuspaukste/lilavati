@@ -9,7 +9,7 @@ use lilavati_lua::Value;
 use std::rc::Rc;
 
 // One chunk, since the second part uses what the first keeps to itself.
-const PRELUDE: &str = concat!(include_str!("prelude.lua"), "\n", include_str!("insights.lua"), "\n", include_str!("paper.lua"));
+const PRELUDE: &str = concat!(include_str!("prelude.lua"), "\n", include_str!("styles.lua"), "\n", include_str!("insights.lua"), "\n", include_str!("paper.lua"));
 const STEPS: u64 = 60_000_000;
 
 pub struct Built {

@@ -178,10 +178,18 @@ impl Script for NoScript {
 pub const SERIES: [u32; 8] = [
     0x257de0ff, 0xf47230ff, 0x00b894ff, 0xf2a600ff, 0xee7facff, 0x008a17ff, 0x6a4ce2ff, 0xec4647ff,
 ];
-pub(crate) const INK: u32 = 0x191919ff;
-pub(crate) const INK2: u32 = 0x666666ff;
-pub(crate) const GRID: u32 = 0xe4e3deff;
-pub(crate) const AXIS: u32 = 0xb9b8b1ff;
+thread_local!(static DARK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+thread_local!(static PAPER: std::cell::Cell<u32> = const { std::cell::Cell::new(0xffffffff) });
+/// What charts and tables are drawn with follows the color of the page: light on a dark one.
+pub(crate) fn begin(page: Color) { let c = page.0; let (r, g, b) = (c >> 24, c >> 16 & 255, c >> 8 & 255); PAPER.set(if page.visible() { c | 255 } else { 0xffffffff }); DARK.set(page.visible() && r * 299 + g * 587 + b * 114 < 110_000); }
+fn on(light: u32, dark: u32) -> u32 { if DARK.get() { dark } else { light } }
+/// The page itself, between things that touch, and what the reader's controls are filled with.
+pub(crate) fn paper() -> u32 { PAPER.get() }
+fn field() -> u32 { on(0xffffffff, 0x1e2736ff) }
+pub(crate) fn pen() -> u32 { on(0x191919ff, 0xeef1f6ff) }
+pub(crate) fn pen2() -> u32 { on(0x666666ff, 0xa9b2c0ff) }
+pub(crate) fn faint() -> u32 { on(0xe4e3deff, 0x343c4aff) }
+pub(crate) fn axes() -> u32 { on(0xb9b8b1ff, 0x5b6577ff) }
 pub(crate) const SANS: Face = Face { font: 0, bold: false, italic: false };
 pub(crate) const BOLD: Face = Face { font: 0, bold: true, italic: false };
 
@@ -296,7 +304,7 @@ pub fn build(n: &mut Node, env: &mut Env) {
                 Ok((mut m, Some(next), tall)) => {
                     let left = data.table(&t.data).map_or(0, |d| data.rows(d, "").len()) - next;
                     let at = tall + t.row() * 0.5 + t.size * 0.35;
-                    m.push(label(t.size * 0.7, at, { let l = data.lang(); l.words.more.replace("{}", &l.number(left as f64)) }, t.size, SANS, INK2, 0));
+                    m.push(label(t.size * 0.7, at, { let l = data.lang(); l.words.more.replace("{}", &l.number(left as f64)) }, t.size, SANS, pen2(), 0));
                     m
                 }
                 Ok((m, ..)) => m,
@@ -628,10 +636,10 @@ pub(crate) fn place(m: &Mark, n: &Node) -> Mark {
 }
 
 fn notice(msg: &str, w: f32, h: f32) -> Vec<Mark> {
-    let mut m = vec![Prim::Rect { x: 0.0, y: 0.0, w, h, r: 4.0, ink: Ink { fill: Color(0xf4f3efff), stroke: Color(AXIS), width: 1.0, dash: 0.0 } }.into()];
+    let mut m = vec![Prim::Rect { x: 0.0, y: 0.0, w, h, r: 4.0, ink: Ink { fill: Color(0xf4f3efff), stroke: Color(axes()), width: 1.0, dash: 0.0 } }.into()];
     let lines = wrap(msg, SANS, 13.0, (w - 16.0).max(20.0), "en");
     for (i, l) in lines.iter().enumerate().take(((h - 8.0) / 17.0).max(1.0) as usize) {
-        m.push(label(8.0, 20.0 + i as f32 * 17.0, *l, 13.0, SANS, INK2, 0));
+        m.push(label(8.0, 20.0 + i as f32 * 17.0, *l, 13.0, SANS, pen2(), 0));
     }
     m
 }
@@ -665,25 +673,25 @@ fn control(i: &Input, w: f32, h: f32, data: &Data) -> Vec<Mark> {
     let fs = i.size;
     let val = data.input(&i.name).cloned().unwrap_or(Cell::Str("".into()));
     let frame = |y: f32, h: f32| -> Mark {
-        Prim::Rect { x: 0.5, y, w: w - 1.0, h, r: 6.0, ink: Ink { fill: Color(0xFFFF_FFFF), stroke: Color(AXIS), width: 1.0, dash: 0.0 } }.into()
+        Prim::Rect { x: 0.5, y, w: w - 1.0, h, r: 6.0, ink: Ink { fill: Color(field()), stroke: Color(axes()), width: 1.0, dash: 0.0 } }.into()
     };
     let mut m = vec![];
     if CONTROLS[i.ty as usize] == "toggle" {
         let (tw, th) = (fs * 2.2, fs * 1.25);
         let y = (h - th) / 2.0;
         let on = val == Cell::Bool(true);
-        m.push(bar(0.0, y, tw, th, th / 2.0, if on { SERIES[0] } else { AXIS }));
+        m.push(bar(0.0, y, tw, th, th / 2.0, if on { SERIES[0] } else { axes() }));
         let k = th - 4.0;
         let kx = if on { tw - k - 2.0 } else { 2.0 };
         m.push(Prim::Ellipse { x: kx, y: y + 2.0, w: k, h: k, ink: Ink::fill(0xFFFF_FFFF) }.into());
-        m.push(label(tw + fs * 0.6, h / 2.0 + fs * 0.35, fit(&i.label, SANS, fs, w - tw - fs), fs, SANS, INK, 0));
+        m.push(label(tw + fs * 0.6, h / 2.0 + fs * 0.35, fit(&i.label, SANS, fs, w - tw - fs), fs, SANS, pen(), 0));
         return m;
     }
     let mut top = 0.0;
     if !i.label.is_empty() {
         // A slider shows its value at the end of the same line.
         let taken = if CONTROLS[i.ty as usize] == "slider" { SANS.width(&data.lang().number(val.num().unwrap_or(i.min as f64)), fs) + fs } else { 0.0 };
-        m.push(label(0.0, SANS.baseline(fs), fit(&i.label, SANS, fs, (w - taken).max(fs * 2.0)), fs, SANS, INK2, 0));
+        m.push(label(0.0, SANS.baseline(fs), fit(&i.label, SANS, fs, (w - taken).max(fs * 2.0)), fs, SANS, pen2(), 0));
         top = fs * 1.6;
     }
     let bh = (h - top - 1.0).max(4.0);
@@ -693,11 +701,11 @@ fn control(i: &Input, w: f32, h: f32, data: &Data) -> Vec<Mark> {
         let f = ((v - i.min) / (i.max - i.min).max(1e-6)).clamp(0.0, 1.0);
         let r = fs * 0.55;
         let x = r + f * (w - 2.0 * r);
-        m.push(bar(0.0, mid - 2.0, w, 4.0, 2.0, GRID));
+        m.push(bar(0.0, mid - 2.0, w, 4.0, 2.0, faint()));
         m.push(bar(0.0, mid - 2.0, x, 4.0, 2.0, SERIES[0]));
         m.push(Prim::Ellipse { x: x - r, y: mid - r, w: 2.0 * r, h: 2.0 * r, ink: Ink { fill: Color(0xFFFF_FFFF), stroke: Color(SERIES[0]), width: 2.0, dash: 0.0 } }.into());
         if !i.label.is_empty() {
-            m.push(label(w, SANS.baseline(fs), data.lang().number(v as f64), fs, SANS, INK, 2));
+            m.push(label(w, SANS.baseline(fs), data.lang().number(v as f64), fs, SANS, pen(), 2));
         }
         return m;
     }
@@ -705,10 +713,10 @@ fn control(i: &Input, w: f32, h: f32, data: &Data) -> Vec<Mark> {
     let s = val.to_string();
     let select = CONTROLS[i.ty as usize] == "select";
     let shown = if s.is_empty() && select { data.lang().words.all.to_string() } else { s };
-    m.push(label(fs * 0.7, mid + fs * 0.35, fit(&shown, SANS, fs, w - fs * 2.4), fs, SANS, INK, 0));
+    m.push(label(fs * 0.7, mid + fs * 0.35, fit(&shown, SANS, fs, w - fs * 2.4), fs, SANS, pen(), 0));
     if select {
         let (x, r) = (w - fs * 1.1, fs * 0.28);
-        m.push(Prim::Path { pts: [[x - r, mid - r * 0.5], [x, mid + r * 0.5], [x + r, mid - r * 0.5]].into(), closed: false, ink: Ink::line(INK2, 1.5) }.into());
+        m.push(Prim::Path { pts: [[x - r, mid - r * 0.5], [x, mid + r * 0.5], [x + r, mid - r * 0.5]].into(), closed: false, ink: Ink::line(pen2(), 1.5) }.into());
     }
     m
 }

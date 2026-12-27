@@ -380,9 +380,33 @@ pub struct Shot {
     pub web: bool,
 }
 
+pub struct Tile { w: usize, h: usize, rgb: Vec<u8> }
+/// Pictures beside and below each other, each with its name above it.
+pub fn sheet(tiles: &[(String, Tile)], cols: usize) -> Vec<u8> {
+    const GAP: usize = 18;
+    const HEAD: usize = 30;
+    let cols = cols.clamp(1, tiles.len().max(1));
+    let wide = tiles.iter().map(|t| t.1.w).max().unwrap_or(1);
+    let rows: Vec<usize> = tiles.chunks(cols).map(|r| r.iter().map(|t| t.1.h).max().unwrap_or(0) + HEAD + GAP).collect();
+    let (w, h) = (cols * (wide + GAP) + GAP, rows.iter().sum::<usize>() + GAP);
+    let mut c = Canvas { w, h, rgb: [0xd4, 0xd9, 0xe1].repeat(w * h), cover: vec![0.0; w + 1], glyphs: HashMap::new() };
+    for (i, (name, t)) in tiles.iter().enumerate() {
+        let (x, y) = (GAP + i % cols * (wide + GAP), GAP + rows[..i / cols].iter().sum::<usize>());
+        let words = Prim::Text { x: 0.0, y: 0.0, s: name.as_str().into(), size: 17.0, face: crate::art::BOLD, color: Color(0x1b2230ff), align: 0 };
+        c.prim(&words, &|q: P| [q[0] + x as f32, q[1] + y as f32 + 19.0], 1.0, 1.0, &[]);
+        for r in 0..t.h { let to = ((y + HEAD + r) * w + x) * 3; c.rgb[to..to + t.w * 3].copy_from_slice(&t.rgb[r * t.w * 3..(r + 1) * t.w * 3]); }
+    }
+    png(w, h, &c.rgb)
+}
+
 impl Editor {
     /// Page `page` (from 0), `width` pixels wide, from `top` on and at most `most` pixels tall.
     pub fn shot(&mut self, view: View, page: u32, width: f32, top: f32, most: f32) -> Shot {
+        let (t, from, to, tall, pages, web) = self.tile(view, page, width, top, most);
+        Shot { png: png(t.w, t.h, &t.rgb), from, to, tall, pages, web }
+    }
+    /// The same as dots, to put several beside each other.
+    pub fn tile(&mut self, view: View, page: u32, width: f32, top: f32, most: f32) -> (Tile, f32, f32, f32, u32, bool) {
         let was = (self.view, self.scale, self.viewing, self.current);
         let flowed = self.unflow();
         let paper = (view == View::Paper).then(|| self.to_paper());
@@ -421,6 +445,6 @@ impl Editor {
         if flowed {
             self.reflow();
         }
-        Shot { png: png(w, h, &c.rgb), from: top, to: end, tall, pages: p.count, web }
+        (Tile { w, h, rgb: c.rgb }, top, end, tall, p.count, web)
     }
 }
