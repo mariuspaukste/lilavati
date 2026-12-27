@@ -174,7 +174,8 @@ impl Library {
 #[derive(Clone, Default)]
 pub struct Entry { pub at: String, pub facts: Vec<(String, String)>, pub part: usize }
 #[derive(Clone, Default)]
-pub struct Map { pub entries: Vec<Entry>, pub fills: Vec<(String, String)>, pub values: Vec<(String, String, char)>, pub lang: String }
+pub struct Map { pub entries: Vec<Entry>, pub fills: Vec<(String, String)>, pub values: Vec<(String, String, char)>, /// Places that not everybody has, and when they are there.
+    pub whens: Vec<(String, String)>, pub lang: String }
 /// A band is met by the number that it begins with.
 pub fn literal(v: &str) -> String { match band(v) { Some((a, _)) => format!("{a}"), None if v.parse::<f64>().is_ok() => v.into(), None => quoted(v) } }
 pub fn band(v: &str) -> Option<(f64, f64)> { let (a, b) = v.split_once('-')?; Some((a.trim().parse().ok()?, b.trim().parse().ok()?)) }
@@ -201,7 +202,7 @@ pub fn compose(script: &str, lib: Option<&Library>, m: &Map) -> Result<String, S
   return (v < 0 and "-" or "") .. s
 end
 local function told(at)
-  local f = from[at]
+@WHEN  local f = from[at]
   if not f then
     local s = say("words", { at = at })
     for k, v in pairs(filled) do s = s:gsub("{" .. k:gsub("%.", "%%.") .. "}", (tostring(v):gsub("%%", "%%%%"))) end
@@ -217,7 +218,8 @@ local function told(at)
   for k, v in pairs(filled) do s = s:gsub("{" .. k:gsub("%.", "%%.") .. "}", (tostring(v):gsub("%%", "%%%%"))) end
   return s
 end
-"#.replace("@NAME", &quoted(name)).as_str();
+"#.replace("@NAME", &quoted(name)).replace("@WHEN", if m.whens.is_empty() { "" } else { "  if there[at] == false then return \"\" end\n" }).as_str();
+    if !m.whens.is_empty() { add = add.replacen("local function told(at)\n", &format!("-- What only some have.\nlocal there = {{\n{}}}\nlocal function told(at)\n", m.whens.iter().map(|(a, w)| format!("  {a} = {w},\n")).collect::<String>()), 1); }
     s.insert_str(start, &add);
     let cut = start + add.len();
     let tail = s[cut..].replacen("say(\"words\", { at = at })", "told(at)", 2);

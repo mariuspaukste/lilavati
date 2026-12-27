@@ -27,7 +27,9 @@ impl Typeface {
         let f = crate::font::Font::parse(Box::leak(file.to_vec().into_boxed_slice()));
         let both: Vec<bool> = self.letters.iter().filter(|(k, _)| **k < 0xE000 && **k > 32).filter_map(|(k, l)| { let c = char::from_u32(*k)?; (f.glyph(c) > 0).then(|| (f.advance(c) as f64 - l.1).abs() < 2e-3) }).collect();
         if both.len() < 4 || both.iter().filter(|b| **b).count() * 10 < both.len() * 9 { return false; }
-        let old: Vec<u32> = self.letters.keys().copied().collect(); let kerned = self.pairs.values().any(|v| v.keys().any(|k| *k != 0));
+        let old: Vec<u32> = self.letters.keys().copied().collect();
+        // Whether the PDF moved letters together where the file says so. Uneven gaps alone, as from rounding, are no sign of it.
+        let kerned = { let (mut yes, mut no) = (0, 0); for (a, b) in self.pairs.keys() { let (Some(x), Some(y)) = (char::from_u32(*a), char::from_u32(*b)) else { continue }; let v = f.between(x, y) as f64 * 1000.0; if v.abs() < 6.0 { continue; } if (self.between(x, y) as f64 - v).abs() < v.abs() / 2.0 { yes += 1; } else { no += 1; } } yes > no };
         for k in (33..0x250).chain(0x370..0x530).chain(0x2010..0x2040).chain([0x20AC, 0x2122]) { let Some(c) = char::from_u32(k) else { continue }; if self.letters.contains_key(&k) || f.glyph(c) == 0 { continue; } self.letters.insert(k, (g.outline(f.glyph(c) as usize), f.advance(c) as f64)); }
         if kerned { let all: Vec<u32> = self.letters.keys().copied().filter(|k| *k < 0xE000).collect(); for a in &all { for b in &all { if old.contains(a) && old.contains(b) && self.pairs.contains_key(&(*a, *b)) { continue; } let (Some(x), Some(y)) = (char::from_u32(*a), char::from_u32(*b)) else { continue }; let v = (f.between(x, y) as f64 * 1000.0).round() as i32; if v != 0 { self.pairs.entry((*a, *b)).or_default().insert(v, 1); } } } }
         true
@@ -104,8 +106,10 @@ impl Typeface {
         for v in [0, says.len() as i32, 6 + 12 * says.len() as i32] { w16(&mut name, v); }
         for (id, s) in says { let u: Vec<u8> = s.encode_utf16().flat_map(u16::to_be_bytes).collect(); for v in [3, 1, 0x409, id, u.len() as i32, words.len() as i32] { w16(&mut name, v); } words.extend(u); } name.extend(words);
         let mut post = vec![]; w32(&mut post, 0x30000); w32(&mut post, if self.italic { (-12i32 << 16) as u32 } else { 0 }); w16(&mut post, -200); w16(&mut post, 100); post.extend([0; 20]);
-        let mut kern: Vec<(u32, i32)> = self.pairs.keys().filter_map(|k| { let v = self.between(char::from_u32(k.0)?, char::from_u32(k.1)?); (v != 0).then_some(())?; Some(((*gid.get(&k.0)? as u32) << 16 | *gid.get(&k.1)? as u32, q(v as f64 / 1000.0))) }).collect();
-        kern.sort(); kern.truncate(10_000);
+        // The table holds 10,000 pairs. When there are more, everyday letters come first, and among them those that move most.
+        let mut kern: Vec<(u32, i32, bool)> = self.pairs.keys().filter_map(|k| { let v = self.between(char::from_u32(k.0)?, char::from_u32(k.1)?); (v != 0).then_some(())?; let plain = |c: u32| c < 0x80 || (0x2010..0x2030).contains(&c); Some(((*gid.get(&k.0)? as u32) << 16 | *gid.get(&k.1)? as u32, q(v as f64 / 1000.0), plain(k.0) && plain(k.1))) }).collect();
+        if kern.len() > 10_000 { kern.sort_by_key(|k| (!k.2, std::cmp::Reverse(k.1.abs()), k.0)); kern.truncate(10_000); }
+        let mut kern: Vec<(u32, i32)> = kern.into_iter().map(|k| (k.0, k.1)).collect(); kern.sort();
         let mut loc = vec![]; for v in loca { w32(&mut loc, v); }
         let mut t: Vec<(&[u8; 4], Vec<u8>)> = vec![(b"OS/2", os), (b"cmap", cmap), (b"glyf", glyf), (b"head", head), (b"hhea", hhea), (b"hmtx", hmtx)];
         if !kern.is_empty() { let s = kern.len(); let p = s.next_power_of_two() / if s.is_power_of_two() { 1 } else { 2 }; let mut k = vec![]; for v in [0, 1, 0, 14 + 6 * s, 1, s, 6 * p, p.trailing_zeros() as usize, 6 * (s - p)] { w16(&mut k, v as i32); } for (p, v) in kern { w32(&mut k, p); w16(&mut k, v); } t.push((b"kern", k)); }
@@ -130,4 +134,20 @@ pub fn told(name: &str) -> (String, u16, bool) {
     // The usual two weights go together, others are families of their own.
     if !matches!(weight, 400 | 700) { fam += match weight { 100 => " Thin", 200 => " ExtraLight", 300 => " Light", 500 => " Medium", 600 => " SemiBold", 800 => " ExtraBold", _ => " Black" }; }
     (fam, weight, lean)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn everyday_pairs_stay_when_there_are_too_many() {
+        // More pairs than the table holds: what is rare goes, not what comes late in the alphabet.
+        let mut t = Typeface { family: "x".into(), bold: false, italic: false, weight: 400, letters: BTreeMap::new(), pairs: HashMap::new(), up: 0.9, down: 0.2, next: 0, joined: HashMap::new() };
+        let square = vec![vec![(0.0, 0.0, true), (0.4, 0.0, true), (0.4, 0.4, true), (0.0, 0.4, true)]];
+        let all: Vec<u32> = (33..127).chain(0xC0..0x180).collect();
+        for c in &all { t.letters.insert(*c, (square.clone(), 0.5)); }
+        for a in &all { for b in &all { t.pairs.entry((*a, *b)).or_default().insert(if *a < 127 && *b < 127 { -20 } else { -50 }, 1); } }
+        let f = crate::font::Font::parse(Box::leak(t.file().into_boxed_slice()));
+        for (a, b) in [('A', 'V'), ('w', 'o'), ('z', 'z')] { assert!((f.between(a, b) + 0.02).abs() < 0.002, "{a}{b} {}", f.between(a, b)); }
+    }
 }

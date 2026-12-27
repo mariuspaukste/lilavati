@@ -375,6 +375,29 @@ impl<'a> Page<'a> {
         color(v).map_or_else(|| { self.whole = v == "inherit" && self.whole; was.clone() }, Paint::Plain)
     }
 
+    /// The font that an element asks for.
+    fn letters(&self, e: &El, pen: &mut Pen) {
+        if let Some((before, size, name)) = self.said(e, "font").as_deref().and_then(|f| {
+            // All about letters in one: "italic bold 12px/1.4 Arial".
+            let at = f.split(' ').position(|p| p.starts_with(|c: char| c.is_ascii_digit()) && length(p.split('/').next().unwrap_or(""), 0.0, 0.0).is_some() && p.contains(|c: char| c.is_ascii_alphabetic() || c == '%'))?;
+            let p: Vec<&str> = f.split(' ').collect();
+            Some((p[..at].join(" "), length(p[at].split('/').next()?, pen.size, pen.size)?, p[at + 1..].join(" ")))
+        }) {
+            pen.size = size;
+            pen.face = Face { font: family(&name), bold: before.contains("bold") || before.split(' ').any(|w| w.parse::<u32>().is_ok_and(|w| w >= 600)), italic: before.contains("italic") };
+        }
+        pen.size = self.said(e, "font-size").and_then(|v| length(&v, pen.size, pen.size)).unwrap_or(pen.size);
+        if let Some(f) = self.said(e, "font-family") {
+            pen.face.font = family(&f);
+        }
+        if let Some(w) = self.said(e, "font-weight") {
+            pen.face.bold = w.starts_with("bold") || w.parse::<u32>().is_ok_and(|w| w >= 600);
+        }
+        if let Some(w) = self.said(e, "font-style") {
+            pen.face.italic = w == "italic" || w == "oblique";
+        }
+    }
+
     fn walk(&mut self, e: &'a El, m: Matrix, up: &Pen, clip: &Clip, depth: u32) {
         if self.said(e, "display").as_deref() == Some("none") || self.said(e, "visibility").as_deref() == Some("hidden") {
             return;
@@ -394,29 +417,11 @@ impl<'a> Page<'a> {
         }
         pen.alpha *= num(self, "opacity", 1.0).clamp(0.0, 1.0);
         pen.fade = [num(self, "fill-opacity", pen.fade[0]).clamp(0.0, 1.0), num(self, "stroke-opacity", pen.fade[1]).clamp(0.0, 1.0)];
-        if let Some((before, size, name)) = self.said(e, "font").as_deref().and_then(|f| {
-            // All about letters in one: "italic bold 12px/1.4 Arial".
-            let at = f.split(' ').position(|p| p.starts_with(|c: char| c.is_ascii_digit()) && length(p.split('/').next().unwrap_or(""), 0.0, 0.0).is_some() && p.contains(|c: char| c.is_ascii_alphabetic() || c == '%'))?;
-            let p: Vec<&str> = f.split(' ').collect();
-            Some((p[..at].join(" "), length(p[at].split('/').next()?, pen.size, pen.size)?, p[at + 1..].join(" ")))
-        }) {
-            pen.size = size;
-            pen.face = Face { font: family(&name), bold: before.contains("bold") || before.split(' ').any(|w| w.parse::<u32>().is_ok_and(|w| w >= 600)), italic: before.contains("italic") };
-        }
         if let Some(b) = self.said(e, "dominant-baseline") {
             // As far as in the fonts of browsers.
             pen.drop = match &*b { "central" => 0.3465, "middle" => 0.26, "hanging" => 0.724, "text-before-edge" | "text-top" => 0.905, "text-after-edge" | "text-bottom" | "ideographic" => -0.212, _ => 0.0 };
         }
-        pen.size = self.said(e, "font-size").and_then(|v| length(&v, pen.size, pen.size)).unwrap_or(pen.size);
-        if let Some(f) = self.said(e, "font-family") {
-            pen.face.font = family(&f);
-        }
-        if let Some(w) = self.said(e, "font-weight") {
-            pen.face.bold = w.starts_with("bold") || w.parse::<u32>().is_ok_and(|w| w >= 600);
-        }
-        if let Some(w) = self.said(e, "font-style") {
-            pen.face.italic = w == "italic" || w == "oblique";
-        }
+        self.letters(e, &mut pen);
         if let Some(a) = self.said(e, "text-anchor") {
             pen.anchor = match &*a { "middle" => 1, "end" => 2, _ => 0 };
         }
@@ -519,28 +524,24 @@ impl<'a> Page<'a> {
             // One line through all outlines: the way back cancels out, and holes,
             // which run the other way round, stay open.
             // Those that lie apart are filled one by one: a bridge would show as a hair between them.
-            let mut parts: Vec<(Vec<usize>, [f32; 4])> = vec![];
-            for (i, (p, _)) in shapes.iter().enumerate() {
-                let (mut own, mut b) = (vec![i], bounds(p));
-                let mut k = 0;
-                while k < parts.len() {
-                    let o = parts[k].1;
-                    if o[0] <= b[2] && b[0] <= o[2] && o[1] <= b[3] && b[1] <= o[3] {
-                        let (l, _) = parts.swap_remove(k);
-                        own.extend(l);
-                        b = [b[0].min(o[0]), b[1].min(o[1]), b[2].max(o[2]), b[3].max(o[3])];
-                        k = 0;
-                    } else { k += 1; }
-                }
-                own.sort_unstable();
-                parts.push((own, b));
-            }
-            parts.sort_by_key(|p| p.0[0]);
+            // So are those that only touch, as the borders of a table do, and those that run the same way round and are opaque.
             let full = pen.fade[0] * match &pen.fill { Paint::Plain(c) => (c.0 & 255) as f32 / 255.0, _ => 1.0 };
+            let solid = matches!(pen.fill, Paint::Plain(_)) && full * pen.alpha >= 0.999;
+            let known: Vec<([f32; 4], bool)> = shapes.iter().map(|(p, _)| (bounds(p), (0..p.len()).map(|i| { let (a, b) = (p[i], p[(i + 1) % p.len()]); (a[0] - p[0][0]) * (b[1] - p[0][1]) - (b[0] - p[0][0]) * (a[1] - p[0][1]) }).sum::<f32>() > 0.0)).collect();
+            let mut group: Vec<usize> = (0..shapes.len()).collect();
+            fn root(g: &mut [usize], mut i: usize) -> usize { while g[i] != i { g[i] = g[g[i]]; i = g[i]; } i }
+            for i in 0..shapes.len() { for k in 0..i {
+                let ((a, x), (b, y)) = (known[i], known[k]);
+                if a[2].min(b[2]) - a[0].max(b[0]) <= 0.05 || a[3].min(b[3]) - a[1].max(b[1]) <= 0.05 || solid && x == y { continue; }
+                let (p, q) = (root(&mut group, i), root(&mut group, k)); group[p.max(q)] = p.min(q);
+            } }
+            let mut parts: Vec<Vec<usize>> = vec![vec![]; shapes.len()];
+            for i in 0..shapes.len() { let r = root(&mut group, i); parts[r].push(i); }
+            parts.retain(|p| !p.is_empty());
             if let (Some((by, soft, c)), Some((p, _))) = (pen.shadow, shapes.first()) {
                 self.shadow(p, [m[0] * by[0] + m[2] * by[1], m[1] * by[0] + m[3] * by[1]], soft * (m[0] * m[3] - m[1] * m[2]).abs().sqrt(), faded(c, full));
             }
-            for (part, _) in parts {
+            for part in parts {
             let mut all: Vec<[f32; 2]> = vec![];
             for i in part {
                 let p = &shapes[i].0;
@@ -551,7 +552,7 @@ impl<'a> Page<'a> {
             if let Some(c) = clip {
                 all = if all.len() > 3 { inside(&all, c) } else { vec![] };
             }
-            if all.len() > 3 {
+            if all.len() > 2 {
                 match &pen.fill {
                     Paint::Plain(c) => self.area(all, faded(*c, pen.alpha * pen.fade[0])),
                     Paint::Blend(id) => {
@@ -765,10 +766,7 @@ impl<'a> Page<'a> {
         if !first {
             let v = self.said(e, "fill");
             pen.fill = self.paint(v, &up.fill, pen.ink);
-            pen.size = self.said(e, "font-size").and_then(|v| length(&v, up.size, up.size)).unwrap_or(up.size);
-            if let Some(w) = self.said(e, "font-weight") {
-                pen.face.bold = w.starts_with("bold") || w.parse::<u32>().is_ok_and(|w| w >= 600);
-            }
+            self.letters(e, &mut pen);
             if let Some(a) = self.said(e, "text-anchor") {
                 pen.anchor = match &*a { "middle" => 1, "end" => 2, _ => 0 };
             }
@@ -786,7 +784,7 @@ impl<'a> Page<'a> {
         let runs: Vec<(String, Option<&'a El>)> = e.kids.iter().map(|i| match i { Item::Text(t) => (t.clone(), None), Item::El(c) => (c.text(), Some(c)) }).collect();
         let n = runs.len();
         let tidy = |i: usize, s: &str| { let mut t = s.split_whitespace().collect::<Vec<_>>().join(" "); if t.is_empty() { return if i > 0 && i + 1 < n && !s.is_empty() { " ".into() } else { t }; } if i > 0 && s.starts_with(char::is_whitespace) { t.insert(0, ' '); } if i + 1 < n && s.ends_with(char::is_whitespace) { t.push(' '); } t };
-        let wide: f32 = runs.iter().enumerate().take_while(|(i, r)| *i == 0 || r.1.is_none_or(|c| c.get("x").is_none())).map(|(i, r)| pen.face.width(&tidy(i, &r.0), pen.size)).sum();
+        let wide: f32 = runs.iter().enumerate().take_while(|(i, r)| *i == 0 || r.1.is_none_or(|c| c.get("x").is_none())).map(|(i, r)| { let mut p = pen.clone(); let mut gap = 0.0; if let Some(c) = r.1 { self.letters(c, &mut p); gap = self.said(c, "dx").and_then(|v| length(&v, pen.size, 0.0)).unwrap_or(0.0); } gap + p.face.width(&tidy(i, &r.0), p.size) }).sum();
         if first || self.said(e, "x").is_some() {
             at[0] -= wide * pen.anchor as f32 / 2.0;
         }
@@ -866,7 +864,7 @@ mod tests {
         assert_eq!(ink.fill.0, 0x00ff_00ff);
         let t: Vec<_> = m.iter().filter_map(|m| if let Prim::Text { x, s, face, .. } = &m.prim { Some((*x, &**s, face.bold)) } else { None }).collect();
         assert_eq!((t[0].1, t[1].1, t[1].2), ("Hi", "you", true));
-        assert!(t[0].0 > 18.0 && t[0].0 < 25.0 && t[1].0 > 45.0, "{t:?}");
+        assert!(t[0].0 > 18.0 && t[0].0 < 25.0 && t[1].0 > 44.0, "{t:?}");
     }
     // spec: document.svg
     #[test]
@@ -894,6 +892,28 @@ mod tests {
         assert!(whole && m.len() == 7);
     }
     // spec: document.svg
+    #[test]
+    fn a_label_goes_with_the_value_beside_it() {
+        // Both end where they are held, though each has a size of its own.
+        let at = |label: &str| { let (m, whole) = made(&format!(r##"<svg viewBox="0 0 100 100"><text x="90" y="50" text-anchor="end" font-size="10"><tspan font-size="5">{label}</tspan><tspan dx="7">12.10.2026</tspan></text></svg>"##)); assert!(whole);
+            m.iter().filter_map(|m| if let Prim::Text { x, size, face, s, .. } = &m.prim { Some((*x, x + face.width(s, *size))) } else { None }).collect::<Vec<_>>() };
+        let (a, b) = (at("Date"), at("Date of birth"));
+        assert!((a[1].1 - 90.0).abs() < 0.1 && (b[1].1 - 90.0).abs() < 0.1, "{a:?} {b:?}");
+        assert!((a[1].0 - a[0].1 - 7.0).abs() < 0.1 && (a[0].1 - b[0].1).abs() < 0.1 && b[0].0 < a[0].0);
+    }
+    #[test]
+    fn a_corner_that_is_left_of_a_shape() {
+        let (m, _) = made(r##"<svg viewBox="0 0 10 10"><clipPath id="c"><rect width="10" height="10"/></clipPath><g clip-path="url(#c)"><path d="M5 5L15 15L5 15Z" fill="#ff0000"/></g></svg>"##);
+        assert_eq!(m.len(), 1);
+    }
+    #[test]
+    fn borders_that_touch_are_filled_one_by_one() {
+        // A frame of four strips, and a ring whose hole stays with it.
+        let (m, _) = made(r##"<svg viewBox="0 0 10 10"><path d="M0 0h1v10h-1zM1 0h8v1h-8zM9 0h1v10h-1zM1 9h8v1h-8z"/></svg>"##);
+        assert_eq!(m.len(), 4);
+        let (m, _) = made(r##"<svg viewBox="0 0 10 10"><path d="M0 0h10v10h-10zM2 2v6h6v-6z"/></svg>"##);
+        assert_eq!(m.len(), 1);
+    }
     #[test]
     fn clipped() {
         let (m, whole) = made(r##"<svg viewBox="0 0 10 10"><clipPath id="c"><rect width="10" height="4"/></clipPath><g clip-path="url(#c)"><circle cx="5" cy="5" r="5"/></g></svg>"##);

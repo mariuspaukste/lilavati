@@ -2,6 +2,7 @@
 //! the shell, the narratives take their places, and payloads of several people show which field
 //! is behind each text, number, bar and color. Then everybody is made anew and held
 //! against the original, and what is left is told in words that lead to the next step.
+mod lively;
 use super::pdf;
 use super::places::{band, compose, even, key, literal, quoted, Entry, Library, Map};
 use lilavati_core::compare::{compare, May};
@@ -20,8 +21,28 @@ pub struct Moving { pub cases: Vec<Case>, pub library: Option<Library>, pub roun
     pub learned: Vec<String> }
 /// A paragraph at the foot of a page that goes on at the top of the next, for each person by as many lines as there was no room for.
 struct Spill { page: usize, rest: Vec<usize>, id: String, limit: f64, top: f64, lead: f64, gap: f64 }
-struct Live { x: f64, y: f64, h: f64, w: String, fill: Color, see: f64, wide: f64, move_: Option<String> }
-enum Color { Flat([u8; 3]), Steps(String, Vec<(f64, f64, [u8; 3])>) }
+/// A condition that is true for exactly those that have something, if a field gives one.
+fn when(f: &Fields, has: &[Option<bool>], near: &HashSet<String>) -> Option<(String, bool)> {
+    let (yes, no) = (has.iter().filter(|h| **h == Some(true)).count(), has.iter().filter(|h| **h == Some(false)).count()); if yes < 2 || no < 2 { return None; }
+    let mut c: Vec<(Way, String)> = vec![];
+    for w in &f.ways {
+        let v: Option<Vec<(&Json, bool)>> = has.iter().zip(&f.all).filter_map(|(h, a)| h.map(|h| a.get(w).map(|v| (v, h)))).collect(); let Some(v) = v else { continue };
+        if let Some(n) = v.iter().map(|x| x.0.num().map(|n| (n, x.1))).collect::<Option<Vec<_>>>() {
+            let of = |t: bool, a: fn(f64, f64) -> f64, z: f64| n.iter().filter(|x| x.1 == t).map(|x| x.0).fold(z, a);
+            let (ylo, yhi, nlo, nhi) = (of(true, f64::min, f64::MAX), of(true, f64::max, f64::MIN), of(false, f64::min, f64::MAX), of(false, f64::max, f64::MIN));
+            if nhi < ylo { c.push((w.clone(), format!("({} or 0) > {}", lua(w), pdf_num((nhi + ylo) / 2.0)))); } else if yhi < nlo { c.push((w.clone(), format!("({} or 0) < {}", lua(w), pdf_num((yhi + nlo) / 2.0)))); }
+            else { let set = |t: bool| n.iter().filter(|x| x.1 == t).map(|x| format!("{}", x.0)).collect::<std::collections::BTreeSet<_>>(); let (a, b) = (set(true), set(false)); if a.is_disjoint(&b) && a.len() + b.len() < 9 && n.len() > a.len() + b.len() + 3 { c.push((w.clone(), format!("(({{ {} }})[{} or 0] or false)", a.iter().map(|k| format!("[{k}] = true")).collect::<Vec<_>>().join(", "), lua(w)))); } }
+        } else {
+            let set = |t: bool| v.iter().filter(|x| x.1 == t).filter_map(|x| x.0.str().map(String::from)).collect::<std::collections::BTreeSet<_>>(); let (a, b) = (set(true), set(false));
+            if a.is_disjoint(&b) && a.len() + b.len() < 9 && v.len() > a.len() + b.len() + 3 && v.iter().all(|x| x.0.str().is_some()) { c.push((w.clone(), format!("(({{ {} }})[{} or \"\"] or false)", a.iter().map(|k| format!("[{}] = true", quoted(k))).collect::<Vec<_>>().join(", "), lua(w)))); }
+        }
+    }
+    let (w, d) = f.best(c.iter().map(|x| x.0.clone()).collect(), near, None)?; c.into_iter().find(|x| x.0 == w).map(|x| (x.1, d))
+}
+fn row_mates(slots: &[Slot], i: usize) -> Vec<usize> { (0..slots.len()).filter(|j| slots[*j].page == slots[i].page && (slots[*j].lines[0].y - slots[i].lines[0].y).abs() < 1.0).collect() }
+struct Live { page: usize, x: f64, y: f64, h: f64, w: String, fill: Color, see: f64, wide: f64, move_: Option<String> }
+#[derive(Clone)]
+enum Color { Flat([u8; 3]), Steps(String, Vec<(f64, f64, [u8; 3])>), Kinds(String, Vec<(String, [u8; 3])>, [u8; 3]) }
 
 fn bars(t: &trace::Traced) -> Vec<Bar> {
     let mut o = vec![];
@@ -79,7 +100,7 @@ fn shown(v: &Json, how: char) -> Option<String> {
 }
 /// A way that the first person has and this one doesn't is right where the text is missing too.
 fn suits(a: &BTreeMap<Way, Json>, w: &Way, said: Option<&str>, how: char) -> bool { match (a.get(w), said) { (_, None) => true, (None, Some(_)) => false, (Some(v), Some(s)) => shown(v, how).as_deref() == Some(s) } }
-fn meets(v: &Json, b: &str) -> bool { match (band(b), v.num()) { (Some((a, z)), Some(n)) => { let n = (n + 0.5).floor(); a <= n && n <= z } _ => shown(v, 's').is_some_and(|s| s.eq_ignore_ascii_case(b)) } }
+fn meets(v: &Json, b: &str) -> bool { match (band(b), v.num()) { (Some((a, z)), Some(n)) => { let n = (n + 0.5).floor(); a <= n && n <= z } _ => shown(v, 's').is_some_and(|s| b.split('|').any(|b| s.eq_ignore_ascii_case(b.trim()))) } }
 
 /// A field with few values that each have a name: 1 is always called this, 2 always that.
 fn kinds(f: &Fields, said: &[Option<String>], words: &HashSet<String>) -> Option<Way> {
@@ -120,7 +141,7 @@ impl Fields {
 }
 /// The same place in another PDF. Words that everybody has, in the same order, divide a page; between them
 /// texts belong together that are equally far from the left (or from the right), in the same size, one after another.
-fn beside(base: &[Slot], other: &[Slot], common: &HashSet<(usize, String)>, wander: &HashSet<(usize, String)>) -> Vec<Option<usize>> {
+fn beside(base: &[Slot], other: &[Slot], common: &HashSet<(usize, String)>, wander: &HashSet<(usize, String)>, still: &HashSet<(usize, String)>) -> Vec<Option<usize>> {
     let mut out = vec![None; base.len()];
     let left = |s: &Slot| (s.lines[0].x.round() as i64, (s.lines[0].pieces[0].size * 5.0).round() as i64);
     let near = |a: (i64, i64), b: (i64, i64)| (a.0 - b.0).abs() <= 1 && a.1 == b.1;
@@ -138,9 +159,15 @@ fn beside(base: &[Slot], other: &[Slot], common: &HashSet<(usize, String)>, wand
         // Dividers: pairs with rising places.
         let mut cuts: Vec<(usize, usize)> = vec![]; let mut from = 0;
         for (i, x) in a.iter().enumerate() { let w = even(&base[*x].words); if !common.contains(&(p, w.clone())) { continue; } if let Some(j) = (from..b.len()).find(|j| even(&other[b[*j]].words) == w && (near(left(&base[*x]), left(&other[b[*j]])) || near(right(&base[*x]), right(&other[b[*j]])))) { cuts.push((i, j)); out[*x] = Some(b[j]); from = j + 1; } }
+        // The same words in the same place are the same text, whatever the columns say.
+        for x in &a { let s = &base[*x]; if out[*x].is_some() { continue; } let w = even(&s.words);
+            // A label may go a little to the side with the value beside it.
+            if common.contains(&(p, w.clone())) { let alike = |v: &[Slot], l: &[usize]| l.iter().copied().filter(|i| even(&v[*i].words) == w).collect::<Vec<_>>(); let (m, n) = (alike(base, &a), alike(other, &b)); if let ([_], [j]) = (&m[..], &n[..]) { let (l, o) = (&s.lines[0], &other[*j].lines[0]); if (l.y - o.y).abs() < 0.2 && (l.x - o.x).abs() < 40.0 && !out.contains(&Some(*j)) { out[*x] = Some(*j); } } continue; }
+            if !still.contains(&(p, w.clone())) { continue; }
+            if let Some(j) = b.iter().find(|j| { let o = &other[**j]; near(left(s), left(o)) && (o.lines[0].y - s.lines[0].y).abs() < 1.0 && even(&o.words) == w && !out.contains(&Some(**j)) }) { out[*x] = Some(*j); } }
         cuts.push((a.len(), b.len())); let (mut i0, mut j0) = (0, 0);
         for (i, j) in cuts {
-            let (s, t) = (&a[i0..i.max(i0)], &b[j0..j.max(j0)]); let mut taken = HashSet::new();
+            let (s, t) = (&a[i0..i.max(i0)], &b[j0..j.max(j0)]); let mut taken: HashSet<usize> = out.iter().flatten().copied().collect();
             // A column is where most of the page stands in line: at the left, at the right, or in the middle.
             let keys = [&left as &dyn Fn(&Slot) -> (i64, i64), &right, &mid];
             let mut turn: Vec<(usize, usize, usize)> = s.iter().filter(|x| out[**x].is_none()).flat_map(|x| keys.iter().enumerate().map(|(n, key)| { let k = key(&base[*x]); (a.iter().filter(|y| near(key(&base[**y]), k)).count() + b.iter().filter(|y| near(key(&other[**y]), k)).count(), n, *x) }).collect::<Vec<_>>()).collect();
@@ -177,7 +204,7 @@ impl Moving {
         if langs.is_empty() { return s; }
         let bound = |id: &str| map.values.iter().any(|v| v.0 == id) || map.entries.iter().any(|e| e.at == id);
         let mut cells: HashMap<&str, Vec<String>> = HashMap::new(); let mut missing = 0;
-        for l in &langs { let c = self.cases.iter().filter(|c| c.lang == *l).max_by_key(|c| (c.payload.is_some(), c.slots.len())).unwrap(); let at = beside(&base.slots, &c.slots, &HashSet::new(), &HashSet::new());
+        for l in &langs { let c = self.cases.iter().filter(|c| c.lang == *l).max_by_key(|c| (c.payload.is_some(), c.slots.len())).unwrap(); let at = beside(&base.slots, &c.slots, &HashSet::new(), &HashSet::new(), &HashSet::new());
             let mut all = BTreeMap::new(); if let Some(j) = &c.payload { leaves(j, &mut vec![], &mut all); }
             for (id, w) in words { let mut t = String::new(); if !bound(id) { if let Some(o) = base.slots.iter().position(|s| s.id == *id).and_then(|i| at[i]).map(|j| &c.slots[j]) { t = o.words.clone();
                     // The same names in braces, each in place of what this person has there.
@@ -240,7 +267,10 @@ impl Moving {
         { let sites: Vec<HashMap<(usize, String), Vec<(f64, f64)>>> = with.iter().map(|k| { let mut m: HashMap<_, Vec<_>> = HashMap::new(); for s in self.cases[*k].slots.iter().filter(|s| s.lines.len() == 1) { m.entry((s.page, even(&s.words))).or_default().push(((s.lines[0].x + s.lines[0].end) / 2.0, s.lines[0].y)); } m }).collect();
           if with.len() > 3 { for (w, _) in once(base).into_iter().filter(|x| x.1 == 1) { let v: Vec<(f64, f64)> = sites.iter().filter_map(|m| m.get(&w).filter(|l| l.len() == 1).map(|l| l[0])).collect(); if v.len() * 4 < with.len() * 3 { continue; } let far = |f: &dyn Fn(&(f64, f64)) -> f64| v.iter().map(f).fold(f64::MIN, f64::max) - v.iter().map(f).fold(f64::MAX, f64::min); if far(&|p| p.0) > 4.0 && far(&|p| p.1) > 4.0 { wander.insert(w); } } }
           for p in 0..base.shapes.len() { if wander.iter().filter(|w| w.0 == p).count() < 3 { wander.retain(|w| w.0 != p); } } }
-        let to: Vec<Vec<Option<usize>>> = with.iter().map(|i| beside(&base.slots, &self.cases[*i].slots, &common, &wander)).collect();
+        // Words that not everybody has, but always in one place.
+        let still: HashSet<(usize, String)> = { let mut m: HashMap<(usize, String), Vec<(f64, f64)>> = HashMap::new(); for k in &with { for s in &self.cases[*k].slots { m.entry((s.page, even(&s.words))).or_default().push((s.lines[0].x, s.lines[0].y)); } }
+            m.into_iter().filter(|(_, v)| v.len() >= 3 && v.len() * 4 >= with.len() && v.iter().all(|p| (p.0 - v[0].0).abs() < 0.5 && (p.1 - v[0].1).abs() < 0.5)).map(|x| x.0).collect() };
+        let to: Vec<Vec<Option<usize>>> = with.iter().map(|i| beside(&base.slots, &self.cases[*i].slots, &common, &wander, &still)).collect();
         // How long each list is for each person.
         let lens: Vec<HashMap<String, usize>> = f.all.iter().map(|a| { let mut m: HashMap<String, usize> = HashMap::new(); for w in a.keys() { for (n, q) in w.iter().enumerate() { if let Some(i) = q.strip_prefix('#').and_then(|i| i.parse::<usize>().ok()) { let e = m.entry(lua(&w[..n].to_vec())).or_default(); *e = (*e).max(i + 1); } } } m }).collect();
         let tongues: Vec<usize> = with.iter().map(|i| self.library.as_ref().map_or(0, |l| l.tongue(&self.cases[*i].slots.iter().map(|s| even(&s.words)).collect::<Vec<_>>()))).collect();
@@ -274,9 +304,10 @@ impl Moving {
             let mut words = row(s); words.extend(still.iter().cloned()); named.insert(i, still.clone());
             let mut e = Entry { at: s.id.clone(), part: h.part, facts: vec![] }; let mut parents: Vec<Way> = vec![];
             for (k, v) in &facts {
-                let moves = band(v).is_some() || v.parse::<f64>().is_ok() || !still.contains(&v.to_lowercase());
+                let moves = band(v).is_some() || v.contains('|') || v.parse::<f64>().is_ok() || !still.contains(&v.to_lowercase());
                 if !moves || with.is_empty() { e.facts.push((k.clone(), literal(v))); continue; }
                 let c: Vec<Way> = f.ways.iter().filter(|w| others.iter().zip(&f.all).all(|(o, a)| o.as_ref().and_then(|o| o.iter().find(|x| x.0 == *k)).is_none_or(|x| a.get(*w).is_some_and(|v| meets(v, &x.1))))).cloned().collect();
+                let kin: Vec<Way> = c.iter().filter(|w| parents.contains(&w[..w.len() - 1].to_vec())).cloned().collect(); let c = if kin.is_empty() { c } else { kin };
                 match f.best(c, &still, Some(k)) { Some((w, same)) => { if same { doubtful += 1; } parents.push(w[..w.len() - 1].to_vec()); e.facts.push((k.clone(), lua(&w))); } None if band(v).is_none() && others.iter().flatten().all(|o| o.iter().any(|x| x.0 == *k && x.1 == *v)) => e.facts.push((k.clone(), literal(v))), None => { e.facts.push((k.clone(), literal(v))); open.push(format!("{} on page {}: no field of the payload is always within {k} {v}. It is worked out from others: write that in Lua in the table `from`", s.id, s.page + 1)); } }
             }
             // What fills the braces.
@@ -351,6 +382,13 @@ impl Moving {
             let left: HashSet<&String> = all.iter().flatten().collect();
             if left.len() <= 1 { s.words = mine; } else if moves { open.push(format!("{} on page {} is another text for each person, and neither a field nor a narrative says it: \"{}\"", s.id, s.page + 1, all.iter().flatten().take(3).map(|x| clip(x)).collect::<Vec<_>>().join("\" / \""))); }
         }
+        for (i, s) in slots.iter().enumerate() { if wander.contains(&(s.page, even(&base.slots[i].words))) { continue; } let has: Vec<Option<bool>> = to.iter().map(|t| Some(t[i].is_some())).collect(); if has.iter().all(|h| *h == Some(true)) || map.values.iter().any(|v| v.0 == s.id && numbered(&v.1).is_some_and(|(a, n)| lens.iter().any(|l| l.get(&a).copied().unwrap_or(0) < n))) || row_mates(&base.slots, i).iter().any(|j| map.values.iter().any(|v| v.0 == base.slots[*j].id && numbered(&v.1).is_some_and(|(a, n)| lens.iter().any(|l| l.get(&a).copied().unwrap_or(0) < n)))) { continue; }
+            // The things that the page speaks of come first.
+            let here: HashSet<String> = map.entries.iter().filter(|e| base.slots.iter().any(|o| o.id == e.at && o.page == s.page)).flat_map(|e| e.facts.iter().map(|f| f.1.clone())).chain(map.values.iter().filter(|v| base.slots.iter().any(|o| o.id == v.0 && o.page == s.page)).map(|v| v.1.clone())).collect();
+            let only = Fields { all: f.all.clone(), ways: f.ways.iter().filter(|w| here.contains(&lua(w))).cloned().collect() };
+            // A text of the library says itself for which values it is.
+            if let Some(w) = map.entries.iter().find(|e| e.at == s.id).and_then(|e| { let l = self.library.as_ref()?; let h = l.all(&even(&base.slots[i].words), first).into_iter().next()?; l.facts(h.row).into_iter().find_map(|(k, v)| { if !v.contains('|') { return None; } let x = e.facts.iter().find(|q| q.0 == k)?.1.clone(); let way = f.ways.iter().find(|w| lua(w) == x)?; let set: Vec<String> = v.split('|').map(|b| b.trim().to_string()).collect(); has.iter().zip(&f.all).all(|(h, a)| a.get(way).and_then(|v| shown(v, 's')).is_some_and(|q| set.iter().any(|b| b.eq_ignore_ascii_case(&q)) == h.unwrap_or(false))).then(|| format!("(({{ {} }})[tostring({x} or \"\")] or false)", set.iter().map(|k| format!("[{}] = true", quoted(k))).collect::<Vec<_>>().join(", "))) }) }) { map.whens.push((s.id.clone(), w)); continue; }
+            if let Some((w, d)) = when(&only, &has, &row(&base.slots[i])).or_else(|| when(&f, &has, &row(&base.slots[i]))) { if d { doubtful += 1; } map.whens.push((s.id.clone(), w)); } }
         // Names for the values of a field are the same wherever the field is.
         for n in 0..called.len() { let (at, w, mut t) = called[n].clone(); for (_, o, u) in &called { if o.last() == w.last() && u.iter().all(|x| t.iter().all(|y| x.0 != y.0 || x.1 == y.1)) { t.extend(u.iter().cloned()); } } t.sort(); t.dedup(); map.values[at].1 = format!("({{ {} }})[{} or 0]", t.iter().map(|(k, v)| format!("[{k}] = {}", quoted(v))).collect::<Vec<_>>().join(", "), lua(&w)); }
         // The same kind of number is written the same way everywhere: 5 stands for 5.0 if others there have a decimal.
@@ -361,9 +399,14 @@ impl Moving {
         let col = |s: &Slot| (s.page, s.lines[0].x.round() as i64, (s.lines[0].pieces[0].size * 5.0).round() as i64);
         let mut rooms: HashMap<(usize, i64, i64), ([f64; 2], f64)> = HashMap::new();
         for c in self.cases.iter() { for s in &c.slots { let e = rooms.entry(col(s)).or_insert(([0.0, f64::MAX], 0.0)); e.0[0] = e.0[0].max(s.room[0]); if s.lines.len() > 1 { e.0[1] = e.0[1].min(s.room[1]); e.1 = s.lead; } } }
+        // Between the longest line seen and the first word that had no room, the likeliest width leaves as much room at the right as at the left: of the box around it, or else of the page.
+        let sheet = base.boxes.iter().map(|b| b.x + b.w).fold(0.0, f64::max);
+        let likely = |s: &Slot, lo: f64, hi: f64| -> f64 { let (x, y) = (s.lines[0].x, s.lines[0].y);
+            let mut around: Vec<(f64, f64)> = base.boxes.iter().filter(|b| b.page == s.page && b.w > 40.0 && b.x <= x && b.x + b.w > x + lo && b.y < y && b.y + b.h > y - 2.0).map(|b| (b.w * b.h, 2.0 * (b.x - x) + b.w)).collect(); around.push((f64::MAX, sheet - 2.0 * x)); around.sort_by(|a, b| a.0.total_cmp(&b.0));
+            around.into_iter().map(|a| a.1).find(|w| *w > lo + 0.05 && *w < hi - 0.05).unwrap_or((lo + hi) / 2.0) };
         for (i, s) in slots.iter_mut().enumerate() { let (mut r, lead) = rooms[&col(s)];
-            if s.lines.len() > 1 { let (mut lo, mut hi) = (s.room[0], s.room[1]); for (k, t) in to.iter().enumerate() { if let Some(j) = t[i] { let o = &self.cases[with[k]].slots[j]; if (o.lines[0].x - s.lines[0].x).abs() < 0.6 { lo = lo.max(o.room[0]); hi = hi.min(o.room[1]); } } } if lo < hi && hi < f64::MAX && !(r[0] < r[1] && r[0] >= lo && r[1] <= hi) { s.wide = (lo + hi) / 2.0; continue; } if lo > hi + s.lines[0].pieces[0].size * 2.0 && s.words.contains('\n') { r = [lo, f64::MAX]; } else if lo >= hi { continue; } }
-            if r[0] < r[1] && r[1] < f64::MAX { s.wide = (r[0] + r[1]) / 2.0; if s.lines.len() == 1 && lead > 0.0 { s.lead = lead; } } else {
+            if s.lines.len() > 1 { let (mut lo, mut hi) = (s.room[0], s.room[1]); for (k, t) in to.iter().enumerate() { if let Some(j) = t[i] { let o = &self.cases[with[k]].slots[j]; if (o.lines[0].x - s.lines[0].x).abs() < 0.6 { lo = lo.max(o.room[0]); hi = hi.min(o.room[1]); } } } if lo < hi && hi < f64::MAX && !(r[0] < r[1] && r[0] >= lo && r[1] <= hi) { s.wide = likely(s, lo, hi); continue; } if lo > hi + s.lines[0].pieces[0].size * 2.0 && s.words.contains('\n') { r = [lo, f64::MAX]; } else if lo >= hi { continue; } }
+            if r[0] < r[1] && r[1] < f64::MAX { s.wide = likely(s, r[0], r[1]); if s.lines.len() == 1 && lead > 0.0 { s.lead = lead; } } else {
             // It was always one line: there is room up to what stands beside it, or to where the texts of the page end.
             let x = s.lines[0].x; let all = || self.cases.iter().flat_map(|c| c.slots.iter()).filter(|o| o.page == s.page);
             let mates: Vec<(usize, f64)> = self.cases.iter().enumerate().flat_map(|(n, c)| c.slots.iter().filter(|o| col(o) == col(s)).map(move |o| (n, o.lines[0].y))).collect();
@@ -396,6 +439,12 @@ impl Moving {
             match (fit(0), fit(1)) { (Some(x), Some(y)) => { held.insert(s.id.clone(), 'm'); places.insert(s.id.clone(), (x, y)); } _ => open.push(format!("{} on page {} (\"{}\") stands elsewhere for each person, and no field says where", s.id, s.page + 1, clip(&s.words))) }
         }
         held.retain(|_, c| *c != 'l');
+        // A label whose place goes with the text after it, such as Date before a date that ends at the margin.
+        let mut leads: Vec<(String, String, f64)> = vec![];
+        for (i, s) in slots.iter().enumerate() { if s.lines.len() != 1 || s.lines[0].pieces.len() != 1 || held.contains_key(&s.id) { continue; }
+            for (j, m) in slots.iter().enumerate() { if i == j || m.page != s.page || held.get(&m.id) != Some(&'r') || m.lines[0].pieces.len() != 1 || (m.lines[0].y - s.lines[0].y).abs() > 0.1 || m.lines[0].x < s.lines[0].end || m.lines[0].x - s.lines[0].end > 60.0 { continue; }
+                let gap = m.lines[0].x - s.lines[0].end; let v: Vec<(f64, f64)> = to.iter().enumerate().filter_map(|(k, t)| { let c = &self.cases[with[k]].slots; let (a, b) = (&c[t[i]?].lines[0], &c[t[j]?].lines[0]); Some((b.x - a.end, a.x)) }).collect();
+                if v.len() * 5 >= to.len() * 4 && v.iter().all(|x| (x.0 - gap).abs() < 0.3) && v.iter().any(|x| (x.1 - s.lines[0].x).abs() > 1.0) { leads.push((s.id.clone(), m.id.clone(), gap)); break; } } }
         let mut flow = self.flowing(&slots, &t, &with, &to, &map, &rooms, &lens, &wander, &spills, &mut open);
         self.longer(&mut flow, &mut slots, &mut map, &mut held, &lens);
         // Bars and colors.
@@ -433,6 +482,7 @@ impl Moving {
                     add(b, wide, Some(x), String::new());
                 }
             }
+            for (g, l) in gone.iter().zip(&live).filter(|(g, _)| g.0 == p && g.1 > usize::MAX / 2) { let _ = g; add(flow.band(p, l.y), [l.x, l.y, l.x + l.wide, l.y + l.h], None, l.svg()); }
             let kept: Vec<Run> = runs; let runs = &kept;
             for r in runs { bands.push(pdf::Band { live: r.live.clone(), range: range(r), ..logic[r.part].clone() }); sheets.push(trace::Sheet { w, h, items: r.items.clone() }); }
             // More rows look as the last one does.
@@ -451,96 +501,19 @@ impl Moving {
         let uses = |w: &str| map.values.iter().any(|v| v.1.contains(w)) || map.fills.iter().any(|v| v.1.contains(w)) || map.entries.iter().any(|e| e.facts.iter().any(|f| f.1.contains(w))) || live.iter().any(|l| l.svg().contains(w));
         let worked = uses("less(") || uses("only(") || uses("total(");
         let lists = map.values.iter().any(|v| v.1.contains("sorted(")) || map.fills.iter().any(|v| v.1.contains("sorted(")) || map.entries.iter().any(|e| e.facts.iter().any(|f| f.1.contains("sorted("))) || live.iter().any(|l| l.svg().contains("sorted("));
-        flow.f.held = held;
+        flow.f.held = held; flow.f.leads = leads;
         let p = pdf::make_in(stem, sh, flow.f)?;
         let mut s = p.script;
         if worked { let at = s.find("texts(\"words\"").unwrap_or(0); s.insert_str(at, WORKED); }
         if lists { let at = s.find("texts(\"words\"").unwrap_or(0); s.insert_str(at, "-- A list by one of its values.\nlocal function sorted(l, by, down)\n  local o = {}\n  for i, v in ipairs(l) do o[i] = { v = v, i = i } end\n  table.sort(o, function(a, b) local x, y = a.v[by], b.v[by] if x == y then return a.i < b.i end if down then return x > y end return x < y end)\n  for i, v in ipairs(o) do o[i] = v.v end\n  return o\nend\n"); }
         if let Some(d) = &base.payload { let at = s.find("texts(\"words\"").unwrap_or(0); let at = ["-- A list by one of", "-- What the report works out"].iter().filter_map(|w| s.find(w)).min().unwrap_or(at); s.insert_str(at, &format!("-- What a program sends: here the first person, {}.\nsample({})\n", base.name, value(d))); }
-        let s = if self.library.is_some() || !map.values.is_empty() || !map.entries.is_empty() { compose(&s, self.library.as_ref(), &map)? } else { s };
+        let s = if self.library.is_some() || !map.whens.is_empty() || !map.values.is_empty() || !map.entries.is_empty() { compose(&s, self.library.as_ref(), &map)? } else { s };
         if doubtful > 0 { open.push(format!("{doubtful} rules fit several fields equally well, and the likeliest was taken. More people with other scores would settle it")); }
         if nothing > 0 && self.library.is_some() { open.push(format!("{nothing} longer texts aren't in the narrative library. They stay in the table \"words\"")); }
         self.notes.extend(notes); self.notes.dedup();
         let fonts = p.fonts;
         let s = self.tongues(s, &map, &held_words, &mut open);
         Ok((s, fonts, open))
-    }
-    /// Boxes that are wider or in another color for other people, and the field that they follow.
-    fn lively(&self, f: &Fields, with: &[usize], named: &HashMap<usize, HashSet<String>>, flow: &Flowing, map: &Map, open: &mut Vec<String>, doubtful: &mut usize) -> (Vec<Live>, Vec<(usize, usize)>) {
-        let base = &self.cases[0]; let (mut live, mut gone, mut lost) = (vec![], vec![], 0);
-        if with.len() < 3 { if self.cases.len() < 3 { open.push("bars and colors stay as they were for the first person. Three or more people, each with PDF and payload, show what they follow".into()); } return (live, gone); }
-        let mut met: HashSet<usize> = HashSet::new();
-        for b in &base.boxes {
-            let same: Vec<Option<&Bar>> = with.iter().enumerate().map(|(q, k)| { let Some(dy) = flow.moved(b.page, flow.band(b.page, b.y), q) else { return None }; self.cases[*k].boxes.iter().filter(|o| o.page == b.page && (o.x - b.x).abs() < 0.4 && (o.y - b.y - dy).abs() < 0.6 && (o.h - b.h).abs() < 0.4).nth(base.boxes.iter().filter(|o| o.page == b.page && o.item < b.item && (o.x - b.x).abs() < 0.4 && (o.y - b.y).abs() < 0.4 && (o.h - b.h).abs() < 0.4).count()) }).collect();
-            if !met.insert(b.item + b.page * 1_000_000) { continue; }
-            if same.iter().flatten().count() < 3 { if same.iter().flatten().count() < with.len() { lost += 1; } continue; }
-            let known: Vec<(usize, &Bar)> = same.iter().enumerate().filter_map(|(i, s)| Some((i, (*s)?))).collect();
-            let wide = known.iter().any(|k| (k.1.w - b.w).abs() > 0.5); let dyed = known.iter().any(|k| k.1.fill != b.fill);
-            if !wide && !dyed { continue; }
-            // Words that stand on the same height say whose bar it is.
-            let mut words: HashSet<String> = HashSet::new();
-            for (i, s) in base.slots.iter().enumerate() { if s.page == b.page && s.lines[0].y > b.y - 14.0 && s.lines[0].y < b.y + b.h + 9.0 { let w = plain_words(&s.words).to_lowercase(); let w = w.trim_end_matches(['*', ':']).trim(); words.insert(w.into()); if let Some(x) = w.split_whitespace().next() { words.insert(x.into()); } if let Some(n) = named.get(&i) { words.extend(n.iter().cloned()); } } }
-            let nums: Vec<&Way> = f.ways.iter().filter(|w| known.iter().all(|k| f.all[k.0].get(*w).and_then(Json::num).is_some())).collect();
-            let val = |w: &Way, i: usize| f.all[i].get(w).and_then(Json::num).unwrap_or(0.0);
-            let mut way = None; let mut w = pdf_num(b.w);
-            if wide {
-                let c: Vec<(Way, f64, f64)> = nums.iter().filter_map(|w| { let (a, z) = line(&known.iter().map(|k| (val(w, k.0), k.1.w)).collect::<Vec<_>>(), 0.55)?; Some(((*w).clone(), a, z)) }).collect();
-                match f.best(c.iter().map(|c| c.0.clone()).collect(), &words, None) { Some((p, d)) => { if d { *doubtful += 1; } let (_, a, z) = c.iter().find(|c| c.0 == p).unwrap(); w = format!("{{{{ {} * {} + {} }}}}", pdf_num4(*a), lua(&p), pdf_num(*z)); way = Some(p); } None => { lost += 1; continue; } }
-            }
-            let fill = if !dyed { Color::Flat(b.fill) } else {
-                let runs = |w: &Way| -> Option<Vec<(f64, f64, [u8; 3])>> { let mut v: Vec<(f64, [u8; 3])> = known.iter().map(|k| (val(w, k.0), k.1.fill)).collect(); v.sort_by(|a, b| a.0.total_cmp(&b.0)); let mut o: Vec<(f64, f64, [u8; 3])> = vec![]; for (x, c) in v { match o.last_mut() { Some(l) if l.2 == c => l.1 = x, Some(l) if l.1 == x => return None, _ => o.push((x, x, c)) } } let kinds: HashSet<[u8; 3]> = o.iter().map(|x| x.2).collect(); (o.len() == kinds.len()).then_some(o) };
-                let pick = way.clone().filter(|w| runs(w).is_some()).map(|w| (w, false)).or_else(|| f.best(nums.iter().filter(|w| runs(w).is_some()).map(|w| (*w).clone()).collect(), &words, None));
-                match pick { Some((p, d)) => { if d { *doubtful += 1; } let r = runs(&p).unwrap(); Color::Steps(lua(&p), r) } None => { lost += 1; continue; } }
-            };
-            live.push(Live { x: b.x, y: b.y, h: b.h, w, fill, see: b.see, wide: b.w, move_: None }); gone.push((b.page, b.item));
-        }
-        // Boxes of one size in one column mean the same, so they learn from each other: a score that one of them never had, another did.
-        let groups: Vec<(i64, i64, i64)> = live.iter().map(|l| ((l.x * 4.0).round() as i64, (l.h * 4.0).round() as i64, if l.w.contains("{{") { -1 } else { (l.wide * 4.0).round() as i64 })).collect();
-        for i in 0..live.len() { let Color::Steps(w, mine) = &live[i].fill else { continue }; let mut r = mine.clone();
-            for j in 0..live.len() { if groups[i] != groups[j] || i == j { continue; } let Color::Steps(_, o) = &live[j].fill else { continue };
-                let both: Vec<(f64, f64, [u8; 3])> = { let mut v: Vec<(f64, [u8; 3])> = r.iter().chain(o).flat_map(|x| [(x.0, x.2), (x.1, x.2)]).collect(); v.sort_by(|a, b| a.0.total_cmp(&b.0)); let mut q: Vec<(f64, f64, [u8; 3])> = vec![]; for (x, c) in v { match q.last_mut() { Some(l) if l.2 == c => l.1 = x, _ => q.push((x, x, c)) } } q };
-                let kinds: HashSet<[u8; 3]> = both.iter().map(|x| x.2).collect(); if kinds.len() == both.len() && both.windows(2).all(|w| w[0].1 < w[1].0) && r.iter().filter(|x| o.iter().any(|y| y.2 == x.2)).count() > 1 { r = both; } }
-            let w = w.clone(); live[i].fill = Color::Steps(w, r); }
-        // A mark that stands elsewhere for each person, such as a point in a matrix.
-        let sign = |s: &Shape| { let b = frame(&s.segs); (format!("{:?}{:?}", s.fill, s.line), ((b[2] - b[0]) * 5.0).round() as i64, ((b[3] - b[1]) * 5.0).round() as i64, s.segs.len()) };
-        let of = |c: &Case, p: usize| -> Vec<(usize, (String, i64, i64, usize), [f64; 4])> { c.shapes[p].iter().map(|(i, s)| (*i, sign(s), frame(&s.segs))).collect() };
-        for p in 0..base.shapes.len() { let all: Vec<_> = with.iter().map(|k| self.cases[*k].shapes.get(p).map_or(vec![], |_| of(&self.cases[*k], p))).collect();
-            for (n, (i, s, b)) in of(base, p).iter().enumerate() { if gone.contains(&(p, *i)) || flow.cuts.contains_key(&p) && (flow.fixed.contains(&(p, *i)) || (0..with.len()).any(|k| flow.moved(p, flow.band(p, b[3]), k).is_none_or(|d| d.abs() > 0.3))) || all.iter().all(|a| a.iter().any(|x| x.1 == *s && (x.2[0] - b[0]).abs() < 0.5 && (x.2[1] - b[1]).abs() < 0.5)) { continue; }
-                let nth = of(base, p)[..n].iter().filter(|x| x.1 == *s).count(); let many = of(base, p).iter().filter(|x| x.1 == *s).count();
-                let there: Option<Vec<[f64; 4]>> = all.iter().map(|a| { let l: Vec<_> = a.iter().filter(|x| x.1 == *s).collect(); (l.len() == many).then(|| l[nth].2) }).collect(); let Some(there) = there else { continue };
-                let axis = |a: usize| -> Option<String> { let d: Vec<f64> = there.iter().map(|x| x[a] - b[a]).collect(); if d.iter().all(|d| d.abs() < 0.3) { return Some("0".into()); }
-                    let c: Vec<(Way, f64, f64)> = f.ways.iter().filter_map(|w| { let v: Vec<(f64, f64)> = d.iter().enumerate().map(|(k, d)| f.all[k].get(w).and_then(Json::num).map(|x| (x, *d))).collect::<Option<_>>()?; let (a, z) = line(&v, 0.8)?; Some((w.clone(), a, z)) }).collect();
-                    let (w, _) = f.best(c.iter().map(|c| c.0.clone()).collect(), &HashSet::new(), None)?; let (_, a, z) = c.iter().find(|c| c.0 == w)?; Some(format!("{{{{ {} * {} + {} }}}}", pdf_num4(*a), lua(&w), pdf_num(*z))) };
-                let (Some(x), Some(y)) = (axis(0), axis(1)) else { lost += 1; continue };
-                let Some((_, shape)) = base.shapes[p].iter().find(|x| x.0 == *i) else { continue };
-                live.push(Live { x: b[0], y: b[1], h: b[3] - b[1], w: String::new(), fill: Color::Flat([0; 3]), see: 1.0, wide: b[2] - b[0], move_: Some(format!("<g transform=\"translate({x} {y})\">{}</g>", drawn_as(shape))) }); gone.push((p, *i));
-            }
-        }
-        // An outline whose corners follow fields, such as a net.
-        for p in 0..base.shapes.len() { let sort = |s: &Shape| (format!("{:?}{:?}", s.fill, s.line), s.segs.iter().map(|g| match g { Seg::M(_) => 'M', Seg::L(_) => 'L', Seg::C(..) => 'C', Seg::Z => 'Z' }).collect::<String>());
-            for (n, (i, s)) in base.shapes[p].iter().enumerate() { let kind = sort(s); let b3 = frame(&s.segs)[3]; if gone.contains(&(p, *i)) || flow.cuts.contains_key(&p) && (flow.fixed.contains(&(p, *i)) || (0..with.len()).any(|k| flow.moved(p, flow.band(p, b3), k).is_none_or(|d| d.abs() > 0.3))) || !(2..80).contains(&kind.1.len()) || trace::boxed(&s.segs).is_some() { continue; }
-                let nth = base.shapes[p][..n].iter().filter(|x| sort(&x.1) == kind).count(); let mates: Option<Vec<&Shape>> = with.iter().map(|k| self.cases[*k].shapes.get(p)?.iter().filter(|x| sort(&x.1) == kind).nth(nth).map(|x| &x.1)).collect(); let Some(mates) = mates else { continue };
-                let points = |s: &Shape| -> Vec<(f64, f64)> { s.segs.iter().flat_map(|g| match g { Seg::M(a) | Seg::L(a) => vec![*a], Seg::C(a, b, c) => vec![*a, *b, *c], Seg::Z => vec![] }).collect() };
-                let own = points(s); let all: Vec<Vec<(f64, f64)>> = mates.iter().map(|m| points(m)).collect();
-                let flat = |g: usize, a: usize| { let of = |p: (f64, f64)| if a == 0 { p.0 } else { p.1 }; all.iter().all(|m| (of(m[g]) - of(own[g])).abs() < 0.5) };
-                if (0..own.len()).all(|g| flat(g, 0) && flat(g, 1)) { continue; }
-                let near: HashSet<String> = { let b = frame(&s.segs); base.slots.iter().filter(|q| q.page == p && q.lines[0].y > b[1] - 40.0 && q.lines[0].y < b[3] + 9.0 && q.lines[0].x < b[2] + 60.0 && q.lines[0].end > b[0] - 5.0).map(|q| plain_words(&q.words).to_lowercase()).collect() };
-                // The number beside it says which field it is, if there is one.
-                let read: Vec<String> = base.slots.iter().filter(|q| { let b = frame(&s.segs); q.page == p && (q.lines[0].y - (b[1] + b[3]) / 2.0).abs() < 9.0 && q.lines[0].x > b[0] && q.lines[0].x < b[0] + 200.0 }).flat_map(|q| map.values.iter().filter(move |v| v.0 == q.id).map(|v| v.1.clone())).collect();
-                let mut whole = true; let mut said: Vec<String> = vec![];
-                for g in 0..own.len() { let (fx, fy) = (flat(g, 0), flat(g, 1)); if fx && fy { said.push(format!("{} {}", pdf_num(own[g].0), pdf_num(own[g].1))); continue; }
-                    let c: Vec<(Way, (f64, f64), (f64, f64))> = f.ways.iter().filter_map(|w| { let x: Vec<f64> = f.all.iter().map(|m| m.get(w).and_then(Json::num)).collect::<Option<_>>()?; let of = |a: usize| { let v = all.iter().map(|m| if a == 0 { m[g].0 } else { m[g].1 }); if flat(g, a) { Some((0.0, if a == 0 { own[g].0 } else { own[g].1 })) } else { line(&x.iter().copied().zip(v).collect::<Vec<_>>(), 0.9) } }; Some((w.clone(), of(0)?, of(1)?)) }).collect();
-                    let pick = c.iter().find(|c| read.contains(&lua(&c.0))).map(|c| c.0.clone()).or_else(|| f.best(c.iter().map(|c| c.0.clone()).collect(), &near, None).map(|x| x.0));
-                    let Some((w, x, y)) = pick.and_then(|w| c.into_iter().find(|c| c.0 == w)) else { whole = false; break };
-                    let e = |q: (f64, f64)| if q.0 == 0.0 { pdf_num(q.1) } else { format!("{{{{ {} * {} + {} }}}}", pdf_num4(q.0), lua(&w), pdf_num(q.1)) };
-                    said.push(format!("{} {}", e(x), e(y))); }
-                let mut d = String::new(); if whole { let mut q = said.into_iter(); for g in &s.segs { match g { Seg::M(_) => d += &format!("M{}", q.next().unwrap()), Seg::L(_) => d += &format!("L{}", q.next().unwrap()), Seg::C(..) => d += &format!("C{} {} {}", q.next().unwrap(), q.next().unwrap(), q.next().unwrap()), Seg::Z => d.push('Z') } } }
-                if !whole { lost += 1; continue; } let b = frame(&s.segs); let whole = drawn_as(s); let Some(k) = whole.find("\" fill=") else { continue };
-                live.push(Live { x: b[0], y: b[1], h: b[3] - b[1], w: String::new(), fill: Color::Flat([0; 3]), see: 1.0, wide: b[2] - b[0], move_: Some(format!("<path d=\"{d}{}", &whole[k..])) }); gone.push((p, *i));
-            }
-        }
-        if lost > 0 { open.push(format!("{lost} boxes differ between people, and no single field explains them, or they stand elsewhere. Draw them with values of the payload in svg(…), or bring the rows into a loop")); }
-        (live, gone)
     }
     /// Everybody anew, against their originals.
     pub fn judge(&self, make: &mut dyn FnMut(Option<&Json>) -> Result<Vec<u8>, String>) -> Vec<(String, Result<Json, String>)> {
@@ -551,8 +524,8 @@ impl Moving {
         use std::fmt::Write;
         let of = |j: &Json, k: &str| j.get(k).and_then(Json::num).unwrap_or(0.0);
         let is = |x: &Result<Json, String>| x.as_ref().ok().and_then(|j| j.get("is").and_then(Json::str).map(String::from)).unwrap_or("failed".into());
-        // A box that is missing is seen by people, so it counts here.
-        let whole = |x: &Result<Json, String>| is(x) == "same" && x.as_ref().is_ok_and(|j| of(j, "figures") >= 99.0 && of(j, "spots") == 0.0);
+        // A box that is missing is seen by people, and so is a word that went to the next line, so they count here.
+        let whole = |x: &Result<Json, String>| is(x) == "same" && x.as_ref().is_ok_and(|j| of(j, "figures") >= 99.0 && of(j, "spots") == 0.0 && ["gone", "added"].iter().all(|k| j.get(k).and_then(Json::arr).is_none_or(|l| l.is_empty())) && j.get("moved").and_then(Json::arr).unwrap_or(&[]).iter().all(|m| { let at = |i: usize| m.arr().and_then(|m| m.get(i)).and_then(Json::num).unwrap_or(0.0); (at(1) - at(3)).abs() < 3.0 && (at(2) - at(4)).abs() < 3.0 }));
         let (n, good) = (r.len(), r.iter().filter(|x| whole(&x.1)).count());
         let mean = r.iter().map(|x| x.1.as_ref().map_or(0.0, |j| of(j, "score"))).sum::<f64>() / n.max(1) as f64;
         let mut o = format!("Round {}: {good} of {n} are the same as their originals", self.round);
@@ -608,7 +581,7 @@ fn drawn_as(s: &Shape) -> String {
 impl Live {
     fn svg(&self) -> String {
         if let Some(m) = &self.move_ { return m.clone(); }
-        let fill = match &self.fill { Color::Flat(c) => hex(*c), Color::Steps(w, r) => { let mut o = String::from("{{ step("); o += w; for (i, x) in r.iter().enumerate() { o += &format!(", \"{}\"", hex(x.2)); if let Some(n) = r.get(i + 1) { o += &format!(", {}", pdf_num((x.1 + n.0) / 2.0)); } } o + ") }}" } };
+        let fill = match &self.fill { Color::Flat(c) => hex(*c), Color::Kinds(w, m, most) => format!("{{{{ ({{ {} }})[{w} or \"\"] or \"{}\" }}}}", m.iter().map(|(k, c)| format!("[{k}] = \"{}\"", hex(*c))).collect::<Vec<_>>().join(", "), hex(*most)), Color::Steps(w, r) => { let mut o = String::from("{{ step("); o += w; for (i, x) in r.iter().enumerate() { o += &format!(", \"{}\"", hex(x.2)); if let Some(n) = r.get(i + 1) { o += &format!(", {}", pdf_num((x.1 + n.0) / 2.0)); } } o + ") }}" } };
         format!("<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{fill}\"{}/>", pdf_num(self.x), pdf_num(self.y), self.w, pdf_num(self.h), if self.see < 1.0 { format!(" fill-opacity=\"{}\"", pdf_num(self.see)) } else { String::new() })
     }
 }
@@ -807,6 +780,7 @@ impl Moving {
                 let least = row.2.iter().filter(|i| !grows(**i)).map(|i| tall(*i)).fold(0.0, f64::max);
                 o.f.wraps.extend(cells.iter().cloned());
                 let is = if row.2.iter().all(|i| missing(*i)) || listed.contains(r) { row.2.iter().find_map(|i| { let id = &slots[*i].id; map.values.iter().find(|v| v.0 == *id && numbered(&v.1).is_some()).map(|v| v.1.clone()).or_else(|| map.entries.iter().find(|e| e.at == *id).and_then(|e| e.facts.iter().map(|f| f.1.clone()).find(|f| numbered(f).is_some()))) }).map(|w| match numbered(&w) { Some((a, n)) => format!("{a}[{n}] ~= nil"), None => format!("{w} ~= nil") }) } else { None };
+                let is = is.or_else(|| row.2.iter().map(|i| map.whens.iter().find(|w| w.0 == slots[*i].id).map(|w| w.1.clone())).collect::<Option<Vec<_>>>().and_then(|w| w.into_iter().next()));
                 if is.is_none() && row.2.iter().all(|i| missing(*i)) { open.push(format!("{} on page {} isn't there for everyone, and no field says when", slots[row.2[0]].id, p + 1)); }
                 list.push(pdf::Row { base: size, least, room: loss[r], step: steps.get(r).copied().unwrap_or(row.1 - if n > 0 { rows[cut[n - 1]].1 } else { 0.0 }), is, cells, more: vec![], shift: None });
                 if let Some((_, a)) = lists.iter().find(|l| l.0 == *r) { o.longer.push((p, n, a.clone(), row.2.iter().map(|i| slots[*i].id.clone()).collect())); }

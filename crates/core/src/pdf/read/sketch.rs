@@ -248,6 +248,17 @@ fn paragraphs(t: &Traced, page: usize, all: &[&Letters]) -> Vec<Slot> {
         }
         o.push(Slot { page, lead: size * 1.2, lines: vec![l], words: String::new(), wide: 0.0, room: [0.0, f64::MAX], kind: "", section: String::new(), id: String::new(), name: String::new() });
     }
+    // A single line in several colors is a text for each color.
+    let mut o: Vec<Slot> = o.into_iter().flat_map(|s| {
+        if s.lines.len() > 1 || s.lines[0].pieces.windows(2).all(|p| p[0].fill == p[1].fill) { return vec![s]; }
+        let l = &s.lines[0]; let mut out: Vec<Slot> = vec![];
+        for p in &l.pieces {
+            if let Some(q) = out.last_mut() { let m = &mut q.lines[0]; if m.pieces.last().unwrap().fill == p.fill { let mut p = p.clone(); let dx = m.x - l.x; p.chars.iter_mut().for_each(|c| c.1 -= dx); p.end -= dx; m.end = m.x + p.end; m.pieces.push(p); continue; } }
+            let Some(at) = p.chars.iter().find(|c| c.0 != ' ').map(|c| c.1) else { continue };
+            let mut p = p.clone(); p.chars.retain(|c| c.1 >= at - 1e-9); p.chars.iter_mut().for_each(|c| c.1 -= at); p.end -= at; let mut q = s.clone(); q.lines = vec![Line { x: l.x + at, y: l.y, end: l.x + at + p.end, pieces: vec![p] }]; out.push(q);
+        }
+        out
+    }).collect();
     // Does a line end where the next word would have had room? Then somebody ended it.
     for s in &mut o {
         let full = s.lines.iter().map(|l| l.end - l.x).fold(0.0, f64::max);
