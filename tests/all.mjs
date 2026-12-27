@@ -11,9 +11,9 @@ const URL_ = 'http://127.0.0.1:8080/?native', wasm = existsSync(root + 'dist/lil
 const has = c => spawnSync(c, ['--version']).error === undefined;
 const page = n => ({ run: ['node', `tests/${n}.mjs`, URL_], needs: 'server' });
 const PARTS = {
-  spec: { run: ['node', 'tests/spec.mjs'] },
+  spec: { run: ['node', 'tests/spec.mjs'] }, names: { run: ['node', '--expose-internals', 'tests/names.cjs'] },
   engine: { run: ['cargo', 'test', '--release', '--workspace'], slow: true },
-  html: page('html'), editor: page('editor'), iphone: page('iphone'), form: page('form'), home: page('home'), originals: page('originals'), texts: page('texts'), fonts: page('fonts'), charts: { run: ['node', 'tests/charts.mjs', 'dist', wasm], needs: 'wasm' },
+  html: page('html'), editor: page('editor'), iphone: page('iphone'), form: page('form'), canvas: page('canvas'), home: page('home'), originals: page('originals'), texts: page('texts'), fonts: page('fonts'), charts: { run: ['node', 'tests/charts.mjs', 'dist', wasm], needs: 'wasm' },
   langs: { run: ['sh', '-c', 'cargo run --release -q -p lilavati-core --example langs -- zebra ördög þing apple | node crates/core/examples/langs.mjs'] },
   shape: { run: ['node', 'tests/shape.mjs'] },
   pdf: { run: ['python3', 'tests/pdf.py', cli], slow: true },
@@ -40,7 +40,7 @@ for (const [name, p] of todo) {
   if (p.needs === 'wasm' && !existsSync(wasm)) { board.push([name, 'left out', 'needs dist/lilavati.wasm', 0]); continue; }
   if (!has(p.run[0])) { board.push([name, 'left out', `needs ${p.run[0]}`, 0]); continue; }
   const t = Date.now(), [out, code] = await new Promise(ok => { let s = ''; const c = spawn(p.run[0], p.run.slice(1), { cwd: root }); c.stdout.on('data', d => { s += d; }); c.stderr.on('data', d => { s += d; }); c.on('close', code => ok([s, code])); });
-  const last = out.trim().split('\n').filter(l => /right|faults|same|passed|ok/.test(l)).at(-1) ?? '';
+  const last = out.trim().split('\n').filter(l => /right|faults|same|passed|ok|known/.test(l)).at(-1) ?? '';
   board.push([name, code ? 'WRONG' : 'right', last.trim().slice(0, 90), (Date.now() - t) / 1000]);
   if (code) console.log(`---- ${name}\n${out.split('\n').filter(l => !/^\s+ok |^test .* ok$/.test(l)).slice(-40).join('\n')}`);
 }

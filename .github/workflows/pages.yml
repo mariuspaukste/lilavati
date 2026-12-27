@@ -17,6 +17,8 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
       - name: Every rule has a test, every file a module, and no border is crossed
         run: node tests/spec.mjs
+      - name: Every name in the programs is known
+        run: node --expose-internals tests/names.cjs
       - run: cargo test --workspace --locked
       - run: cargo build --locked --release -p lilavati-web --target wasm32-unknown-unknown
       - name: Assemble the site
@@ -61,6 +63,8 @@ jobs:
         run: node tests/editor.mjs dist
       - name: Writing on an iPhone
         run: node tests/iphone.mjs dist
+      - name: Arranging by hand, with a mouse and with fingers
+        run: node tests/canvas.mjs dist
       - name: Someone without the script fills in a form and adds elements
         run: node tests/form.mjs dist
       - name: Templates kept in the browser

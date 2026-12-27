@@ -1,8 +1,8 @@
 # base
 
-What every part of the page stands on: elements, words of the menus, looks, devices, drawing, the engine, and archives.
+What every part of the page stands on: elements, dialogs, files, words of the menus, looks, devices, drawing, the engine, and archives.
 
-Files: web/{dom,i18n,theme,device,draw,engine,engine-native,zip,frame}.js
+Files: web/{dom,sheet,file,i18n,theme,device,draw,engine,engine-native,zip,frame}.js
 Uses: nothing
 
 ## Rules

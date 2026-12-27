@@ -41,7 +41,7 @@ A test says which rules it is for, in front of its name (`'backup.once: …'`) o
 1. Write `spec/name.md` first. If a rule is hard to put into one sentence, the module does two things.
 2. Write its test, with the rules in front. `tests/kit.mjs` gives a server in memory whose steps can be made to fail.
 3. Write the code until the test passes, and add the part to `tests/all.mjs` and `.github/workflows/pages.yml`.
-4. `node tests/spec.mjs` says which files or borders were forgotten.
+4. `node tests/spec.mjs` says which files or borders were forgotten, and `node --expose-internals tests/names.cjs` which names nobody defined.
 5. Test the test: `node tests/mutate.mjs worker/name.js -- node tests/name.mjs native` puts small faults into the code, one by one. Each that nobody notices is a rule that is missing or a test that looks away.
 6. `node docs/make.mjs http://127.0.0.1:8080/` brings the made parts of the docs up to date.
 
@@ -63,4 +63,3 @@ Changing a module is the same from step 2. A fault that somebody found gets a ru
 - **Rules can be forgotten.** What nobody wrote down isn't missed by a program. Most rules here were written after the code, from its tests, so they say what is tested more than what should be.
 - **Borders are of files, not of values.** The checker sees imports. `Space` gives its methods to its parts, and commands of the engine are called by names in texts: both can cross a border unseen.
 - **`document` is too large**: 11,000 lines, of which thirteen files know each other in a circle. Its rules are good, and its borders aren't.
-- **`app.js` is too long** and has the fewest rules for its size.

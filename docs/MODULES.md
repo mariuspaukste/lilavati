@@ -166,15 +166,18 @@ The page.
 | [`claude.js`](../web/claude.js) | Claude on the page, editing through the same commands as Lua and MCP. Inside claude.ai it asks as the signed-in viewer. Anywhere else it uses your own Claude API key, sent only to api.anthropic.com. |
 | [`code.js`](../web/code.js) | The script of the document, beside what it makes. |
 | [`device.js`](../web/device.js) | How the result is looked at: as on this screen, on a phone, a tablet, a computer, or on paper. Paper shows the sheets of the PDF, one below another. |
+| [`dialogs.js`](../web/dialogs.js) | Dialogs about the whole document: data, pages, language, a command script, what a reader could stumble over, and sharing. |
 | [`diff.js`](../web/diff.js) | What changed between two texts, line by line, with the words that differ. The page and the server both use it. |
 | [`dom.js`](../web/dom.js) | Small helpers for building the page, and its icons. |
 | [`draw.js`](../web/draw.js) | Draws the engine's display lists on a canvas. The codes match render.rs. |
 | [`engine-native.js`](../web/engine-native.js) | Talks to the native engine in `devserver`, for work without a WASM build. |
 | [`engine.js`](../web/engine.js) | The compiled editor. Numbers go in, bytes come out of one shared buffer. |
+| [`file.js`](../web/file.js) | Files that come in and go out: choosing them, reading text in any writing, pictures of a sensible size, and saving. |
 | [`fold.js`](../web/fold.js) | Long tables and blocks of a script, folded away to one line while it is edited. The document keeps them as they are; only the field on the page is shorter, which also keeps typing quick. A fold is known by what is in it, so undo and changes by others find it again. |
 | [`fonts.js`](../web/fonts.js) | Fonts that people bring in: kept in this browser and, for those who are signed in, in the database of the server. The engine measures with the same files that are drawn here and put into PDFs. |
 | [`form.js`](../web/form.js) | The form for people who change a document without its script: settings, with controls that the author may draw in HTML, and elements that they look up, put in, fill in, move and save for later. |
 | [`guide.js`](../web/guide.js) | The documentation beside the script. All of it comes from guide.md, which Claude's help and the suggestions while writing read as well. |
+| [`hands.js`](../web/hands.js) | What fingers, a mouse and a wheel do on the canvas, typing right on it, the controls of a document that is read, and the toolbar. |
 | [`history.js`](../web/history.js) | What happened to a document: who changed what and when, one version beside another, and changes by Claude that wait for a yes. |
 | [`home.js`](../web/home.js) | The listing page. Someone who is signed in has the templates in the database of a server, see server.js. Without that they are kept in this browser: made, opened, copied, renamed, brought in and taken out here. Changes save themselves, and a few earlier states of each are kept. |
 | [`i18n.js`](../web/i18n.js) | The language of the app itself. Each is one JSON file in i18n/, with the English phrase and what it is in that language; {0} stands for what is filled in. A phrase that is missing stays English. To add a language, add a file and a line in i18n/index.json. |
@@ -182,7 +185,9 @@ The page.
 | [`names.js`](../web/names.js) | What the editor knows about the names in a script: where each is used, what it holds, what is most likely misspelled, and which words fit where the cursor is. |
 | [`originals.js`](../web/originals.js) | The document beside PDFs that another system made. Each person has a payload and an old PDF. For all of them at once it is told what still differs, and one can be looked at with both PDFs beside or on top of each other. Without old PDFs it makes the PDFs for a list of people. |
 | [`paint.js`](../web/paint.js) | The words of a script: their places, and their colors. |
+| [`panel.js`](../web/panel.js) | The panel beside the canvas: what is selected, the layers, the settings that an author exposes, and the form for those who only fill them in. |
 | [`server.js`](../web/server.js) | Signing in, and the documents that are kept in the database of a server, such as the one that Claude writes to: the list, who may open them, and the owner's tables. |
+| [`sheet.js`](../web/sheet.js) | Dialogs, small menus, and a word at the bottom of the page. They know nothing of the document. |
 | [`texts.js`](../web/texts.js) | The narrative library of a document: every text by score, a try-out with any facts, what is missing, and the way to translators and back. |
 | [`theme.js`](../web/theme.js) | How the tool itself looks: pixel art, in four seasons of light. Documents keep their own looks. Its pictures are SVG, painted here dot by dot. |
 | [`together.js`](../web/together.js) | A document that lives on a server, open in several places at once. Changes travel as whole documents and are joined element by element by the engine. |

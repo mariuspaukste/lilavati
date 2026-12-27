@@ -54,14 +54,6 @@ for (const f of files) for (const g of uses(f, all)) if (of.get(f) && of.get(g) 
 for (const m of specs.values()) for (const u of m.uses) if (!specs.has(u)) say(`${m.name} uses ${u}, which is no module`); else if (!to.get(m.name).has(u)) say(`${m.name} says that it uses ${u}, and doesn't`);
 for (const g of knots([...specs.keys()], m => to.get(m))) if (g.length > 1) say(`these modules use each other in a circle: ${g.join(', ')}`);
 
-// ---- a name that one file gives and another uses without asking for it: seen only when that line runs
-const gives = new Map();
-for (const f of files.filter(f => f.endsWith('.js'))) for (const [, n] of read(f).matchAll(/^export (?:async )?(?:const|let|class|function\*?) (\w+)/gm)) gives.set(n, f);
-for (const f of files.filter(f => f.endsWith('.js'))) {
-  const s = read(f), code = s.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '').replace(/'(?:\\.|[^'\\\n])*'/g, "''"), known = new Set([...s.matchAll(/import \{([^}]*)\}/g)].flatMap(m => m[1].split(',').map(x => x.trim().split(' as ').pop())));
-  for (const [n, g] of gives) if (g !== f && !known.has(n) && new RegExp(`(?<![\\w.$'"\`-])${n}\\(`).test(code) && !new RegExp(`(?:const|let|function|class|[{(,]|\\.\\.\\.)\\s*${n}\\b(?!\\()|\\b${n}\\s*(?:=[^=]|:)|^\\s*(?:async )?${n}\\([^)]*\\)\\s*\\{|(?:const|let|function) [^;]*\\b${n}\\b`, 'm').test(code)) say(`${f} calls ${n}(), which it never asked ${g} for`);
-}
-
 const [one] = process.argv.slice(2);
 if (one) {
   if (!specs.has(one)) { console.error(`there is no spec/${one}.md`); process.exit(2); }
