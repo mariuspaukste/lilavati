@@ -43,8 +43,8 @@ export function waiting({ sheet, done }, w, decide, look) {
       if (!all.length) return;
       let n = 0;
       const show = () => {
-        const p = all[n], one = (src, label) => el('figure', {}, src ? el('img', { src, alt: `${t(label)}, ${t('Page')} ${p.page + 1}` }) : el('p', {}, 'This page isn’t there.'), el('figcaption', {}, label));
-        const a = one(p.old, 'Before'), b = one(p.now, 'After'), both = el('div', { className: 'pair' }, a, b);
+        const p = all[n], one = (src, label, why) => el('figure', {}, src ? el('img', { src, alt: `${t(label)}, ${t('Page')} ${p.page + 1}` }) : el('p', {}, why ? `${t('It didn’t work')}: ${why}` : 'This page isn’t there.'), el('figcaption', {}, label));
+        const a = one(p.old, 'Before', p.why?.[0]), b = one(p.now, 'After', p.why?.[1]), both = el('div', { className: 'pair' }, a, b);
         const turn = v => { both.dataset.on = v; for (const x of tabs.children) x.setAttribute('aria-pressed', x.dataset.v === v); }, tabs = el('div', { className: 'turn' }, ...['Before', 'After'].map(v => { const x = button(v, () => turn(v)); x.dataset.v = v; return x; }));
         // Where there is room for one only, a tap on it changes over.
         both.onclick = () => turn(both.dataset.on === 'Before' ? 'After' : 'Before');

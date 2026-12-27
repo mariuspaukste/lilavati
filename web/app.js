@@ -1476,7 +1476,7 @@ if (meet && !shown) {
     // Changes by Claude that wait for a yes. The pages that look otherwise are shown before and after.
     const beside = (old, now) => {
       const j = E.call('@beside', JSON.stringify({ old, now })), png = (script, { page, top, high }) => URL.createObjectURL(new Blob([E.bytes('@shot', JSON.stringify({ script, page, top, high, w: 900 })).slice()], { type: 'image/png' }));
-      return j.pages.slice(0, 6).map(p => ({ page: p.page, old: p.page < j.old && png(old, p), now: p.page < j.now && png(now, p) }));
+      return j.pages.slice(0, 6).map(p => ({ page: p.page, why: j.why, old: p.page < j.old && png(old, p), now: p.page < j.now && png(now, p) }));
     };
     const suggests = w => {
       $('suggest')?.remove();

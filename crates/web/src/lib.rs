@@ -134,12 +134,14 @@ impl App {
             "@beside" => {
                 let j = Json::parse(arg)?;
                 let mut both = vec![];
-                for k in ["old", "now"] { both.push(self.aside(j.get(k).and_then(Json::str).ok_or("old and now are missing")?)?); }
-                let count: Vec<u32> = both.iter().map(|d| d.ed.doc.page.count).collect();
+                for k in ["old", "now"] { both.push(self.aside(j.get(k).and_then(Json::str).ok_or("old and now are missing")?)); }
+                // One that had stopped has no pages, and the other is shown by itself.
+                let count: Vec<u32> = both.iter().map(|d| d.as_ref().map_or(0, |d| d.ed.doc.page.count)).collect();
+                let why = both.iter().map(|d| d.as_ref().err().map_or(Json::Null, |e| Json::from(&**e))).collect::<Vec<_>>();
                 // Small pictures, row by row: how much of the page each row is, and what is in it.
                 let mut small = |n: usize, p: u32| -> Option<(f32, u32, Vec<u8>)> {
                     if p >= count[n] { return None; }
-                    let s = both[n].ed.shot(lilavati_core::picture::View::Page, p, 220.0, 0.0, 3000.0);
+                    let s = both[n].as_mut().ok()?.ed.shot(lilavati_core::picture::View::Page, p, 220.0, 0.0, 3000.0);
                     match lilavati_core::image::decode(&s.png) { Some(lilavati_core::image::Picture::Raw { w, h, rgb, .. }) => Some((s.to / h as f32, w, rgb)), _ => None }
                 };
                 let mut pages = vec![];
@@ -160,7 +162,7 @@ impl App {
                     pages.push(Json::obj().with("page", p).with("top", top).with("high", high));
                 }
                 lilavati_core::fonts::of_page(&self.desk.ed.doc.page);
-                text(Json::obj().with("old", count[0]).with("now", count[1]).with("pages", pages).to_string())
+                text(Json::obj().with("old", count[0]).with("now", count[1]).with("pages", pages).with("why", why).to_string())
             }
             // A page of another version, or a part of it: { script, page, w, top, high }.
             "@shot" => {

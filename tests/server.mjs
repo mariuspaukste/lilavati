@@ -98,6 +98,9 @@ const checks = {
     await push('Keep 1 of 2', '#sheet');
     await use('open', { name: 'Waters', existing: true }); assert.equal((await use('read_script')).includes('Long and wide'), true); assert.equal((await use('read_script')).includes('the end quiet'), true);
     await sleep(300); assert.match(await own.run(() => document.querySelector('#code textarea').value), /wide[^]*quiet/); assert.deepEqual(own.errors, []);
+    await use('open', { name: 'Waters' }); await use('write_script', { script: 'heading("Old")\nnothing("x")\n' }).catch(() => {});
+    await other('open', { name: 'Waters' }); await other('write_script', { script: 'heading("New")\n' });
+    await push('See', '#suggest'); await own.until(() => /It didn’t work: line 2/.test(document.querySelector('#sheet .sight')?.textContent) && document.querySelector('#sheet .sight img')?.naturalWidth); await push('Discard', '#sheet');
     await use('remove_document', { name: 'Waters' });
   },
   async 'originals of a shared document are there for all, and for Claude'() {
