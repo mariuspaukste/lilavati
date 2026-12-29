@@ -1,0 +1,2 @@
+{ "name": "Lilavati", "short_name": "Lilavati", "start_url": "./", "display": "standalone", "background_color": "#22315e", "theme_color": "#24485a",
+  "icons": [{ "src": "icon.svg", "type": "image/svg+xml", "sizes": "any" }, { "src": "icon-192.png", "type": "image/png", "sizes": "192x192" }, { "src": "icon-528.png", "type": "image/png", "sizes": "528x528" }] }
